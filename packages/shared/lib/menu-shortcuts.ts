@@ -19,22 +19,28 @@ export interface KeyChord {
  * The sidebar's pages as Go menu ids, in the sidebar's order
  * (apps/desktop/src/components/shell/sidebar.tsx draws its rows from this).
  */
-export const GO_PAGES = ["go-home", "go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams"] as const;
+export const GO_PAGES = ["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams", "go-highlights"] as const;
 export type GoPage = (typeof GO_PAGES)[number];
 
 /** Who the sidebar is drawn for: a coach or admin of the space (`staff`), and whether the space is a personal one. */
 export interface SidebarFor {
   staff: boolean;
   personal: boolean;
+  /** Whether the Highlights page is released in this build (desktop `HIGHLIGHTS_PAGE`); off unless said. */
+  highlights?: boolean;
 }
 
 /**
- * The rows the sidebar shows, top to bottom. Home, Playlists, Reports, the
- * Library and Teams are the staff's; the playlists shared in a club ("Shared playlists"
- * to its staff, "My playlists" to a player) are there in a club space only.
+ * The rows the sidebar shows, top to bottom. Playlists, Reports, the Library
+ * and Teams are the staff's; the playlists shared in a club ("Shared playlists"
+ * to its staff, "My playlists" to a player) are there in a club space only, and
+ * a player's own Highlights (pages/highlights.tsx) in a personal space only,
+ * and only in a build where that page is released.
  */
 export function sidebarPages(who: SidebarFor): GoPage[] {
-  return GO_PAGES.filter((id) => (id === "go-my-playlists" ? !who.personal : who.staff));
+  return GO_PAGES.filter((id) =>
+    id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? who.personal && who.highlights === true : who.staff,
+  );
 }
 
 /**
@@ -71,6 +77,9 @@ const PLAIN: Record<string, string> = {
   "0": "zoom-reset",
   // Organization is not a row of the sidebar: its key comes after the rows' (1 to 6), whatever they are.
   "7": "go-organization",
+  // Go > Back and Forward through the pages walked (docs/navigation.md), as Safari's and Finder's.
+  "[": "nav-back",
+  "]": "nav-forward",
 };
 
 /**
@@ -96,6 +105,21 @@ export function menuIdForChord(e: KeyChord, pages: readonly GoPage[] = GO_PAGES)
   // The nth row of the sidebar.
   if (key.length === 1 && key >= "1" && key <= String(GO_PAGES.length)) return pages[Number(key) - 1] ?? null;
   return PLAIN[key] ?? null;
+}
+
+/**
+ * Back and Forward by the arrows, recognised from keydown on every platform (they are no menu's: a menu
+ * would take them from text fields, where they move the caret): Cmd+Left and Cmd+Right on a Mac, as Linear
+ * offers beside Cmd+[ and Cmd+] for layouts where [ takes Option (Swedish among them); Alt+Left and Alt+Right
+ * on Windows, as its browsers and Explorer do. The caller leaves out keys typed into a text field.
+ */
+export function historyKeyFor(e: KeyChord, mac: boolean): "nav-back" | "nav-forward" | null {
+  if (e.shiftKey) return null;
+  const chord = mac ? e.metaKey && !e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey && !e.metaKey;
+  if (!chord) return null;
+  if (e.key === "ArrowLeft") return "nav-back";
+  if (e.key === "ArrowRight") return "nav-forward";
+  return null;
 }
 
 /**

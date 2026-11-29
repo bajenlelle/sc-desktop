@@ -11,6 +11,7 @@ import { formatMSSd, SyncPointPicker, type SeekRequest } from "@/components/sync
 import { formatSpan, QuarterSyncPanel, quarterCopy } from "@/components/quarter-sync";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { trackEvent } from "@/lib/analytics";
+import { matchProvider } from "@scoutable/shared/lib/provider";
 import { newestRequest } from "@scoutable/shared/lib/latest";
 import { computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { describePlay, periodLabel, playClock } from "@scoutable/shared/lib/events";
@@ -23,9 +24,11 @@ import {
   videoLooksCut,
   withTipoff,
 } from "@scoutable/shared/lib/period-sync";
-import { isSuggestionPending, TipoffSuggestionStrip } from "@/components/tipoff-suggestion-strip";
+import { isSuggestionPending, offeredSeconds, TipoffSuggestionStrip } from "@/components/tipoff-suggestion-strip";
+import { FirstBasketPanel, FirstBasketSwitch, useFirstBasket } from "@/components/first-basket";
+import { firstScoreAfterS } from "@scoutable/shared/lib/sync-anchor";
 import { Page, PageContent } from "@/components/shell/page";
-import { GameBackButton, GameTitle } from "@/components/game/game-toolbar-parts";
+import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
 import { Toolbar } from "@/components/shell/toolbar";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -33,12 +36,14 @@ import { Callout, FormRow, GroupFooter, GroupHeader, GroupRow, GroupedList } fro
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAuth } from "@/lib/auth-context";
+import { usePageTitle } from "@/lib/nav-history";
 import { formatDate } from "@/lib/format-date";
 import { getMatch, updateMatchMeta, updateSyncPoint, updateVideoUrl } from "@/lib/matches-db";
 import { springs } from "@/lib/motion";
 import { listPlaylists } from "@/lib/playlists-db";
 import { isLocalPath } from "@/lib/stream";
 import { useTipoffSuggestion } from "@/lib/use-tipoff-suggestion";
+import { forgetLoadedGame } from "@/lib/game-tabs";
 import { cn } from "@/lib/utils";
 import { probeVideoDuration, probeVideoPath, videoBasename, type VideoFileStatus } from "@/lib/video-probe";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -210,6 +215,9 @@ function RosterGroup({
   );
 }
 
+/** No plays yet: one empty list, so the first-basket hook sees the same one each render. */
+const NO_EVENTS: [] = [];
+
 /**
  * The game's settings: title, date, colours, video, sync, rosters. The route
  * (pages/game.tsx) shows it as the game page's Details view and hands it the
@@ -227,6 +235,8 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
   const [clipCount, setClipCount] = useState(0);
 
   const [title, setTitle] = useState("");
+  // The name the next page's back button gives this game (as saved, not as being typed).
+  usePageTitle(storedMatch?.title);
   const [date, setDate] = useState("");
   const [homeColor, setHomeColor] = useState("");
   const [awayColor, setAwayColor] = useState("");
@@ -302,12 +312,32 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
     else openPeriod(nextUnset(1, s) ?? 2, s);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openQuartersRequested, storedMatch?.id, storedMatch?.syncPoint, videoStatus]);
+  // When the game's first quarter started on the wall clock: what a basket or the first points are measured from.
+  const q1Start = storedMatch?.syncPoint?.syncRealWorldTime || storedMatch?.syncPoint?.marks?.["1"]?.anchor.realWorldTime || null;
+  // A Profixio game syncs on its first basket: its protocol has no tip-off (lib/profixio-import.ts).
+  const basketFirst = !!storedMatch && matchProvider(storedMatch) === "profixio";
   // Shared hints for the linked recording; the detector only runs while the game has no tip-off.
+  // Never for a basket-first game: a tip-off found in its video would be paired with its first basket.
   const tipoffSuggestion = useTipoffSuggestion(
-    storedMatch?.videoUrl && isLocalPath(storedMatch.videoUrl) && videoStatus === "ok" ? storedMatch.videoUrl : null,
+    !basketFirst && storedMatch?.videoUrl && isLocalPath(storedMatch.videoUrl) && videoStatus === "ok" ? storedMatch.videoUrl : null,
     storedMatch?.sourceGameId,
-    { surface: "game_page", autoDetect: !storedMatch?.syncPoint, existingSeconds: storedMatch?.syncPoint?.syncVideoTime },
+    {
+      surface: "game_page",
+      autoDetect: !storedMatch?.syncPoint,
+      existingSeconds: storedMatch?.syncPoint?.syncVideoTime,
+      firstScoreAfterS: q1Start && storedMatch ? firstScoreAfterS(storedMatch.events, q1Start) : null,
+    },
   );
+  // The tip-off isn't in the video: the first basket the coach can see places the game (components/first-basket.tsx).
+  const firstBasket = useFirstBasket({
+    events: storedMatch?.events ?? NO_EVENTS,
+    tipoffRealWorldTime: q1Start,
+    videoPath: storedMatch?.videoUrl ?? null,
+    surface: "game_page",
+    tipoffEstimate: storedMatch?.syncPoint?.syncVideoTime ?? offeredSeconds(tipoffSuggestion.state),
+    seek: useCallback((seconds: number) => setQuarterSeek({ seconds, nonce: Date.now(), play: false }), []),
+    basketFirst,
+  });
   // The recording's length tells whether the play-by-play runs past its end (a video that skips the breaks).
   const probeUrl = storedMatch?.videoUrl && isLocalPath(storedMatch.videoUrl) && videoStatus === "ok" ? storedMatch.videoUrl : null;
   useEffect(() => {
@@ -344,6 +374,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
     if (typeof result !== "string") return;
     try {
       await updateVideoUrl(matchId, result);
+      forgetLoadedGame(matchId);
       setStoredMatch((m) => (m ? { ...m, videoUrl: result } : m));
       setVideoStatus("ok");
     } catch (e) {
@@ -359,6 +390,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
   async function saveField(updates: Parameters<typeof updateMatchMeta>[1]) {
     try {
       await updateMatchMeta(matchId, updates);
+      forgetLoadedGame(matchId);
       flashSaved("saved");
     } catch {
       flashSaved("error");
@@ -371,6 +403,8 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
     const before = storedMatch.syncPoint;
     try {
       const { clearedShippedClips } = await updateSyncPoint(matchId, next);
+      // The game view's copy from before this save would show the old sync on a tab switch back to it.
+      forgetLoadedGame(matchId);
       const updated = { ...storedMatch, syncPoint: next };
       setStoredMatch((m) => (m ? { ...m, syncPoint: next } : m));
       flashSaved("saved");
@@ -393,9 +427,9 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
       <Page>
         <Toolbar
           title="Game"
-          leading={<GameBackButton matchId={matchId} />}
+          back={GAMES_FALLBACK}
         />
-        <PageContent width="narrow">
+        <PageContent width="narrow" scrollSlot="game-details">
           {notFound ? (
             <EmptyState
               icon={<Film />}
@@ -403,7 +437,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
               body="It may have been deleted, or it belongs to another space."
               action={
                 <Button variant="outline" size="sm" onClick={() => navigate("/matches")}>
-                  Back to Library
+                  Back to Games
                 </Button>
               }
             />
@@ -536,21 +570,20 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
   return (
     <Page>
       <Toolbar
+        compactBelow="auto"
         title={<GameTitle title={title || storedMatch.title} />}
         subtitle={[`${storedMatch.homeTeam.name} – ${storedMatch.awayTeam.name}`, date ? formatDate(parseISO(date)) : null]
           .filter(Boolean)
           .join(" · ")}
-        leading={
-          <>
-            <GameBackButton matchId={matchId} />
-            {viewSwitch}
-          </>
-        }
+        back={GAMES_FALLBACK}
+        leading={viewSwitch}
         actions={
           <AnimatePresence>
             {saveState && (
               <motion.span
                 key={saveState}
+                // Comes and goes: the toolbar's fit leaves it out (components/shell/toolbar.tsx).
+                data-toolbar-transient
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
@@ -563,7 +596,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
             <Button
               key="build"
               size="sm"
-              onClick={() => navigate("/playlists", { state: { createNew: true, addClipsFrom: matchId, highlight: "add-clips", from: { matchId, title: title || storedMatch.title } } })}
+              onClick={() => navigate("/playlists", { state: { createNew: true, addClipsFrom: matchId, highlight: "add-clips" } })}
             >
               <ListPlus />
               Build a playlist
@@ -571,7 +604,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
           </AnimatePresence>
         }
       />
-      <PageContent width="narrow" className="space-y-7">
+      <PageContent width="narrow" className="space-y-7" scrollSlot="game-details">
         <section>
           <GroupHeader title="Game" />
           <GroupedList>
@@ -718,23 +751,38 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
                         videoPath={storedMatch.videoUrl!}
                         tipoffHint={syncHint ?? undefined}
                         initialSeconds={storedMatch.syncPoint?.syncVideoTime}
-                        copy={activeRow ? quarterCopy(activeRow) : undefined}
-                        note={activeRow?.anchor ? `Look for ${activeRow.anchor.label}.` : undefined}
-                        momentKey={activeRow?.period ?? 1}
+                        copy={activeRow ? quarterCopy(activeRow) : firstBasket.active ? firstBasket.copy : undefined}
+                        note={
+                          activeRow?.anchor
+                            ? `Look for ${activeRow.anchor.label}.`
+                      : undefined
+                        }
+                        momentKey={activeRow?.period ?? (firstBasket.active ? `basket-${firstBasket.index}` : 1)}
                         confirmedSeconds={
-                          activeRow ? (activeRow.set ? activeRow.videoTime : null) : (storedMatch.syncPoint?.syncVideoTime ?? null)
+                          activeRow
+                            ? activeRow.set
+                              ? activeRow.videoTime
+                              : null
+                            : firstBasket.active
+                              ? firstBasket.confirmedFor(storedMatch.syncPoint?.syncVideoTime ?? null)
+                              : (storedMatch.syncPoint?.syncVideoTime ?? null)
                         }
                         seekRequest={activeRow ? quarterSeek : newestRequest(quarterSeek, tipoffSuggestion.seekRequest)}
                         onUserAction={activeRow ? undefined : tipoffSuggestion.noteUserAction}
-                        hasPendingSuggestion={!activeRow && isSuggestionPending(tipoffSuggestion.state)}
+                        alternative={activeRow ? undefined : <FirstBasketSwitch fb={firstBasket} />}
+                        belowSet={activeRow ? undefined : <FirstBasketPanel fb={firstBasket} />}
+                        hasPendingSuggestion={!activeRow && !firstBasket.active && isSuggestionPending(tipoffSuggestion.state)}
                         suggestionSlot={
-                          activeRow ? undefined : (
-                            <TipoffSuggestionStrip
-                              state={tipoffSuggestion.state}
-                              onAccept={tipoffSuggestion.accept}
-                              onReject={tipoffSuggestion.reject}
-                              onCancel={tipoffSuggestion.cancel}
-                            />
+                          activeRow || firstBasket.active ? undefined : (
+                            <>
+                              <TipoffSuggestionStrip
+                                state={tipoffSuggestion.state}
+                                onAccept={tipoffSuggestion.accept}
+                                onReject={tipoffSuggestion.reject}
+                                onCancel={tipoffSuggestion.cancel}
+                                onUseBasket={firstBasket.available ? () => firstBasket.open("strip") : undefined}
+                              />
+                            </>
                           )
                         }
                         onConfirm={async (secs) => {
@@ -744,6 +792,21 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
                               const after = nextUnset(activeRow.period, next);
                               if (after !== null) openPeriod(after, next);
                               else closePicker();
+                            }
+                            return;
+                          }
+                          if (firstBasket.active) {
+                            // The basket places the tip-off, and a jump into the game before it is where the footage starts.
+                            const r = await firstBasket.set(secs);
+                            if (!r) return;
+                            const next = withTipoff(storedMatch.syncPoint, r.tip);
+                            if (r.footageStart !== null) next.footageStart = r.footageStart;
+                            else delete next.footageStart;
+                            if (await saveSync(next)) {
+                              tipoffSuggestion.recordResolved(r.tip);
+                              void tipoffSuggestion.saveConfirmed(r.tip);
+                              firstBasket.close();
+                              closePicker();
                             }
                             return;
                           }
@@ -761,7 +824,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
               {tipoffSet && periodRows.length > 0 && (
                 <div className="pt-4">
                   <QuarterSyncPanel
-                    q1Label="Tip-off"
+                    q1Label={basketFirst ? "First basket" : "Tip-off"}
                     q1Time={storedMatch.syncPoint!.syncVideoTime}
                     rows={periodRows}
                     active={adjustingTipoff ? activePeriod : 0}
@@ -835,7 +898,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
               {tipoffSet && periodRows.length > 0 && (
                 <div className="pt-4">
                   <QuarterSyncPanel
-                    q1Label="Tip-off"
+                    q1Label={basketFirst ? "First basket" : "Tip-off"}
                     q1Time={storedMatch.syncPoint!.syncVideoTime}
                     rows={[]}
                     active={0}

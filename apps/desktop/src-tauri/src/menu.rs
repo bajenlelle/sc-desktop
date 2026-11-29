@@ -44,7 +44,12 @@ fn closes_what_is_in_front(id: &str) -> bool {
 /// The sidebar's pages in the Go menu, in the sidebar's order. Their number
 /// keys follow the rows the sidebar shows (`menu_set_go_keys`).
 #[cfg(target_os = "macos")]
-const GO_PAGES: [&str; 6] = ["go-home", "go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams"];
+const GO_PAGES: [&str; 6] = ["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams", "go-highlights"];
+
+/// Organization is not a row of the sidebar: its key comes after the rows',
+/// so no page's key ever lands on it.
+#[cfg(target_os = "macos")]
+const ORGANIZATION_KEY: &str = "CmdOrCtrl+7";
 
 /// The key each page gets when the keys go to the pages in `order`: ⌘1 to
 /// the first, ⌘2 to the second, and so on. None unless `order` is every page
@@ -104,6 +109,8 @@ pub struct MenuHandles {
     /// The Window menu, and the open games listed in it now (`menu_open_games`).
     window: Submenu<Wry>,
     open_games: std::sync::Mutex<Vec<OpenGameItem>>,
+    /// The Go menu, for pages a build doesn't release (`menu_remove_go_item`).
+    go: Submenu<Wry>,
 }
 
 /// An open game's line in the Window menu, or the separator above them.
@@ -257,29 +264,39 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     // The sidebar's pages in the sidebar's order (GO_PAGES). ⌘n opens the nth row the sidebar shows:
     // the keys here are for a sidebar that shows every row, and the page moves them when it shows
     // other rows (`menu_set_go_keys`, packages/shared/lib/menu-shortcuts.ts goKeyOrder). Organization
-    // is not in the sidebar and keeps ⌘7, after the rows.
-    let go_home = item("go-home", "Home", Some("CmdOrCtrl+1"))?;
-    let go_playlists = item("go-playlists", "Playlists", Some("CmdOrCtrl+2"))?;
-    let go_reports = item("go-reports", "Reports", Some("CmdOrCtrl+3"))?;
-    let go_my_playlists = item("go-my-playlists", "Shared Playlists", Some("CmdOrCtrl+4"))?;
-    let go_library = item("go-library", "Library", Some("CmdOrCtrl+5"))?;
-    let go_teams = item("go-teams", "Teams", Some("CmdOrCtrl+6"))?;
-    let go_organization = item("go-organization", "Organization", Some("CmdOrCtrl+7"))?;
+    // is not in the sidebar and keeps ⌘7 (ORGANIZATION_KEY), after the rows.
+    let go_playlists = item("go-playlists", "Playlists", Some("CmdOrCtrl+1"))?;
+    let go_reports = item("go-reports", "Reports", Some("CmdOrCtrl+2"))?;
+    let go_my_playlists = item("go-my-playlists", "Shared Playlists", Some("CmdOrCtrl+3"))?;
+    let go_library = item("go-library", "Games", Some("CmdOrCtrl+4"))?;
+    let go_teams = item("go-teams", "Teams", Some("CmdOrCtrl+5"))?;
+    let go_highlights = item("go-highlights", "Highlights", Some("CmdOrCtrl+6"))?;
+    let go_organization = item("go-organization", "Organization", Some(ORGANIZATION_KEY))?;
     // The search over the space: the page opens its panel, and the same chord closes it (docs/search.md).
     let search = item("search", "Search…", Some("CmdOrCtrl+K"))?;
     // The editor's clip, in its game at that play (Final Cut's Reveal Source); on only while the editor has one.
     // ⌘G for Game: ⇧⌘J was taken by other apps' global keys (Notion's search), and the app has no Find Next.
     let show_clip_in_game = item("show-clip-in-game", "Show Clip in Game", Some("CmdOrCtrl+G"))?;
     show_clip_in_game.set_enabled(false)?;
+    // Back and Forward through the pages walked, as Safari's and Finder's Go menus (docs/navigation.md);
+    // on while there is a page that way (lib/nav-history.ts). ⌘← and ⌘→ do the same from the page's
+    // own keydown, outside text fields (packages/shared/lib/menu-shortcuts.ts historyKeyFor).
+    let nav_back = item("nav-back", "Back", Some("CmdOrCtrl+["))?;
+    let nav_forward = item("nav-forward", "Forward", Some("CmdOrCtrl+]"))?;
+    nav_back.set_enabled(false)?;
+    nav_forward.set_enabled(false)?;
     let go_menu = SubmenuBuilder::new(app, "Go")
+        .item(&nav_back)
+        .item(&nav_forward)
+        .separator()
         .item(&search)
         .separator()
-        .item(&go_home)
         .item(&go_playlists)
         .item(&go_reports)
         .item(&go_my_playlists)
         .item(&go_library)
         .item(&go_teams)
+        .item(&go_highlights)
         .separator()
         .item(&go_organization)
         .separator()
@@ -332,6 +349,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         close_tab_shown: std::sync::atomic::AtomicBool::new(false),
         window: window_menu,
         open_games: std::sync::Mutex::new(Vec::new()),
+        go: go_menu,
     });
     Ok(())
 }
@@ -413,6 +431,29 @@ pub fn menu_set_go_keys(app: tauri::AppHandle, order: Vec<String>) {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, order);
+    }
+}
+
+/// A page this build doesn't release (apps/desktop/src/lib/release-flags.ts)
+/// leaves the Go menu, rather than sit there greyed out. Only Go pages; doing
+/// it twice is harmless.
+#[tauri::command]
+pub fn menu_remove_go_item(app: tauri::AppHandle, id: String) {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(handles) = app.try_state::<MenuHandles>() else {
+            return;
+        };
+        if !GO_PAGES.contains(&id.as_str()) {
+            return;
+        }
+        if let Some(item) = handles.items.get(id.as_str()) {
+            let _ = handles.go.remove(item);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, id);
     }
 }
 
@@ -556,22 +597,31 @@ mod tests {
     #[test]
     fn the_number_keys_go_to_the_pages_in_the_order_given() {
         let order = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        // A personal space: the Library is the fourth row, Teams the fifth, and Shared Playlists, not shown, takes the key after the rows.
-        let keys = go_accelerators(&order(&["go-home", "go-playlists", "go-reports", "go-library", "go-teams", "go-my-playlists"])).unwrap();
+        // A personal space: the Library is the third row, Teams the fourth, Highlights the fifth, and Shared Playlists, not shown, takes the key after the rows.
+        let keys = go_accelerators(&order(&["go-playlists", "go-reports", "go-library", "go-teams", "go-highlights", "go-my-playlists"])).unwrap();
         assert_eq!(
             keys,
             vec![
-                ("go-home", "CmdOrCtrl+1".to_string()),
-                ("go-playlists", "CmdOrCtrl+2".to_string()),
-                ("go-reports", "CmdOrCtrl+3".to_string()),
-                ("go-library", "CmdOrCtrl+4".to_string()),
-                ("go-teams", "CmdOrCtrl+5".to_string()),
+                ("go-playlists", "CmdOrCtrl+1".to_string()),
+                ("go-reports", "CmdOrCtrl+2".to_string()),
+                ("go-library", "CmdOrCtrl+3".to_string()),
+                ("go-teams", "CmdOrCtrl+4".to_string()),
+                ("go-highlights", "CmdOrCtrl+5".to_string()),
                 ("go-my-playlists", "CmdOrCtrl+6".to_string()),
             ]
         );
         // Anything but each page once is refused: a key would be lost or shared.
-        assert!(go_accelerators(&order(&["go-home", "go-playlists", "go-reports", "go-library", "go-my-playlists"])).is_none());
-        assert!(go_accelerators(&order(&["go-home", "go-home", "go-reports", "go-library", "go-teams", "go-my-playlists"])).is_none());
-        assert!(go_accelerators(&order(&["go-home", "go-playlists", "go-reports", "go-library", "go-teams", "settings"])).is_none());
+        assert!(go_accelerators(&order(&["go-playlists", "go-reports", "go-library", "go-teams", "go-my-playlists"])).is_none());
+        assert!(go_accelerators(&order(&["go-playlists", "go-playlists", "go-reports", "go-library", "go-teams", "go-highlights"])).is_none());
+        assert!(go_accelerators(&order(&["go-playlists", "go-reports", "go-library", "go-teams", "go-highlights", "settings"])).is_none());
+        assert!(go_accelerators(&order(&["go-playlists", "go-reports", "go-library", "go-teams", "go-highlights", "go-my-playlists", "go-organization"])).is_none());
+    }
+
+    #[test]
+    fn organization_takes_the_key_after_the_rows() {
+        assert_eq!(ORGANIZATION_KEY, "CmdOrCtrl+7");
+        let order: Vec<String> = GO_PAGES.iter().map(|s| s.to_string()).collect();
+        let keys = go_accelerators(&order).unwrap();
+        assert!(keys.iter().all(|(_, key)| key != ORGANIZATION_KEY));
     }
 }

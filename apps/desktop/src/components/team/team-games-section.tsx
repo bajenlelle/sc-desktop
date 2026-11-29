@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { TeamGameRow } from "@scoutable/shared/lib/team-schedule";
 import { Button } from "@/components/ui/button";
 import { GroupHeader } from "@/components/ui/group";
 import { cn } from "@/lib/utils";
+import { GameLink, TeamLink } from "@/components/entity-link";
 import { gameDay, playedDay, tipOff } from "./dates";
 
 /** Played games shown before "Show all", and games still to play shown at all. */
@@ -41,7 +42,6 @@ export function TeamGamesSection({
   onAction?: (action: "open_game" | "import" | "open_team" | "show_all_games") => void;
 }) {
   const [all, setAll] = useState(false);
-  const { pathname } = useLocation();
   const navigate = useNavigate();
   const upcoming = rows.filter((r) => r.status === "upcoming").slice(0, NEXT);
   const played = rows.filter((r) => r.status === "played").reverse();
@@ -80,7 +80,7 @@ export function TeamGamesSection({
               <th className="py-2 text-left font-normal" title="Points per possession, scored and allowed">
                 Per possession
               </th>
-              <th className="py-2 pr-4 text-right font-normal">Your library</th>
+              <th className="py-2 pr-4 text-right font-normal">Imported</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-separator border-t border-separator">
@@ -89,7 +89,7 @@ export function TeamGamesSection({
               const pick = !gameId && r.importable ? importPick(r) : null;
               return (
                 // A game in the library: the whole row opens it on a click (WebKit ignores position: relative on <tr>,
-                // so no link stretched over the row); "In your library" is the link the keyboard uses.
+                // so no link stretched over the row); "Imported" is the link the keyboard uses.
                 <tr
                   key={r.matchId}
                   onClick={
@@ -107,14 +107,15 @@ export function TeamGamesSection({
                   <td className="py-2 pr-3">
                     <span className="flex min-w-0 items-center gap-2">
                       <span className="text-muted-foreground">{r.home ? "vs" : "at"}</span>
-                      <Link
-                        to={`/teams/${competitionId}/${r.opponentId}`}
-                        state={{ from: "team", back: { label: teamName, path: pathname } }}
-                        onClick={() => onAction?.("open_team")}
-                        className="truncate rounded text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-selection"
+                      <TeamLink
+                        team={{ competitionId, teamId: r.opponentId }}
+                        name={r.opponentName}
+                        state={{ from: "team" }}
+                        onOpen={() => onAction?.("open_team")}
+                        className="truncate text-foreground"
                       >
                         {r.opponentName}
-                      </Link>
+                      </TeamLink>
                       {mine.has(r.opponentId) && <span className="shrink-0 rounded-md bg-fill-2 px-1.5 text-caption-1 text-muted-foreground">You</span>}
                     </span>
                   </td>
@@ -124,13 +125,15 @@ export function TeamGamesSection({
                     {r.status === "upcoming" ? (
                       <span className="text-muted-foreground nums">{tipOff(r.at)}</span>
                     ) : gameId ? (
-                      <Link
-                        to={`/matches/${gameId}?view=stats`}
-                        onClick={() => onAction?.("open_game")}
-                        className="rounded text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-selection"
+                      <GameLink
+                        gameId={gameId}
+                        title={r.home ? `${teamName} vs ${r.opponentName}` : `${r.opponentName} vs ${teamName}`}
+                        view="stats"
+                        onOpen={() => onAction?.("open_game")}
+                        className="text-foreground"
                       >
-                        In your library
-                      </Link>
+                        Imported
+                      </GameLink>
                     ) : r.importable ? (
                       // Without a pick (a league the catalogue doesn't list) the import page opens as it does from the sidebar.
                       <Link

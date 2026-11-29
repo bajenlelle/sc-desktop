@@ -5,6 +5,7 @@ import {
   eventColors,
   eventHue,
   eventLabel,
+  eventShortLabel,
   formatGameClock,
   isBookkeepingEvent,
   parseGameClock,
@@ -35,9 +36,9 @@ describe("playClock and describePlay", () => {
   });
 
   it("names the player and the play, or the team when no player is on it", () => {
-    expect(describePlay(ev({}))).toBe("#7 Ida Andersson, 3PT Made");
-    expect(describePlay(ev({ player: { playerId: 1, pno: 0, firstName: "Ida", familyName: "Andersson", teamNumber: 1 } }))).toBe("Ida Andersson, 3PT Made");
-    expect(describePlay(ev({ player: null, type: "2pt", isSuccessful: 0 }))).toBe("Lidingö, 2PT Miss");
+    expect(describePlay(ev({}))).toBe("#7 Ida Andersson, 3PT made");
+    expect(describePlay(ev({ player: { playerId: 1, pno: 0, firstName: "Ida", familyName: "Andersson", teamNumber: 1 } }))).toBe("Ida Andersson, 3PT made");
+    expect(describePlay(ev({ player: null, type: "2pt", isSuccessful: 0 }))).toBe("Lidingö, 2PT miss");
   });
 });
 
@@ -61,17 +62,17 @@ describe("isBookkeepingEvent", () => {
 
 describe("eventLabel", () => {
   it("splits shots by outcome", () => {
-    expect(eventLabel(ev({ type: "2pt", isSuccessful: 1 }))).toBe("2PT Made");
-    expect(eventLabel(ev({ type: "2pt", isSuccessful: 0 }))).toBe("2PT Miss");
-    expect(eventLabel(ev({ type: "3pt", isSuccessful: 1 }))).toBe("3PT Made");
-    expect(eventLabel(ev({ type: "freethrow", isSuccessful: 0 }))).toBe("FT Miss");
+    expect(eventLabel(ev({ type: "2pt", isSuccessful: 1 }))).toBe("2PT made");
+    expect(eventLabel(ev({ type: "2pt", isSuccessful: 0 }))).toBe("2PT miss");
+    expect(eventLabel(ev({ type: "3pt", isSuccessful: 1 }))).toBe("3PT made");
+    expect(eventLabel(ev({ type: "freethrow", isSuccessful: 0 }))).toBe("FT miss");
   });
 
   it("decodes meaningful subtypes", () => {
-    expect(eventLabel(ev({ type: "turnover", subType: "badPass" }))).toBe("Bad Pass");
+    expect(eventLabel(ev({ type: "turnover", subType: "badPass" }))).toBe("Bad pass");
     expect(eventLabel(ev({ type: "foul", subType: "offensive" }))).toBe("Charge");
-    expect(eventLabel(ev({ type: "rebound", subType: "offensiveDeadBall" }))).toBe("Inbound Play");
-    expect(eventLabel(ev({ type: "rebound", subType: "defensive" }))).toBe("Def Rebound");
+    expect(eventLabel(ev({ type: "rebound", subType: "offensiveDeadBall" }))).toBe("Inbound play");
+    expect(eventLabel(ev({ type: "rebound", subType: "defensive" }))).toBe("Def. rebound");
   });
 
   it("falls back to the raw type when unknown", () => {
@@ -184,5 +185,45 @@ describe("parseGameClock", () => {
 
   it("round-trips through formatGameClock", () => {
     expect(parseGameClock(formatGameClock("09:41:30"))).toBe(581);
+  });
+});
+
+describe("eventShortLabel", () => {
+  const e = (type: string, subType?: string) => ({ eventId: 1, type, subType, isSuccessful: 1 }) as unknown as PlayByPlayEvent;
+  it("codes each play in a few letters", () => {
+    expect(eventShortLabel(e("3pt"))).toBe("3PT");
+    expect(eventShortLabel(e("2pt"))).toBe("2PT");
+    expect(eventShortLabel(e("freethrow"))).toBe("FT");
+    expect(eventShortLabel(e("rebound", "offensive"))).toBe("REB");
+    expect(eventShortLabel(e("rebound", "offensivedeadball"))).toBe("INB");
+    expect(eventShortLabel(e("turnover", "badpass"))).toBe("TO");
+    expect(eventShortLabel(e("turnover", "24sec"))).toBe("SC");
+    expect(eventShortLabel(e("foul", "offensive"))).toBe("OF");
+    expect(eventShortLabel(e("foul", "benchtechnical"))).toBe("TF");
+    expect(eventShortLabel(e("foul", "personal"))).toBe("PF");
+    expect(eventShortLabel(e("foulon"))).toBe("FD");
+    expect(eventShortLabel(e("assist"))).toBe("AST");
+    expect(eventShortLabel(e("steal"))).toBe("STL");
+    expect(eventShortLabel(e("block"))).toBe("BLK");
+    expect(eventShortLabel(e("jumpball"))).toBe("JUM");
+  });
+});
+
+describe("Profixio vocabulary", () => {
+  it("labels timeouts and the FIBA foul variants", () => {
+    expect(eventLabel(ev({ type: "timeout" }))).toBe("Timeout");
+    expect(eventLabel(ev({ type: "foul", subType: "unsportsmanlike" }))).toBe("Unsportsmanlike");
+    expect(eventLabel(ev({ type: "foul", subType: "disqualifying" }))).toBe("Disqualifying");
+    expect(eventLabel(ev({ type: "foul", subType: "flagrant" }))).toBe("Flagrant");
+    expect(eventLabel(ev({ type: "foul", subType: "disruptive" }))).toBe("Flagrant");
+    expect(eventLabel(ev({ type: "foul", subType: "coachTechnical" }))).toBe("Technical");
+    expect(eventLabel(ev({ type: "foul", subType: "personal" }))).toBe("Foul");
+  });
+
+  it("gives timeouts a neutral colour distinct from the unknown-type fallback", () => {
+    const timeout = eventColors(ev({ type: "timeout" }));
+    const unknown = eventColors(ev({ type: "jumpball" as PlayByPlayEvent["type"] }));
+    expect(timeout.strip).toBe("bg-slate-500");
+    expect(timeout.strip).not.toBe(unknown.strip);
   });
 });

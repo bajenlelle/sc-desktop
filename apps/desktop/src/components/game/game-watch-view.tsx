@@ -1,60 +1,81 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { toast } from "sonner";
-import { ChevronDown, ListPlus, Play, Plus, Tag, VideoOff } from "lucide-react";
-import { formatGameClock, periodLabel } from "@scoutable/shared/lib/events";
+import { useNavigate } from "react-router-dom";
+import { sideOf } from "@scoutable/shared/lib/team-video";
+import { teamPath } from "@/components/entity-link";
+import { useLeagues } from "@/lib/use-leagues";
+import { useGameTeams } from "./use-game-teams";
+import { Check, Play, Tag, VideoOff } from "lucide-react";
+import { eventLabel, formatGameClock, hasGameClock, periodLabel } from "@scoutable/shared/lib/events";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepPlay, type GameFilters, type GameRow } from "@scoutable/shared/lib/game-list";
+import { playerKey, playersByTeam } from "@scoutable/shared/lib/clip-filters";
+import { activeGroups } from "@scoutable/shared/lib/play-filters";
 import { buildGameTimeline, momentAt, PERIOD_LEAD_SECONDS, visibleOrder, type TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import { videoLooksCut } from "@scoutable/shared/lib/period-sync";
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, nextShuttleRate, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
-import { labelForKey, labelKeySlot } from "@scoutable/shared/lib/label-keys";
-import { clickSelection, extendSelection, moveFocus, pruneSelection, type FocusMove } from "@scoutable/shared/lib/list-selection";
+import { labelKeySlot } from "@scoutable/shared/lib/label-keys";
+import { clickSelection, extendSelection, moveFocus, pruneSelection, selectAll, selectAllState, toggleKey, type FocusMove } from "@scoutable/shared/lib/list-selection";
 import { defaultPreRoll } from "@scoutable/shared/lib/provider";
+import { cutShiftSeconds, partChecked, partOf } from "@scoutable/shared/lib/sync-check";
 import { applyPresetFilters, presetLabelsGone, type FilterPreset } from "@scoutable/shared/lib/filter-presets";
-import { AddToPopover } from "@/components/editor/add-to-popover";
-import { PlayerStage, type PlayerStageHandle } from "@/components/editor/player-stage";
-import { PILL_LABEL, PillButton, SelectionBar } from "@/components/editor/selection-bar";
+import { PLAYER_DOCK_HEIGHT, PlayerStage, type PlayerStageHandle } from "@/components/editor/player-stage";
+import { PlaysSelectionActions } from "@/components/plays/plays-selection-bar";
 import { usePersistentVideo } from "@/components/editor/use-persistent-video";
+import { usePlayLabelKeys } from "@/components/plays/use-play-label-keys";
+import { useStageFit } from "@/components/plays/use-stage-fit";
 import { LabelPickerPopover } from "@/components/labels/LabelPickerPopover";
 import { FilterPresetsMenu } from "@/components/filter-presets-menu";
 import { Page } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { AutoHeight } from "@/components/ui/auto-height";
 import { Button } from "@/components/ui/button";
+import { quietControl } from "@/components/ui/filter-button";
 import { Callout } from "@/components/ui/group";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
-import { GameBackButton, GameTitle } from "@/components/game/game-toolbar-parts";
+import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
 import { recallGamePosition, recallGameView, rememberGamePosition, rememberGameView } from "@/lib/game-tabs";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { togglePlayerMuted } from "@/lib/player-sound";
 import { getGameTimelineTipSeen, setGameTimelineTipSeen } from "@/lib/prefs";
-import { LABEL_KEY_TOAST, labelKeyMessage, toastNoLabelOnKey, useOptionHeld } from "@/lib/label-keys";
-import { rememberLabelUsed, useRecentLabelIds } from "@/lib/recent-labels";
 import { isLocalPath, streamFileSrc } from "@/lib/stream";
+import { useVideoCuts } from "@/lib/video-cut-scan";
 import { useClipLabels } from "@/lib/use-clip-labels";
 import { useFilterPresets } from "@/lib/use-filter-presets";
 import { useGameMarks } from "@/lib/use-game-marks";
 import { usePlayerFullscreen } from "@/lib/use-player-fullscreen";
-import { cn } from "@/lib/utils";
 import { videoBasename, type VideoFileStatus } from "@/lib/video-probe";
-import type { StoredMatch } from "@/types/match";
+import { cn } from "@/lib/utils";
+import type { PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
+import type { VideoJump } from "@scoutable/shared/lib/video-jumps";
 import { CollectControl } from "./collect-control";
 import { GameFilterBar, type GamePerson } from "./game-filters";
 import { GameLabelKeys } from "./game-label-keys";
 import { GameNowBar, betweenPlays } from "./game-now-bar";
+import { GameSyncBar } from "./game-sync-bar";
 import { GamePlayList } from "./game-play-list";
+import { playDetails } from "./game-play-row";
 import { GamePlayMenuContent } from "./game-play-menu";
-import { GAME_TIMELINE_HEIGHT, GameTimelineStrip, type GameTimelineHandle, type StripLandmark } from "./game-timeline-strip";
+import { GAME_SYNC_ROW_HEIGHT, GAME_TIMELINE_HEIGHT, GameTimelineStrip, type GameTimelineHandle, type StripLandmark, type StripSyncPart } from "./game-timeline-strip";
+import { SyncCue } from "./sync-cue";
+import { SyncFindStrip } from "./sync-find-strip";
+import { SyncFixesMenu } from "./sync-fixes-menu";
 import { useCollect, type CollectScope } from "./use-collect";
 import { useGamePlayback } from "./use-game-playback";
+import { useGameSync } from "./use-game-sync";
 import { useWheelScrub } from "./use-wheel-scrub";
 
 /** The players' remembered speed, shared with the playlist watch view. */
 const SPEED_KEY = "scoutable_watch_speed";
-/** Under the stage, in its column: the Now bar with its air, then the timeline. */
-const UNDER_STAGE = 52 + GAME_TIMELINE_HEIGHT;
+/** Under the stage, in its column: the player's controls, the Now bar with its air, then the timeline. */
+const UNDER_STAGE = PLAYER_DOCK_HEIGHT + 52 + GAME_TIMELINE_HEIGHT;
+/** The sync's panel over the footage (game-sync-bar.tsx: 104 px with its two lines of what to do) takes the Now bar's 52 under it, and this much more. */
+const SYNC_PANEL_EXTRA = 52;
+/** Under the sync's frame (drawn 8 px outside the column): the same room as over it, so a window short enough to
+    leave the footage no more height doesn't cut the frame's foot off. */
+const SYNC_FRAME_ROOM = 16;
 /** Where a game opens: this long before tip-off, so the jump ball is seen. */
 const TIPOFF_LEAD_SECONDS = 5;
 
@@ -92,6 +113,19 @@ function StagePanel({ title, body, action }: { title: string; body: string; acti
  * its plays and its moments, and its plays can still be collected and
  * labelled.
  */
+
+/** "The video has 2 jumps in it (Q1 6:58, Q2 1:10). Plays after a jump may be off." */
+function jumpWords(jumps: readonly VideoJump<PlayByPlayEvent>[]): string {
+  const where = jumps
+    .slice(0, 3)
+    .map((j) => [periodLabel(j.period), j.after.gameClockTime ? formatGameClock(j.after.gameClockTime).replace(/^0(\d:)/, "$1") : null].filter(Boolean).join(" "))
+    .join(", ");
+  const more = jumps.length > 3 ? ", …" : "";
+  return jumps.length === 1
+    ? `The video has a jump in it (${where}). Plays after it may be off.`
+    : `The video has ${jumps.length} jumps in it (${where}${more}). Plays after a jump may be off.`;
+}
+
 export function GameWatchView({
   match,
   videoStatus,
@@ -101,6 +135,7 @@ export function GameWatchView({
   startFilters,
   autoPlay = false,
   onOpenDetails,
+  onSyncChange,
 }: {
   match: StoredMatch;
   /** "ok": the video plays here. "missing" / "unreadable": a local file that doesn't. "none": no video linked. */
@@ -116,6 +151,8 @@ export function GameWatchView({
   /** Play from the start play at once: a number in Stats was clicked to watch its plays. */
   autoPlay?: boolean;
   onOpenDetails: (opts?: { openQuarters?: boolean }) => void;
+  /** The game's sync was changed here (Check sync, Fix sync): the page's copy of the game follows. */
+  onSyncChange: (next: SyncPoint) => void;
 }) {
   const { user, activeOrgId, activeOrgIsPersonal } = useAuth();
   const video = usePersistentVideo();
@@ -169,16 +206,20 @@ export function GameWatchView({
     [teams, match.homeTeam.color, match.awayTeam.color],
   );
 
+  const hasClock = useMemo(() => hasGameClock(match.events), [match.events]);
   const people = useMemo(() => {
     const byId = new Map<number, GamePerson>();
     for (const e of match.events) {
       if (!e.player || byId.has(e.player.playerId)) continue;
       const name = `${e.player.firstName} ${e.player.familyName}`.trim();
       if (!name) continue;
-      byId.set(e.player.playerId, { id: e.player.playerId, name, number: e.player.pno ? String(e.player.pno) : null, side: e.player.teamNumber === 2 ? 2 : 1 });
+      byId.set(e.player.playerId, { id: e.player.playerId, key: playerKey(e) ?? `name:${name}`, name, number: e.player.pno ? String(e.player.pno) : null, side: e.player.teamNumber === 2 ? 2 : 1 });
     }
     return [...byId.values()].sort((a, b) => a.side - b.side || (Number(a.number) || 999) - (Number(b.number) || 999));
   }, [match.events]);
+
+  // The Filter popover's players: by team, keyed as every list keys them (playerKey).
+  const playerGroups = useMemo(() => playersByTeam(match.events), [match.events]);
 
   const momentCounts = useMemo(() => {
     const counts = Object.fromEntries(GAME_MOMENTS.map((m) => [m, 0])) as Record<GameMoment, number>;
@@ -195,18 +236,28 @@ export function GameWatchView({
   const presets = useFilterPresets(activeOrgId, "game_view");
   const labelIds = useMemo(() => labels.labels.map((l) => l.id), [labels.labels]);
   const applyPreset = (p: FilterPreset) => {
-    setFilters((f) => ({ ...f, clip: applyPresetFilters(f.clip, p.filters, labelIds) }));
+    setFilters((f) => ({ ...f, play: applyPresetFilters(f.play, p.filters, labelIds) }));
     presets.applied(p);
     if (presetLabelsGone(p.filters, labelIds)) toast("This preset's labels no longer exist, so they weren't applied");
   };
   const collectScope = useMemo<CollectScope>(
-    () => ({ key: match.id, games: [match], title: match.title, from: { matchId: match.id, title: match.title }, surface: "game_view" }),
+    () => ({ key: match.id, games: [match], title: match.title, surface: "game_view" }),
     [match],
   );
   const collect = useCollect({ scope: collectScope, orgId: activeOrgId, includeUnscoped: activeOrgIsPersonal });
+  // A play's team, from its row's menu: "Go to {team}" (docs/navigation.md), once the season says where its page is.
+  const navigate = useNavigate();
+  const gameTeams = useGameTeams(match, useLeagues());
+  const goToTeamOf = (event: PlayByPlayEvent) => {
+    const side = sideOf(event);
+    const team = side === 1 ? gameTeams.home : side === 2 ? gameTeams.away : null;
+    if (!team) return undefined;
+    const name = (side === 1 ? match.homeTeam.name : match.awayTeam.name) || (side === 1 ? "Home" : "Away");
+    return [{ label: `Go to ${name}`, onSelect: () => navigate(teamPath(team), { state: { from: "game" } }) }];
+  };
 
   // One player chosen: their stints on the floor, for the strip and the "while on the floor" switch.
-  const chosenPlayer = filters.clip.players.size === 1 ? (people.find((p) => p.name === [...filters.clip.players][0]) ?? null) : null;
+  const chosenPlayer = filters.play.players.size === 1 ? (people.find((p) => p.key === [...filters.play.players][0]) ?? null) : null;
   const stints = useMemo(() => (chosenPlayer ? onCourtStints(flow, chosenPlayer.id) : null), [flow, chosenPlayer]);
   const onCourtIds = useMemo(() => {
     if (!filters.onCourt || !stints || stints.length === 0) return null;
@@ -252,6 +303,19 @@ export function GameWatchView({
     [playback, trackSeek, refollow],
   );
 
+  // ---- The sync, checked and fixed on this video (docs/game-view.md, "Sync") -----------------
+  const syncSeek = useCallback(
+    (t: number, play: boolean) => {
+      if (!play) video.pause();
+      playback.seekTo(t, { play, jump: true });
+      refollow();
+    },
+    [playback, video, refollow],
+  );
+  // The recording's hard cuts, found in the background and shared by its fingerprint (lib/video-cut-scan.ts).
+  const { cuts } = useVideoCuts(footage && match.syncPoint && match.videoUrl ? match.videoUrl : null);
+  const sync = useGameSync({ match, timeline, flow, video, duration, footage, seek: syncSeek, onSyncChange, cuts });
+
   // ---- The selection: plays picked to add together, as the editor's list picks clips (list-selection.ts) ----
   // The anchor is where Shift ranges grow from, the focus where the last Shift move landed; a plain arrow lets go of both.
   const anchorRef = useRef<string | null>(null);
@@ -260,10 +324,12 @@ export function GameWatchView({
   const playByKey = useMemo(() => new Map(timeline.plays.map((p) => [p.key, p])), [timeline]);
   /** The selected plays in list order. */
   const selectedPlays = useMemo(() => orderKeys.filter((k) => selected.has(k)).map((k) => playByKey.get(k)!), [orderKeys, selected, playByKey]);
+  /** The listed plays the target has already: select all leaves them out. */
+  const blockedKeys = useMemo(() => new Set(orderKeys.filter((k) => collect.statusOf(k) !== "none")), [orderKeys, collect]);
   // A filter that hides a play takes it out of the selection: what is picked is always what is listed.
   useEffect(() => setSelected((prev) => pruneSelection(prev, orderKeys)), [orderKeys]);
 
-  /** A click on a row: plain plays it (keeping the selection only when the row is in it), ⌘ toggles, Shift ranges. */
+  /** A click on a row: plain plays it (the selection stays), ⌘ toggles, Shift ranges. */
   function onPress(play: TimedPlay, { shift, toggle }: { shift: boolean; toggle: boolean }) {
     const next = clickSelection({
       order: orderKeys,
@@ -273,6 +339,8 @@ export function GameWatchView({
       key: play.key,
       shift,
       toggle,
+      // A list with checks: a plain click plays and leaves the picked plays picked (list-selection.ts).
+      keepOnPlain: true,
     });
     setSelected(next.selected);
     anchorRef.current = next.anchor;
@@ -444,16 +512,8 @@ export function GameWatchView({
     const timer = window.setTimeout(() => {
       trackEvent("game_view_filtered", {
         team: filters.team,
-        moment: filters.moment,
-        groups: [
-          filters.clip.types.size > 0 && "types",
-          filters.clip.shotTypes.size > 0 && "shots",
-          filters.clip.situations.size > 0 && "situations",
-          filters.clip.players.size > 0 && "players",
-          (filters.clip.labels?.size ?? 0) > 0 && "labels",
-          filters.periods.size > 0 && "quarters",
-        ].filter(Boolean),
-        search: filters.search.trim() !== "",
+        moment: filters.play.moment,
+        groups: activeGroups(filters.play),
         on_court: filters.onCourt,
         picked: filters.picked !== null,
         visible: order.length,
@@ -596,80 +656,54 @@ export function GameWatchView({
   const current = between || stale ? null : nowPlay;
   // A picker that has to open (no playlist chosen yet) grows from the control that asked: the Now bar's Add
   // (for the A key too), the "Add all" button, a row's plus.
+  // A and the Now bar's Add: the selection when plays are selected, else the play on screen.
   const addCurrent = useCallback(() => {
-    if (current && collect.statusOf(current.key) === "none") collect.add([current], "now_bar", filters.moment, addButtonRef.current);
-  }, [current, collect, filters.moment]);
+    if (selectedPlays.length > 0) {
+      collect.add(selectedPlays, "selection", filters.play.moment, addButtonRef.current, clearSelection);
+      return;
+    }
+    if (current && collect.statusOf(current.key) === "none") collect.add([current], "now_bar", filters.play.moment, addButtonRef.current);
+    // clearSelection is a plain function of this render; the selection it clears is the one read here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [current, collect, filters.play.moment, selectedPlays]);
   const addAll = useCallback(
     (anchor: HTMLElement) => {
       const plays = order.map((i) => timeline.plays[i]).filter((p) => collect.statusOf(p.key) === "none");
-      collect.add(plays, "bulk", filters.moment, anchor);
+      collect.add(plays, "bulk", filters.play.moment, anchor);
     },
-    [order, timeline, collect, filters.moment],
+    [order, timeline, collect, filters.play.moment],
   );
-  const addOne = useCallback((play: TimedPlay, anchor: HTMLElement) => collect.add([play], "row", filters.moment, anchor), [collect, filters.moment]);
+  // A row's +: the selection when the row is in it (Finder's rule, as the row's menu), else that play.
+  const addOne = useCallback(
+    (play: TimedPlay, anchor: HTMLElement) => {
+      if (selected.has(play.key) && selectedPlays.length > 1) collect.add(selectedPlays, "selection", filters.play.moment, anchor, clearSelection);
+      else collect.add([play], "row", filters.play.moment, anchor);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [collect, filters.play.moment, selected, selectedPlays],
+  );
   const openRowLabels = useCallback((play: TimedPlay) => setLabelPickerFor(play.key), []);
 
-  // The label used last, of this space's vocabulary: what "the same label again" puts on.
-  const recentLabelIds = useRecentLabelIds();
-  const lastLabel = useMemo(() => {
-    const byId = new Map(labels.labels.map((l) => [l.id, l]));
-    for (const id of recentLabelIds) {
-      const label = byId.get(id);
-      if (label) return label;
-    }
-    return null;
-  }, [recentLabelIds, labels.labels]);
-
-  /**
-   * The same label again, on the play on screen, without the picker: one key (or one click) per play for
-   * a coach who is looking for one thing through the whole game. It only ever puts the label on; with no
-   * label used yet it opens the picker.
-   */
-  const labelAgain = useCallback(() => {
-    if (!current) return;
-    if (!lastLabel) {
-      setNowLabelFor(current);
-      return;
-    }
-    if (labels.assignments.get(current.key)?.has(lastLabel.id)) return;
-    const { eventId } = current.event;
-    void labels.handlers.onToggleClip(match.id, eventId, lastLabel.id, "none");
-    rememberLabelUsed(lastLabel.id);
-    trackEvent("label_picked", { by: "repeat", position: 0, recent: true, searched: false, created: false });
-    toast(labelKeyMessage(lastLabel.name, true), {
-      id: LABEL_KEY_TOAST,
-      action: { label: "Undo", onClick: () => void labels.handlers.onToggleClip(match.id, eventId, lastLabel.id, "all") },
-    });
-  }, [current, lastLabel, labels.assignments, labels.handlers, match.id]);
-
-  /**
-   * A label's own key (⌥1–⌥9): the label goes on the play on screen, or comes off it, while the footage
-   * plays on. Undo names the play the key was pressed on: by then another one may be on screen.
-   */
-  const labelByKey = useCallback(
-    (slot: number) => {
-      const label = labelForKey(labels.labels, slot);
-      if (!label) {
-        toastNoLabelOnKey(slot);
-        return;
-      }
-      if (!current) return;
-      const { eventId } = current.event;
-      const on = !(labels.assignments.get(current.key)?.has(label.id) ?? false);
-      void labels.handlers.onToggleClip(match.id, eventId, label.id, on ? "none" : "all");
-      if (on) {
-        rememberLabelUsed(label.id);
-        trackEvent("label_picked", { by: "hotkey", position: slot, recent: false, searched: false, created: false });
-      }
-      toast(labelKeyMessage(label.name, on), {
-        id: LABEL_KEY_TOAST,
-        action: { label: "Undo", onClick: () => void labels.handlers.onToggleClip(match.id, eventId, label.id, on ? "all" : "none") },
-      });
-    },
-    [current, labels.labels, labels.assignments, labels.handlers, match.id],
+  // The label keys (⌥1–⌥9, ⇧G, Option held) act on the play on screen, as on Teams' Plays.
+  const labelTargets = useCallback(
+    () => (current ? [{ key: current.key, matchId: match.id, eventId: current.event.eventId }] : []),
+    [current, match.id],
   );
-  // Option held for a moment asks which key is which label.
-  const labelKeysShown = useOptionHeld("game");
+  const labelsOfPlay = useCallback((key: string) => labels.assignments.get(key), [labels.assignments]);
+  const openNowPicker = useCallback(() => setNowLabelFor(current), [current]);
+  const {
+    lastLabel,
+    labelAgain,
+    labelByKey,
+    keysShown: labelKeysShown,
+  } = usePlayLabelKeys({
+    scope: "game",
+    labels: labels.labels,
+    labelsOf: labelsOfPlay,
+    targets: labelTargets,
+    handlers: labels.handlers,
+    openPicker: openNowPicker,
+  });
 
   // Choosing a label holds the footage: the label goes on the play it was asked for, and nothing
   // goes by unseen meanwhile. It carries on by itself when the picker closes.
@@ -728,6 +762,39 @@ export function GameWatchView({
   // ---- Keys ---------------------------------------------------------------------
   useKeyScope("game", true);
   useHotkeys("game", (e) => {
+    // While a play is being checked or found, Return answers and Escape steps back out; the keys that would leave
+    // the play (another play, a quarter, adding, labelling) rest, and the ones that move the footage work as ever.
+    if (sync.active) {
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+      if (plain && (e.code === "Enter" || e.code === "NumpadEnter")) {
+        // A focused button answers for itself.
+        if (!(e.target instanceof HTMLElement && e.target.closest("button, a"))) {
+          e.preventDefault();
+          sync.actions.primary();
+        }
+        return;
+      }
+      if (plain && e.code === "Escape" && !playerFs.active) {
+        e.preventDefault();
+        sync.actions.escape();
+        return;
+      }
+      const moving = resolvePlayerKey(e);
+      if (moving === "replay" && sync.mode.kind === "ask") {
+        e.preventDefault();
+        sync.actions.replay();
+        return;
+      }
+      // Finding a moment wants a finer step than moving through a game does: a second, not two.
+      if (sync.mode.kind === "find" && (moving === "nudge-back" || moving === "nudge-forward")) {
+        e.preventDefault();
+        playback.seekTo(video.currentTime + (moving === "nudge-back" ? -1 : 1));
+        refollow();
+        return;
+      }
+      const stays = moving !== null && (moving === "toggle-play" || moving === "toggle-mute" || moving === "fullscreen" || moving === "escape" || moving.startsWith("nudge-") || moving.startsWith("shuttle-"));
+      if (!stays) return;
+    }
     // The view's own keys: add, label, the markers, the quarters, the player search.
     if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
       if (e.code === "KeyA") {
@@ -738,6 +805,13 @@ export function GameWatchView({
       if (e.code === "KeyG") {
         e.preventDefault();
         if (current) setNowLabelFor(current);
+        return;
+      }
+      // Return picks the play on screen, or lets it go, as in Add clips.
+      if (e.key === "Enter" && current && collect.statusOf(current.key) === "none" && !(e.target instanceof HTMLElement && e.target.closest("button, a, input, textarea"))) {
+        e.preventDefault();
+        setSelected((prev) => toggleKey(prev, current.key));
+        anchorRef.current = current.key;
         return;
       }
       if (e.code === "PageDown" || e.code === "PageUp") {
@@ -820,7 +894,8 @@ export function GameWatchView({
       case "select-all":
         if (orderKeys.length > 0) {
           e.preventDefault();
-          setSelected(new Set(orderKeys));
+          // Every listed play the target can still take.
+          setSelected(selectAll(orderKeys, blockedKeys));
           anchorRef.current = orderKeys[0];
           extendFocusRef.current = orderKeys[orderKeys.length - 1];
         }
@@ -897,21 +972,10 @@ export function GameWatchView({
   });
 
   // ---- The stage's size: as large as the column allows, 16:9 --------------------
-  const stageBoxRef = useRef<HTMLDivElement | null>(null);
-  const [stageWidth, setStageWidth] = useState(0);
-  useLayoutEffect(() => {
-    const el = stageBoxRef.current;
-    if (!el) return;
-    const measure = () => {
-      const w = el.clientWidth;
-      const h = el.clientHeight - UNDER_STAGE;
-      setStageWidth(Math.max(240, Math.floor(Math.min(w, (h * 16) / 9))));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  // A game whose sync can be checked has the sync row under its timeline.
+  const { ref: stageBoxRef, width: stageWidth } = useStageFit(
+    UNDER_STAGE + (sync.active ? SYNC_PANEL_EXTRA + SYNC_FRAME_ROOM + (sync.parts.length > 0 ? GAME_SYNC_ROW_HEIGHT : 0) : 0),
+  );
 
   // ---- What stands in the way of the footage, and of its timing -----------------
   const fileName = match.videoUrl ? videoBasename(match.videoUrl) : null;
@@ -953,15 +1017,79 @@ export function GameWatchView({
         ? `This video skips the breaks, so ${timeline.pastEnd} ${timeline.pastEnd === 1 ? "play falls" : "plays fall"} past its end. Set each quarter to line them up.`
         : `${timeline.pastEnd} ${timeline.pastEnd === 1 ? "play falls" : "plays fall"} past the end of the video. The sync may be off.`}
     </Callout>
-  ) : timeline.overlaps ? (
-    <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={() => onOpenDetails({ openQuarters: true })}>Check the sync</Button>}>
-      Two quarters overlap in the video, so some plays are in the wrong place. One quarter’s sync is off.
+  ) : sync.jumpsLeft.length > 0 && !sync.active ? (
+    <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={sync.startJumps}>Check the jumps</Button>}>
+      {jumpWords(sync.jumpsLeft)}
+    </Callout>
+  ) : timeline.overlaps && !sync.active && sync.progress.left > 0 ? (
+    <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={() => sync.startCheck("banner")}>Check sync</Button>}>
+      Two quarters overlap in the video, so some plays are in the wrong place.
     </Callout>
   ) : timeline.beforeStart > 0 ? (
     <Callout>
-      The recording starts after tip-off: the first {timeline.beforeStart} {timeline.beforeStart === 1 ? "play isn’t" : "plays aren’t"} in it.
+      {match.syncPoint?.footageStart !== undefined ? "The start of the game isn’t in the video" : "The recording starts after tip-off"}: the first{" "}
+      {timeline.beforeStart} {timeline.beforeStart === 1 ? "play isn’t" : "plays aren’t"} in it.
     </Callout>
   ) : null;
+
+  // ---- The sync on the timeline: its row, its line of what to do, and the way in ------------
+  const stripSyncParts = useMemo<StripSyncPart[]>(() => {
+    const on = sync.event ? partOf(sync.parts, sync.event) : null;
+    return sync.parts.map((part) => ({
+      index: part.index,
+      period: part.period,
+      cutAt: part.cut ? part.cut.syncVideoTime : null,
+      cutShift: part.cut && match.syncPoint ? cutShiftSeconds(match.syncPoint, part.cut) : null,
+      name: part.name,
+      state: on === part ? "current" : partChecked(part) ? "checked" : "open",
+      checks: part.checks.flatMap((c) => {
+        const play = playByEvent.get(c.eventId);
+        return play ? [play.time] : [];
+      }),
+    }));
+  }, [sync.parts, sync.event, playByEvent, match.syncPoint]);
+  const quietLink = "shrink-0 rounded-sm text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-selection";
+  // Under the sync's panel, beside what to do: the clip again, or another play.
+  const syncLinks =
+    sync.mode.kind === "ask" ? (
+      <>
+        <button type="button" className={quietLink} onClick={sync.actions.replay}>
+          Replay
+        </button>
+        {sync.mode.purpose !== "narrow" && (
+          <button type="button" className={quietLink} onClick={sync.actions.another}>
+            Try another play
+          </button>
+        )}
+      </>
+    ) : null;
+  const syncControl = !footage || sync.parts.length === 0 || sync.active ? null : (
+    <>
+      <SyncFixesMenu fixes={sync.fixes} playOf={(id) => playByEvent.get(id)?.event} onRemove={(fix) => void sync.removeFix(fix)} disabled={sync.busy} />
+      {sync.progress.left === 0 ? (
+        <span data-sync="status" className="flex h-6 items-center gap-1 px-1.5 text-callout text-muted-foreground">
+          <Check className="size-3.5 text-success" aria-hidden />
+          Sync checked
+        </span>
+      ) : (
+        <button
+          type="button"
+          data-sync="status"
+          className={cn(quietControl, "h-6 px-1.5 text-callout text-foreground")}
+          onClick={() => sync.startCheck("button")}
+          title="Look at one play in each part of the game: a quarter, or the stretch of one between two fixes. Nothing moves unless a play is off."
+        >
+          <span className="size-2 rounded-full border border-dashed border-muted-foreground" aria-hidden />
+          {/* Once some of the game is checked, what is left is named: a count alone said nothing of what a part is. */}
+          {sync.progress.checked === 0
+            ? "Check sync"
+            : sync.progress.left === 1
+              ? `Check sync · ${sync.parts.find((p) => !partChecked(p))?.name ?? "1 part left"}`
+              : `Check sync · ${sync.progress.left} parts left`}
+        </button>
+      )}
+    </>
+  );
 
   // ---- The Now bar's words ---------------------------------------------------------
   const currentScore = current ? scoreAfter(flow, current.event.eventId) : null;
@@ -995,20 +1123,129 @@ export function GameWatchView({
     <Page>
       <Toolbar
         variant="static"
+        compactBelow="auto"
         title={<GameTitle title={match.title} />}
-        leading={
-          <>
-            <GameBackButton matchId={match.id} />
-            {viewSwitch}
-          </>
-        }
+        back={GAMES_FALLBACK}
+        leading={viewSwitch}
         actions={<CollectControl collect={collect} highlight={!tipSeen} />}
       />
       <ResizablePanelGroup direction="horizontal" autoSaveId="game-view" className="min-h-0 flex-1">
-        <ResizablePanel defaultSize="66" minSize="45">
-          <div className="flex h-full min-h-0 flex-col px-4 pt-4">
+        {/* The list on the left and the play on the right, as in Teams' Plays, Add clips and the editor. The ids keep each panel's saved size. */}
+        <ResizablePanel id="plays" defaultSize="34" minSize="26" maxSize="48">
+          {/* While a play is checked or found the list stands back: a click in it would take the video away from the play. */}
+          <div className="relative h-full min-h-0">
+          {sync.active && (
+            <div data-sync="list-paused" className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4">
+              <span className="rounded-full bg-material-popover px-3 py-1.5 text-callout text-foreground shadow-menu ring-1 ring-separator backdrop-blur-xl">
+                Paused while you check the sync
+              </span>
+            </div>
+          )}
+          <div className={cn("flex h-full min-h-0 flex-col transition-opacity duration-200", sync.active && "pointer-events-none opacity-40")} inert={sync.active}>
+            <GameFilterBar
+              filters={filters}
+              onChange={setFilters}
+              teams={teams}
+              momentCounts={momentCounts}
+              timeouts={marks && marks.timeouts.length > 0 ? "ready" : readingMarks ? "reading" : "none"}
+              clock={hasClock}
+              periods={timeline.bands.map((b) => b.period)}
+              players={playerGroups}
+              labels={labels.labels}
+              visible={order.length}
+              total={timeline.byTime.length}
+              filtered={filtered}
+              addable={addable}
+              targetName={collect.target?.name ?? null}
+              onAddAll={addAll}
+              selection={{
+                state: selectAllState(orderKeys, selected, blockedKeys),
+                selected: selected.size,
+                selectable: orderKeys.length - blockedKeys.size,
+                onSelectAll: () => {
+                  setSelected(selectAll(orderKeys, blockedKeys));
+                  anchorRef.current = orderKeys[0] ?? null;
+                },
+                onClear: clearSelection,
+                actions: <PlaysSelectionActions count={selected.size} collect={collect} plays={() => selectedPlays} moment={filters.play.moment} onClear={clearSelection} />,
+              }}
+              searchRef={searchRef}
+              sheetOpen={filterSheetOpen}
+              onSheetOpenChange={setFilterSheetOpen}
+              presetsMenu={activeOrgId ? (
+                <FilterPresetsMenu
+                  presets={presets.presets}
+                  current={filters.play}
+                  onApply={applyPreset}
+                  onSave={(name) => presets.save(name, filters.play)}
+                  onRename={presets.rename}
+                  onDelete={presets.remove}
+                />
+              ) : undefined}
+            />
+            <GamePlayList
+              rows={rows}
+              hasPlays={timeline.plays.length > 0}
+              activeKey={playback.activeKey}
+              selected={selected}
+              playing={footage}
+              showTeam={filters.team === 0}
+              flow={flow}
+              teams={teams}
+              labels={labels.labels}
+              assignments={labels.assignments}
+              statusOf={collect.statusOf}
+              targetName={collect.target?.name ?? null}
+              labelPickerFor={labelPickerFor}
+              renderLabelPicker={renderRowLabelPicker}
+              followSignal={followSignal}
+              reveal={reveal}
+              restoreScroll={remembered?.list ?? null}
+              onLeave={(list) => rememberGameView(match.id, { list })}
+              onPress={onPress}
+              onAdd={addOne}
+              onRemove={collect.removeAdded}
+              onLabel={openRowLabels}
+              onMarker={onMarker}
+              onClearFilters={() => setFilters(EMPTY_GAME_FILTERS)}
+              // Finder's rule: an action on a selected item acts on the whole selection.
+              rowMenu={(play, anchor) => (
+                <GamePlayMenuContent
+                  plays={selected.has(play.key) ? selectedPlays : [play]}
+                  collect={collect}
+                  moment={filters.play.moment}
+                  anchor={anchor}
+                  onDone={selected.has(play.key) ? clearSelection : undefined}
+                  onFixSync={footage && play.reach === "in" && !selected.has(play.key) ? () => sync.fixPlay(play.event, "menu") : undefined}
+                  onPutBack={
+                    play.own && !selected.has(play.key)
+                      ? () => void sync.removeFix({ kind: "own", period: play.event.period, realWorldTime: play.event.realWorldTime, eventId: play.event.eventId })
+                      : undefined
+                  }
+                  goTo={selected.has(play.key) ? undefined : goToTeamOf(play.event)}
+                />
+              )}
+              selecting={selected.size > 0}
+            />
+          </div>
+          </div>
+        </ResizablePanel>
+        <ResizableHandle />
+        <ResizablePanel id="player" defaultSize="66" minSize="45">
+          {/* Never wider than its panel: a sideways scrollbar would take height from the footage, which then fits a
+              narrower column, which changes what fits in it: the column shook between two sizes. */}
+          <div className="flex h-full min-h-0 flex-col overflow-x-clip px-4 pt-4">
             <div ref={stageBoxRef} className="flex min-h-0 flex-1 flex-col items-center">
-              <div className="flex flex-col" style={{ width: stageWidth || "100%" }}>
+              {/* While the sync is checked or fixed the column is one object with a frame round it: a mode, not playback. */}
+              <div
+                data-sync-frame={sync.active ? "on" : undefined}
+                className={cn(
+                  "@container/player flex flex-col rounded-[14px] outline-2 outline-offset-[6px] transition-[outline-color] duration-300",
+                  sync.active ? "outline-primary/45" : "outline-transparent",
+                )}
+                style={{ width: stageWidth || "100%", outlineStyle: "solid" }}
+              >
+                {sync.active && !playerFs.active && <GameSyncBar sync={sync} links={syncLinks} />}
                 <div className={playerFs.active ? "fixed inset-0 z-50 flex flex-col bg-black" : "contents"}>
                   <div ref={stageWrapRef} className={playerFs.active ? "relative min-h-0 flex-1" : "relative w-full"}>
                     <PlayerStage
@@ -1022,11 +1259,12 @@ export function GameWatchView({
                       title={match.title}
                       // In a window the Now bar under the footage says where the game is; in full screen the stage has to.
                       readout={playerFs.active ? readout : undefined}
-                      // The player's own scrubber, as every player in the app has: the whole file on a straight scale.
-                      clipWindow={duration !== null ? { start: 0, end: duration } : null}
-                      scrubLabel="Position in the video"
-                      longTimes
-                      ticks={timeline.bands.map((b) => b.start)}
+                      // The game's timeline under the Now bar is this player's scrubber; the controls say the video's time.
+                      // While a play is checked, they get that play's clip as a scrubber, with the moment the sync has it at marked.
+                      clipWindow={sync.clip ? { start: sync.clip.start, end: sync.clip.end } : null}
+                      timeReadout={!sync.clip}
+                      scrubLabel="Position in the clip"
+                      ticks={sync.clip ? [sync.clip.mark] : undefined}
                       // A drag seeks once a frame; it is reported once, when it is let go.
                       onSeek={(t) => {
                         playback.seekTo(t);
@@ -1058,7 +1296,8 @@ export function GameWatchView({
                       onSpeedChange={setSpeed}
                     >
                       {stagePanel}
-                      {footage && !playback.started && (
+                      {sync.mode.kind === "ask" && sync.cue && <SyncCue video={video} at={sync.mode.at} cue={sync.cue} label={eventLabel(sync.mode.event)} />}
+                      {footage && !playback.started && !sync.active && (
                         <div className="absolute inset-0 z-10 flex items-center justify-center">
                           <button
                             type="button"
@@ -1073,17 +1312,19 @@ export function GameWatchView({
                           </button>
                         </div>
                       )}
+                      {/* On the footage, so it is there in full screen too and clear of the controls under it. */}
+                      {labelKeysShown && <GameLabelKeys labels={labels.labels} on={current ? labels.assignments.get(current.key) : undefined} />}
                     </PlayerStage>
-                    {/* In the stage's own box, so it is there in full screen too. */}
-                    {labelKeysShown && <GameLabelKeys labels={labels.labels} on={current ? labels.assignments.get(current.key) : undefined} />}
                   </div>
                 </div>
+                {!sync.active && (
                 <GameNowBar
                   play={current}
                   footage={footage}
                   moment={playback.moment}
                   score={currentScore}
                   breakScore={breakScore}
+                  details={current ? playDetails(current, flow) : []}
                   labels={current ? [...(labels.assignments.get(current.key) ?? [])].flatMap((id) => labels.labels.filter((l) => l.id === id)) : []}
                   collect={current ? collect.statusOf(current.key) : "none"}
                   targetName={collect.target?.name ?? null}
@@ -1095,9 +1336,29 @@ export function GameWatchView({
                   onLabelAgain={labelAgain}
                   addRef={addButtonRef}
                   onAdd={addCurrent}
+                  addCount={selected.size}
                   onSkip={skip}
+                  onFixSync={footage && current && current.reach === "in" ? () => sync.fixPlay(current.event, "now_bar") : undefined}
                 />
-                {/* The game's timeline belongs to the player: right under it, as wide as the footage. */}
+                )}
+                {/* The game's timeline belongs to the player: right under it, as wide as the footage. While a play is
+                    being found, a close-up of the video around it takes its place. */}
+                {sync.mode.kind === "find" || sync.mode.kind === "confirm" ? (
+                  <SyncFindStrip
+                    video={video}
+                    event={sync.mode.event}
+                    mapped={sync.mode.mapped}
+                    frozen={sync.mode.kind === "confirm" ? sync.mode.found : null}
+                    plays={timeline.plays}
+                    flow={flow}
+                    duration={duration}
+                    onSeek={(t) => {
+                      playback.seekTo(t);
+                      refollow();
+                    }}
+                    hint={null}
+                  />
+                ) : (
                 <GameTimelineStrip
                   timeline={timeline}
                   flow={flow}
@@ -1129,125 +1390,17 @@ export function GameWatchView({
                   landmarkTime={landmarkTime}
                   onScrubEnd={(via) => trackSeek(via, "time", null)}
                   handleRef={timelineHandle}
-                  hint={tipSeen || timeline.plays.length === 0 ? null : "Drag the timeline to move through the game. Double-click a quarter to zoom in."}
+                  hint={sync.active || tipSeen || timeline.plays.length === 0 ? null : "Drag the timeline to move through the game. Double-click a quarter to zoom in."}
+                  // The sync row is for checking and fixing: it is there while that goes on, and out of the way otherwise.
+                  syncParts={sync.active ? stripSyncParts : undefined}
+                  onCheckPart={sync.mode.kind === "ask" && sync.mode.purpose === "check" ? (index) => sync.startCheck("lane", index) : undefined}
+                  syncControl={syncControl}
                 />
+                )}
               </div>
             </div>
             {/* A warning about the sync opens its own room at the foot of the column: the footage gives way, it doesn't jump. */}
             <AutoHeight className="shrink-0">{banner && <div className="pb-3">{banner}</div>}</AutoHeight>
-          </div>
-        </ResizablePanel>
-        <ResizableHandle />
-        <ResizablePanel defaultSize="34" minSize="26" maxSize="48">
-          <div className="flex h-full min-h-0 flex-col">
-            <GameFilterBar
-              filters={filters}
-              onChange={setFilters}
-              teams={teams}
-              momentCounts={momentCounts}
-              timeouts={marks && marks.timeouts.length > 0 ? "ready" : readingMarks ? "reading" : "none"}
-              periods={timeline.bands.map((b) => b.period)}
-              people={people}
-              labels={labels.labels}
-              visible={order.length}
-              filtered={filtered}
-              addable={addable}
-              targetName={collect.target?.name ?? null}
-              onAddAll={addAll}
-              searchRef={searchRef}
-              sheetOpen={filterSheetOpen}
-              onSheetOpenChange={setFilterSheetOpen}
-              presetsMenu={activeOrgId ? (
-                <FilterPresetsMenu
-                  presets={presets.presets}
-                  current={filters.clip}
-                  onApply={applyPreset}
-                  onSave={(name) => presets.save(name, filters.clip)}
-                  onRename={presets.rename}
-                  onDelete={presets.remove}
-                />
-              ) : undefined}
-            />
-            <GamePlayList
-              rows={rows}
-              hasPlays={timeline.plays.length > 0}
-              activeKey={playback.activeKey}
-              selected={selected}
-              playing={footage}
-              flow={flow}
-              teams={teams}
-              labels={labels.labels}
-              assignments={labels.assignments}
-              statusOf={collect.statusOf}
-              targetName={collect.target?.name ?? null}
-              labelPickerFor={labelPickerFor}
-              renderLabelPicker={renderRowLabelPicker}
-              followSignal={followSignal}
-              reveal={reveal}
-              restoreScroll={remembered?.list ?? null}
-              onLeave={(list) => rememberGameView(match.id, { list })}
-              onPress={onPress}
-              onAdd={addOne}
-              onRemove={collect.removeAdded}
-              onLabel={openRowLabels}
-              onMarker={onMarker}
-              onClearFilters={() => setFilters(EMPTY_GAME_FILTERS)}
-              // Finder's rule: an action on a selected item acts on the whole selection.
-              rowMenu={(play, anchor) => (
-                <GamePlayMenuContent
-                  plays={selected.has(play.key) ? selectedPlays : [play]}
-                  collect={collect}
-                  moment={filters.moment}
-                  anchor={anchor}
-                  onDone={selected.has(play.key) ? clearSelection : undefined}
-                />
-              )}
-              selecting={selected.size > 0}
-              selectionBar={
-                <SelectionBar
-                  count={selected.size}
-                  onClear={clearSelection}
-                  clearTitle="Deselect all (Esc)"
-                  group={null}
-                  addTo={
-                    <>
-                      <PillButton
-                        title={collect.target ? `Add ${selected.size} ${selected.size === 1 ? "play" : "plays"} to ${collect.target.name}` : "Add to playlist…"}
-                        // With no target the picker opens from its own button (the pill leaves with the selection), and
-                        // the selection stays until a playlist is chosen and the plays are in: dismissed, nothing is lost.
-                        onClick={() => collect.add(selectedPlays, "selection", filters.moment, null, clearSelection)}
-                      >
-                        <Plus />
-                        {collect.target ? (
-                          <span className={cn(PILL_LABEL, "max-w-40 truncate")}>Add to {collect.target.name}</span>
-                        ) : (
-                          <span className={PILL_LABEL}>Add to playlist…</span>
-                        )}
-                      </PillButton>
-                      <AddToPopover
-                        playlists={collect.candidates}
-                        activePlaylistId={collect.target?.id ?? null}
-                        onAddToPlaylist={async (pl) => {
-                          collect.addToPlaylist(pl, selectedPlays, "selection", filters.moment);
-                          clearSelection();
-                        }}
-                        onCreatePlaylist={async (name) => {
-                          await collect.createAndAddTo(name, selectedPlays, "selection", filters.moment);
-                          clearSelection();
-                        }}
-                        trigger={
-                          <PillButton title="Add to another playlist">
-                            <ListPlus />
-                            <span className={PILL_LABEL}>Another playlist</span>
-                            <ChevronDown className="size-3 text-muted-foreground" />
-                          </PillButton>
-                        }
-                      />
-                    </>
-                  }
-                />
-              }
-            />
           </div>
         </ResizablePanel>
       </ResizablePanelGroup>

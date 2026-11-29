@@ -24,7 +24,6 @@
  * user changes: another coach in the same club never sees this one's.
  */
 import { useSyncExternalStore } from "react";
-import { toast } from "sonner";
 import {
   closedGameTabs,
   closeGameTab,
@@ -94,6 +93,22 @@ function write(scope: string | null, next: GameTabs) {
     /* private mode or quota: the tabs still work until the app quits */
   }
   for (const listener of listeners) listener();
+}
+
+/**
+ * A game opened in the sidebar's Open games from a link (⌘-click), the page left as it is: its row at once, under
+ * what the link called it, then under the game's own title and date once read.
+ */
+export function openGameTabBehind(scope: string | null, id: string, title: string): void {
+  if (!scope) return;
+  rememberGameTab(scope, { id, title, date: null });
+  listMatchesByIds([id])
+    .then(([m]) => {
+      if (m && read(scope).tabs.some((t) => t.id === id)) rememberGameTab(scope, { id, title: m.title, date: m.date || null });
+    })
+    .catch(() => {
+      /* the row keeps the link's name */
+    });
 }
 
 /** Brings tabs read from storage up to date with their games, once per launch and scope. */
@@ -321,6 +336,11 @@ export function recallLoadedGame(id: string): LoadedGame | null {
   return cached.entry;
 }
 
+/** A game changed elsewhere (Details saved it): its next visit reads it afresh, a tab switch included. */
+export function forgetLoadedGame(id: string): void {
+  loadedGames.delete(id);
+}
+
 export function rememberLoadedGame(id: string, entry: LoadedGame): void {
   loadedGames.delete(id);
   loadedGames.set(id, { entry, at: Date.now() });
@@ -338,8 +358,6 @@ export interface GameViewMemory {
   /** The play list's scroll, and whether it was following playback. */
   list: { top: number; following: boolean } | null;
   view: GameViewMode | null;
-  /** The playlist the game was opened from (the editor's Show in Game, its games in the subtitle): the toolbar's back button returns to it. */
-  from: { playlistId: string; title: string; path: "/playlists" | "/my-playlists" } | null;
   /** The Stats view as it was left: its scroll, and whether the players' table showed the season. */
   stats: { top: number; season: boolean } | null;
 }
@@ -351,20 +369,6 @@ export function recallGameView(matchId: string): GameViewMemory | null {
 }
 
 export function rememberGameView(matchId: string, patch: Partial<GameViewMemory>): void {
-  const was = gameViews.get(matchId) ?? { filters: EMPTY_GAME_FILTERS, zoomPeriod: null, list: null, view: null, from: null, stats: null };
+  const was = gameViews.get(matchId) ?? { filters: EMPTY_GAME_FILTERS, zoomPeriod: null, list: null, view: null, stats: null };
   gameViews.set(matchId, { ...was, ...patch });
-}
-
-/**
- * Says that a tab was closed to make room (six games stay open), with the way
- * to bring it back. The Reopen button asks as the File menu's item does, so
- * the tabs' keys (components/game/game-tab-keys.tsx) answer it. It stays twice as long as the app's other notices:
- * nobody asked for that tab to close, and its two lines take reading.
- */
-export function announceClosedGameTab(title: string): void {
-  toast(`Closed ${title || "a game"} to make room: up to six games stay open`, {
-    id: "game-tab-made-room",
-    duration: 8000,
-    action: { label: "Reopen", onClick: () => window.dispatchEvent(new CustomEvent("menu-reopen-game-tab")) },
-  });
 }

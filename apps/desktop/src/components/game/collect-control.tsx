@@ -1,15 +1,16 @@
 import * as React from "react";
-import { AlertTriangle, Check, ChevronsUpDown, ListPlus, Loader2, Plus } from "lucide-react";
+import { AlertTriangle, Check, ChevronsUpDown, ListPlus, Loader2, Plus, SquareArrowOutUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { playlistIsShared } from "@scoutable/shared/lib/playlist-sharing";
 import { shipIndicator } from "@scoutable/shared/lib/ship-pill";
 import { Button } from "@/components/ui/button";
+import { ToolbarAction, useToolbarTight } from "@/components/shell/toolbar";
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SearchField } from "@/components/ui/search-field";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Sentry } from "@/lib/sentry";
 import { cn } from "@/lib/utils";
-import type { Playlist } from "@/types/match";
+import { isReportClips, type Playlist } from "@/types/match";
 import type { Collect } from "./use-collect";
 
 /**
@@ -23,10 +24,12 @@ import type { Collect } from "./use-collect";
  * (`shipIndicator`): nothing while they wait, a small ring on the count while
  * the target's are sent (beside the control for another playlist), and only
  * clips that didn't go ask for the coach: "n not sent", whose popover sends
- * them again.
+ * them again. In a compact toolbar "Open playlist" is its icon; in a tight one "Adding to" goes, and the
+ * playlist's name and count stay (the control's name still says it).
  */
 export function CollectControl({ collect, highlight }: { collect: Collect; highlight?: boolean }) {
   const { target, candidates, loading, pickerOpen, pickerAnchor, setPickerOpen, held, shipStatuses } = collect;
+  const tight = useToolbarTight();
   // Asked for by a row's plus or the Now bar's Add, the picker grows from that control, not from here.
   const anchorRef = React.useMemo(() => ({ current: pickerAnchor }), [pickerAnchor]);
   const [search, setSearch] = React.useState("");
@@ -36,6 +39,10 @@ export function CollectControl({ collect, highlight }: { collect: Collect; highl
   const trimmed = search.trim();
   const q = trimmed.toLowerCase();
   const options = candidates.filter((pl) => !q || pl.name.toLowerCase().includes(q));
+  // A report's own clips are a group of their own, after the playlists (docs/game-view.md, "Collecting into a report").
+  const playlistOptions = options.filter((pl) => !isReportClips(pl));
+  const reportOptions = options.filter(isReportClips);
+  const targetIsReport = !!target && isReportClips(target);
   const exists = (name: string) => candidates.some((pl) => pl.name.toLowerCase() === name.toLowerCase());
   // Only a typed name makes a new playlist, as in the editor's "Search or create…": a row offering
   // a ready-made name read as the one way to create. (The play menu still offers one named after the game.)
@@ -79,15 +86,16 @@ export function CollectControl({ collect, highlight }: { collect: Collect; highl
                 : "Choose the playlist to add plays to"
             }
             className={cn(
-              "inline-flex h-8 max-w-64 min-w-0 items-center gap-1.5 rounded-md bg-card pr-1.5 pl-2.5 text-sm shadow-xs ring-1 ring-separator outline-none",
-              "transition-[background-color,transform,box-shadow] duration-100 hover:bg-fill-1 active:scale-[0.98] active:bg-fill-2 data-[state=open]:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection",
+              "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md bg-fill-1 pr-1.5 pl-2.5 text-sm outline-none",
+              tight ? "max-w-44" : "max-w-64",
+              "transition-[background-color,transform,box-shadow] duration-100 hover:bg-fill-2 active:scale-[0.98] active:bg-fill-3 data-[state=open]:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection",
               // A first visit's nudge is a tint: a ring here is how keyboard focus is drawn.
-              highlight && !target && "bg-primary/10 text-primary ring-primary/40 hover:bg-primary/15 active:bg-primary/20 data-[state=open]:bg-primary/20",
+              highlight && !target && "bg-primary/10 text-primary hover:bg-primary/15 active:bg-primary/20 data-[state=open]:bg-primary/20",
             )}
           >
             {target ? (
               <>
-                <span className="shrink-0 text-muted-foreground">Adding to</span>
+                {!tight && <span className="shrink-0 text-muted-foreground">Adding to</span>}
                 <span className="min-w-0 truncate font-medium">{target.name}</span>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-fill-2 px-1.5 text-xs nums text-muted-foreground">
                   {sendingHere && (
@@ -123,7 +131,7 @@ export function CollectControl({ collect, highlight }: { collect: Collect; highl
         >
           <div className="px-3 pt-3 pb-1">
             <p className="text-headline">Add plays to</p>
-            <p className="text-subheadline text-muted-foreground">Every play you add goes into this playlist.</p>
+            <p className="text-subheadline text-muted-foreground">Every play you add goes into this playlist or report.</p>
           </div>
           <div className="p-2">
             <SearchField
@@ -146,7 +154,12 @@ export function CollectControl({ collect, highlight }: { collect: Collect; highl
             </p>
           ) : options.length > 0 ? (
             <div className="max-h-64 overflow-y-auto px-1 pb-1">
-              {options.map((pl) => (
+              {reportOptions.length > 0 && playlistOptions.length > 0 && <GroupLabel>Playlists</GroupLabel>}
+              {playlistOptions.map((pl) => (
+                <PlaylistOption key={pl.id} playlist={pl} selected={pl.id === target?.id} onChoose={() => collect.chooseTarget(pl, "existing")} />
+              ))}
+              {reportOptions.length > 0 && <GroupLabel>Reports</GroupLabel>}
+              {reportOptions.map((pl) => (
                 <PlaylistOption key={pl.id} playlist={pl} selected={pl.id === target?.id} onChoose={() => collect.chooseTarget(pl, "existing")} />
               ))}
             </div>
@@ -169,14 +182,18 @@ export function CollectControl({ collect, highlight }: { collect: Collect; highl
         </PopoverContent>
       </Popover>
       {target && (
-        <Button size="sm" variant="outline" onClick={collect.openTarget}>
-          Open playlist
-        </Button>
+        <ToolbarAction label={targetIsReport ? "Open report" : "Open playlist"}>
+          {(compact) => (
+            <Button size={compact ? "icon-sm" : "sm"} variant="outline" onClick={collect.openTarget} aria-label={compact ? (targetIsReport ? "Open report" : "Open playlist") : undefined}>
+              {compact ? <SquareArrowOutUpRight /> : targetIsReport ? "Open report" : "Open playlist"}
+            </Button>
+          )}
+        </ToolbarAction>
       )}
       {sendingElsewhere && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <span role="status" aria-label={sendingElsewhere.label} className="inline-flex size-8 items-center justify-center text-muted-foreground">
+            <span role="status" aria-label={sendingElsewhere.label} data-toolbar-transient className="inline-flex size-8 items-center justify-center text-muted-foreground">
               <SendRing done={sendingElsewhere.done} total={sendingElsewhere.total} />
             </span>
           </TooltipTrigger>
@@ -243,6 +260,11 @@ function SendRing({ done, total }: { done: number; total: number }) {
       />
     </svg>
   );
+}
+
+/** A group's name in the list ("Playlists", "Reports"), shown only when both are there. */
+function GroupLabel({ children }: { children: React.ReactNode }) {
+  return <p className="px-2 pt-2 pb-1 text-caption font-medium text-muted-foreground">{children}</p>;
 }
 
 function PlaylistOption({ playlist, selected, onChoose }: { playlist: Playlist; selected: boolean; onChoose: () => void }) {

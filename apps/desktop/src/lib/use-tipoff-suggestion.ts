@@ -75,7 +75,13 @@ export function useTipoffSuggestion(
    * Read once when a video is linked. `autoDetect: false` (the game already has a sync
    * point) only looks up hints; `existingSeconds` hides a hint that agrees with it.
    */
-  opts: { surface: TipoffSurface; autoDetect?: boolean; existingSeconds?: number },
+  opts: {
+    surface: TipoffSurface;
+    autoDetect?: boolean;
+    existingSeconds?: number;
+    /** How long after the tip-off the feed has the first points (lib/sync-anchor.ts): lets a graphic with no clock place the tip-off. */
+    firstScoreAfterS?: number | null;
+  },
 ): TipoffSuggestion {
   const optsRef = useRef(opts);
   useEffect(() => {
@@ -197,6 +203,7 @@ export function useTipoffSuggestion(
       track("tipoff_detect_started", { trigger: "auto", duration_s: Math.round(fingerprinted.probe.durationMs / 1000) });
       try {
         const result = await detectTipoff(path, fingerprinted.probe, {
+          firstScoreAfterS: optsRef.current.firstScoreAfterS,
           signal: ac.signal,
           onProgress: (p) => {
             if (!active || decided()) return;
@@ -225,7 +232,9 @@ export function useTipoffSuggestion(
           const previewed = userRef.current === "none";
           setState({ kind: "suggested", seconds: result.estimate.seconds, confidence: result.estimate.confidence, basis: result.estimate.basis, previewed });
           if (previewed) seek(result.estimate.seconds, false);
-          saveVideoSyncHint({ fp: fingerprinted.fp, sourceGameId, tipoffVideoTime: result.estimate.seconds, method: "auto", confidence: result.estimate.confidence })
+          // From a scoreboard graphic typed in by hand (often seconds late): a place to look for a basket, never a
+          // tip-off to hand the next coach.
+          if (result.estimate.basis !== "first_score") saveVideoSyncHint({ fp: fingerprinted.fp, sourceGameId, tipoffVideoTime: result.estimate.seconds, method: "auto", confidence: result.estimate.confidence })
             .then(() => track("tipoff_hint_saved", { method: "auto" }))
             .catch((err) => Sentry.captureException(err, { tags: { feature: "tipoff_detect", step: "save_auto" } }));
         } else if (result.outcome === "starts_after_tipoff") {

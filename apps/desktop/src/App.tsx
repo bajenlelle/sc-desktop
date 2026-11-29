@@ -11,12 +11,15 @@ import { MyTeamProvider } from "@/lib/my-team";
 import { PlayerAccessProvider } from "@/lib/player-access";
 import { ProtectedRoute } from "@/components/protected-route";
 import { RootLayout } from "@/components/root-layout";
-import { HomePage } from "@/pages/home";
+import { StartPage } from "@/pages/start";
 import { MatchesPage } from "@/pages/matches";
 import { ReportsPage } from "@/pages/reports";
+import { ReportPage } from "@/pages/report";
 import { TeamsPage } from "@/pages/teams";
 import { TeamPage } from "@/pages/team";
 import { TeamFindPage } from "@/pages/team-find";
+import { HighlightsPage } from "@/pages/highlights";
+import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 import { GamePage } from "@/pages/game";
 import { UploadPage } from "@/pages/upload";
 import { PlaylistsPage } from "@/pages/playlists";
@@ -33,6 +36,8 @@ import { OnboardingPage } from "@/pages/onboarding";
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { createClient } from "@/lib/supabase/client";
 import { UpdateChecker } from "@/components/UpdateChecker";
+import { resumePendingScans } from "@/lib/video-cut-scan";
+import { useAuth } from "@/lib/auth-context";
 import { reportPendingUpdate } from "@/lib/updates";
 import { MenuHandler } from "@/components/menu-handler";
 import { UpgradeCelebration } from "@/components/upgrade-celebration";
@@ -83,6 +88,8 @@ initAnalytics()
 function PageTracker() {
   const location = useLocation()
   useEffect(() => {
+    // `/` is no page: it sends the app on at once (pages/start.tsx), and the page it opens on is the view.
+    if (location.pathname === '/') return
     trackEvent('page_viewed', { path: location.pathname })
   }, [location.pathname])
   return null
@@ -175,6 +182,15 @@ function AuthLayout() {
   );
 }
 
+/** Searches for jumps in game videos that a quit cut short go on once someone is signed in (lib/video-cut-scan.ts). */
+function CutScanResumer() {
+  const { user } = useAuth();
+  useEffect(() => {
+    if (user) resumePendingScans();
+  }, [user]);
+  return null;
+}
+
 function CrashFallback() {
   return (
     <div className="h-screen">
@@ -217,6 +233,7 @@ export default function App() {
         <WindowChromeEffects />
         <ThemeSync />
         <UpdateChecker />
+        <CutScanResumer />
         <UpgradeCelebration />
         <ThemedToaster />
         <Sentry.ErrorBoundary fallback={<CrashFallback />}>
@@ -241,11 +258,13 @@ export default function App() {
               }
             />
             <Route element={<RootLayout />}>
-              <Route path="/" element={<ProtectedRoute><HomePage /></ProtectedRoute>} />
+              <Route path="/" element={<ProtectedRoute><StartPage /></ProtectedRoute>} />
               <Route path="/reports" element={<ProtectedRoute><ReportsPage /></ProtectedRoute>} />
+              <Route path="/reports/:playlistId" element={<ProtectedRoute><ReportPage /></ProtectedRoute>} />
               <Route path="/teams" element={<ProtectedRoute><TeamsPage /></ProtectedRoute>} />
               <Route path="/teams/find/:leagueTeamId" element={<ProtectedRoute><TeamFindPage /></ProtectedRoute>} />
               <Route path="/teams/:competitionId/:teamId" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
+              {HIGHLIGHTS_PAGE && <Route path="/highlights" element={<ProtectedRoute><HighlightsPage /></ProtectedRoute>} />}
               <Route
                 path="/matches"
                 element={

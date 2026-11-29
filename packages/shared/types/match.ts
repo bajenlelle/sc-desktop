@@ -136,6 +136,8 @@ export interface PlayByPlayEvent {
     firstName: string;
     familyName: string;
     teamNumber: number; // 1 = home, 2 = away
+    /** Set on Profixio plays: its personIds share Genius's numbers, so a person is keyed by provider (lib/events.ts personKey). */
+    source?: "profixio";
   } | null;
   eventTeam?: {
     teamCode: string;
@@ -154,6 +156,12 @@ export interface PlayByPlayEvent {
   onCourtAway?: number[] | null;
   scoreHome?: number | null;      // running score at this action
   scoreAway?: number | null;
+  /**
+   * Set on a play the scorer's table logged late: the feed's own stamp, when
+   * it was typed in. `realWorldTime` is then where the play was placed by its
+   * game clock (lib/late-plays.ts). Never stored: it is worked out on read.
+   */
+  loggedAt?: string;
 }
 
 /** What a sync's reference event is, so a coach can find it in the video. */
@@ -192,6 +200,27 @@ export interface SyncCut {
   syncRealWorldTime: string;
   /** The play the fix was made from, which names the cut on the game page. Absent on older cuts. */
   eventId?: number;
+  /**
+   * The cut is at a jump in the recording (a dropped stream joined back on,
+   * lib/video-jumps.ts): the plays the sync before it puts after it were lost
+   * and are not in the video. Absent on a cut made from a play.
+   */
+  jump?: true;
+}
+
+/**
+ * A play the coach confirmed in the video (the game view's Check sync, or a
+ * Fix sync made on it): the stretch of the game it is in is placed right. A
+ * later fix in the game view never moves it (lib/sync-check.ts). `videoTime`
+ * is where the play was when it was confirmed: a sync changed some other way
+ * (Details, a playlist's Fix sync, an older desktop) that puts the play
+ * somewhere else leaves the check standing for nothing, and it is not read.
+ */
+export interface SyncCheck {
+  period: number;
+  eventId: number;
+  realWorldTime: string;
+  videoTime: number;
 }
 
 export interface SyncPoint {
@@ -210,6 +239,22 @@ export interface SyncPoint {
   breaksCut?: boolean;
   /** Cuts inside quarters, in time order (see SyncCut). */
   cuts?: SyncCut[];
+  /**
+   * Plays with a place of their own in the video, in seconds, by event id
+   * ("Only this play" in the game view's Fix sync): whatever the sync says,
+   * this play is here. Desktop 2.0.0 and older place these plays by the sync.
+   */
+  playTimes?: Record<string, number>;
+  /** Plays the coach has seen happen where the sync puts them, in time order (see SyncCheck). */
+  checks?: SyncCheck[];
+  /**
+   * Seconds into the video where the game's footage begins, when the
+   * recording shows something else first and then jumps into the game (a
+   * dropped stream joined back on, the tip-off lost in it). A play the sync
+   * puts before it is not in the video (lib/sync-anchor.ts). Absent: the
+   * footage starts with the recording.
+   */
+  footageStart?: number;
 }
 
 export interface PlaylistClipItem {
@@ -255,6 +300,14 @@ export interface PlaylistFolder {
   orgId?: string;
 }
 
+/** What a row of `playlists` holds: a playlist, or a scouting report's own clips. */
+export type PlaylistKind = 'playlist' | 'report';
+
+/** Whether this is a scouting report's own clips, not a playlist the coach sees. */
+export function isReportClips(p: { kind?: string }): boolean {
+  return p.kind === 'report';
+}
+
 export interface Playlist {
   id: string;        // crypto.randomUUID()
   name: string;
@@ -262,6 +315,12 @@ export interface Playlist {
   folderId?: string; // references PlaylistFolder.id; undefined = Uncategorized
   /** Org (space) this playlist belongs to; undefined only for rows written by pre-org clients. */
   orgId?: string;
+  /**
+   * "report": a scouting report's own clips (docs/scouting-reports.md), never
+   * listed or shared as a playlist. Absent for a playlist, and wherever the
+   * read didn't ask for it.
+   */
+  kind?: 'report';
   teamId?: string;   // kept for backward compat; prefer teamIds
   teamIds?: string[]; // all teams this playlist is shared with (from playlist_shares)
   userIds?: string[]; // user IDs this playlist is directly shared with (coach view)

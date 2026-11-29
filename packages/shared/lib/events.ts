@@ -8,44 +8,50 @@
 import type { PlayByPlayEvent } from "../types/match";
 
 /**
- * Human-readable event name, e.g. "3PT Made", "Def Rebound", "Bad Pass".
+ * Human-readable event name, e.g. "3PT made", "Def. rebound", "Bad pass".
  *
  * Decodes `subType` where it carries meaning a player or coach would want —
- * "Bad Pass" says more than "Turnover", and "Charge" more than "Foul".
+ * "Bad pass" says more than "Turnover", and "Charge" more than "Foul".
  */
 export function eventLabel(e: PlayByPlayEvent): string {
   const sub = e.subType?.toLowerCase() ?? "";
   switch (e.type) {
     case "2pt":
-      return e.isSuccessful ? "2PT Made" : "2PT Miss";
+      return e.isSuccessful ? "2PT made" : "2PT miss";
     case "3pt":
-      return e.isSuccessful ? "3PT Made" : "3PT Miss";
+      return e.isSuccessful ? "3PT made" : "3PT miss";
     case "freethrow":
-      return e.isSuccessful ? "FT Made" : "FT Miss";
+      return e.isSuccessful ? "FT made" : "FT miss";
     case "rebound":
-      if (sub === "offensivedeadball") return "Inbound Play";
-      if (sub.includes("off")) return "Off Rebound";
-      if (sub.includes("def")) return "Def Rebound";
+      if (sub === "offensivedeadball") return "Inbound play";
+      if (sub.includes("off")) return "Off. rebound";
+      if (sub.includes("def")) return "Def. rebound";
       return "Rebound";
     case "turnover":
-      if (sub === "badpass") return "Bad Pass";
-      if (sub === "ballhandling") return "Ball Handling";
+      if (sub === "badpass") return "Bad pass";
+      if (sub === "ballhandling") return "Ball handling";
       if (sub === "travel") return "Travel";
-      if (sub === "24sec") return "Shot Clock";
-      if (sub === "outofbounds") return "Out of Bounds";
+      if (sub === "24sec") return "Shot clock";
+      if (sub === "outofbounds") return "Out of bounds";
       return "Turnover";
     case "steal":
       return "Steal";
     case "foul":
       if (sub === "offensive") return "Charge";
       if (["technical", "benchtechnical", "coachtechnical"].includes(sub)) return "Technical";
+      // Profixio's district protocol (FIBA) names these.
+      if (sub === "unsportsmanlike") return "Unsportsmanlike";
+      if (sub === "disqualifying") return "Disqualifying";
+      if (sub === "flagrant" || sub === "disruptive") return "Flagrant";
       return "Foul";
     case "foulon":
-      return "Foul Drawn";
+      return "Foul drawn";
     case "block":
       return "Block";
     case "assist":
       return "Assist";
+    case "timeout":
+      return "Timeout";
     default:
       return e.type;
   }
@@ -56,10 +62,43 @@ export function eventLabel(e: PlayByPlayEvent): string {
  * "dead-ball rebound" (no player attached) whenever possession changes hands
  * after a foul or score. There's nothing to watch — the clip window lands on
  * a baseline inbound — so browsers hide these. Playback surfaces still label
- * them ("Inbound Play") in case a legacy playlist references one.
+ * them ("Inbound play") in case a legacy playlist references one.
  */
 export function isBookkeepingEvent(e: PlayByPlayEvent): boolean {
   return e.type === "rebound" && (e.subType?.toLowerCase() ?? "") === "offensivedeadball";
+}
+
+/**
+ * The play in two or three letters, for a small tile in front of a clip row
+ * (the mobile watch list): "3PT", "TO", "REB". Makes and misses share the
+ * code; the tile's colour (eventHue) tells them apart.
+ */
+export function eventShortLabel(e: PlayByPlayEvent): string {
+  const sub = e.subType?.toLowerCase() ?? "";
+  switch (e.type) {
+    case "2pt":
+      return "2PT";
+    case "3pt":
+      return "3PT";
+    case "freethrow":
+      return "FT";
+    case "rebound":
+      return sub === "offensivedeadball" ? "INB" : "REB";
+    case "turnover":
+      return sub === "24sec" ? "SC" : "TO";
+    case "steal":
+      return "STL";
+    case "foul":
+      return sub === "offensive" ? "OF" : sub.includes("technical") ? "TF" : "PF";
+    case "foulon":
+      return "FD";
+    case "block":
+      return "BLK";
+    case "assist":
+      return "AST";
+    default:
+      return e.type.slice(0, 3).toUpperCase();
+  }
 }
 
 /** "Q1".."Q4", then "OT1", "OT2", … for overtime periods. */
@@ -104,6 +143,8 @@ export function eventColors(e: PlayByPlayEvent): { strip: string; badge: string 
     case "turnover": return { strip: "bg-amber-400",  badge: "bg-amber-100 text-amber-700 dark:bg-amber-900/60 dark:text-amber-300" };
     case "foul":
     case "foulon":   return { strip: "bg-orange-400", badge: "bg-orange-100 text-orange-700 dark:bg-orange-900/60 dark:text-orange-300" };
+    // Timeouts (Profixio) are team events with nothing to score: neutral, but distinct from the fallback below.
+    case "timeout":  return { strip: "bg-slate-500",  badge: "bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200" };
   }
   return { strip: "bg-slate-300", badge: "bg-muted text-muted-foreground" };
 }
@@ -124,7 +165,7 @@ export type EventHue =
   | "foul"
   | "neutral";
 
-export function eventHue(e: PlayByPlayEvent): EventHue {
+export function eventHue(e: Pick<PlayByPlayEvent, "type"> & { isSuccessful: number | boolean }): EventHue {
   switch (e.type) {
     case "freethrow":
     case "2pt":
@@ -181,6 +222,25 @@ export function sortPlaysChronologically<T extends Pick<PlayByPlayEvent, "eventI
 }
 
 /** "First Last", or an em dash when the event has no player attached. */
+/**
+ * A play's person across games and providers: Genius's personId as it is
+ * ("1690412"), a Profixio one as "px:<personId>", since the two providers'
+ * ids are numbers from the same range. Null for a play without a player.
+ * Photos and season lines are looked up by the bare Genius ids only.
+ */
+export function personKey(e: Pick<PlayByPlayEvent, "player">): string | null {
+  if (!e.player) return null;
+  return e.player.source === "profixio" ? `px:${e.player.playerId}` : String(e.player.playerId);
+}
+
+/** Whether any of the plays has a game clock: district leagues (Profixio) run none, so moments by the clock can't be told. */
+export function hasGameClock(events: readonly Pick<PlayByPlayEvent, "gameClockTime">[]): boolean {
+  return events.some((e) => !!e.gameClockTime);
+}
+
+/** Why the moments read off the game clock are off for plays without one. */
+export const NO_CLOCK_MOMENTS = ["quarter_start", "quarter_end", "clutch"] as const;
+
 export function playerName(e: PlayByPlayEvent): string {
   if (!e.player) return "—";
   return `${e.player.firstName} ${e.player.familyName}`.trim();
@@ -192,7 +252,7 @@ export function playClock(e: PlayByPlayEvent): string {
   return `${periodLabel(e.period)}${clock ? ` ${clock}` : ""}`;
 }
 
-/** The play in words a coach can spot in the footage: "#7 Ida Andersson, 3PT Made"; the team when no player is on it. */
+/** The play in words a coach can spot in the footage: "#7 Ida Andersson, 3PT made"; the team when no player is on it. */
 export function describePlay(e: PlayByPlayEvent): string {
   const who = e.player ? `${e.player.pno ? `#${e.player.pno} ` : ""}${playerName(e)}` : (e.eventTeam?.teamName ?? "");
   return [who, eventLabel(e)].filter(Boolean).join(", ");

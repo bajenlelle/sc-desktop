@@ -15,7 +15,7 @@
  */
 import type { League } from "../types/league";
 import type { StoredMatch } from "../types/match";
-import { playerName } from "./events";
+import { personKey, playerName } from "./events";
 import {
   HOSTED_STATS_BASE,
   HostedLayoutError,
@@ -84,6 +84,16 @@ export function leagueSeasonsOf(match: StoredMatch, leagues: League[]): StatsCar
   );
 }
 
+/** A Genius competition as a stats card names its season (a team's page, a report started from it); null when the catalogue doesn't list it. */
+export function seasonOfCompetition(competitionId: number, leagues: League[]): StatsCardSeason | null {
+  for (const league of leagues) {
+    if (league.provider === "profixio") continue;
+    const season = league.seasons.find((s) => s.competitionId === competitionId && s.provider !== "profixio");
+    if (season) return { competitionId, leagueId: league.id, seasonId: season.id, label: `${league.name} ${season.label}` };
+  }
+  return null;
+}
+
 /**
  * A page whose tables or headers changed (hosted-stats.ts throws it). Checked
  * by class, and by its error code for an instance from another copy of the module.
@@ -122,7 +132,7 @@ export function eventPeople(match: StoredMatch): Map<string, { name: string; num
   const people = new Map<string, { name: string; number: string | null; side: "home" | "away"; teamName: string }>();
   for (const e of match.events ?? []) {
     if (!e.player) continue;
-    const id = String(e.player.playerId);
+    const id = personKey(e)!;
     if (people.has(id)) continue;
     const side = e.player.teamNumber === 2 ? "away" : "home";
     people.set(id, {

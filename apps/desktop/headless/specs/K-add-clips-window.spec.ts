@@ -2,23 +2,26 @@
  * Add clips draws only the plays near the view: on the test account's five
  * games (about 1,790 plays) the list holds a few dozen rows, the grid says how
  * many there are, scrolling and Home/End reach both ends, a filter switched on
- * at the bottom still shows its plays, and Select all counts every play, drawn
+ * at the bottom still shows its plays, and ⌘A selects every play, drawn
  * or not. The rows hold one label picker between them, on the row being
  * labelled, and it closes when that row leaves the list.
  *
  * Needs the staging test account's five games and a label in its space.
- * Creates the playlist `headless-<port> window` and deletes it afterwards;
+ * Creates the playlist `headless-<port>-<slot> window` and deletes it afterwards;
  * takes off every label it puts on.
  */
 import type { Locator, Page } from "@playwright/test";
 import {
-  PORT,
+  selectionPill,
+  owned,
   createPlaylist,
   deleteOwnRowsNamed,
   eventCount,
   expect,
+  filterToken,
   gameTrigger,
   openAddClips,
+  pickFilter,
   readSheetRows,
   sheetRow,
   test,
@@ -26,7 +29,7 @@ import {
   withAppModule,
 } from "../helpers";
 
-const PLAYLIST = `headless-${PORT} window`;
+const PLAYLIST = owned("window");
 
 test.afterEach(async ({ page }) => {
   await deleteOwnRowsNamed(page, "playlists", PLAYLIST);
@@ -164,8 +167,8 @@ test("scrolling reaches the last play", async ({ page }) => {
       belowView: row.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom,
     };
   });
-  expect(fit.gridHeight, "every row is 45 px").toBe(count * 45);
-  expect(fit.scrollHeight, "the list scrolls as far as every row reaches").toBe(count * 45);
+  expect(fit.gridHeight, "every row is 32 px").toBe(count * 32);
+  expect(fit.scrollHeight, "the list scrolls as far as every row reaches").toBe(count * 32);
   expect(fit.afterLast, "the last row ends the list").toBe(0);
   expect(Math.abs(fit.belowView), "and meets the bottom of the view").toBeLessThan(0.5);
   expect((await readSheetRows(sheet)).size, "scrolling through reads every play").toBe(count);
@@ -191,16 +194,21 @@ test("a filter switched on at the bottom of the list still shows its plays", asy
   await expect.poll(() => rowsInView(grid), { message: "the list shows them, not an empty stretch" }).toBeGreaterThan(0);
 });
 
-test("Select all counts every play", async ({ page }) => {
-  const { sheet, count } = await openOnFiveGames(page);
-  const selectAll = sheet.getByRole("checkbox", { name: /^Select all/ });
-  await selectAll.click();
-  await expect(sheet.getByRole("button", { name: `Add ${count} clips`, exact: true })).toBeVisible();
-  await selectAll.click();
-  await expect(sheet.getByRole("button", { name: "Add clips", exact: true })).toBeVisible();
+test("⌘A selects every play, and Esc lets go before it closes the sheet", async ({ page }) => {
+  const { sheet, grid, count } = await openOnFiveGames(page);
+  // After a press on a row (it plays), the keys still belong to the sheet.
+  await grid.locator("[role=row]").first().locator("span.nums").first().click();
+  await page.keyboard.press("Meta+a");
+  await expect(selectionPill(sheet)).toContainText(String(count));
+  await page.keyboard.press("Escape");
+  await expect(selectionPill(sheet)).toBeHidden();
+  await expect(sheet, "the first Esc only let go of the selection").toBeVisible();
+  // A adds the play on screen, as in the game view.
+  await page.keyboard.press("a");
+  await expect(grid.locator("[role=row]").first().getByLabel("Already in this playlist")).toBeVisible();
 });
 
-test("a row's Tag button opens the one label picker", async ({ page }) => {
+test("a row's Tag button opens the one label picker", { tag: "@alone" }, async ({ page }) => {
   await openOnFiveGames(page);
   const row = page.locator(`${GRID} [role=row][aria-rowindex="2"]`);
   await expect(listTriggers(page), "no row holds a picker while none is open").toHaveCount(0);
@@ -220,7 +228,7 @@ test("a row's Tag button opens the one label picker", async ({ page }) => {
   await expect(row.getByText(name, { exact: true }), "the chip is gone").toHaveCount(0);
 });
 
-test("the picker closes when its row leaves the list", async ({ page }) => {
+test("the picker closes when its row leaves the list", { tag: "@alone" }, async ({ page }) => {
   const { sheet, count } = await openOnFiveGames(page);
   const first = page.locator(`${GRID} [role=row][aria-rowindex="1"]`);
   const rowKey = (await first.getAttribute("data-row-key"))!;
@@ -228,16 +236,13 @@ test("the picker closes when its row leaves the list", async ({ page }) => {
   const name = await putFirstLabelOn(page, first);
   await closePicker(page);
 
-  // Only the plays with that label: the row is one of them.
-  // The filter's trigger says "Labels", or the label chosen in it.
-  const labelsFilter = (said: string) => sheet.getByRole("button", { name: said, exact: true }).and(sheet.locator('[aria-haspopup="menu"]'));
-  const filterByLabel = async (said: string) => {
-    await labelsFilter(said).click();
-    await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu")).toBeHidden();
+  // Only the plays with that label: the row is one of them. The label is a chip in the Filter popover's Labels;
+  // a second press takes it off again.
+  const filterByLabel = async () => {
+    await pickFilter(page, sheet, "Labels", name);
   };
-  await filterByLabel("Labels");
+  await filterByLabel();
+  await expect(filterToken(sheet, "Label"), "the label's token says it").toContainText(name);
   await expect.poll(() => eventCount(sheet), { message: "the label filter narrows the list" }).toBeLessThan(count);
   const labelled = await eventCount(sheet);
 
@@ -248,7 +253,7 @@ test("the picker closes when its row leaves the list", async ({ page }) => {
   await expect(pickerList(page), "the picker closes with its row").toHaveCount(0);
   await expect(page.locator(`${GRID} [data-row-key="${rowKey}"]`), "the row has left the list").toHaveCount(0);
   if (labelled === 1) {
-    await expect(sheet.getByText(/^No events match the current filters/)).toBeVisible();
+    await expect(sheet.getByText(/^No plays match these filters/)).toBeVisible();
   } else {
     // Other plays of these games carry the label too.
     await expect.poll(() => eventCount(sheet)).toBe(labelled - 1);
@@ -259,10 +264,11 @@ test("the picker closes when its row leaves the list", async ({ page }) => {
   await page.keyboard.press("Meta+a");
 
   // Clear the filter: ⌘A ticks every play, so the keys still belong to the sheet.
-  await filterByLabel(name);
+  await filterByLabel();
   await expect.poll(() => eventCount(sheet), { message: "the filter is off" }).toBe(count);
+  await expect(filterToken(sheet, "Label")).toHaveCount(0);
   await page.keyboard.press("Meta+a");
-  await expect(sheet.getByRole("button", { name: `Add ${count} clips`, exact: true }), "⌘A ticks every play").toBeVisible();
+  await expect(selectionPill(sheet), "⌘A selects every play").toContainText(String(count));
 });
 
 test("closing a row's label picker leaves the list where it was", async ({ page }) => {

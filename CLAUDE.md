@@ -18,7 +18,9 @@ playlists, and share them with teams; players watch on web/mobile.
   fingerprint runtime policy). After every OTA publish, verify the published
   runtime version equals the latest store build's (`eas build:list`) — a
   drifted fingerprint publishes an update no installed app receives (see
-  `apps/mobile/fingerprint.config.js`).
+  `apps/mobile/fingerprint.config.js`). Players also get scouting reports
+  their coach sends (`reports/`, drawn natively; docs/scouting-reports.md,
+  "On players' phones").
 - `packages/shared` — isomorphic raw TypeScript consumed by all three apps
   via the exports map (no build step). All DB helpers take a `SupabaseClient`
   as the first argument. Never import app-specific or platform code here;
@@ -31,7 +33,10 @@ playlists, and share them with teams; players watch on web/mobile.
   after fixture refreshes and in the weekly season audit, and the league players with
   their photos (`league_players`, photos copied to R2; `docs/scouting-reports.md`); its
   fixtures carry each game's group (`phaseName`, `poolNumber`) for the Teams pages
-  (`docs/teams.md`); `tipoff-detect` — reads
+  (`docs/teams.md`); `profixio` — the district-basketball and youth SM
+  provider, read through Profixio's documented API with `PROFIXIO_API_SECRET`
+  (only the tournaments that key may view), four cache tables; the desktop
+  imports through it (`docs/profixio.md`); `tipoff-detect` — reads
   scoreboard clocks from video stills with Claude for the automatic tip-off
   suggestion; `ANTHROPIC_API_KEY`, kill switch `app_config.tipoff_detect_enabled`).
   Remote project `nbmrujmazvdoaldirpyx`; apply with `npx supabase db push`
@@ -108,9 +113,18 @@ playlists, and share them with teams; players watch on web/mobile.
   (`fillGameMarks`, through the `genius` function's cache: no import
   allowance), never as a sweep over a library, and the game view is the only
   writer. Everything that reads them works without them.
+- **Sync**: plays are placed in the video by the league's wall-clock stamps
+  and `matches.sync_point` (`packages/shared/lib/clip-timing.ts`): the tip-off,
+  a quarter's own sync, cuts inside a quarter, and since the game view's Fix
+  sync a play's own place (`playTimes`) and the plays the coach has seen in the
+  right place (`checks`, `lib/sync-check.ts`). Plays the scorer's table logged
+  late are placed by game clock on read (`lib/late-plays.ts`), never in the
+  table. Every released desktop reads `sync_point` and keeps the fields it
+  doesn't know; add fields, don't change the meaning of one (`docs/game-view.md`,
+  "Sync").
 - **Archived games**: matches.archived_at hides a game from the desktop's
-  Library (behind the Archived group's Show button), Home's recent imports and
-  Add clips, and nothing else. Playlists, shares, the editor's matchLookup, web
+  Games page (behind the Archived group's Show button) and Add clips, and nothing
+  else. Playlists, shares, the editor's matchLookup, web
   and mobile keep every archived game; a re-import brings it back.
 - **Errors**: Sentry on all three apps (org `scoutable`, EU). DSNs are
   hardcoded (public); desktop/mobile dev builds are offline unless the DSN
@@ -133,8 +147,10 @@ playlists, and share them with teams; players watch on web/mobile.
 - Lint (web only): `npm run lint` in `apps/web`.
 - Rust: `cargo clippy --no-deps -- -D warnings` in `apps/desktop/src-tauri`.
 - Desktop dev: `npm run tauri dev` in `apps/desktop`.
-- Headless UI: `npm run headless` in `apps/desktop` (Playwright WebKit/Chrome
-  against `vite --mode headless` with Tauri mocks; `docs/headless-ui.md`).
+- Headless UI: `npm run headless` in `apps/desktop` (Playwright WebKit, three
+  workers, against `vite --mode headless` with Tauri mocks; `headless:full`
+  adds Chrome, before a merge to staging; `headless:smoke` is a 30-second
+  check; `docs/headless-ui.md`).
 - Mobile dev: `npx expo start` in `apps/mobile` (dev client build required).
 
 ## CI / Releases
@@ -169,7 +185,11 @@ playlists, and share them with teams; players watch on web/mobile.
   season (what stands out, how it plays at both ends, players, games), placed
   within its group, and which of its games the coach has; and its Plays: the
   team's plays across the coach's own games, counted beside the season, played
-  on from one game into the next and collected as in the game view.
+  on from one game into the next and collected as in the game view; and the
+  sidebar's Open teams, the teams visited, a click apart.
+- `docs/profixio.md`: importing Profixio games (district leagues, youth SM): the
+  catalogue, a game synced on its first basket, its players keyed apart from
+  Genius's, and what its protocol doesn't record.
 - `docs/search.md`: the desktop's search over a space (⌘K): what it finds, how it
   orders it, what it reads and when.
 - `docs/maintenance.md`: the bug pipeline, and every secret: where it lives

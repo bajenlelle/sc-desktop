@@ -15,6 +15,7 @@ import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { useReducedMotionSafe } from "@/lib/motion";
 import { usePlayerFullscreen } from "@/lib/use-player-fullscreen";
 import { cn } from "@/lib/utils";
+import { ENTITY_LINK } from "@/components/entity-link";
 import { WatchClipRow, WatchTextCardRow } from "./ClipRow";
 import { togglePlayerMuted } from "@/lib/player-sound";
 import { CardImage } from "@/components/editor/card-image";
@@ -250,7 +251,7 @@ export function WatchView({
               className={
                 playerFs.active
                   ? "relative min-h-0 flex-1"
-                  : "relative mx-auto w-full max-w-[calc((100vh-12rem)*16/9)] @min-[860px]:max-w-none"
+                  : "relative mx-auto w-full max-w-[calc((100vh-12rem-44px)*16/9)] @min-[860px]:max-w-none"
               }
             >
               <PlayerStage
@@ -343,7 +344,7 @@ export function WatchView({
                           type="button"
                           onClick={() => onOpenGame(activeClip.matchId, activeClip.event.eventId)}
                           title={`Open ${game} at this play`}
-                          className="rounded-sm underline-offset-2 outline-none transition-colors duration-100 hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-selection"
+                          className={ENTITY_LINK}
                         >
                           {game}
                         </button>
@@ -392,6 +393,7 @@ export function WatchView({
                     rowKey={item.key}
                     event={item.event}
                     matchTitle={matchTitleFor(item.matchId)}
+                    gameLink={onOpenGame ? { id: item.matchId, open: () => onOpenGame(item.matchId, item.event.eventId) } : undefined}
                     note={item.note}
                     drawings={item.drawings?.length ?? 0}
                     watched={isWatched(item.matchId, item.event.eventId)}

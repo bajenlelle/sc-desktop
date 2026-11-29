@@ -4,7 +4,9 @@ A coach scouts an opponent next to a playlist: the **report** is a document of
 its own (a title and opponent, a team intro, one section per player with their
 stats, a note and their clips) built from the playlist's clips. **Share** turns
 it into one public, unlisted web page (clips play inline) that staff and
-players open from a link, and that "Save as PDF" prints.
+players open from a link, and that "Save as PDF" prints. In a club space the
+coach can also **send** it to players' phones, where the app draws it natively
+and tells the coach who read it ("On players' phones" below).
 
 ## The draft (`packages/shared/lib/report-draft.ts`)
 
@@ -53,15 +55,201 @@ players open from a link, and that "Save as PDF" prints.
   intro can be written and clips dropped on it. The content key, the stored
   report (v1) and the page are unchanged.
 
+## The report page (`apps/desktop/src/pages/report.tsx`, `/reports/:playlistId`)
+
+A report is a document of its own, reached from everywhere it is named and
+returning there: Reports' rows, a team's New/Open report, ⌘K search (and its
+Recent list) and the playlist editor's **Report** button all go to
+`/reports/:playlistId`, with `state.back` (`ReportPageState`) naming where
+Back goes (`‹ AIK`, `‹ Reports`, `‹ <playlist>`; Reports by default). Reports
+is the selected sidebar row. A link from before the page
+(`/playlists` with `view: "report"`) redirects to it.
+
+- **`lib/use-report-workspace.ts`** reads what the page needs itself: the
+  playlist (`getPlaylist`), its games (`listMatchesByIds`) and their plays
+  (`listEventsForMatchesChecked`), whether each game's video is on this
+  computer (`probeMatches`, again on window focus after 30 s), the labels
+  (`useClipLabels`), the shared report, and the publish `run`
+  (`generateScoutingReport` with `buildShipSegments`, patching its own copy of
+  the playlist as clips are hosted). Clips play and are cut with the editor's
+  default pre- and post-roll.
+- **`ReportView`** is the body, as it was in the editor: the page passes its
+  Back button (`leading`) and **Edit clips** (`onEditClips`), which opens the
+  playlist in the editor; a clip's "Edit clip" opens it there with that clip
+  selected (`reveal`).
+- Esc stops a clip, then the selection, then goes Back (not while the Add
+  clips sheet is open: Esc is the sheet's).
+
+## The report's clips (`playlists.kind`, migration `20261127100000_report_clip_lists.sql`)
+
+A report owns its clips. They live where every clip in the app lives
+(`playlists` / `playlist_clips`: trim, notes, drawings, uploads, the
+free-report rule, club moves), in a row of `kind = 'report'` that the coach
+never sees as a playlist:
+
+- **Made as a report.** A team's New report, Reports' New report for a typed
+  name (`createTeamReport`, `createNamedReport`) and the playlist editor's
+  **New report** (`createReportFromPlaylist`: a copy of the playlist's clips
+  with their trim, notes and drawings, not their uploads) make a `report`
+  row. The editor's button reads **Report** for a playlist that already has
+  one (a draft or a live link) and opens it.
+- **Never listed as a playlist.** The desktop reads the kind with its own
+  reads (`listPlaylists` passes `withKind`; `listPlaylistNames` and
+  `listPlaylistIndex` select it): the Playlists list, the editor's Add to,
+  Getting started and ⌘K's playlist hits leave `report` rows out; Reports
+  lists them from the start, before a first edit writes a draft
+  (`mergeReportList`, `ReportListItem.ownClips`). The web's My highlights
+  reads `kind: "playlist"`. The reads players' apps share never ask for the
+  column, so they work on a database without it.
+- **Never shared as a playlist.** Players get the report itself (its link,
+  its delivery to phones). Triggers refuse a team or direct share of a
+  `report` row and a legacy `team_id` on one (`report_not_shareable`), and
+  the editor hides Share on one.
+- **Edited from the report.** Its clips are added from the report (below);
+  **Edit clips** shows only for a report made on a playlist the coach keeps.
+  A tile's or an outline row's **Edit clip** opens a sheet over the report
+  (`report-clip-editor.tsx`): the clip on its own stage and the editor's
+  tools for one clip, Draw (D), Slow motion, Trim… (T) with Reset trim, its
+  labels and its note, built from the editor's pieces (`PlayerStage`,
+  `ClipTrimmer`, `DrawOverlay`, `SlowBar`, `ClipNoteField`) and rules
+  (`slowAtPlayhead`, `slowRoom`, `clampSlowLength`, `slowStartingAt` in
+  `clip-timeline.ts`, `withDrawing` in `clip-drawing.ts`, `trim-math.ts`).
+  Every change shows at once and saves shortly after through the playlist's
+  write queue (`lib/use-clip-edit.ts`; a new length retires an upload cut at
+  the old one, which the next share replaces). ‹ › and ↑ ↓ step through the
+  report's clips in reading order; Esc ends a drawing or trim before it
+  closes the sheet. No Fix sync here: that is the game's, in the game view.
+  The editor never opens a report's own clips: a link or search that asks
+  for one goes to the report, and one remembered as opened last opens
+  nothing. A report made on a kept playlist still edits a clip in the
+  editor.
+- **Deleted with the report.** Delete report (Reports' row menu, the report
+  page's ⋯) asks first. A report that owns its clips deletes its row (the
+  delete trigger stops its link and takes its uploads down); one made on a
+  kept playlist stops its link and deletes its draft, and the playlist stays
+  (`deleteReport`, `lib/team-report.ts`).
+- **Save as playlist** (the report page's ⋯) makes a playlist the coach
+  sees, named after the report, with a copy of the clips the report shows,
+  in reading order, without hidden sections or left-out clips
+  (`reportAsPlaylistClips`, `saveReportAsPlaylist`): for exporting a video or
+  showing it at practice. The report keeps its own clips.
+- **Reports from before.** A report made on a playlist before this stays on
+  that playlist (`kind = 'playlist'`): nothing tells the two apart, so only
+  reports whose draft names a team (made from a team, staging only) became
+  `report` rows in the migration.
+- **Rollout:** the migration before the web (My highlights reads the kind),
+  the web before the desktop.
+
+## Adding clips (`report-view.tsx`, `lib/use-report-add-clips.ts`)
+
+The coach adds clips without leaving the report, as FastScout adds video to
+a report tile: the playlist editor's **Add clips** browser (`ClipBrowserPanel`)
+adds to one section of the report.
+
+- **Docked or a sheet.** From a window 1100 px wide the plays dock at the
+  report's right (`layout="panel"`, a resizable panel, at least 320 px,
+  remembered for the session): filters and the list on top, the preview
+  under them, the report beside it to read and drop on. The Sections panel
+  stays as the coach left it (⌘B hides it for room); under 1100 px (or when
+  the window narrows) they open as the sheet over the report instead. The
+  toolbar's Add clips shows and hides the docked plays.
+- **Many plays at once.** Add clips picks plays as the game view does
+  (docs/game-view.md, "Picking plays"): the count line's check selects every
+  listed play the section can take, the line becomes the bar ("Add 43 to
+  Keys", Label, ×), a right-click on a selected row adds them all or to
+  another section ("Add 2 to section ▸"), and dragging a selected row drops
+  the whole selection on a section (which then lets go of it). "Add all n"
+  while a filter is on.
+- **Docked keys.** The panel's keys (arrows, Space, A, G, ⌘F) are its own
+  only while the keyboard is in it; anywhere else the report keeps its own
+  (⌘Z, Esc). Esc in the panel lets go of a selection, then puts it away; in
+  the report it stops a playing clip, clears a selection, then puts the
+  docked plays away. The preview and the report's own player never play at
+  once.
+- **Dragged in.** A docked row drags onto any section that holds clips
+  (`PLAYS_DRAG_TYPE`; the selection when the row is in it), outlined while
+  it is over one, and lands there as an add does (its Undo, moving a play
+  from another section); the panel then adds to that section.
+
+- **Where it opens.** A quiet **+ Add clips** under every section that holds
+  clips (Keys, each player, Their actions, a section of the coach's own) adds
+  to that section; the toolbar's **Add clips** adds "Sorted by player" (no
+  placement: each clip goes where its player is, else Their actions). The
+  sheet's header names the report ("Add clips to AIK · Sat 28 Nov") and the
+  section ("Adding to #11 Nilsson ▾", a menu of every section, hidden ones
+  marked), which the coach changes without closing it.
+- **Where it starts** (`ClipBrowserStart`): the games last browsed for this
+  report, else the opponent's played games in the library
+  (`teamLibraryGames`, from the draft's `team`), else the editor's default.
+  From a player's section the Player filter starts on that player
+  (`id:<personId>`, or the `px:` key); from any other with the opponent's
+  name as the Team filter. Both are pruned, as any filter, to what the games'
+  plays have.
+- **What a row says** (`ClipBrowserTarget.placement`): + for a play not in
+  the report; ✓ for one in this section (a press leaves it out of the
+  report, with the report's Undo); ⇄ "In Keys. Move to Their actions" for one
+  in another section or left out (a press, or ticking it with the rest, moves
+  it here); a still ✓ while adding sorted by player.
+- **Adding** (`useReportWorkspace.addClips`): the plays of games new to the
+  report are read first (a failed read adds nothing: "Couldn't add the
+  clips"), the report shows the clips, and `appendClips` writes them through
+  the app's per-playlist write queue (`lib/playlist-write-queue.ts`, shared
+  with the game view's collecting). Then `placeClips` pins them to the
+  section, except a clip that would land there anyway (its player's section,
+  or Their actions for a play about no one), which keeps following its
+  player. New clips read last in their section. The toast says "3 clips
+  added to #11 Nilsson" with **Undo**, which takes them out of the playlist
+  again (`removeClips`).
+- The sheet reads the labels on the games it shows through
+  `useClipLabels().ensure`, merged into the report's own.
+- The playlist editor's report view has no Add clips (it has the playlist's).
+- A legacy report whose playlist is shared with players: clips added here go
+  out with the playlist's next send from the editor or the game view, not at
+  once.
+
+## Sections (`blocks` in the draft)
+
+A report is a list of sections the coach controls (`ReportBlock`:
+`keys | players | actions | profile | games | custom`), in the coach's order:
+
+- **Keys**: a key per line (`keyLines` strips typed bullets), with clips.
+- **Players to stop**: the player sections, where the block sits.
+- **Their actions**: the old Team section (`TEAM_SECTION`, so every stored
+  placement and the fall-back for plays about no one stay), words and clips.
+- **How they play** and **Their games**: the team's season as the Team page
+  shows it (`lib/report-season.ts`: `PROFILE_ROWS`, `POINTS_FROM`, the
+  fixtures), drawn live in the editor (`useReportSeason(draft.team)`, the
+  cached league reads) and stored in the report when it is published
+  (`ReportSeasonSnapshot`). How they play takes clips under its numbers (no
+  words: `holdsText`); Their games takes none. A report not started from a
+  team has no numbers, so How they play shows only its clips there.
+- **A section of your own** (`c-<uuid>`, at most 8): a name, words and clips.
+
+Each section's heading has a menu on hover: Hide from players / Show to
+players, Move up, Move down, Remove section (not the players or Their
+actions). ⌘⇧↑/⌘⇧↓ move the section shown in the outline. A hidden section stays
+in place, dimmed, with "Hidden from players"; in the outline its row shrinks to
+a thin dimmed one with an eye-slash, and its row's context menu has the same
+items (and ⌥↑/⌥↓, ⌫). Hide, remove and move go on the undo stack, with Undo in
+the toast (`applyWithUndo`). "+ Add section" at the end lists the sections not
+in the report and "Your own section". The summary (the draft's `intro`) opens
+the document under the title.
+
+A draft without `blocks` (from before sections) reads as Their actions, then
+the players (`blocksOf`), with the same controls as any other: its intro shows
+as the summary. Opening it changes nothing, and it publishes the report it
+always did, with the same content key, until the first change to a section
+(hide, move, add, remove) gives it `blocks`; from then on it publishes as a
+report of sections, its intro as the summary. A
+report started from a team (`teamReportBlocks`) reads Keys, players, Their
+actions, then How they play and Their games hidden. An older desktop that
+saves a draft drops `blocks`: the report goes back to Team + players with
+every clip in place.
+
 ## The desktop (`apps/desktop/src/components/report/`)
 
-- **Entry**: a "Clips | Report" switch at the leading edge of both toolbars
-  (`playlist-view-switch.tsx`; a dot while a report is shared). Not in the
-  Export menu: the report is the playlist's other view, not an export of it,
-  and a centred switch would collide with the clips toolbar's actions. The
-  playlists page renders `ReportView` in place of the toolbar and panels
-  (`reportFor`); the browser column stays and switching playlist leaves the view. The editor's
-  key scope yields to the view's (`useKeyScope("editor", !reportView)`).
+- **Entry**: the report page above. The editor's toolbar has a Report button
+  (a dot while the report is shared) in place of the old Clips | Report switch.
 - **`use-report-draft.ts`**: reads the draft once per playlist (kept in a
   cache, so coming back is instant), applies ops optimistically, saves 600 ms
   after the last edit (`pruneDraft` first), flushes on unmount or a
@@ -123,16 +311,42 @@ players open from a link, and that "Save as PDF" prints.
   absolute times inside the clip's window, `clipEffectsInWindow`; an uploaded
   copy takes the players' rebase onto the file, `clipWatchEffects`). A held
   frame reads as playing, and the scrubber shows the drawings and the sections.
-- **The side panel** (`report-outline.tsx`, a tree): Team (always, with 0),
-  each player and "Not in report" (folded at first), each with its clips as
-  one-line rows (the play's colour, the play, the time, a note mark; the hover
-  has the rest). Dragging a clip, or the ⌘/⇧-selection it is in, reorders it,
-  moves it to another section or out; dragging a player's header moves the
-  player with their clips. Where a drop lands is `lib/report-outline.ts`
-  (`clipDrop`, `sectionGap`, `sectionDropIndex`) over the drag engine's flat
-  rows; a drop on a folded section appends. Keys: ↑/↓, ⇧↑/⇧↓, ←/→ fold,
+- **The Sections panel** (`report-outline.tsx`, a tree under the heading
+  "Sections"): every section in reading order and "Not in report" (folded at
+  first), each with its clips as one-line rows (the play's colour, the play,
+  the time, a note mark; the hover has the rest).
+  - **Put away and back as the playlist browser is**: it is the report's
+    second sidebar (`BrowserColumn`, `reportSections` in
+    `lib/playlist-browser-store.ts` over `lib/side-column-store.ts`). The
+    toolbar's Sections button beside the sidebar's, ⌘B (View › Hide Sections
+    on a report page) and its edge (a flick shut, a click or pull to open)
+    hide and show it; its edge resizes it (220–440 px). Both are remembered
+    per machine. Nothing else hides it: docking the plays leaves it as it is.
+  - **The heading's +** lists Players… and then the sections the report can
+    still add, the same list as the document's "+ Add section"
+    (`add-section-items.tsx`).
+  - **A section's row** shows **+** (Add clips to that section: the docked
+    plays or the sheet, as the document's + Add clips) and **⋯** (the row's
+    menu, the same as a right-click) on hover and focus, in place of its count.
+    The menu has Add clips…, Rename (a section of your own: focuses its name in
+    the document), Hide/Show, Move up/down, Collapse and Remove. **A** on a
+    focused section row adds clips to it too.
+  - **While the plays are docked** the section they add to shows a list-plus
+    mark ("Plays are added here"), and a play dragged from the panel can be
+    dropped on any section's row that takes clips (`readPlaysDrag`, the same
+    `dropPlays` as a drop on the document): it lands there and the panel adds
+    there from then on.
+  - **Dragging** a clip, or the ⌘/⇧-selection it is in, reorders it, moves it
+    to another section or out; dragging a section's header moves it with its
+    clips: a player among the players, any other section between sections,
+    before or after the players but never between two (`blockGap`,
+    `blockDropBefore`, then `moveBlockBefore`). "Not in report" stays last.
+  Where a drop lands is `lib/report-outline.ts` (`clipDrop`, `sectionGap`,
+  `sectionDropIndex`, `blockGap`, `blockDropBefore`) over the drag engine's
+  flat rows; a drop on a folded section appends. Keys: ↑/↓, ⇧↑/⇧↓, ←/→ fold,
   ⌥↑/⌥↓ moves (`nudgeClips` crosses into the next section), ⌫ leaves clips
-  out or removes a player, Return shows a section in the document, ⌘A, Esc
+  out or removes a player, Return shows a section in the document, A adds
+  clips to a section, ⌘A, Esc
   stops a playing clip, then clears the selection, before it leaves the view.
   A plain click on a clip row, or Return on it, scrolls to its tile and plays
   it there; on the clip that is already open it resumes a paused clip and plays
@@ -162,6 +376,65 @@ players open from a link, and that "Save as PDF" prints.
     (true) is what a new report carries, and the page doesn't read it (see the
     page, below).
 
+## Starting from a team (`packages/shared/lib/team-report.ts`, `apps/desktop/src/lib/team-report.ts`)
+
+A coach thinks "we play AIK on Saturday", so a report can start from the
+opponent instead of from a playlist. Step A of the report-flow proposal
+(artifact "Scouting report flow", 2026-11-22): the report still lives in its
+playlist's Report view.
+
+- **Where**: **New report** in the Team page's toolbar (both Season and Plays),
+  beside Teams' "Your next game", and on Reports (the toolbar, and the empty
+  state's action). The Team page and Teams' button reads **Open report** once
+  the team has its report: one report per game against the space's team
+  (the draft's `game`), or, when they don't meet again this season, one with
+  no game (`findTeamReport`, over `listReportDrafts` and the space's playlists,
+  read again on `PLAYLISTS_CHANGED` and window focus).
+- **Reports' New report** (`components/report/new-report-popover.tsx`): the
+  space's next opponent first ("Your next game · Sat 28 Nov"), then this
+  season's catalogue teams (`useTeamCatalog`, the space's own league first),
+  and `New report for “name”` for anyone else. **Blank report** comes first,
+  always (Enter on the empty field): a report on no team (`createBlankReport`:
+  a `kind = 'report'` playlist named "Untitled report" and an empty draft) that
+  opens on its Title field, to be named first (`ReportPageState.focusTitle`). A catalogue team is opened by
+  its newest season (`resolveLeagueTeam`, which `/teams/find/:id` uses too);
+  its next game against the space's team is read, and its existing report for
+  that game opens instead of a second one. A typed name makes a playlist of
+  that name with a draft that holds only `opponent` (`createNamedReport`).
+- **One name.** A report's name is its draft's title, and for a report that
+  owns its clips its playlist's name too (`renameReport`,
+  `renameReportPlaylist` in `lib/team-report.ts`), so the window, the search,
+  Open games and the Reports list say the same. It is renamed in the page's
+  Title field or with Rename… in the Reports list (⋯ or right-click: the row's
+  name becomes a field; Enter or leaving it saves, Esc puts it back). A report
+  made on a playlist the coach keeps leaves that playlist's name alone. The
+  list shows the draft's title for a shared report too; the shared link keeps
+  its title until it is shared again (the title is not in the content key).
+- **What a team report starts with** (`createTeamReport`, the Team page's own
+  cached reads): the playlist named `teamReportName` ("AIK · Sat 28 Nov", or
+  "AIK" without a game), and a draft with `opponent` = the team, `team`
+  (`{competitionId, teamId, name}`), `game` (`{id, at, home}`, the opponent's
+  side), the sections Keys (up to three of the team's keys, surest first,
+  `teamReportKeys`; empty under five games), players, Their actions, then
+  How they play and Their games hidden (`teamReportBlocks`), and up to three
+  players with their season cards already made (`pickReportPlayers`: the
+  leading three-point shooter, offensive rebounder and free-throw getter,
+  then the most minutes; `makeSeasonCard` from the team's season page). A
+  playlist whose draft can't be saved is deleted again. The team's collect
+  target (`team:<competition>:<team>`) becomes the new playlist, so Plays'
+  + adds into the report.
+- **The picker** of a report with a `team` lists the team's season roster after
+  the clipped players (`playerRoster`'s `seasonRoster`), so a section can be
+  about anyone on the team before any clip exists; their numbers come from
+  that season (`leaderCompetition` falls back to it, and `readInto` reads the
+  season line when the player has no game in the playlist).
+- `team` and `game` are optional draft fields, added without a migration
+  (the table's check reads only `v`, `sections`, `placements`). A desktop
+  before them drops both when it saves; the report itself is unchanged.
+- Analytics: `scouting_report_started` (`from`: team_page, next_game,
+  reports; `opponent`: league, typed; `players`, `keys`, `game`), and
+  `playlist_created` with `surface: "report"`.
+
 ## Player photos (`packages/shared/lib/player-photos.ts`, `supabase/migrations/20261119100000_genius_players.sql`)
 
 A player's section shows their roster photo with the number as a badge on it; without a photo it shows the number circle as before. The player picker shows a small photo on each row.
@@ -187,15 +460,16 @@ A player's section shows their roster photo with the number as a badge on it; wi
   Draft. All / Shared / Drafts filter it (Shared includes ended ones), the
   search matches title and playlist name, and the newest change (report or
   draft) comes first. Shared rows show `openedLabel`, drafts their players.
-- A row opens the playlist in its Report view: the page navigates to
-  `/playlists` with `{ restore, view: "report" }`. Its menu (⋯ and
+- A row opens the report page (`/reports/:playlistId`, Back to Reports). Its menu (⋯ and
   right-click) copies the link, opens it in the browser (`#app`, not
   counted), shows the clips, or stops sharing (confirmed). An expired or
-  stopped report offers Share again, which adds `share: true` so the Report
-  view opens with the share sheet (`autoOpenShare`): an expired one keeps its
+  stopped report offers Share again, which opens the report page with `share: true`, so the
+  share sheet opens once the report is read (`autoOpenShare`): an expired one keeps its
   link (the publish updates its row), a stopped one gets a new one.
-- Home lists up to three live reports ("Shared reports", hidden when none),
-  and the share sheet's done step links to the page ("See all reports").
+- **New report** in the toolbar (once there is a report) and as the empty
+  state's action: see "Starting from a team".
+- Live reports are listed on the Reports page, and the share sheet's done step
+  links to it ("See all reports").
 - Analytics: `scouting_report_list_action` (action, status) for each row
   action, `scouting_report_revoked` with `via: "list"`; the page view is
   `page_viewed`.
@@ -290,9 +564,32 @@ the frame it was drawn on, with the drawing burned in on the export's 16:9
 does a drawn clip whose drawn poster fails. Publishing is the only step that makes anything public; cancelling
 before it publishes nothing. A staging build links to `http://localhost:3000`.
 
+## Published sections
+
+A report of sections publishes, still as `v: 1` (the publish function checks
+only the version, the sections array, the clip keys and the posters):
+`header.intro` (the summary), then a section per shown, non-empty block, of
+kind `keys` (a `keys` block of items, then clips), `actions` (text, clips),
+`player`, `profile` (a `profile` block: context, rows of label / own / place /
+allowed / place, lines, then clips), `games` (a `games` block of rows: date, opponent,
+home, result or null for a game to play) or `custom` (with its `title`, text,
+clips). Section ids are `keys`, `actions`, `profile`, `games`, `p1…`, `x1…`.
+Hidden sections and their clips are left out, and their clips aren't cut. The
+content key hashes the summary and each new section's kind and title only
+where they exist, so a report from before sections keeps its key; a
+republished report of sections reads "Changed since sharing" once.
+`parseScoutingReport` reads the new kinds and drops any it doesn't know;
+`reportSectionTitle` names them for the page, the jump bar and the editor.
+
+**Rollout order:** the web app (main, Vercel) before the desktop release, so a
+new report never meets the old page. The old page would drop the new sections
+and show the players and Team.
+
 ## The page (`apps/web/src/app/r/[token]/`)
 
-One scrolling document: header, then a section per player. Follows the system
+One scrolling document: the header with the summary, then the coach's
+sections (Keys as a numbered list, How they play as a table, Their games as a
+list, the rest as before). Follows the system
 theme on screen and prints light (A4, a player per page, posters for clips, a
 QR per player). `X-Robots-Tag`, `Referrer-Policy: no-referrer` and no-store come
 from `next.config.ts`; the link preview carries the title, opponent and counts,
@@ -343,6 +640,104 @@ never a player's name, stat or note.
   `scouting_report_page_viewed` never reached PostHog, because it fired before
   analytics had started; `trackEvent` now starts it itself, so nothing was
   recorded earlier.)
+
+## On players' phones (`supabase/migrations/20261124100000_scouting_report_recipients.sql`)
+
+A live report whose playlist is in a club goes to teams and people of that
+club; the mobile app lists it, draws it and records reading; the coach sees who
+read how much. FastScout's "Mobile Access" and "Mobile Usage" are the model.
+
+**Database.** Two tables written only by the functions (RLS on, no policies,
+no grants):
+- `scouting_report_recipients`: a report's targets, a team or a person each
+  (`team_id` xor `user_id`, unique per report), `sent_by`, `sent_at`.
+- `scouting_report_reads`: per report and person, `opened_at`,
+  `last_opened_at` and `watched_clip_keys`. Watched clips are kept by clip
+  **key** (the file), not by the page's `c1, c2` ids, so Update link, which
+  renumbers the ids, keeps what was watched; counts always intersect with the
+  report's current `clip_keys`.
+
+Who a report **reaches** (`_scouting_report_audience`): its direct people plus
+the members of its teams, who are in the report's club now, without its
+owner. Someone who leaves the team or the club stops seeing it; a stopped or
+expired report reaches no one.
+
+Functions (`authenticated` only, house style):
+- `send_scouting_report(report, team_ids[], user_ids[])`: the owner's live
+  report in a club with an unlocked licence; teams of that club, members of it.
+  Sending again to a target changes nothing. Pushes only those the report
+  reaches for the first time. Returns `{reached, notified}`. Errors:
+  `not_owner`, `report_not_live`, `report_not_in_club`, `license_locked`,
+  `team_not_in_report_org`, `recipient_not_in_org`, `no_recipients`,
+  `too_many_recipients` (200 targets).
+- `unsend_scouting_report(report, team | user)`, whatever the licence.
+- `notify_scouting_report_update(report)`: one push to everyone reached
+  ("Coach L updated the report"), offered after Update link.
+- `get_scouting_report_delivery(report)` (owner): `{clips, targets, readers}`,
+  readers being everyone reached with `openedAt` and `watched`.
+- `get_my_scouting_report_reach()`: per sent live report, reached and opened
+  (the Reports page's "Seen by 9 of 12").
+- `get_my_scouting_reports()`: the caller's live reports with opponent,
+  `game`, players, clips, sender, the team it came through, `opened_at` and
+  `watched_keys`.
+- `record_scouting_report_read(report, clip_key?)`: recipients only
+  (`not_recipient` otherwise); the open, or one watched clip (a key the report
+  doesn't hold is ignored).
+
+The content itself is still read with `get_scouting_report(id)`. Push:
+"Scouting report: Fryshuset" / "Coach L sent you the report for Sat 28 Nov"
+(the day from `header.game`, Stockholm time), data
+`{type: 'scouting_report', reportId}`.
+
+**`header.game`** (`{at, home}`), from the draft's `game`, is new in the
+published report: the app dates and orders reports by it. It is part of the
+content key only when present, so older reports keep theirs; the web page
+ignores it.
+
+**Shared logic** (`packages/shared/lib/scouting-report-inbox.ts`, tested):
+Upcoming (game not three hours past tip-off, or no game and sent this week)
+and Earlier; `featuredReport` (the next game's, else the newest unread) for the
+card on top of My playlists; progress by clip key; a section's clips as queue
+items; Seen by's wording and order. Wrappers in `scouting-report-inbox-db.ts`.
+
+**The app** (`apps/mobile`):
+- `lib/reports-store.tsx` holds the list beside the playlists store (refreshed
+  on foreground and on a push) and each opened report's page; the open and each
+  watched clip show at once and are sent in the background.
+- The sidebar's **Scouting reports** (players always; staff once one has
+  reached them) with the unread count, which the app badge adds to the new
+  playlists. `(tabs)/reports` lists Upcoming and Earlier with the playlists'
+  status ring.
+- **My playlists** shows `featuredReport` as a card above the feed while no
+  search or filter is on.
+- **The reader** (`reports/[id]`): the team as a large title, sender, game and
+  clips watched, the intro, a sticky chip row once there are three sections
+  (`reportJumpItems`), then each section: a player's photo, number and name,
+  their numbers as tiles in a fixed grid (four across, three at large text),
+  the note, the blocks (keys numbered and large, How they play as rows, games
+  as a list), and the clips as a rail of posters with Play all. Its foot says
+  the coach sees what was opened and watched. No links out (App Store
+  3.1.3(c)).
+- **The clips** (`reports/[id]/play`): the watch screen's layout and player
+  (`useClipQueue`, now generic over `QueueItem`: drawings, slow motion, speed
+  and the 90% watched rule as in playlists) over one section's clips, starting
+  at the clip tapped or the first not watched. No scrubbing, as for players on
+  playlists.
+- A push with `reportId` opens the reader (`NotificationsBridge`); so does
+  `scoutable://reports/<id>`.
+
+**The desktop**: the share sheet's link view gets **Players' phones**
+(`components/report/report-delivery.tsx`). Before a send: one line and Send to
+players, which opens the playlists' picker (`ShareRecipients`: the club's
+teams, then its members, players first). After: the targets as removable
+chips, + Add, Seen by (furthest first: "7 of 16", "Opened", "Not yet") and,
+after Update link in the same sheet, Notify players. A personal space says
+reports go to phones from a club space. Events: `scouting_report_sent`,
+`scouting_report_update_notified`; the app's `scouting_report_read`.
+
+Not built: email for players without the app, offline download, an "I've
+read it" button, reports in the web app's player view, staff other than the
+owner sending.
 
 ## Taking a report down
 

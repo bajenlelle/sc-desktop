@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useCallback, useState, useEffect, useMemo, useRef } from "react";
 import { trackEvent } from "@/lib/analytics";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, ChevronRight, Film, Loader2, X } from "lucide-react";
@@ -7,7 +7,10 @@ import { SyncPointPicker, type SeekRequest } from "@/components/sync-point-picke
 import { followsSummary, QuarterSyncPanel, quarterCopy } from "@/components/quarter-sync";
 import { describePeriodSyncs, videoLooksCut } from "@scoutable/shared/lib/period-sync";
 import { newestRequest } from "@scoutable/shared/lib/latest";
-import { isSuggestionPending, TipoffSuggestionStrip } from "@/components/tipoff-suggestion-strip";
+import { isSuggestionPending, offeredSeconds, TipoffSuggestionStrip } from "@/components/tipoff-suggestion-strip";
+import { FirstBasketPanel, FirstBasketSwitch, useFirstBasket } from "@/components/first-basket";
+import { firstScoreAfterS } from "@scoutable/shared/lib/sync-anchor";
+import { scanVideoCuts } from "@/lib/video-cut-scan";
 import { ImportGuideBubble } from "@/components/import/import-guide";
 import { usePublishImportGuide } from "@/lib/import-guide-store";
 import { AutoHeight } from "@/components/ui/auto-height";
@@ -31,8 +34,9 @@ import { usePlayerAccess } from "@/lib/player-access";
 import { activePass, importBadge, parseGameAccess, playerMeterLabel, type GameAccess, type GameBadge } from "@scoutable/shared/lib/player-access";
 import { ImportSuccessDialog, type ImportSummary } from "@/components/import-success-dialog";
 import { NT_LEAGUE_IDS } from "@scoutable/shared/lib/plan-tier";
-import { fetchGameData, getLeagueSchedule, NATIONAL_TEAM_LEAGUES } from "@/lib/basketball-api";
-import { useLeagues } from "@/lib/use-leagues";
+import { fetchGameData, getLeagueSchedule, getSeasonStages, NATIONAL_TEAM_LEAGUES } from "@/lib/basketball-api";
+import { matchProvider, PROFIXIO_SOURCE_PREFIX, seasonProvider } from "@scoutable/shared/lib/provider";
+import { PROFIXIO_IMPORT, useLeagues } from "@/lib/use-leagues";
 import { Sentry } from "@/lib/sentry";
 import type { ScheduleGame, League, Season, Stage } from "@/lib/basketball-api";
 import { LeaguePicker } from "@/components/league-picker";
@@ -218,7 +222,7 @@ export function UploadZone({
   const hasNtAccess = ntMemberships.length > 0;
   // Club leagues come from the edge function (see use-leagues); national teams
   // stay bundled — no competitionId, no data source decided.
-  const clubLeagues = useLeagues();
+  const clubLeagues = useLeagues({ withProfixio: PROFIXIO_IMPORT });
   // Memoised so the selection effect below fires when the catalogue actually
   // changes, not on every render.
   const leagueList = useMemo(
@@ -234,6 +238,45 @@ export function UploadZone({
   const [selectedSeason, setSelectedSeason] = useState<Season | null>(null);
   const [selectedStage, setSelectedStage] = useState<Stage | null>(null);
 
+  // A Profixio season's stages are its categories, fetched once it is chosen
+  // (a Genius season carries its own). Kept per season for the session.
+  const [fetchedStages, setFetchedStages] = useState<Record<string, Stage[] | "error">>({});
+  const stagesKey = (league: League | null, season: Season | null) => (league && season ? `${league.id}/${season.id}` : "");
+  const isProfixio = !!selectedSeason && seasonProvider(selectedSeason) === "profixio";
+  /** The stages a season offers: its own, or the categories fetched for it (empty until they are in). */
+  const stagesFor = (league: League | null, season: Season | null): Stage[] => {
+    if (!season) return [];
+    if (seasonProvider(season) !== "profixio") return season.stages;
+    const got = fetchedStages[stagesKey(league, season)];
+    return Array.isArray(got) ? got : [];
+  };
+  const seasonStages = stagesFor(selectedLeague, selectedSeason);
+  const stagesState = isProfixio ? fetchedStages[stagesKey(selectedLeague, selectedSeason)] : undefined;
+  useEffect(() => {
+    if (!selectedLeague || !selectedSeason || seasonProvider(selectedSeason) !== "profixio") return;
+    const key = stagesKey(selectedLeague, selectedSeason);
+    if (fetchedStages[key]) return;
+    let cancelled = false;
+    getSeasonStages(selectedLeague, selectedSeason)
+      .then((stages) => {
+        if (!cancelled) setFetchedStages((prev) => ({ ...prev, [key]: stages }));
+      })
+      .catch((err) => {
+        console.error("[categories]", err);
+        Sentry.captureException(err);
+        if (!cancelled) setFetchedStages((prev) => ({ ...prev, [key]: "error" }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLeague, selectedSeason]);
+  // Once a Profixio season's categories are in, the first is chosen (or the one already chosen kept).
+  useEffect(() => {
+    if (!isProfixio) return;
+    if (selectedStage && seasonStages.some((s) => s.id === selectedStage.id)) return;
+    setSelectedStage(seasonStages[0] ?? null);
+  }, [isProfixio, seasonStages]);
+
   // Select the first league once the list arrives (access props load async),
   // and re-resolve the current selection by id when the served catalogue
   // replaces the bundled one — otherwise selectedSeason keeps pointing at the
@@ -245,9 +288,8 @@ export function UploadZone({
     const season =
       (selectedSeason && league.seasons.find((s) => s.id === selectedSeason.id)) ??
       league.seasons[0];
-    const stage =
-      (selectedStage && season?.stages.find((s) => s.id === selectedStage.id)) ??
-      season?.stages[0];
+    const stages = stagesFor(league, season ?? null);
+    const stage = (selectedStage && stages.find((s) => s.id === selectedStage.id)) ?? stages[0];
     setSelectedLeague(league);
     setSelectedSeason(season ?? null);
     setSelectedStage(stage ?? null);
@@ -435,8 +477,26 @@ export function UploadZone({
   /** The coach has moved between quarters: the picker's seeks are theirs from then on. */
   const navigatedRef = useRef(false);
   const cutReportedRef = useRef(false);
-  // Shared hint lookup, then automatic detection, for the linked recording.
-  const tipoffSuggestion = useTipoffSuggestion(videoPath, selectedGame?.uuid, { surface: "import" });
+  // A Profixio game syncs on its first basket: its protocol has no tip-off (lib/profixio-import.ts).
+  const basketFirst = !!selectedGame?.uuid.startsWith(PROFIXIO_SOURCE_PREFIX);
+  // Shared hint lookup, then automatic detection, for the linked recording. Not for a
+  // basket-first game: a tip-off found in its video would be paired with its first basket.
+  const tipoffSuggestion = useTipoffSuggestion(basketFirst ? null : videoPath, selectedGame?.uuid, {
+    surface: "import",
+    // A scoreboard graphic with no clock is lined up with the feed's first points.
+    firstScoreAfterS: tipoffRealWorldTime ? firstScoreAfterS(playByPlayEvents, tipoffRealWorldTime) : null,
+  });
+  // Where the game's footage starts in a recording that jumps into it (lib/sync-anchor.ts); found when the first basket is set.
+  const [footageStart, setFootageStart] = useState<number | null>(null);
+  const firstBasket = useFirstBasket({
+    events: playByPlayEvents,
+    tipoffRealWorldTime,
+    videoPath,
+    surface: "import",
+    tipoffEstimate: syncSeconds ?? offeredSeconds(tipoffSuggestion.state),
+    seek: useCallback((seconds: number) => setQuarterSeek({ seconds, nonce: Date.now(), play: false }), []),
+    basketFirst,
+  });
   const [submitStatus, setSubmitStatus] = useState<"idle" | "saving" | "error">("idle");
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [importLimitDialogOpen, setImportLimitDialogOpen] = useState(false);
@@ -451,7 +511,13 @@ export function UploadZone({
   const [successOpen, setSuccessOpen] = useState(false);
 
   useEffect(() => {
-    if (!selectedLeague || !selectedSeason || !selectedStage) return;
+    if (!selectedLeague || !selectedSeason) return;
+    if (!selectedStage) {
+      // A Profixio season whose categories aren't in yet: no games from the last league meanwhile.
+      setScheduleGames([]);
+      setScheduleFor(null);
+      return;
+    }
     // Guarded like the duplicate-detection effect below: without it a fast
     // league switch can land the previous league's schedule.
     let cancelled = false;
@@ -550,12 +616,23 @@ export function UploadZone({
     );
   });
 
+  /** The game list's state: a Profixio season's categories load before its games do. */
+  const listStatus: "loading" | "idle" | "error" = isProfixio
+    ? stagesState === undefined
+      ? "loading"
+      : stagesState === "error"
+        ? "error"
+        : seasonStages.length === 0
+          ? "idle"
+          : scheduleStatus
+    : scheduleStatus;
+
   function handleLeagueChange(league: League) {
     if (selectedLeague && league.id === selectedLeague.id) return;
     leagueTouched.current = true;
     setSelectedLeague(league);
     setSelectedSeason(league.seasons[0] ?? null);
-    setSelectedStage(league.seasons[0]?.stages[0] ?? null);
+    setSelectedStage(stagesFor(league, league.seasons[0] ?? null)[0] ?? null);
     setSelectedGame(null);
     setSearchQuery("");
   }
@@ -565,13 +642,13 @@ export function UploadZone({
     if (!season || season.id === selectedSeason?.id) return;
     leagueTouched.current = true;
     setSelectedSeason(season);
-    setSelectedStage(season.stages[0] ?? null);
+    setSelectedStage(stagesFor(selectedLeague, season)[0] ?? null);
     setSelectedGame(null);
     setSearchQuery("");
   }
 
   function handleStageChange(stageId: string | null) {
-    const stage = selectedSeason?.stages.find((s) => s.id === stageId);
+    const stage = seasonStages.find((s) => s.id === stageId);
     if (!stage || stage.id === selectedStage?.id) return;
     leagueTouched.current = true;
     setSelectedStage(stage);
@@ -629,7 +706,7 @@ export function UploadZone({
     }
 
     try {
-      const data = await fetchGameData(season, game);
+      const data = await fetchGameData(season, game, seasonOverride ? null : selectedStage);
 
       const home = data.homeName || fallbackHome;
       const away = data.awayName || fallbackAway;
@@ -748,6 +825,7 @@ export function UploadZone({
       breaksCut,
       breaksCutChoice,
       periodSyncs,
+      footageStart,
       existing: existingMatch,
     });
     const syncPoint = storedMatch.syncPoint;
@@ -762,6 +840,7 @@ export function UploadZone({
         title: storedMatch.title,
         league: selectedLeague.name,
         season: selectedSeason?.label ?? null,
+        provider: matchProvider(storedMatch),
         source_game_id: storedMatch.sourceGameId ?? null,
         match_date: storedMatch.date,
         has_video: !!videoPath,
@@ -778,6 +857,8 @@ export function UploadZone({
         picked_from: pickedFromRef.current,
         team_game: !!selectedGame && fromTeamSide(selectedGame, allTeamIds) !== null,
       })
+      // The recording's jumps are looked for in the background; nothing waits on it (lib/video-cut-scan.ts).
+      if (videoPath) scanVideoCuts(videoPath);
       if (syncPoint) {
         // The confirmed offset becomes this recording's shared hint; never blocks the import.
         tipoffSuggestion.recordResolved(syncPoint.syncVideoTime);
@@ -837,6 +918,7 @@ export function UploadZone({
 
   // A new video or game starts the quarters over.
   useEffect(() => {
+    setFootageStart(null);
     setBreaksCutChoice(null);
     setPeriodSyncs({});
     setActivePeriod(1);
@@ -1091,12 +1173,12 @@ export function UploadZone({
                   required
                 />
               )}
-              {(selectedSeason?.stages.length ?? 0) > 1 && (
+              {seasonStages.length > 1 && (
                 <SingleSelectDropdown
-                  options={(selectedSeason?.stages ?? []).map((s) => ({ value: s.id, label: s.label }))}
+                  options={seasonStages.map((s) => ({ value: s.id, label: s.label }))}
                   value={selectedStage?.id ?? null}
                   onChange={handleStageChange}
-                  placeholder="Stage"
+                  placeholder={isProfixio ? "Category" : "Stage"}
                   required
                 />
               )}
@@ -1144,6 +1226,12 @@ export function UploadZone({
                       {formatDate(selectedGame.rawStartDateTime)}
                       {selectedGame.venueInfo?.name ? ` · ${selectedGame.venueInfo.name}` : ""}
                     </p>
+                    {/* A district protocol is thinner than a national league's: say so before the coach looks for rebounds. */}
+                    {selectedGame.uuid.startsWith(PROFIXIO_SOURCE_PREFIX) && (
+                      <p data-import="profixio-note" className="text-subheadline text-muted-foreground">
+                        This league records baskets, fouls and timeouts only.
+                      </p>
+                    )}
                   </div>
                 </div>
                 <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={clearSelectedGame}>
@@ -1166,20 +1254,20 @@ export function UploadZone({
                   onChange={(e) => setSearchQuery(e.target.value)}
                 />
 
-                {scheduleStatus === "loading" && (
+                {listStatus === "loading" && (
                   <div className="flex items-center justify-center gap-2 py-8 text-muted-foreground">
                     <Loader2 className="size-4 animate-spin" />
                     <span className="text-sm">Loading schedule…</span>
                   </div>
                 )}
 
-                {scheduleStatus === "error" && (
+                {listStatus === "error" && (
                   <p className="py-4 text-center text-sm text-destructive">
                     Failed to load schedule. Check your connection.
                   </p>
                 )}
 
-                {scheduleStatus === "idle" && (
+                {listStatus === "idle" && (
                   <div className="-mx-1 max-h-72 overflow-y-auto">
                     {filteredGames.length === 0 ? (
                       // An empty schedule (early in a season, before any game
@@ -1234,7 +1322,7 @@ export function UploadZone({
         <ImportGuideBubble at="video" />
         <StepLabel
           step={2}
-          title="Video and tip-off"
+          title={basketFirst ? "Video and first basket" : "Video and tip-off"}
           subtitle="Plays from your computer"
           done={!!videoPath && syncSeconds !== null}
         />
@@ -1309,34 +1397,51 @@ export function UploadZone({
                 <SyncPointPicker
                   videoPath={videoPath}
                   tipoffHint={tipoffLocalHint ?? undefined}
-                  copy={activeRow ? quarterCopy(activeRow) : undefined}
+                  copy={activeRow ? quarterCopy(activeRow) : firstBasket.active ? firstBasket.copy : undefined}
                   note={
                     activeRow?.anchor
                       ? `Look for ${activeRow.anchor.label}${localClock(activeRow.anchor.realWorldTime) ? `, around ${localClock(activeRow.anchor.realWorldTime)} on the wall clock` : ""}.`
                       : undefined
                   }
-                  confirmedSeconds={activeRow ? (activeRow.set ? activeRow.videoTime : null) : syncSeconds}
-                  momentKey={activeRow?.period ?? 1}
-                  onConfirm={(secs) => (activeRow ? confirmPeriod(activeRow.period, secs) : confirmQ1(secs))}
+                  confirmedSeconds={activeRow ? (activeRow.set ? activeRow.videoTime : null) : firstBasket.active ? firstBasket.confirmedFor(syncSeconds) : syncSeconds}
+                  momentKey={activeRow?.period ?? (firstBasket.active ? `basket-${firstBasket.index}` : 1)}
+                  onConfirm={(secs) => {
+                    if (activeRow) return confirmPeriod(activeRow.period, secs);
+                    if (!firstBasket.active) {
+                      // The tip-off is in the footage: the game's footage starts with the recording.
+                      setFootageStart(null);
+                      return confirmQ1(secs);
+                    }
+                    void firstBasket.set(secs).then((r) => {
+                      if (!r) return;
+                      confirmQ1(r.tip);
+                      setFootageStart(r.footageStart);
+                    });
+                  }}
                   // Q1: whichever came last, a quarter step back to the tip-off or the suggestion's "Use".
                   seekRequest={activeRow ? quarterSeek : newestRequest(quarterSeek, tipoffSuggestion.seekRequest)}
                   onUserAction={activeRow ? undefined : tipoffSuggestion.noteUserAction}
-                  hasPendingSuggestion={!activeRow && isSuggestionPending(tipoffSuggestion.state)}
+                  alternative={activeRow ? undefined : <FirstBasketSwitch fb={firstBasket} />}
+                  belowSet={activeRow ? undefined : <FirstBasketPanel fb={firstBasket} />}
+                  hasPendingSuggestion={!activeRow && !firstBasket.active && isSuggestionPending(tipoffSuggestion.state)}
                   suggestionSlot={
-                    activeRow ? undefined : (
-                      <TipoffSuggestionStrip
-                        state={tipoffSuggestion.state}
-                        onAccept={tipoffSuggestion.accept}
-                        onReject={tipoffSuggestion.reject}
-                        onCancel={tipoffSuggestion.cancel}
-                      />
+                    activeRow || firstBasket.active ? undefined : (
+                      <>
+                        <TipoffSuggestionStrip
+                          state={tipoffSuggestion.state}
+                          onAccept={tipoffSuggestion.accept}
+                          onReject={tipoffSuggestion.reject}
+                          onCancel={tipoffSuggestion.cancel}
+                          onUseBasket={firstBasket.available ? () => firstBasket.open("strip") : undefined}
+                        />
+                      </>
                     )
                   }
                 />
                 {syncSeconds !== null && periodRows.length > 0 && (
                   <div className="mt-4 border-t border-separator pt-4">
                     <QuarterSyncPanel
-                      q1Label="Tip-off"
+                      q1Label={basketFirst ? "First basket" : "Tip-off"}
                       q1Time={syncSeconds}
                       rows={periodRows}
                       active={breaksCut ? activePeriod : 1}
@@ -1357,7 +1462,7 @@ export function UploadZone({
 
       {existingMatch && (
         <p className="rounded-lg bg-fill-1 px-4 py-3 text-sm text-foreground">
-          Already in your library as{" "}
+          Already imported as{" "}
           <span className="font-semibold">{existingMatch.title}</span>. Importing again
           updates that game — events and rosters refresh, and your playlists keep working.
         </p>
@@ -1377,7 +1482,7 @@ export function UploadZone({
                     : !videoPath
                       ? { key: "video", text: "Choose the game's video to continue.", tone: "muted" }
                       : syncSeconds === null
-                        ? { key: "sync", text: "Set the tip-off to continue.", tone: "muted" }
+                        ? { key: "sync", text: basketFirst ? "Set a basket to continue." : "Set the tip-off to continue.", tone: "muted" }
                         : {
                             key: "ready",
                             text: [

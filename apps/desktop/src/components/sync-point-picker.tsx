@@ -77,6 +77,10 @@ export interface SyncPointPickerProps {
   confirmDisabledReason?: string;
   /** The user moved the playhead themselves (scrubber, steps or keys) to `seconds`, as opposed to playing. */
   onScrub?: (seconds: number) => void;
+  /** Beside the set button: another moment to set instead (the first basket, when the tip-off isn't in the video). */
+  alternative?: React.ReactNode;
+  /** Under the set row: what to look for when `alternative` changed it, shown where the click was. */
+  belowSet?: React.ReactNode;
 }
 
 export interface AnchorCopy {
@@ -144,6 +148,8 @@ export function SyncPointPicker({
   noteExtra,
   confirmDisabledReason,
   onScrub,
+  alternative,
+  belowSet,
 }: SyncPointPickerProps) {
   const copy = { ...TIPOFF_COPY, ...copyOverride };
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -496,6 +502,8 @@ export function SyncPointPicker({
           </motion.span>
         )}
       </AnimatePresence>
+      {/* Where the coach decides: looking for the moment and not finding it, the other way is beside the button. */}
+      {alternative}
       {onSkip && (
         <Button
           variant="ghost"
@@ -521,6 +529,7 @@ export function SyncPointPicker({
             {prompt}
             {suggestionSlot}
             {setRow}
+            {belowSet}
             <div className="flex min-h-0 flex-1 flex-col">{aside}</div>
           </div>
         </div>
@@ -534,6 +543,7 @@ export function SyncPointPicker({
       {suggestionSlot}
       {stage}
       {setRow}
+      {belowSet}
     </div>
   );
 }

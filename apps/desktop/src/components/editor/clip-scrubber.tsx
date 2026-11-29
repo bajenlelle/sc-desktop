@@ -4,6 +4,7 @@ import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import type { SlowRate } from "@scoutable/shared/lib/clip-timeline";
 import { clamp, rubberband } from "@scoutable/shared/lib/motion-math";
 import { formatClipTime } from "@scoutable/shared/lib/clip-timing";
+import { PlayheadClock } from "@scoutable/shared/lib/playhead-clock";
 import { cn } from "@/lib/utils";
 import { springs } from "@/lib/motion";
 import { useFrameSeek } from "./use-frame-seek";
@@ -11,7 +12,7 @@ import { useFrameSeek } from "./use-frame-seek";
 const THUMB_HIT = 10;
 
 /** A position in a whole game: "7:42", "1:32:10". Whole seconds, since an hour of footage isn't read in tenths. */
-function formatLongTime(seconds: number): string {
+export function formatLongTime(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -117,32 +118,66 @@ export function ClipScrubber({
   // Follow playback at the display rate (timeupdate is ~4 Hz in WKWebView),
   // only while it plays: paused (the controls show the whole time then),
   // one paint per change of position (a seek, a frame step, a new source).
-  // While scrubbing the pointer drives the thumb instead.
+  // While scrubbing the pointer drives the thumb instead. Playing, the thumb
+  // follows the frames on screen (requestVideoFrameCallback's media time),
+  // carried on between them by PlayheadClock: WebKit's currentTime stands
+  // still for a few hundred ms after a clip starts while the picture moves.
   useEffect(() => {
     let raf = 0;
+    let vfc = 0;
+    const clock = new PlayheadClock();
+    // The clock is following a stretch of playback (from a start, a jump while playing).
+    let running = false;
+    const watchesFrames = typeof video.requestVideoFrameCallback === "function";
+    const onPresented: VideoFrameRequestCallback = (now, meta) => {
+      // A frame left over from before a jump (WebKit reports one right after it) is not where the video is.
+      if (Math.abs(meta.mediaTime - video.currentTime) < 1) clock.observe(meta.mediaTime, now);
+      vfc = video.requestVideoFrameCallback(onPresented);
+    };
     const frame = () => {
-      if (!scrubRef.current) thumbX.set(fractionToX(paint(video.currentTime)));
+      if (scrubRef.current) return;
+      let t = video.currentTime;
+      if (running && !video.seeking) {
+        const now = performance.now();
+        // Where frames are reported, they alone say where the picture is: currentTime runs ahead of them.
+        if (!watchesFrames) clock.observe(t, now);
+        t = clock.advance(now, video.playbackRate);
+      }
+      thumbX.set(fractionToX(paint(t)));
     };
     const tick = () => {
       frame();
       raf = requestAnimationFrame(tick);
     };
-    const sync = () => {
+    const stop = () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (vfc) video.cancelVideoFrameCallback(vfc);
+      raf = 0;
+      vfc = 0;
+    };
+    const sync = (e?: Event) => {
       if (!video.paused && !video.ended) {
+        // Playback starting, or a jump while it plays: chase the picture from where the video is now.
+        const jumped = e?.type === "seeked" || e?.type === "loadedmetadata" || e?.type === "emptied";
+        if (!running || jumped) {
+          clock.reset(video.currentTime, performance.now());
+          running = true;
+        }
         if (!raf) raf = requestAnimationFrame(tick);
+        if (watchesFrames && !vfc) vfc = video.requestVideoFrameCallback(onPresented);
         return;
       }
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
+      running = false;
+      stop();
       frame();
     };
     fracRef.current = -1; // the fill is painted fresh for this clip
     sync();
-    const events = ["play", "playing", "pause", "ended", "seeked", "timeupdate", "loadedmetadata", "emptied"] as const;
+    const events = ["play", "playing", "pause", "ended", "seeking", "seeked", "timeupdate", "loadedmetadata", "emptied"] as const;
     for (const ev of events) video.addEventListener(ev, sync);
     return () => {
       for (const ev of events) video.removeEventListener(ev, sync);
-      if (raf) cancelAnimationFrame(raf);
+      stop();
     };
   }, [video, paint, fractionToX, thumbX]);
 
@@ -220,6 +255,9 @@ export function ClipScrubber({
     const settled = clamp(thumbX.get(), 0, width);
     if (settled !== thumbX.get()) animate(thumbX, settled, springs.settle);
     if (s.wasPlaying) video.play().catch(() => {});
+    // A press focuses the track (it has a tabindex); the keys go back to the player's, as in QuickTime. Tab still
+    // reaches the track for its own keys.
+    if (document.activeElement === trackRef.current) trackRef.current?.blur();
     onScrubEnd?.();
   }
 
@@ -243,7 +281,8 @@ export function ClipScrubber({
 
   return (
     <div className={cn("flex items-center gap-2", className)}>
-      <span ref={elapsedRef} className={cn(timeWidth, "text-right text-xs nums text-white/80", !showTimes && "hidden")}>
+      {/* dock-wide-only: a narrow dock gives the times' room to the track (the hover bubble still says it). */}
+      <span ref={elapsedRef} className={cn(timeWidth, "dock-wide-only text-right text-xs nums text-white/80", !showTimes && "hidden")}>
         {formatTime(elapsedNow)}
       </span>
       <div
@@ -363,7 +402,7 @@ export function ClipScrubber({
           </div>
         )}
       </div>
-      {showTimes && <span className={cn(timeWidth, "text-xs nums text-white/80")}>{formatTime(duration)}</span>}
+      {showTimes && <span className={cn(timeWidth, "dock-wide-only text-xs nums text-white/80")}>{formatTime(duration)}</span>}
     </div>
   );
 }

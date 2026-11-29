@@ -6,6 +6,7 @@
  */
 import { foldForSearch } from "./league-teams";
 import { formatCardDate } from "./stats-card";
+import type { ReportGame, ReportTeam } from "./report-draft";
 
 /** A published report as the list reads it (`scouting_reports`, owner only). */
 export interface ReportRow {
@@ -27,6 +28,10 @@ export interface ReportDraftRow {
   /** Null: the playlist's name. */
   title: string | null;
   players: number;
+  /** The league team the report was started for (lib/report-draft.ts); absent where it wasn't read. */
+  team?: ReportTeam | null;
+  /** The game it prepares for. */
+  game?: ReportGame | null;
 }
 
 export type ReportListStatus = "live" | "expired" | "stopped" | "draft";
@@ -46,6 +51,19 @@ export interface ReportListItem {
   players: number;
   /** The later of the report's and the draft's last change: the list's order. */
   changedAt: string;
+  /**
+   * The report owns its clips (its playlist is `kind = 'report'`, never listed
+   * as a playlist); false for a report made on a playlist the coach keeps.
+   */
+  ownClips: boolean;
+}
+
+/** A playlist as the list reads it: its name, and for a report's own clips their kind and when they were made. */
+export interface ReportListPlaylist {
+  id: string;
+  name: string;
+  kind?: "report";
+  createdAt?: string | null;
 }
 
 export type ReportListFilter = "all" | "shared" | "drafts";
@@ -61,10 +79,11 @@ const time = (iso: string) => new Date(iso).getTime();
 export function mergeReportList(
   reports: ReportRow[],
   drafts: ReportDraftRow[],
-  playlists: { id: string; name: string }[],
+  playlists: ReportListPlaylist[],
   now: Date,
 ): ReportListItem[] {
   const names = new Map(playlists.map((p) => [p.id, p.name]));
+  const byId = new Map(playlists.map((p) => [p.id, p]));
 
   const latest = new Map<string, ReportRow>();
   for (const r of reports) {
@@ -75,11 +94,17 @@ export function mergeReportList(
   const draftFor = new Map(drafts.filter((d) => names.has(d.playlistId)).map((d) => [d.playlistId, d]));
 
   const items: ReportListItem[] = [];
-  for (const playlistId of new Set([...latest.keys(), ...draftFor.keys()])) {
+  // A report's own clips are a report from the start, before its first edit writes a draft.
+  const ownReports = playlists.filter((p) => p.kind === "report").map((p) => p.id);
+  for (const playlistId of new Set([...latest.keys(), ...draftFor.keys(), ...ownReports])) {
     const playlistName = names.get(playlistId)!;
     const r = latest.get(playlistId);
     const d = draftFor.get(playlistId);
-    const changedAt = [r?.updatedAt, d?.updatedAt].filter((t): t is string => !!t).sort((a, b) => time(b) - time(a))[0];
+    const ownClips = byId.get(playlistId)?.kind === "report";
+    const changedAt =
+      [r?.updatedAt, d?.updatedAt].filter((t): t is string => !!t).sort((a, b) => time(b) - time(a))[0] ??
+      byId.get(playlistId)?.createdAt ??
+      now.toISOString();
     if (r) {
       const status: ReportListStatus = r.revokedAt
         ? "stopped"
@@ -90,26 +115,29 @@ export function mergeReportList(
         playlistId,
         playlistName,
         reportId: r.id,
-        title: r.title,
+        // The coach's name for it: a rename since sharing shows here at once (the link keeps its title until shared again).
+        title: d?.title ?? r.title,
         status,
         expiresAt: r.expiresAt,
         endedAt: status === "stopped" ? r.revokedAt : status === "expired" ? r.expiresAt : null,
         opens: r.opens,
         players: d?.players ?? 0,
         changedAt,
+        ownClips,
       });
-    } else if (d) {
+    } else {
       items.push({
         playlistId,
         playlistName,
         reportId: null,
-        title: d.title ?? playlistName,
+        title: d?.title ?? playlistName,
         status: "draft",
         expiresAt: null,
         endedAt: null,
         opens: 0,
-        players: d.players,
+        players: d?.players ?? 0,
         changedAt,
+        ownClips,
       });
     }
   }

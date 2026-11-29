@@ -11,9 +11,10 @@
  */
 import type { GameMarks } from "../types/game-marks";
 import type { PeriodMark, PlayByPlayEvent, SyncPoint } from "../types/match";
-import { computeVideoTime } from "./clip-timing";
+import { computeVideoTime, ownVideoTime } from "./clip-timing";
 import { isBookkeepingEvent, periodLabel } from "./events";
 import { periodSpans } from "./period-sync";
+import { lostInJump } from "./video-jumps";
 
 /**
  * How far ahead of the playhead a play already counts as "now". The feed
@@ -34,7 +35,10 @@ export interface TimedPlay {
   /** Where a click on the play starts playing: its pre-roll before it, never before 0. */
   start: number;
   /** Whether the play is inside the video file: "before" its start, "after" its end. */
-  reach: "in" | "before" | "after";
+  /** "lost": in the stretch a jump in the recording lost (lib/video-jumps.ts). */
+  reach: "in" | "before" | "after" | "lost";
+  /** The coach gave the play a place of its own in the video (SyncPoint.playTimes): the sync doesn't move it. */
+  own?: true;
 }
 
 export interface PeriodBand {
@@ -58,9 +62,16 @@ export interface GameTimeline {
   unplaced: number;
   /** Plays that land before the file starts (a recording that began after tip-off). */
   beforeStart: number;
+  /** Plays in a stretch a fixed jump in the recording lost (reach "lost"). */
+  lostInJumps: number;
   /** Plays that land past the end of the file (a video that skips the breaks, quarters not set). */
   pastEnd: number;
-  /** Two periods overlap on the video: a quarter's sync is wrong. */
+  /**
+   * Two periods' plays overlap on the video: a quarter's sync is wrong. Read
+   * off the plays, not the league's period times: a table that presses "stop
+   * period" after the stream has cut into the break puts a press where the
+   * video already shows the next quarter (docs/profixio.md).
+   */
   overlaps: boolean;
   /** A wall-clock moment of a period on the axis; null when it can't be placed. */
   timeOf: (realWorldTime: string | undefined | null, period: number) => number | null;
@@ -132,22 +143,28 @@ export function buildGameTimeline(input: {
   const plays: TimedPlay[] = [];
   let unplaced = 0;
   let beforeStart = 0;
+  let lostInJumps = 0;
   let pastEnd = 0;
   for (const event of events) {
-    const time = timeOf(event.realWorldTime, event.period);
+    const own = sync ? ownVideoTime(event, sync) : null;
+    const time = own ?? timeOf(event.realWorldTime, event.period);
     if (time === null || !Number.isFinite(time)) {
       unplaced++;
       continue;
     }
     let reach: TimedPlay["reach"] = "in";
-    if (sync && time < 0) {
+    // Before the recording, or before the game's footage begins in it (lib/sync-anchor.ts).
+    if (sync && time < (sync.footageStart ?? 0)) {
       reach = "before";
       beforeStart++;
     } else if (sync && duration !== null && time > duration) {
       reach = "after";
       pastEnd++;
+    } else if (sync && own === null && lostInJump(event, sync)) {
+      reach = "lost";
+      lostInJumps++;
     }
-    plays.push({ key: `${matchId}:${event.eventId}`, event, time, start: Math.max(0, time - preRoll), reach });
+    plays.push({ key: `${matchId}:${event.eventId}`, event, time, start: Math.max(0, time - preRoll), reach, ...(own !== null ? { own: true as const } : {}) });
   }
   plays.sort((a, b) => a.event.period - b.event.period || a.time - b.time || a.event.eventId - b.event.eventId);
 
@@ -155,13 +172,14 @@ export function buildGameTimeline(input: {
   byTime.sort((a, b) => plays[a].time - plays[b].time || plays[a].event.eventId - plays[b].event.eventId);
 
   // The periods as bands, each widened to hold its own plays (the league's
-  // period times and its plays' times can disagree by a few seconds).
+  // period times and its plays' times can disagree by a few seconds). A play
+  // the coach placed by hand is where it was found, not where its period is.
   const bands: PeriodBand[] = [];
   for (const span of spans) {
     let start = timeOf(new Date(span.start).toISOString(), span.period);
     let end = timeOf(new Date(span.end).toISOString(), span.period);
     for (const p of plays) {
-      if (p.event.period !== span.period) continue;
+      if (p.event.period !== span.period || p.own) continue;
       start = start === null ? p.time : Math.min(start, p.time);
       end = end === null ? p.time : Math.max(end, p.time);
     }
@@ -176,7 +194,26 @@ export function buildGameTimeline(input: {
     });
   }
   bands.sort((a, b) => a.period - b.period);
-  const overlaps = bands.some((b, i) => i > 0 && b.start < bands[i - 1].end - 1);
+
+  // Each period's own plays, end to end: what the overlap is judged on.
+  const playSpans = new Map<number, { start: number; end: number }>();
+  for (const p of plays) {
+    if (p.own) continue;
+    const span = playSpans.get(p.event.period);
+    playSpans.set(p.event.period, span ? { start: Math.min(span.start, p.time), end: Math.max(span.end, p.time) } : { start: p.time, end: p.time });
+  }
+  const ordered = bands.map((b) => playSpans.get(b.period)).filter((span): span is { start: number; end: number } => !!span);
+  const overlaps = ordered.some((span, i) => i > 0 && span.start < ordered[i - 1].end - 1);
+
+  // A band the league's period times stretch into the next one ends where that one starts, as long as its own
+  // plays end there too: the band shows the quarter, not when the table pressed stop.
+  for (let i = 0; i < bands.length - 1; i++) {
+    const band = bands[i];
+    const next = bands[i + 1];
+    if (band.end <= next.start) continue;
+    const ownEnd = playSpans.get(band.period)?.end ?? band.start;
+    band.end = Math.max(band.start, ownEnd, next.start);
+  }
 
   let domain: GameTimeline["domain"];
   if (sync) {
@@ -192,7 +229,7 @@ export function buildGameTimeline(input: {
     domain = { start, end: Math.max(end, start + 1) };
   }
 
-  return { axis: sync ? "video" : "wall", plays, byTime, bands, domain, unplaced, beforeStart, pastEnd, overlaps, timeOf };
+  return { axis: sync ? "video" : "wall", plays, byTime, bands, domain, unplaced, beforeStart, lostInJumps, pastEnd, overlaps, timeOf };
 }
 
 /** The time-ordered plays a filter keeps: what the lookups below search when a filter is on. */

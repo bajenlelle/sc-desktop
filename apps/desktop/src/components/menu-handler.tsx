@@ -18,15 +18,18 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { whatsNewUrl } from "@scoutable/shared/lib/release-notes";
 import { useTheme } from "next-themes";
-import { GO_PAGES, goKeyOrder, isBrowserShortcut, menuIdForChord, type GoPage } from "@scoutable/shared/lib/menu-shortcuts";
+import { GO_PAGES, goKeyOrder, historyKeyFor, isBrowserShortcut, menuIdForChord, type GoPage } from "@scoutable/shared/lib/menu-shortcuts";
+import { canGoForward } from "@scoutable/shared/lib/nav-history";
+import { markNextNavRoot, navBack, navForward, useNavHistory } from "@/lib/nav-history";
 import { useAuth } from "@/lib/auth-context";
 import { createClient } from "@/lib/supabase/client";
 import { interactiveUpdateCheck } from "@/lib/updates";
 import { IS_MACOS } from "@/lib/platform";
 import { menuAppearanceFor } from "@scoutable/shared/lib/appearance";
 import { toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar-store";
-import { toggleBrowser, useBrowserCollapsed } from "@/lib/playlist-browser-store";
+import { reportSections, toggleBrowser, useBrowserCollapsed } from "@/lib/playlist-browser-store";
 import { toggleQuickSearch } from "@/lib/quick-search-store";
+import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 
 const ZOOM_KEY = "scoutable_zoom";
 const ZOOM_MIN = 0.5;
@@ -40,7 +43,7 @@ const ZOOM_STEP = 0.1;
 const HAS_NATIVE_MENU = IS_MACOS;
 
 /** Items only coaches/admins can use (mirrors the sidebar's gating). */
-const COACH_ADMIN_IDS = ["new-playlist", "add-game", "go-home", "go-playlists", "go-reports", "go-library", "go-teams", "search"];
+const COACH_ADMIN_IDS = ["new-playlist", "add-game", "go-playlists", "go-reports", "go-library", "go-teams", "search"];
 
 /** Mirror of each item's native enablement, consulted by the keyboard fallback. */
 const enabledIds = new Map<string, boolean>();
@@ -48,6 +51,17 @@ const enabledIds = new Map<string, boolean>();
 function storedZoom(): number {
   const raw = Number(localStorage.getItem(ZOOM_KEY));
   return raw >= ZOOM_MIN && raw <= ZOOM_MAX ? raw : 1;
+}
+
+/** A field the keys type into (where ⌘← and Alt+← move the caret, not the page). */
+function isTextEntry(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  const tag = target.tagName;
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag !== "INPUT") return false;
+  const type = (target as HTMLInputElement).type;
+  return !["checkbox", "radio", "button", "submit", "reset", "range", "color", "file"].includes(type);
 }
 
 function setEnabled(id: string, enabled: boolean) {
@@ -135,6 +149,11 @@ export function MenuHandler() {
   const { theme, setTheme } = useTheme();
   const zoomRef = useRef(storedZoom());
 
+  // A page this build doesn't release leaves the Go menu (lib/release-flags.ts).
+  useEffect(() => {
+    if (HAS_NATIVE_MENU && !HIGHLIGHTS_PAGE) invoke("menu_remove_go_item", { id: "go-highlights" }).catch(() => {});
+  }, []);
+
   // Zoom is a webview-level factor; re-apply the persisted value on startup.
   useEffect(() => {
     if (zoomRef.current !== 1) {
@@ -163,6 +182,13 @@ export function MenuHandler() {
         return;
       }
       switch (id) {
+        // Back and Forward through the pages walked (lib/nav-history.ts).
+        case "nav-back":
+          navBack();
+          break;
+        case "nav-forward":
+          navForward();
+          break;
         case "settings":
           navigate("/settings");
           break;
@@ -173,25 +199,33 @@ export function MenuHandler() {
         case "add-game":
           navigate("/upload");
           break;
-        case "go-home":
-          navigate("/");
-          break;
         case "go-playlists":
+          markNextNavRoot();
           navigate("/playlists");
           break;
         case "go-reports":
+          markNextNavRoot();
           navigate("/reports");
           break;
         case "go-my-playlists":
+          markNextNavRoot();
           navigate("/my-playlists");
           break;
         case "go-library":
+          markNextNavRoot();
           navigate("/matches");
           break;
         case "go-teams":
+          markNextNavRoot();
           navigate("/teams");
           break;
+        case "go-highlights":
+          if (!HIGHLIGHTS_PAGE) break;
+          markNextNavRoot();
+          navigate("/highlights");
+          break;
         case "go-organization":
+          markNextNavRoot();
           navigate("/organization");
           break;
         case "new-playlist":
@@ -205,7 +239,9 @@ export function MenuHandler() {
           toggleSidebar();
           break;
         case "toggle-playlist-browser":
-          toggleBrowser();
+          // The page's second sidebar: a report's Sections panel where one is shown, else the playlist browser.
+          if (reportSections.isPresent()) reportSections.toggle();
+          else toggleBrowser();
           break;
         case "fullscreen-player":
           window.dispatchEvent(new CustomEvent("player-fullscreen-toggle"));
@@ -295,18 +331,57 @@ export function MenuHandler() {
       else unlisten = fn;
     });
     if (!HAS_NATIVE_MENU) window.addEventListener("keydown", onKeyDown);
+
+    // Back and Forward by the arrows (⌘← ⌘→ on a Mac, Alt+← Alt+→ on Windows), from anywhere but a text field,
+    // where they move the caret; a list or player that took the key first keeps it.
+    function onHistoryKey(e: KeyboardEvent) {
+      if (e.defaultPrevented || isTextEntry(e.target)) return;
+      const id = historyKeyFor(e, IS_MACOS);
+      if (!id) return;
+      e.preventDefault();
+      // One step per press: a held key's repeats would outrun the router.
+      if (e.repeat) return;
+      runMenuAction(id);
+    }
+    // The mouse's side buttons, on release, as browsers do: WebView2 would step its own history on the same
+    // release too, and the router would follow it a second time.
+    function onMouseUp(e: MouseEvent) {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      runMenuAction(e.button === 3 ? "nav-back" : "nav-forward");
+    }
+    function onMouseDown(e: MouseEvent) {
+      if (e.button === 3 || e.button === 4) e.preventDefault();
+    }
+    window.addEventListener("keydown", onHistoryKey);
+    window.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("mousedown", onMouseDown);
     return () => {
       cancelled = true;
       unlisten?.();
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onHistoryKey);
+      window.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("mousedown", onMouseDown);
     };
   }, [navigate, setTheme]);
+
+  // Back and Forward are on while there is a page that way.
+  const nav = useNavHistory();
+  const canBack = nav.index > 0;
+  const canForward = canGoForward(nav);
+  useEffect(() => {
+    setEnabled("nav-back", canBack);
+    setEnabled("nav-forward", canForward);
+  }, [canBack, canForward]);
 
   // Role/route gating — items are disabled, never removed (macOS convention).
   const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
   useEffect(() => {
     for (const id of COACH_ADMIN_IDS) setEnabled(id, isCoachOrAdmin);
     setEnabled("go-my-playlists", !!user && !activeOrgIsPersonal);
+    // A player's own highlights live in their personal space (pages/highlights.tsx), in builds that release it.
+    setEnabled("go-highlights", HIGHLIGHTS_PAGE && !!user && activeOrgIsPersonal);
     // Club staff only — role alone would enable it in personal spaces, where
     // there is no organization to manage.
     setEnabled("go-organization", activeOrgCanManage);
@@ -317,12 +392,14 @@ export function MenuHandler() {
   // are known, so the keys don't pass through a sidebar nobody sees on the way.
   useEffect(() => {
     if (!user || profileLoading || !activeOrgId) return;
-    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal }));
+    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE }));
   }, [user, profileLoading, activeOrgId, isCoachOrAdmin, activeOrgIsPersonal]);
 
+  // A report with its Sections panel to show (components/report/report-view.tsx) takes ⌘B.
+  const sectionsPresent = reportSections.usePresent();
   useEffect(() => {
     const onGame = /^\/matches\/[^/]+$/.test(pathname);
-    setEnabled("toggle-playlist-browser", pathname === "/playlists");
+    setEnabled("toggle-playlist-browser", pathname === "/playlists" || (sectionsPresent && /^\/reports\/[^/]+$/.test(pathname)));
     // Every player: the editor, the watch view of a shared playlist, and the game view.
     setEnabled("fullscreen-player", pathname === "/playlists" || pathname === "/my-playlists" || onGame);
     // The open games' items follow the games themselves (components/game/game-tab-keys.tsx); Show Clip in Game
@@ -333,16 +410,18 @@ export function MenuHandler() {
     // keep a stale "off" — the page decides, through its own listener.
     if (pathname !== "/playlists") setEnabled("export-playlist", false);
     else enabledIds.delete("export-playlist");
-  }, [pathname]);
+  }, [pathname, sectionsPresent]);
 
   const sidebarCollapsed = useSidebarCollapsed();
   const browserCollapsed = useBrowserCollapsed();
+  const sectionsCollapsed = reportSections.useCollapsed();
   useEffect(() => {
     setText("toggle-sidebar", sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar");
   }, [sidebarCollapsed]);
   useEffect(() => {
-    setText("toggle-playlist-browser", browserCollapsed ? "Show Playlists" : "Hide Playlists");
-  }, [browserCollapsed]);
+    if (sectionsPresent) setText("toggle-playlist-browser", sectionsCollapsed ? "Show Sections" : "Hide Sections");
+    else setText("toggle-playlist-browser", browserCollapsed ? "Show Playlists" : "Hide Playlists");
+  }, [browserCollapsed, sectionsCollapsed, sectionsPresent]);
 
   useEffect(() => {
     invoke("menu_sync_theme", { theme: menuAppearanceFor(theme) }).catch(() => {});

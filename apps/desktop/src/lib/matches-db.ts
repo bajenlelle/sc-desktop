@@ -38,8 +38,8 @@ export const listEventsForMatchesChecked = (matchIds: string[], opts?: { require
 // Announced so open pages (playlists' matchLookup, Library badges) pick up
 // the new sync point without a remount. Returns the shared-clip invalidation
 // count so callers can tell the coach a re-upload is due.
-export const updateSyncPoint = async (matchId: string, syncPoint: SyncPoint | null) => {
-  const result = await db.updateSyncPoint(c(), matchId, syncPoint);
+export const updateSyncPoint = async (matchId: string, syncPoint: SyncPoint | null, opts?: { moved?: boolean }) => {
+  const result = await db.updateSyncPoint(c(), matchId, syncPoint, opts);
   window.dispatchEvent(new CustomEvent("matches-changed"));
   return result;
 };
@@ -67,7 +67,7 @@ export const deleteMatch = async (matchId: string) => {
   await db.deleteMatch(c(), matchId);
   window.dispatchEvent(new CustomEvent("matches-changed"));
 };
-// Announced so open pages (Library, Home, Add clips) move the game in or out of
+// Announced so open pages (Library, Add clips) move the game in or out of
 // their lists. Returns the stored archived_at (null = back in the library).
 export const setMatchArchived = async (matchId: string, archived: boolean) => {
   const archivedAt = await db.setMatchArchived(c(), matchId, archived);

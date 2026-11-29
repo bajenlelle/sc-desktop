@@ -10,13 +10,14 @@
  * "Södertälje BBK vs Köping Stars" (and, for the first test, one of those or
  * "Nässjö Basket vs Norrköping Dolphins" that no playlist on the account has
  * clips from, so the page doesn't read it when it loads). Creates the playlist
- * `headless-<port> plays` and deletes it afterwards. The failure is the
+ * `headless-<port>-<slot> plays` and deletes it afterwards. The failure is the
  * page's own read of one game's plays, rewritten in the browser: nothing on
  * staging fails.
  */
 import type { Locator, Page, Route } from "@playwright/test";
 import {
-  PORT,
+  addSheetRows,
+  owned,
   addClipsSheet,
   createPlaylist,
   deleteOwnRowsNamed,
@@ -24,6 +25,7 @@ import {
   expect,
   gameTrigger,
   goViaSidebar,
+  newPlaylistWithClips,
   openAddClips,
   pickOnlyGame,
   playlistClips,
@@ -36,7 +38,7 @@ import {
   waitForQuiet,
 } from "../helpers";
 
-const PLAYLIST = `headless-${PORT} plays`;
+const PLAYLIST = owned("plays");
 const LULEA = "BC Luleå vs Köping Stars";
 const SODERTALJE = "Södertälje BBK vs Köping Stars";
 const NASSJO = "Nässjö Basket vs Norrköping Dolphins";
@@ -115,9 +117,8 @@ test("clips added from a game the page had not loaded show in the editor", async
   await pickOnlyGame(page, sheet, game!);
   const keys = [...(await readSheetRows(sheet)).keys()].slice(0, 3);
   expect(keys, "the game lists three plays to tick").toHaveLength(3);
-  for (const key of keys) await (await sheetRow(sheet, key)).getByRole("checkbox", { name: "Select" }).click();
   const editorStates = await watchEditorList(page);
-  await sheet.getByRole("button", { name: "Add 3 clips", exact: true }).click();
+  await addSheetRows(sheet, keys);
   await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(sheet).toBeHidden();
 
@@ -162,13 +163,13 @@ test("a game whose plays can't be read is named, and the others are listed", asy
   await pressGame(page, sheet, SODERTALJE);
   await expect(failed, "the game whose plays didn't come is named").toBeVisible({ timeout: 30_000 });
   await expect(tryAgain).toBeVisible();
-  await expect(sheet.getByText("Loading clips…")).toHaveCount(0);
+  await expect(sheet.getByText("Loading plays…")).toHaveCount(0);
   // Picking it alone again is a retry: it is read again (and fails again), never left loading.
   const readsBefore = failedReads;
   await pressGame(page, sheet, SODERTALJE);
   await expect.poll(() => failedReads, { message: "choosing the failed game again reads it again" }).toBeGreaterThan(readsBefore);
   await expect(failed, "it is named again").toBeVisible({ timeout: 30_000 });
-  await expect(sheet.getByText("Loading clips…")).toHaveCount(0);
+  await expect(sheet.getByText("Loading plays…")).toHaveCount(0);
 
   // Tick the first game too: its plays are listed, and the second game is named.
   await gameTrigger(sheet).click();
@@ -180,7 +181,7 @@ test("a game whose plays can't be read is named, and the others are listed", asy
   await expect(gameTrigger(sheet)).toHaveText("2 games");
   await expect(failed, "the game whose plays didn't come is named").toBeVisible({ timeout: 30_000 });
   await expect(tryAgain).toBeVisible();
-  await expect(sheet.getByText("Loading clips…")).toHaveCount(0);
+  await expect(sheet.getByText("Loading plays…")).toHaveCount(0);
   expect(await eventCount(sheet), "the first game's plays are listed").toBe(lulea);
   await shot(page, `${browserName}-M-failed-game`);
 
@@ -200,8 +201,8 @@ test("coming back to Playlists within a session, Add clips lists its plays", asy
   await sheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(sheet).toBeHidden();
 
-  await goViaSidebar(page, "Library");
-  await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible({ timeout: 30_000 });
+  await goViaSidebar(page, "Games");
+  await expect(page.getByRole("heading", { level: 1, name: "Games" })).toBeVisible({ timeout: 30_000 });
   await goViaSidebar(page, "Playlists");
   const row = page.locator(`[data-playlist-id="${playlistId}"]`).first();
   await expect(row, "the spec's playlist is listed").toBeVisible({ timeout: 30_000 });
@@ -210,4 +211,16 @@ test("coming back to Playlists within a session, Add clips lists its plays", asy
   sheet = addClipsSheet(page);
   await expect(sheet).toBeVisible();
   await waitForPlays(sheet);
+});
+
+test("a play already in the playlist shows ✓ at full contrast and has no +", async ({ page }) => {
+  const [key] = await newPlaylistWithClips(page, PLAYLIST, { count: 1 });
+  await page.getByRole("button", { name: "Add clips", exact: true }).first().click();
+  const sheet = addClipsSheet(page);
+  await expect(sheet.getByRole("grid", { name: "Events" }).getByRole("row").first()).toBeVisible({ timeout: 30_000 });
+  const row = await sheetRow(sheet, key);
+  await expect(row.getByLabel("Already in this playlist")).toBeVisible();
+  await expect(row.getByRole("button", { name: "Add to this playlist" })).toHaveCount(0);
+  expect(await row.evaluate((el) => Number(getComputedStyle(el).opacity))).toBe(1);
+  expect(Math.round((await row.boundingBox())!.height)).toBe(32);
 });

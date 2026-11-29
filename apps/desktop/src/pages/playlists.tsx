@@ -1,17 +1,20 @@
+import { PlaysCountLine } from "@/components/plays/plays-count-line";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useAuth } from "@/lib/auth-context";
 import { trackEvent } from "@/lib/analytics";
+import { announcePlaylistsChanged } from "@/lib/playlist-events";
 import { afterSyncChange, CLIPS_PATCHED_EVENT, isSyncRefreshRunning, type ClipPatch } from "@/lib/sync-change";
 import { describeShift, SyncFixPanel } from "@/components/editor/sync-fix-sheet";
 import { joinNames, quartersMoved, type SyncFixScope } from "@scoutable/shared/lib/sync-reach";
 import { sameSyncPoint, videoLooksCut } from "@scoutable/shared/lib/period-sync";
 import { Sentry } from "@/lib/sentry";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   ChevronDown,
   ChevronRight,
+  Film,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -28,6 +31,7 @@ import {
   Snail,
   Tag,
   VideoOff,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VideoPlaceholder } from "@/components/video-placeholder";
@@ -40,11 +44,13 @@ import { DrawBar } from "@/components/editor/draw-bar";
 import { SlowBar } from "@/components/editor/slow-bar";
 import { useDrawSession } from "@/components/editor/use-draw-session";
 import { useClipEffects, type EffectDrawing } from "@/lib/use-clip-effects";
-import { HOLD_DEFAULT, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
+import { HOLD_DEFAULT, withDrawing, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import {
-  SLOW_DEFAULT_LENGTH,
   SLOW_MAX_LENGTH,
-  SLOW_MIN_LENGTH,
+  clampSlowLength,
+  slowAtPlayhead,
+  slowRoom as slowRoomIn,
+  slowStartingAt,
   type SlowRate,
   type SlowSection,
   type SlowSpan,
@@ -54,6 +60,10 @@ import { StatsCardInspector } from "@/components/editor/stats-card-inspector";
 import type { ScoutingReportRun } from "@/components/editor/scouting-report-dialog";
 import { ReportView } from "@/components/report/report-view";
 import { generateScoutingReport, type GenerateOutcome } from "@/lib/scouting-report";
+import type { ReportSeasonSnapshot } from "@scoutable/shared/lib/scouting-report";
+import { reportPath, type ReportPageState } from "@/pages/report";
+import { getReportDraft } from "@/lib/report-drafts-db";
+import { createReportFromPlaylist } from "@/lib/team-report";
 import { getMyScoutingReport, type MyScoutingReport } from "@/lib/scouting-reports-db";
 import { isLiveReport, sharedStatusLabel } from "@scoutable/shared/lib/scouting-reports-db";
 import { defaultOpponent, type ReportDraft } from "@scoutable/shared/lib/report-draft";
@@ -119,7 +129,13 @@ import { PurchaseSheet } from "@/components/purchase-sheet";
 import { usePlayerAccess } from "@/lib/player-access";
 import { canExport } from "@scoutable/shared/lib/player-access";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
-import { PlaylistFilterBar, EMPTY_QUEUE_FILTERS, queueFiltersActive, type QueueFilters } from "@/components/playlist-filter-bar";
+import { usePlaylistFilters, EMPTY_QUEUE_FILTERS, queueFiltersActive, type QueueFilters } from "@/components/playlist-filter-bar";
+import { usePlayMoments } from "@/components/plays/use-play-moments";
+import { matchesPlay } from "@scoutable/shared/lib/play-filters";
+import { playersByTeam } from "@scoutable/shared/lib/clip-filters";
+import { applyPresetFilters as applyPreset, presetLabelsGone as presetLabelsMissing, type FilterPreset as SavedFilters } from "@scoutable/shared/lib/filter-presets";
+import { useFilterPresets } from "@/lib/use-filter-presets";
+import { FilterPresetsMenu } from "@/components/filter-presets-menu";
 import type { OrgTeam, UserProfile } from "@/types/org";
 import {
   ContextMenu,
@@ -154,12 +170,16 @@ import { buildShipSegments, DEFAULT_POST_ROLL, DEFAULT_PRE_ROLL, demoShipBlockRe
 import { onUploaded, shipScheduler } from "@/lib/background-ship";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import type { Playlist, PlaylistFolder, PlaylistItem, PlaylistClipItem, PlaylistTextCard, PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
-import { isClipItem } from "@/types/match";
+import { isClipItem, isReportClips } from "@/types/match";
 import { toast } from "sonner";
-import { recentOpensScope, rememberOpened } from "@/lib/recent-opens";
+import { readRecentOpens, recentOpensScope, rememberOpened } from "@/lib/recent-opens";
+import { lastOpenedPlaylist } from "@scoutable/shared/lib/recent-opens";
+import { usePageTitle } from "@/lib/nav-history";
+import { GameLink } from "@/components/entity-link";
+import { useRecalled, useRememberPage } from "@/lib/page-memory";
 import { Page } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
-import { BackButton, EditorToolbar, type BackToGame } from "@/components/editor/editor-toolbar";
+import { EditorToolbar } from "@/components/editor/editor-toolbar";
 import { PlayerStage } from "@/components/editor/player-stage";
 import { usePersistentVideo } from "@/components/editor/use-persistent-video";
 import { ClipRow, TextCardRow } from "@/components/editor/clip-rows";
@@ -310,13 +330,15 @@ function writeStatsHintDismissed(ids: ReadonlySet<string>): void {
 }
 
 export function PlaylistsPage() {
-  const { user, activeOrgId, activeOrgPlan, activeOrgRole, activeOrgIsPersonal, myOrgs, profile, profileLoading, expectPlanChange } = useAuth();
+  const { user, activeOrgId, activeOrgPlan, activeOrgRole, activeOrgIsPersonal, myOrgs, setActiveOrg, profile, profileLoading, expectPlanChange } = useAuth();
   // Export opens for paid plans, and for a Free space once anything is bought
   // (a single game; a Pro subscription only while it lasts).
   const { access: playerAccess, playerMode } = usePlayerAccess();
   const exportAllowed = canExport(activeOrgPlan, playerAccess);
   const navigate = useNavigate();
   const location = useLocation();
+  // The playlist this page was left on, when it is shown again from the history (lib/page-memory.ts).
+  const kept = useRecalled<{ playlistId: string | null }>("editor-playlist");
   const canAccess = activeOrgIsPersonal || activeOrgRole === "coach" || activeOrgRole === "admin";
 
   useEffect(() => {
@@ -324,18 +346,6 @@ export function PlaylistsPage() {
     if (activeOrgId && !canAccess) navigate("/my-playlists", { replace: true });
   }, [activeOrgId, canAccess, profileLoading, navigate]);
 
-  // A new arrival on this page without a game behind it (the sidebar, a
-  // link) drops the way back; the page's own clearing of the state doesn't.
-  const seenLocationKeyRef = useRef(location.key);
-  useEffect(() => {
-    if (location.key === seenLocationKeyRef.current) return;
-    seenLocationKeyRef.current = location.key;
-    if (clearingStateRef.current) {
-      clearingStateRef.current = false;
-      return;
-    }
-    if (!(location.state as { from?: unknown } | null)?.from) setBackTo(null);
-  }, [location.key, location.state]);
   const [matches, setMatches] = useState<StoredMatch[]>([]);
   // Games in another space that this space's playlists have clips on: a
   // personal playlist whose game moved to a club, or a club playlist with a
@@ -368,6 +378,11 @@ export function PlaylistsPage() {
   // handlers' membership checks read state that lags the network call.
   const clipAddInFlightRef = useRef<Set<string>>(new Set());
   const [selected, setSelected] = useState<Playlist | null>(null);
+  // Kept as an object: left on the list (no playlist) is kept too, and is not "nothing kept".
+  const leftOn = useMemo(() => ({ playlistId: selected?.id ?? null }), [selected?.id]);
+  useRememberPage("editor-playlist", leftOn);
+  // The name the next page's back button gives this page: the playlist open in it.
+  usePageTitle(selected?.name ?? "Playlists");
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
   const [activeEventId, setActiveEventId] = useState<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -470,6 +485,13 @@ export function PlaylistsPage() {
   // Getting Started checklist arrival: which button to pulse until clicked
   // or a few seconds pass.
   const [onboardingHighlight, setOnboardingHighlight] = useState<"add-clips" | "export" | "share" | null>(null);
+  const highlightTimerRef = useRef<number | undefined>(undefined);
+  /** Pulses the Getting Started step's button for a few seconds (the `highlight` a step navigates with). */
+  function applyHighlight(kind: "add-clips" | "export" | "share") {
+    window.clearTimeout(highlightTimerRef.current);
+    setOnboardingHighlight(kind);
+    highlightTimerRef.current = window.setTimeout(() => setOnboardingHighlight(null), 6000);
+  }
   /** The game a "Build a playlist" came from: the next Add clips starts on it, once. */
   const [addClipsFrom, setAddClipsFrom] = useState<string | null>(null);
   const [sendToPhoneOpen, setSendToPhoneOpen] = useState(false);
@@ -495,14 +517,6 @@ export function PlaylistsPage() {
   }, [resumeExport, exportAllowed]);
   // Vertical-crop editor: overlay visible + "export view" dim toggle.
   const [cropMode, setCropMode] = useState(false);
-  /**
-   * The game page this visit came from (its "Open playlist" or "Build a
-   * playlist"): the toolbar leads with "‹ {game}" back to it. Only for this
-   * arrival: a reload or a sidebar navigation drops it.
-   */
-  const [backTo, setBackTo] = useState<BackToGame | null>(null);
-  /** The page's own replace that clears the one-shot state: not an arrival that drops `backTo`. */
-  const clearingStateRef = useRef(false);
   const [cropDimmed, setCropDimmed] = useState(false);
   // Trim: the playing clip's ends on handles over the player (ClipTrimmer).
   // Nothing plays or advances on its own meanwhile (trimActiveRef).
@@ -564,7 +578,9 @@ export function PlaylistsPage() {
   const [clipAssignments, setClipAssignments] = useState<Map<string, Set<string>>>(new Map());
   // In-playlist filter lens (transient — reset on playlist switch).
   const [queueFilters, setQueueFilters] = useState<QueueFilters>({ ...EMPTY_QUEUE_FILTERS });
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  // The Filter popover inside the bar, and its search (⌘F opens both).
+  const [filterPopoverOpen, setFilterPopoverOpen] = useState(false);
+  const filterSearchRef = useRef<HTMLInputElement | null>(null);
 
   // Clip drag: what the pointer engine (use-list-drag.ts) is hovering. The
   // list gap only shows for an empty list (rows open the gap themselves);
@@ -789,30 +805,25 @@ export function PlaylistsPage() {
       share?: boolean;
       /** Set by a game page's "Build a playlist": the next Add clips starts on this game. */
       addClipsFrom?: string;
-      /** Set by a game page: the toolbar's "‹ {title}" goes back to it. */
-      from?: { matchId: string; title: string };
+      /** Set by the report page's Edit clip: this clip is the selected row. */
+      reveal?: string;
     } | null;
     const restore = state?.restore;
     if (restore && state?.view === "report") {
-      pendingReportRef.current = restore.playlistId;
-      setShareOnOpen(state.share ? restore.playlistId : null);
+      // The report has its own page now (pages/report.tsx): a link from before it goes there.
+      navigate(reportPath(restore.playlistId), { replace: true, state: { share: !!state.share } satisfies ReportPageState });
+      return;
     }
+    if (state?.reveal) pendingRevealKeyRef.current = state.reveal;
     const createNew = state?.createNew;
     // One-shot flags: clear them from the history entry once read, or a
     // remount of this page would restore/reship/create all over again.
     if (state) {
-      clearingStateRef.current = true;
       navigate(location.pathname, { replace: true, state: null });
     }
-    const from = state?.from;
-    setBackTo(from ? { title: from.title, onBack: () => navigate(`/matches/${from.matchId}`) } : null);
     if (state?.reship && restore) pendingShipRef.current.add(restore.playlistId);
     if (state?.addClipsFrom) setAddClipsFrom(state.addClipsFrom);
-    let highlightTimer: number | undefined;
-    if (state?.highlight) {
-      setOnboardingHighlight(state.highlight);
-      highlightTimer = window.setTimeout(() => setOnboardingHighlight(null), 6000);
-    }
+    if (state?.highlight) applyHighlight(state.highlight);
     // Switching org must close the open playlist COMPLETELY. The stale
     // `selected` object belongs to the previous org: its clips can't resolve
     // against the new org's matches (they render as vanished), yet the header
@@ -892,9 +903,29 @@ export function PlaylistsPage() {
         const sorted = [...loadedFolders].sort((a, b) => a.sortOrder - b.sortOrder);
         setFolders(sorted);
         let restored: Playlist | null = null;
-        if (restore) {
-          const pl = loadedPlaylists.find((p) => p.id === restore.playlistId);
-          if (pl) {
+        // Nothing asked for: the playlist opened last in this space, in its editor (a report opened
+        // last opens its playlist). One deleted since, or not in this space, opens nothing. An ask
+        // that came while this load was on its way (⌘N, the search; done once it lands) wins too.
+        const asked = createNew || lateCreateRef.current || lateRestoreRef.current !== null;
+        // Back to this page: the playlist it was left on, or none if it was left on the list (lib/page-memory.ts).
+        const restoreId =
+          restore?.playlistId ??
+          (asked
+            ? null
+            : kept
+              ? kept.playlistId
+              : lastOpenedPlaylist(
+                  readRecentOpens(recentOpensScope(user?.id, activeOrgId)),
+                  new Set(loadedPlaylists.map((p) => p.id)),
+                ));
+        if (restoreId) {
+          const pl = loadedPlaylists.find((p) => p.id === restoreId);
+          if (pl && isReportClips(pl)) {
+            // A report's own clips are edited in the report, never here: asked for, it opens; remembered, nothing does.
+            pendingReportRef.current = null;
+            setShareOnOpen(null);
+            if (restore?.playlistId === pl.id) navigate(reportPath(pl.id), { replace: true });
+          } else if (pl) {
             restored = pl;
             setSelected(pl);
             if (pl.folderId) {
@@ -907,6 +938,8 @@ export function PlaylistsPage() {
             setShareOnOpen(null);
           }
         } else if (createNew) {
+          // The browser holds the name field: show it even if the coach hid it (as handleNewPlaylist does).
+          setBrowserCollapsed(false);
           const tempId = `temp-${Date.now()}`;
           const tempPlaylist: Playlist = { id: tempId, name: "New Playlist", items: [], folderId: undefined };
           setPendingNewPlaylistId(tempId);
@@ -935,7 +968,7 @@ export function PlaylistsPage() {
       .finally(() => { if (!stale) setLoading(false); });
     return () => {
       stale = true;
-      if (highlightTimer !== undefined) window.clearTimeout(highlightTimer);
+      window.clearTimeout(highlightTimerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOrgId]);
@@ -1140,7 +1173,7 @@ export function PlaylistsPage() {
   // A filter is a momentary lens — switching playlists clears it.
   useEffect(() => {
     setQueueFilters({ ...EMPTY_QUEUE_FILTERS });
-    setFiltersOpen(false);
+    setFilterPopoverOpen(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
 
@@ -1605,16 +1638,20 @@ export function PlaylistsPage() {
     return map;
   }, [folders]);
 
+  // The playlists the coach sees: a report's own clips (kind "report") are in the list read, so the
+  // editor can open them from their report, but are listed with Reports, never here.
+  const listedPlaylists = useMemo(() => playlists.filter((p) => !isReportClips(p)), [playlists]);
+
   // Filter playlists by search (playlist name or any ancestor folder name)
   const filteredPlaylists = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return playlists;
-    return playlists.filter((pl) => {
+    if (!q) return listedPlaylists;
+    return listedPlaylists.filter((pl) => {
       if (pl.name.toLowerCase().includes(q)) return true;
       if (pl.folderId && folderSearchText.get(pl.folderId)?.includes(q)) return true;
       return false;
     });
-  }, [playlists, search, folderSearchText]);
+  }, [listedPlaylists, search, folderSearchText]);
 
   // While searching, render only folders that contain a match (or an ancestor
   // of one) — empty branches disappear instead of cluttering the results.
@@ -1729,10 +1766,17 @@ export function PlaylistsPage() {
   // dimension (AND across dimensions, OR within one).
   // -------------------------------------------------------------------------
   const filtersActive = queueFiltersActive(queueFilters);
-  const activeFilterDims = [
-    queueFilters.players, queueFilters.labelIds, queueFilters.eventTypes,
-    queueFilters.periods, queueFilters.matchIds,
-  ].filter((s) => s.size > 0).length;
+
+  // The playlist's games, each with every play it has: a moment (a run, Clutch) is read off the whole game.
+  const queueMomentGames = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of sortedEvents) if (!isTextCard(item)) ids.add((item as QueueItem).matchId);
+    return [...ids].map((id) => {
+      const m = matchLookup.get(id);
+      return { gameId: id, events: m?.events ?? [], gameMarks: m?.gameMarks ?? null };
+    });
+  }, [sortedEvents, matchLookup]);
+  const queueMoments = usePlayMoments(queueMomentGames);
 
   const filteredEvents = useMemo((): PlaybackItem[] => {
     if (!filtersActive) return sortedEvents;
@@ -1741,16 +1785,9 @@ export function PlaylistsPage() {
       const qi = item as QueueItem;
       const ev = qi.event;
       if (queueFilters.matchIds.size > 0 && !queueFilters.matchIds.has(qi.matchId)) return false;
-      if (queueFilters.periods.size > 0 && !queueFilters.periods.has(String(ev.period))) return false;
-      if (queueFilters.eventTypes.size > 0 && !queueFilters.eventTypes.has(eventLabel(ev))) return false;
-      if (queueFilters.players.size > 0 && !queueFilters.players.has(playerName(ev))) return false;
-      if (queueFilters.labelIds.size > 0) {
-        const assigned = clipAssignments.get(`${qi.matchId}:${ev.eventId}`);
-        if (!assigned || ![...queueFilters.labelIds].some((id) => assigned.has(id))) return false;
-      }
-      return true;
+      return matchesPlay(queueFilters, ev, clipAssignments.get(`${qi.matchId}:${ev.eventId}`), queueMoments.momentsOf(qi.matchId, ev.eventId));
     });
-  }, [sortedEvents, filtersActive, queueFilters, clipAssignments]);
+  }, [sortedEvents, filtersActive, queueFilters, clipAssignments, queueMoments]);
 
   /** What the queue, playback, selection and export actually operate on. */
   const queueItems = filtersActive ? filteredEvents : sortedEvents;
@@ -1771,30 +1808,57 @@ export function PlaylistsPage() {
 
   // Only offer filter options the open playlist actually contains.
   const queueFilterOptions = useMemo(() => {
-    const players = new Set<string>();
-    const types = new Set<string>();
-    const periods = new Set<string>();
+    const events: PlayByPlayEvent[] = [];
+    const periods = new Set<number>();
     const gameIds = new Set<string>();
     for (const item of sortedEvents) {
       if (isTextCard(item)) continue;
       const qi = item as QueueItem;
-      const name = playerName(qi.event);
-      if (name) players.add(name);
-      types.add(eventLabel(qi.event));
-      if (qi.event.period) periods.add(String(qi.event.period));
+      events.push(qi.event);
+      if (qi.event.period) periods.add(qi.event.period);
       gameIds.add(qi.matchId);
     }
-    // Labels are one vocabulary (scope lives on the assignment) — the filter
-    // matches either scope, so a plain alphabetical list is right.
-    const sortedLabels = [...labels].sort((a, b) => a.name.localeCompare(b.name, "sv"));
     return {
-      players: [...players].sort((a, b) => a.localeCompare(b, "sv")),
-      labels: sortedLabels,
-      eventTypes: [...types].sort().map((t) => ({ value: t, label: t })),
-      periods: [...periods].sort(),
+      players: playersByTeam(events),
+      periods: [...periods].sort((a, b) => a - b),
       games: [...gameIds].map((id) => ({ id, title: matchLookup.get(id)?.title ?? "Game" })),
     };
-  }, [sortedEvents, labels, selected?.id, matchLookup]);
+  }, [sortedEvents, matchLookup]);
+
+  // Presets, as in the game view, Teams' Plays and Add clips (one set per space).
+  const queuePresets = useFilterPresets(activeOrgId, "playlist");
+  const applyQueuePreset = (p: SavedFilters) => {
+    const labelIds = labels.map((l) => l.id);
+    setQueueFilters((f) => applyPreset(f, p.filters, labelIds));
+    queuePresets.applied(p);
+    if (presetLabelsMissing(p.filters, labelIds)) toast("This preset's labels no longer exist, so they weren't applied");
+  };
+  // The toolbar's Filter opens the Filter menu in place; what is on shows over the list as tokens.
+  const queueFilterUi = usePlaylistFilters({
+    filters: queueFilters,
+    onChange: (next) => {
+      if (!filtersActive && queueFiltersActive(next)) trackEvent("playlist_filtered");
+      setQueueFilters(next);
+    },
+    games: queueFilterOptions.games,
+    players: queueFilterOptions.players,
+    labels,
+    periods: queueFilterOptions.periods,
+    moments: queueMoments,
+    open: filterPopoverOpen,
+    onOpenChange: setFilterPopoverOpen,
+    searchRef: filterSearchRef,
+    presets: activeOrgId ? (
+      <FilterPresetsMenu
+        presets={queuePresets.presets}
+        current={queueFilters}
+        onApply={applyQueuePreset}
+        onSave={(name) => queuePresets.save(name, queueFilters)}
+        onRename={queuePresets.rename}
+        onDelete={queuePresets.remove}
+      />
+    ) : undefined,
+  });
 
   // ---------------------------------------------------------------------------
   // Playback
@@ -2053,12 +2117,6 @@ export function PlaylistsPage() {
     !!activeClipKey && !draw.session && !activeTextCard && !trim,
   );
 
-  /** The clip's drawings with `d` in place of any copy of it (dropped when it has no shapes), in time order. */
-  function withDrawing(list: ClipDrawing[] | undefined, d: ClipDrawing): ClipDrawing[] {
-    const rest = (list ?? []).filter((x) => x.id !== d.id);
-    return (d.shapes.length > 0 ? [...rest, d] : rest).sort((a, b) => a.t - b.t);
-  }
-
   function clipDrawingsOf(target: { playlistId: string; matchId: string; eventId: number }): ClipDrawing[] | undefined {
     const pl = playlistsRef.current.find((p) => p.id === target.playlistId) ?? selectedRef.current;
     return pl?.items.filter(isClipItem).find((c) => c.matchId === target.matchId && c.eventId === target.eventId)?.drawings;
@@ -2242,34 +2300,20 @@ export function PlaylistsPage() {
     finishDraw();
     setCropMode(false);
     if (trimActiveRef.current) abandonTrim();
-    const t0 = video.currentTime;
-    const sections = [...(activeClipCrop.slowMotion ?? [])].sort((a, b) => a.t - b.t);
-    const hit = sections.find((s) => t0 >= s.t - 0.5 && t0 < s.t + s.length);
-    if (hit) {
-      if (t0 < hit.t) video.currentTime = hit.t;
-      selectSlow(hit);
-      return;
-    }
-    const t = Math.round(clamp(t0, start, end - SLOW_MIN_LENGTH) * 1000) / 1000;
-    const next = sections.find((s) => s.t > t);
-    const room = Math.floor((Math.min(end, next?.t ?? Infinity) - t) * 10) / 10;
-    if (room < SLOW_MIN_LENGTH) {
-      if (next) selectSlow(next);
-      return;
-    }
-    const section: SlowSection = { id: crypto.randomUUID(), t, length: Math.min(SLOW_DEFAULT_LENGTH, room), rate: 0.5 };
-    selectSlow(section);
+    const sections = activeClipCrop.slowMotion ?? [];
+    const at = slowAtPlayhead(sections, video.currentTime, start, end, () => crypto.randomUUID());
+    if (!at) return;
+    if (at.seekTo !== null) video.currentTime = at.seekTo;
+    selectSlow(at.open);
+    if (!at.created) return;
     slowTargetRef.current = { playlistId: selected.id, matchId: activeClipKey.matchId, eventId: activeClipKey.eventId };
-    setActiveClipSlowMotion([...sections, section]);
+    setActiveClipSlowMotion([...sections, at.open]);
   }
 
   const slowSection = slowEdit ? (activeClipCrop.slowMotion?.find((s) => s.id === slowEdit.id) ?? null) : null;
   /** How long a section may be from its start: to the clip's end, or the next section. */
   function slowRoom(s: SlowSection): { min: number; max: number } {
-    const others = (activeClipCrop.slowMotion ?? []).filter((x) => x.id !== s.id);
-    const prevEnd = Math.max(activeClipCrop.start ?? 0, ...others.filter((x) => x.t < s.t).map((x) => x.t + x.length));
-    const nextStart = Math.min(activeClipCrop.end ?? Infinity, ...others.filter((x) => x.t > s.t).map((x) => x.t));
-    return { min: prevEnd, max: nextStart };
+    return slowRoomIn(activeClipCrop.slowMotion ?? [], s, activeClipCrop.start ?? 0, activeClipCrop.end ?? Infinity);
   }
   function updateSlow(id: string, patch: Partial<SlowSection>) {
     setActiveClipSlowMotion((activeClipCrop.slowMotion ?? []).map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -2980,6 +3024,13 @@ export function PlaylistsPage() {
   // over the latest render, so no refs are needed for state.
   useKeyScope("editor", !reportView);
   useHotkeys("editor", (e) => {
+    // ⌘F: the filters, with their search, as in every list of plays.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyF") {
+      e.preventDefault();
+      setFilterPopoverOpen(true);
+      window.setTimeout(() => filterSearchRef.current?.focus(), 80);
+      return;
+    }
     const labelKey = labelKeySlot(e);
     if (labelKey !== null) {
       e.preventDefault();
@@ -3371,7 +3422,10 @@ export function PlaylistsPage() {
     trackEvent("clip_added_to_playlist", { playlist_id: target.id, match_id: matchId });
     // Shipping is armed once the row exists, so updateClipR2Url has something to patch.
     void commitItemsEdit(target, newItems, "Add clip").then((ok) => {
-      if (ok) queuePendingShip(target);
+      if (ok) {
+        queuePendingShip(target);
+        announcePlaylistsChanged();
+      }
     });
   }
 
@@ -3441,6 +3495,7 @@ export function PlaylistsPage() {
       clipAddInFlightRef.current.delete(inFlightKey);
     }
     trackEvent('clip_added_to_playlist', { playlist_id: targetPlaylistId, match_id: matchId })
+    announcePlaylistsChanged();
     // Derived from prev, not a pre-await snapshot: a concurrent add to the same
     // playlist would otherwise be dropped from optimistic state.
     const appendClip = (items: PlaylistItem[]): PlaylistItem[] =>
@@ -3651,6 +3706,7 @@ export function PlaylistsPage() {
     setSelected((prev) => (prev ? { ...prev, teamIds, teamId: teamIds[0], userIds } : prev));
     if (newlyAddedTeams.length + newlyAddedUsers.length > 0) {
       trackEvent("playlist_shared", { team_count: newlyAddedTeams.length, user_count: newlyAddedUsers.length });
+      announcePlaylistsChanged();
     }
   }
 
@@ -4143,6 +4199,7 @@ export function PlaylistsPage() {
       try {
         const created = await createPlaylist(name, folderId, activeOrgId ?? undefined);
         trackEvent('playlist_created', { playlist_id: created.id, in_folder: !!folderId })
+        announcePlaylistsChanged();
         setPlaylists((prev) => prev.map((p) => (p.id === playlistId ? created : p)));
         selectPlaylist(created);
       } catch (err) {
@@ -4771,6 +4828,7 @@ export function PlaylistsPage() {
     newClips.forEach((clip) => {
       trackEvent('clip_added_to_playlist', { playlist_id: pl.id, match_id: clip.matchId })
     })
+    if (newClips.length > 0) announcePlaylistsChanged();
     // Clips added to an already-shared playlist must ship immediately —
     // recipients can't see unshipped clips at all, and nothing else would
     // ever upload them (sharing only ships toward NEW recipients). Armed
@@ -5068,7 +5126,10 @@ export function PlaylistsPage() {
     const noun = `${pasted.length} item${pasted.length !== 1 ? "s" : ""}`;
     pasted.filter(isClipItem).forEach((c) => trackEvent("clip_added_to_playlist", { playlist_id: pl.id, match_id: c.matchId }));
     void commitItemsEdit(pl, items, `Paste ${noun}`, `${noun} pasted`).then((ok) => {
-      if (ok && pasted.some(isClipItem)) queuePendingShip({ ...pl, items });
+      if (ok && pasted.some(isClipItem)) {
+        queuePendingShip({ ...pl, items });
+        announcePlaylistsChanged();
+      }
     });
     return true;
   }
@@ -5084,6 +5145,7 @@ export function PlaylistsPage() {
     toAdd.forEach((clip) => {
       trackEvent('clip_added_to_playlist', { playlist_id: target.id, match_id: clip.matchId })
     })
+    if (toAdd.length > 0) announcePlaylistsChanged();
     // Append onto whatever the row holds now rather than a pre-await snapshot,
     // and skip clips a concurrent add already landed — mirrors the insert's
     // own on-conflict-do-nothing so optimistic state can't drift from the DB.
@@ -5107,6 +5169,7 @@ export function PlaylistsPage() {
   async function handleCreatePlaylistAndAdd(name: string) {
     const created = await createPlaylist(name, selected?.folderId, activeOrgId ?? undefined);
     trackEvent('playlist_created', { playlist_id: created.id, in_folder: !!selected?.folderId })
+    announcePlaylistsChanged();
     // Prepend before adding: both updates are functional, so the add handler's
     // map below sees the new playlist and its items update isn't lost.
     setPlaylists((prev) => [created, ...prev]);
@@ -5314,18 +5377,54 @@ export function PlaylistsPage() {
   }, [selected?.id]);
   const clearShareOnOpen = useCallback(() => setShareOnOpen(null), []);
 
-  /** Opens the playlist's report in place of the editor; nothing keeps playing behind it. */
+  // Whether the open playlist has a report of its own (a report made on it before reports owned their
+  // clips): its Report opens that one. Without one, New report makes a report from a copy of its clips.
+  // Unknown (not read yet, or the read failed) opens it as before.
+  const [hasReport, setHasReport] = useState<{ id: string; has: boolean } | null>(null);
+  useEffect(() => {
+    const id = selected?.id;
+    if (!id || isUnsavedId(id) || (selected && isReportClips(selected))) return;
+    let cancelled = false;
+    getReportDraft(id)
+      .then((d) => !cancelled && setHasReport({ id, has: !!d }))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
+  // A live report means there is one, whatever the read says (liveReport is read below; the flag is set at render).
+  const newReportRef = useRef(false);
+  const makingReport = useRef(false);
+
+  /** Opens the playlist's report on its own page; nothing keeps playing behind it, and Back comes back to this playlist. */
   function openReport() {
+    const pl = selectedRef.current;
+    if (!pl) return;
     handleStop();
     videoRef.current?.pause();
     if (playerFs.active) void playerFs.exit();
-    refreshMyReport();
-    setReportFor(selectedRef.current?.id ?? null);
+    if (!newReportRef.current) {
+      navigate(reportPath(pl.id));
+      return;
+    }
+    if (makingReport.current) return;
+    makingReport.current = true;
+    createReportFromPlaylist(pl, { orgId: pl.orgId ?? activeOrgId ?? null })
+      .then((id) => navigate(reportPath(id)))
+      .catch((e) => {
+        console.error("[report] couldn't make the report:", e);
+        toast.error("Couldn’t create the report. Check your connection and try again.");
+      })
+      .finally(() => {
+        makingReport.current = false;
+      });
   }
 
-  // A playlist, or its report, asked for while this page is already shown (the search, ⌘K). The load
-  // effect reads `restore` only as the page is built, and a navigation to the page one is on builds
-  // nothing, so a later arrival is opened here, the way a click in the list opens it.
+  // A playlist, or its report, asked for while this page is already shown (the search, ⌘K, a Getting
+  // Started step), or a new playlist (⌘N). The load effect reads `restore` and `createNew` only as the
+  // page is built, and a navigation to the page one is on builds nothing, so a later arrival is opened
+  // here, the way a click in the list (or New Playlist) opens it.
   async function openAsked(ask: { playlistId: string; report: boolean }) {
     let pl = playlists.find((p) => p.id === ask.playlistId);
     let allFolders = folders;
@@ -5349,6 +5448,11 @@ export function PlaylistsPage() {
       setFolders((prev) => [...prev, ...lacking(prev)]);
       setPlaylists((prev) => (prev.some((p) => p.id === found.id) ? prev : [found, ...prev]));
     }
+    // A report's own clips are edited in the report (docs/scouting-reports.md, "The report's clips").
+    if (isReportClips(pl)) {
+      navigate(reportPath(pl.id));
+      return;
+    }
     const folderId = pl.folderId;
     if (folderId) setExpandedFolders((prev) => new Set([...prev, folderId, ...ancestorIds(allFolders, folderId)]));
     else setUncategorizedExpanded(true);
@@ -5361,27 +5465,54 @@ export function PlaylistsPage() {
     if (ask.report) pendingReportRef.current = pl.id;
     selectPlaylist(pl);
   }
-  const lateRestoreRef = useRef<{ playlistId: string; report: boolean } | null>(null);
+  type LateAsk = { playlistId: string; report: boolean; highlight?: "add-clips" | "export" | "share" };
+  const lateRestoreRef = useRef<LateAsk | null>(null);
+  const lateCreateRef = useRef(false);
   const lateKeyRef = useRef(location.key);
+  async function openLateAsk({ highlight, ...ask }: LateAsk) {
+    await openAsked(ask);
+    if (highlight) applyHighlight(highlight);
+  }
   useEffect(() => {
     if (location.key === lateKeyRef.current) return;
     lateKeyRef.current = location.key;
-    const state = location.state as { restore?: { playlistId: string }; view?: "report" | "clips" } | null;
-    if (!state?.restore) return;
+    const state = location.state as {
+      restore?: { playlistId: string };
+      view?: "report" | "clips";
+      createNew?: boolean;
+      highlight?: "add-clips" | "export" | "share";
+      reveal?: string;
+    } | null;
+    if (!state?.restore && !state?.createNew) return;
     // Read once, like the load effect's flags.
-    clearingStateRef.current = true;
     navigate(location.pathname, { replace: true, state: null });
-    const ask = { playlistId: state.restore.playlistId, report: state.view === "report" };
-    // The first load is still on its way: opened when it lands, below.
+    // The first load is still on its way: done when it lands, below.
+    if (state.createNew) {
+      if (loading) lateCreateRef.current = true;
+      else handleNewPlaylist();
+      return;
+    }
+    if (!state.restore) return;
+    if (state.view === "report") {
+      navigate(reportPath(state.restore.playlistId), { replace: true });
+      return;
+    }
+    if (state.reveal) pendingRevealKeyRef.current = state.reveal;
+    const ask: LateAsk = { playlistId: state.restore.playlistId, report: false, highlight: state.highlight };
     if (loading) lateRestoreRef.current = ask;
-    else void openAsked(ask);
+    else void openLateAsk(ask);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key]);
   useEffect(() => {
+    if (loading) return;
+    if (lateCreateRef.current) {
+      lateCreateRef.current = false;
+      handleNewPlaylist();
+    }
     const ask = lateRestoreRef.current;
-    if (loading || !ask) return;
+    if (!ask) return;
     lateRestoreRef.current = null;
-    void openAsked(ask);
+    void openLateAsk(ask);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading]);
 
@@ -5417,12 +5548,15 @@ export function PlaylistsPage() {
     refreshMyReport({ cached: true });
   }, [refreshMyReport]);
   const liveReport = isLiveReport(myReport) ? myReport : null;
+  // New report (from a copy of these clips) only when it is known that this playlist has no report.
+  const newReportHere = !!selected && !isReportClips(selected) && !liveReport && hasReport?.id === selected.id && !hasReport.has;
+  newReportRef.current = newReportHere;
 
   /** Why the report can't be shared (a demo game), else null. */
   const reportShareDisabledReason = selected ? demoShipBlockReason(selected, matchLookup) : null;
 
   /** Prepares the clips and previews and publishes the report (lib/scouting-report.ts); the report view's share sheet drives it. */
-  async function runReport(draft: ReportDraft, a: ScoutingReportRun): Promise<GenerateOutcome> {
+  async function runReport(draft: ReportDraft, a: ScoutingReportRun, season: ReportSeasonSnapshot | null): Promise<GenerateOutcome> {
     const pl = selectedRef.current;
     if (!pl) throw new Error("No playlist is open");
     return generateScoutingReport({
@@ -5440,6 +5574,7 @@ export function PlaylistsPage() {
       postRoll,
       title: draft.title ?? pl.name,
       opponent: draft.opponent ?? defaultOpponent(draft),
+      season,
       allowMissing: a.allowMissing,
       signal: a.signal,
       onProgress: a.onProgress,
@@ -5593,7 +5728,7 @@ export function PlaylistsPage() {
       if (!m?.videoUrl || !isLocalPath(m.videoUrl))
         return "All games need a local video file for export";
       if (videoStatusByMatch.get(mId) === "missing" || videoStatusByMatch.get(mId) === "unreadable")
-        return "A game's video file can't be found — open the game in the Library to locate it";
+        return "A game's video file can't be found — open the game to locate it";
       if (!m.syncPoint)
         return "Every game needs its tip-off set to export";
     }
@@ -5627,7 +5762,7 @@ export function PlaylistsPage() {
 
   const gamesInPlaylist = useMemo(() => (selected ? playlistGames(selected.items, matchLookup) : []), [selected, matchLookup]);
   const openGame = useCallback(
-    (matchId: string, eventId: number | null, via: "subtitle" | "subtitle_menu" | "clip_menu" | "menu") => {
+    (matchId: string, eventId: number | null, via: "subtitle" | "subtitle_menu" | "clip_menu" | "clip_row" | "menu") => {
       const pl = selectedRef.current;
       if (!pl || !matchLookup.has(matchId)) return;
       setCollectTarget(matchId, pl.id);
@@ -5670,6 +5805,64 @@ export function PlaylistsPage() {
   // A card (text or stats) is on the stage, not footage: the video's errors are about a clip, not about it.
   const cardOnStage = !!stageCard;
 
+  // The active game's file not looked for yet (a playlist opened as the page loads, before the probe
+  // above answers): no controls until it is known to be there, as when it is opened from the list later.
+  const activeMatchUrl = activeMatchId ? matchLookup.get(activeMatchId)?.videoUrl : undefined;
+  const activeFileUnprobed =
+    !cardOnStage && !!activeMatchUrl && isLocalPath(activeMatchUrl) && !videoStatusByMatch.has(activeMatchId!);
+  // A warning about the video sits in the player's column, under the video (or its placeholder), as the game
+  // view's does: what is wrong and one way to fix it.
+  const syncWarning = syncHint ? (
+    <Callout
+      tone="warning"
+      action={
+        <span className="flex shrink-0 items-center gap-1">
+          {syncHint.firstClip ? (
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() =>
+                openSyncFix(syncHint.firstClip!, "banner", {
+                  scope: "quarter",
+                  reason: "The video looks cut between quarters.",
+                })
+              }
+            >
+              Fix sync…
+            </Button>
+          ) : (
+            <Button size="xs" variant="outline" onClick={() => navigate(`/matches/${syncHint.matchId}`, { state: { openQuarters: true } })}>
+              Set quarters…
+            </Button>
+          )}
+          <Button size="icon-xs" variant="ghost" aria-label="Dismiss" title="Dismiss" onClick={() => dismissSyncHint(syncHint.matchId, syncHint.reason)}>
+            <X />
+          </Button>
+        </span>
+      }
+    >
+      {/* The game is named as a link to it (docs/navigation.md). */}
+      {syncHint.pastEnd > 0 ? (
+        <>
+          {syncHint.pastEnd} {syncHint.pastEnd === 1 ? "clip" : "clips"} from{" "}
+          <GameLink gameId={syncHint.matchId} title={syncHint.title}>
+            {syncHint.title}
+          </GameLink>{" "}
+          {syncHint.pastEnd === 1 ? "starts" : "start"} after the video ends, probably because it skips the breaks between quarters.{" "}
+          {syncHint.firstClip ? "Fix the sync" : "Set the quarters"} to line them up.
+        </>
+      ) : (
+        <>
+          The plays of{" "}
+          <GameLink gameId={syncHint.matchId} title={syncHint.title}>
+            {syncHint.title}
+          </GameLink>{" "}
+          run past the end of its video, probably because it skips the breaks between quarters.{" "}
+          {syncHint.firstClip ? "Fix the sync" : "Set the quarters"} to line them up.
+        </>
+      )}
+    </Callout>
+  ) : null;
   const playerStack = localVideoUrl || stageCard ? (
       <div className={playerFs.active ? "fixed inset-0 z-50 flex flex-col bg-black" : "contents"}>
         {/* Stage: in fullscreen it fills the layer; every overlay's coordinate
@@ -5727,7 +5920,7 @@ export function PlaylistsPage() {
             speed={playbackSpeed}
             onSpeedChange={setPlaybackSpeed}
             interactive={!cropMode && !draw.session}
-            hideChrome={(!playerFs.active && !!stageCard) || !!draw.session}
+            hideChrome={(!playerFs.active && !!stageCard) || !!draw.session || activeFileUnprobed}
             playback={stageCard ? { paused: cardPaused, toggle: toggleCard } : undefined}
             trimBar={
               trim ? (
@@ -5803,6 +5996,7 @@ export function PlaylistsPage() {
         </div>
         {!playerFs.active && (
           <div className="flex flex-col gap-2">
+            {syncWarning}
             {stageCard?.card && (
               <StatsCardInspector
                 cardId={stageCard.id}
@@ -5849,15 +6043,14 @@ export function PlaylistsPage() {
                 onRate={(rate: SlowRate) => updateSlow(slowSection.id, { rate })}
                 onLength={(n) =>
                   updateSlow(slowSection.id, {
-                    length: Math.round(Math.max(SLOW_MIN_LENGTH, Math.min(n, SLOW_MAX_LENGTH, slowRoom(slowSection).max - slowSection.t)) * 1000) / 1000,
+                    length: clampSlowLength(activeClipCrop.slowMotion ?? [], slowSection, n, activeClipCrop.start ?? 0, activeClipCrop.end ?? Infinity),
                   })
                 }
                 onStartHere={() => {
                   const video = videoRef.current;
                   if (!video) return;
-                  const { min, max } = slowRoom(slowSection);
-                  const t = Math.round(clamp(video.currentTime, min, max - SLOW_MIN_LENGTH) * 1000) / 1000;
-                  updateSlow(slowSection.id, { t, length: Math.min(slowSection.length, Math.round((max - t) * 1000) / 1000) });
+                  const moved = slowStartingAt(activeClipCrop.slowMotion ?? [], slowSection, video.currentTime, activeClipCrop.start ?? 0, activeClipCrop.end ?? Infinity);
+                  updateSlow(slowSection.id, { t: moved.t, length: moved.length });
                 }}
                 onRemove={() => {
                   setActiveClipSlowMotion((activeClipCrop.slowMotion ?? []).filter((s) => s.id !== slowSection.id));
@@ -5990,6 +6183,7 @@ export function PlaylistsPage() {
     ) : (
       <div className="space-y-2">
         <VideoPlaceholder />
+        {syncWarning}
         {noVideo && selected.items.filter(isClipItem).length > 0 && (
           <p className="text-center text-xs text-muted-foreground">
             No video linked. Add one in the game.
@@ -6056,40 +6250,6 @@ export function PlaylistsPage() {
           No tip-off set. Set it in the game to play these clips.
         </Callout>
       )}
-      {syncHint && (
-        <Callout tone="warning" className="mb-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="min-w-0 flex-1">
-              {syncHint.pastEnd > 0
-                ? `${syncHint.pastEnd} clip${syncHint.pastEnd === 1 ? "" : "s"} from ${syncHint.title} ${syncHint.pastEnd === 1 ? "starts" : "start"} after the video ends.`
-                : `The play-by-play of ${syncHint.title} runs past the end of its video.`}{" "}
-              The video probably skips the breaks between quarters.
-            </span>
-            <span className="flex shrink-0 gap-1.5">
-              <Button size="xs" variant="ghost" onClick={() => dismissSyncHint(syncHint.matchId, syncHint.reason)}>
-                Dismiss
-              </Button>
-              <Button size="xs" variant="ghost" onClick={() => navigate(`/matches/${syncHint.matchId}`, { state: { openQuarters: true } })}>
-                Set quarters…
-              </Button>
-              {syncHint.firstClip && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    openSyncFix(syncHint.firstClip!, "banner", {
-                      scope: "quarter",
-                      reason: "The video looks cut between quarters.",
-                    })
-                  }
-                >
-                  Fix sync…
-                </Button>
-              )}
-            </span>
-          </div>
-        </Callout>
-      )}
       {showSyncTip && (
         <Callout
           icon={<Info />}
@@ -6112,30 +6272,18 @@ export function PlaylistsPage() {
           and cross-fade (a fade only under reduced motion). */}
       <AutoHeight className="shrink-0">
         <AnimatePresence mode="popLayout" initial={false}>
-          {filtersOpen ? (
-            <motion.div key="filter-bar" variants={revealVariants} initial="hidden" animate="visible" exit="exit" className="pb-2">
-              <PlaylistFilterBar
-                filters={queueFilters}
-                onChange={(next) => {
-                  if (!filtersActive && queueFiltersActive(next)) trackEvent("playlist_filtered");
-                  setQueueFilters(next);
-                }}
-                options={queueFilterOptions}
-                shownCount={shownClipCount}
-                totalCount={totalClipCount}
+          {filtersActive ? (
+            // Only while something is on: what is on, as tokens (each opens its page of the toolbar's Filter menu),
+            // and the count with Clear filters, as every list of plays has.
+            <motion.div key="filtered" variants={revealVariants} initial="hidden" animate="visible" exit="exit" className="flex flex-col gap-1.5 pb-1">
+              {queueFilterUi.tokens}
+              <PlaysCountLine
+                count={shownClipCount}
+                total={totalClipCount}
+                noun={["clip", "clips"]}
+                filtered
+                onClear={() => setQueueFilters({ ...EMPTY_QUEUE_FILTERS })}
               />
-            </motion.div>
-          ) : filtersActive ? (
-            <motion.div key="filtered" variants={revealVariants} initial="hidden" animate="visible" exit="exit" className="pb-2">
-              <div className="flex min-h-8 items-center gap-2 rounded-md bg-fill-1 py-1 pr-1 pl-3 text-callout text-muted-foreground">
-                <ListFilter className="size-3.5 shrink-0" aria-hidden />
-                <span className="nums">
-                  Filtered: {shownClipCount} of {totalClipCount} clips
-                </span>
-                <Button variant="ghost" size="xs" className="ml-auto" onClick={() => setQueueFilters({ ...EMPTY_QUEUE_FILTERS })}>
-                  Clear
-                </Button>
-              </div>
             </motion.div>
           ) : null}
         </AnimatePresence>
@@ -6143,7 +6291,8 @@ export function PlaylistsPage() {
 
       <div
         ref={playlistScrollRef}
-        className={cn("min-h-0 flex-1 overflow-y-auto", selectedClipIds.size > 0 && "pb-16")}
+        // A pixel of room above the list: the group's ring is drawn outside it, and the scroller would cut its top edge.
+        className={cn("min-h-0 flex-1 overflow-y-auto pt-px", selectedClipIds.size > 0 && "pb-16")}
         // A click on the list's empty space lets go of the selection, as in Finder.
         onClick={(e) => {
           if (e.target === e.currentTarget && !e.metaKey && !e.shiftKey && selectedClipIds.size > 0) setSelectedClipIds(new Set());
@@ -6256,6 +6405,8 @@ export function PlaylistsPage() {
                 onShowInGame={
                   matchLookup.has(queueItem.matchId) ? () => openGame(queueItem.matchId, queueItem.event.eventId, "clip_menu") : undefined
                 }
+                // No gameLink: the game's name in a row is plain text, a link there was clicked by mistake too
+                // often (Leonard, 2026-11-29). Show in game (the row's menu, ⌘G) opens it.
                 onRemove={inSelection ? handleRemoveSelected : () => { if (clip) handleRemoveSingleClip(clip); }}
                 removeCount={inSelection ? selectedClipIds.size : 1}
                 labelControls={activeOrgId ? {
@@ -6333,7 +6484,7 @@ export function PlaylistsPage() {
         ) : null}
         addTo={
           <AddToPopover
-            playlists={playlists.filter((p) => !isUnsavedId(p.id))}
+            playlists={listedPlaylists.filter((p) => !isUnsavedId(p.id))}
             activePlaylistId={selected?.id ?? null}
             onAddToPlaylist={handleAddSelectedToPlaylist}
             onCreatePlaylist={handleCreatePlaylistAndAdd}
@@ -6350,13 +6501,19 @@ export function PlaylistsPage() {
     </div>
   );
 
+  // No playlists and no games of the space's own (the sample game doesn't count): the right pane
+  // says to import one first, where Home's "Next up" used to.
+  const importFirst = !loading && listedPlaylists.length === 0 && !matches.some((m) => !m.isDemo);
+  const demoMatchId = matches.find((m) => m.isDemo)?.id ?? null;
+  // A club player in their personal space: their coach's shares are in the club's space, one click away.
+  const playerClub = activeOrgIsPersonal ? (myOrgs.find((o) => !o.isPersonal && o.role === "player") ?? null) : null;
+
   return (
     <>
     <Page>
     {selected && !reportView ? (
       <EditorToolbar
         name={selected.name}
-        backTo={backTo}
         itemCount={selected.items.length}
         games={gamesInPlaylist}
         onOpenGame={(id, via) => openGame(id, null, via)}
@@ -6376,16 +6533,14 @@ export function PlaylistsPage() {
         onStop={handleStop}
         onAddClips={() => { setOnboardingHighlight(null); setShowClipBrowser(true); }}
         highlightAddClips={onboardingHighlight === "add-clips"}
-        filtersOpen={filtersOpen}
-        filtersActive={filtersActive}
-        activeFilterDims={activeFilterDims}
-        onToggleFilters={() => setFiltersOpen((v) => !v)}
+        filter={queueFilterUi.button}
         onAddTextCard={() => void handleInsertCard("text", { at: "toolbar" }, "menu")}
         addTextCardDisabledReason={filtersActive ? "Clear filters to edit the playlist" : null}
         onAddStatsCard={() => void handleInsertCard("stats", { at: "toolbar" }, "menu")}
         addStatsCardDisabledReason={statsCardDisabledReason}
         onOpenReport={openReport}
         reportStatus={liveReport ? sharedStatusLabel(liveReport) : null}
+        reportLabel={newReportHere ? "New report" : "Report"}
         preRoll={preRoll}
         postRoll={postRoll}
         onPreRollChange={setPreRoll}
@@ -6411,7 +6566,8 @@ export function PlaylistsPage() {
         highlightExport={onboardingHighlight === "export"}
         onExport={openExportPicker}
         onExportMenuOpen={() => setOnboardingHighlight(null)}
-        shareVisible={userTeams.length > 0}
+        // A report's own clips reach players as the report, never as a playlist (report_not_shareable).
+        shareVisible={userTeams.length > 0 && !isReportClips(selected)}
         isShipping={isShipping}
         shipLabel={shipProgress ? `${shipProgress.done} of ${shipProgress.total}` : null}
         isShared={(selected.teamIds?.length ?? 0) > 0 || (selected.userIds?.length ?? 0) > 0}
@@ -6439,7 +6595,6 @@ export function PlaylistsPage() {
       <Toolbar
         variant="static"
         title="Playlists"
-        leading={backTo ? <BackButton {...backTo} /> : undefined}
         actions={
           <Button size="sm" onClick={() => handleNewPlaylist()}>
             <ListPlus />
@@ -6477,7 +6632,40 @@ export function PlaylistsPage() {
             </TooltipTrigger>
             <TooltipContent>New folder</TooltipContent>
           </Tooltip>
+          {/* New playlist beside the list it adds to, there whether or not a playlist is open (the toolbar's
+              is the editor's while one is): as Notes keeps its compose button over its list. ⌘N does the same. */}
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="New playlist"
+                aria-keyshortcuts={IS_MACOS ? "Meta+N" : "Control+N"}
+                disabled={loading}
+                onClick={() => handleNewPlaylist()}
+              >
+                <ListPlus className="text-primary" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent className="flex items-center gap-1.5">
+              New playlist
+              <Kbd>{IS_MACOS ? "\u2318N" : "Ctrl N"}</Kbd>
+            </TooltipContent>
+          </Tooltip>
         </div>
+
+        {playerClub && (
+          <p className="shrink-0 px-4 pb-2 text-footnote text-muted-foreground">
+            Playlists your coach shares live in the {playerClub.orgName} space.{" "}
+            <button
+              type="button"
+              onClick={() => setActiveOrg(playerClub.orgId)}
+              className="rounded-sm font-medium text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-selection"
+            >
+              Open {playerClub.orgName}
+            </button>
+          </p>
+        )}
 
         <div ref={sidebarScrollRef} className="min-h-0 flex-1 overflow-y-auto pb-2">
         {loading ? (
@@ -6486,7 +6674,7 @@ export function PlaylistsPage() {
               <div key={i} className="h-7 animate-pulse rounded-md bg-fill-1" style={{ width: `${70 + ((i * 37) % 30)}%` }} />
             ))}
           </div>
-        ) : playlists.length === 0 && folders.length === 0 ? (
+        ) : listedPlaylists.length === 0 && folders.length === 0 ? (
           <EmptyState
             icon={<ListVideo />}
             title="No playlists yet"
@@ -6544,7 +6732,7 @@ export function PlaylistsPage() {
 
             {/* Shared by me */}
             {(() => {
-              const sharedPlaylists = playlists.filter((p) => (p.teamIds?.length ?? 0) > 0);
+              const sharedPlaylists = listedPlaylists.filter((p) => (p.teamIds?.length ?? 0) > 0);
               if (sharedPlaylists.length === 0) return null;
               return (
                 <div className="mt-1">
@@ -6636,23 +6824,34 @@ export function PlaylistsPage() {
         )}
         </div>
 
-        {!loading && (
-          <div className="shrink-0 border-t border-separator p-1.5">
-            <button
-              type="button"
-              onClick={() => handleNewPlaylist()}
-              className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm text-foreground outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 active:scale-[0.99] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection"
-            >
-              <ListPlus className="size-4 text-primary" />
-              New Playlist
-            </button>
-          </div>
-        )}
       </BrowserColumn>
 
       {/* RIGHT — the editor */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
-        {selected === null ? (
+        {selected === null && importFirst ? (
+          <div className="flex flex-1 items-center justify-center p-12">
+            <EmptyState
+              icon={<Film />}
+              title="Import your first game"
+              body="Every clip is generated automatically from the play-by-play."
+              action={
+                <div className="flex items-center justify-center gap-2">
+                  {demoMatchId && (
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to={`/matches/${demoMatchId}`}>Browse the sample game</Link>
+                    </Button>
+                  )}
+                  <Button size="sm" asChild>
+                    <Link to="/upload">
+                      <Plus />
+                      Import game
+                    </Link>
+                  </Button>
+                </div>
+              }
+            />
+          </div>
+        ) : selected === null ? (
           <div className="flex flex-1 items-center justify-center p-12">
             <EmptyState
               icon={<ListVideo />}
@@ -6702,7 +6901,7 @@ export function PlaylistsPage() {
             {/* Layout: horizontal split (default) or vertical theater mode */}
             {theaterMode ? (
               <ResizablePanelGroup key="theater" direction="vertical" autoSaveId="playlists-theater" className="min-h-0 flex-1">
-                <ResizablePanel defaultSize="70" minSize="25">
+                <ResizablePanel id="player" defaultSize="70" minSize="25">
                 <div className="flex h-full flex-col gap-2 pb-3 min-w-0">
                 {playerStack}
                 </div>
@@ -6710,7 +6909,7 @@ export function PlaylistsPage() {
 
                 <ResizableHandle />
 
-                <ResizablePanel defaultSize="30" minSize="20">
+                <ResizablePanel id="clips" defaultSize="30" minSize="20">
                 <div className="flex h-full flex-col gap-3 overflow-hidden pt-3">
                 {clipListStack}
                 </div>
@@ -6718,7 +6917,7 @@ export function PlaylistsPage() {
               </ResizablePanelGroup>
             ) : (
               <ResizablePanelGroup key="split" direction="horizontal" autoSaveId="playlists-split" className="min-h-0 flex-1">
-                <ResizablePanel defaultSize="45" minSize="20">
+                <ResizablePanel id="clips" defaultSize="45" minSize="20">
                 <div className="flex h-full flex-col gap-3 overflow-hidden pr-3">
                 {clipListStack}
                 </div>
@@ -6726,7 +6925,7 @@ export function PlaylistsPage() {
 
                 <ResizableHandle />
 
-                <ResizablePanel defaultSize="55" minSize="20">
+                <ResizablePanel id="player" defaultSize="55" minSize="20">
                 <div className="flex h-full flex-col gap-2 pl-3 min-w-0">
                 {playerStack}
                 </div>
@@ -6780,7 +6979,15 @@ export function PlaylistsPage() {
               if (!open) setAddClipsFrom(null);
             }}
           >
-            <SheetContent onInteractOutside={(e) => e.preventDefault()}>
+            {/* A press on the dim scrim closes it, as a press outside the game's filters does, and so does a click
+                on the title bar's band over it (the toolbar behind: SheetTitleStrip). Nothing else outside does: the
+                window moved or resized by its edges, focus leaving with the window, an Undo on a toast. */}
+            <SheetContent
+              onInteractOutside={(e) => {
+                const t = e.detail.originalEvent.target;
+                if (!(t instanceof Element && t.closest('[data-slot="sheet-overlay"]'))) e.preventDefault();
+              }}
+            >
               <ClipBrowserPanel
                 matches={addClipsMatches}
                 matchLookup={matchLookup}

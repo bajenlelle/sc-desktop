@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ChevronLeft, Shield } from "lucide-react";
+import { Shield } from "lucide-react";
 import { teamKeys, type TeamKey } from "@scoutable/shared/lib/team-keys";
 import { flipPick, keyStatOf, teamLibraryGames, teamVideo, type PlaysPick, type PlaysSide } from "@scoutable/shared/lib/team-video";
 import { TeamPlaysView, type LatestImport } from "@/components/team/team-plays-view";
@@ -14,33 +14,39 @@ import { cn } from "@/lib/utils";
 import type { ShotZone } from "@scoutable/shared/lib/game-shots";
 import { TeamShotsSection } from "@/components/team/team-shots-section";
 import { useTeamPlays } from "@/lib/use-team-plays";
-import { groupNames, teamGameRows, teamNames, type TeamGameRow } from "@scoutable/shared/lib/team-schedule";
+import { teamGameRows, teamGroupLabel, teamNames, type TeamGameRow } from "@scoutable/shared/lib/team-schedule";
 import { TeamGamesSection, type ImportPick } from "@/components/team/team-games-section";
 import { TeamPlayersSection } from "@/components/team/team-players-section";
 import { useTeamPlayers } from "@/lib/use-team-players";
 import { EmptyState } from "@/components/empty-state";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
+import { usePageTitle } from "@/lib/nav-history";
 import { TeamHeader } from "@/components/team/team-header";
 import { TeamKeysSection } from "@/components/team/team-keys-section";
 import { TeamProfileSection } from "@/components/team/team-profile-section";
 import { Button } from "@/components/ui/button";
+import { teamTabId } from "@scoutable/shared/lib/team-tabs";
 import { trackEvent } from "@/lib/analytics";
+import { gameTabsScope } from "@/lib/game-tabs";
+import { rememberTeamLeft, rememberTeamTab } from "@/lib/team-tabs";
 import { useLeague } from "@/lib/use-league";
 import { useLeagues } from "@/lib/use-leagues";
 import { useLibraryGames } from "@/lib/use-library-games";
 import { useMyTeamIds } from "@/lib/use-my-team-ids";
+import { nextMeeting } from "@/lib/team-report";
+import { useTeamReport } from "@/lib/use-team-report";
+import { TeamReportToolbarButton } from "@/components/report/team-report-button";
 
 /** Where the page was opened from, as the links that open it say (team_page_viewed's `from`). */
-export type TeamPageFrom = "teams" | "game" | "search" | "team" | "other";
+export type TeamPageFrom = "teams" | "game" | "search" | "team" | "open_teams" | "other";
 
 /**
- * What a link to a team's page carries: where it came from, where Back goes
- * when that isn't Teams, and in Plays what Watch picked and which side.
+ * What a link to a team's page carries: where it came from, and in Plays what
+ * Watch picked and which side. Back is the page before (lib/nav-history.ts).
  */
 export interface TeamPageState {
   from?: TeamPageFrom;
-  back?: { label: string; path: string };
   pick?: PlaysPick | null;
   side?: PlaysSide;
   /** How Plays was opened, for team_plays_viewed. */
@@ -54,6 +60,9 @@ const PLAYS_FROM: Record<"watch_all" | "watch_key" | "watch_shots" | "watch_play
   watch_shots: "shots",
   watch_player: "player",
 };
+
+/** Where a team goes back to when nothing was before it (the app started on it, a reload). */
+const TEAMS_FALLBACK = { label: "Teams", path: "/teams" };
 
 function Skeleton() {
   return (
@@ -76,7 +85,6 @@ export function TeamPage() {
   const teamId = Number(params.teamId);
   const navigate = useNavigate();
   const state = (useLocation().state ?? {}) as TeamPageState;
-  const back = state.back ?? { label: "Teams", path: "/teams" };
 
   const leagues = useLeagues();
   const where_ = useMemo(() => {
@@ -100,6 +108,8 @@ export function TeamPage() {
 
   const profile = league?.teams.get(teamId) ?? null;
   const name = useMemo(() => teamNames(fixtures).get(teamId)?.name ?? "", [fixtures, teamId]);
+  // The name the next page's back button gives this team.
+  usePageTitle(name);
   const rows = useMemo(() => (payload ? teamGameRows(fixtures, payload, teamId, new Date()) : []), [fixtures, payload, teamId]);
   const keys = useMemo(() => (profile && league ? teamKeys(profile, league) : null), [profile, league]);
   const group = league?.groups.find((g) => g.group === profile?.group) ?? null;
@@ -128,11 +138,11 @@ export function TeamPage() {
     });
   }, [profile, keys, library, rows, where_, mine, teamId, state.from]);
   const action = useCallback((a: "open_game" | "import" | "open_team" | "show_all_players" | "show_all_games") => trackEvent("team_page_action", { action: a }), []);
-  // Watch: Plays with this pick and side; Back still goes where it went.
+  // Watch: Plays with this pick and side, in place of Season (as the switch does): Back leaves the team.
   const watch = useCallback(
     (pick: PlaysPick | null, side: PlaysSide, a: "watch_all" | "watch_key" | "watch_shots" | "watch_player", extra: Record<string, string> = {}) => {
       trackEvent("team_page_action", { action: a, ...extra });
-      navigate(`${location.pathname}?view=plays`, { state: { ...state, pick, side, playsFrom: PLAYS_FROM[a] } satisfies TeamPageState });
+      navigate(`${location.pathname}?view=plays`, { replace: true, state: { ...state, pick, side, playsFrom: PLAYS_FROM[a] } satisfies TeamPageState });
     },
     [navigate, location.pathname, state],
   );
@@ -156,14 +166,21 @@ export function TeamPage() {
   const [playsShown, setPlaysShown] = useState(view === "plays");
   if (view === "plays" && !playsShown) setPlaysShown(true);
   const teamKey = `${competitionId}:${teamId}`;
-  const { activeOrgId, activeOrgIsPersonal } = useAuth();
+  const { user, activeOrgId, activeOrgIsPersonal } = useAuth();
+  // An open team in the sidebar once its name is known, and how it was left, so its row opens it that way.
+  const tabScope = gameTabsScope(user?.id, activeOrgId);
+  useEffect(() => {
+    if (competitionId && name) rememberTeamTab(tabScope, teamTabId(competitionId, teamId), name);
+  }, [tabScope, competitionId, teamId, name]);
+  useEffect(() => {
+    if (competitionId) rememberTeamLeft(teamTabId(competitionId, teamId), location.search, location.state);
+  }, [competitionId, teamId, location.search, location.state]);
   // Collecting from the team's games, into a target remembered per team.
   const collectScope = useMemo<CollectScope>(
     () => ({
       key: `team:${teamKey}`,
       games: teamGames.flatMap((g) => plays.matches.get(g.gameId) ?? []),
       title: `Scout ${name || "Team"}`,
-      from: null,
       surface: "team_plays",
     }),
     [teamKey, teamGames, plays.matches, name],
@@ -192,32 +209,35 @@ export function TeamPage() {
     });
   }, [view, plays.status, plays.games.length, video, side, state.playsFrom]);
 
-  const where = useMemo(() => {
-    if (!league || league.groups.length < 2 || !profile) return null;
-    const i = league.groups.findIndex((g) => g.group === profile.group);
-    return (profile.group !== null ? groupNames(fixtures).get(profile.group) : undefined) ?? `Group ${i + 1}`;
-  }, [league, profile, fixtures]);
+  const where = useMemo(() => (league && profile ? teamGroupLabel(league, profile.group, fixtures) : null), [league, profile, fixtures]);
+
+  // New report / Open report: one report per game to come against the space's team.
+  const reportTeam = useMemo(() => (competitionId && profile ? { competitionId, teamId } : null), [competitionId, teamId, profile]);
+  const reportGame = useMemo(() => nextMeeting(rows, mine), [rows, mine]);
+  const report = useTeamReport(reportTeam, reportGame, "team_page");
 
   return (
     <Page>
       <Toolbar
-        leading={
-          <>
-            <Button variant="ghost" size="sm" className="-ml-1 min-w-0 shrink text-muted-foreground" onClick={() => navigate(back.path)}>
-              <ChevronLeft className="shrink-0" />
-              <span className="max-w-48 truncate">{back.label}</span>
-            </Button>
-            {profile && <TeamViewSwitch value={view} onChange={setView} />}
-          </>
-        }
+        compactBelow="auto"
+        back={TEAMS_FALLBACK}
+        leading={profile && <TeamViewSwitch value={view} onChange={setView} />}
         title={name || (status === "ready" ? "Team" : "")}
         subtitle={seasonLabel}
-        actions={view === "plays" && plays.status !== "none" ? <CollectControl collect={collect} /> : undefined}
+        actions={
+          profile ? (
+            <>
+              <TeamReportToolbarButton control={report} />
+              {view === "plays" && plays.status !== "none" && <CollectControl collect={collect} />}
+            </>
+          ) : undefined
+        }
       />
       {playsShown && profile && (
         <div className={cn("flex min-h-0 flex-1 flex-col pt-[var(--toolbar-height)]", view !== "plays" && "pointer-events-none invisible absolute inset-0")}>
           <TeamPlaysView
             key={teamKey}
+            competitionId={competitionId}
             orgId={activeOrgId}
             plays={plays}
             side={side}
@@ -254,6 +274,7 @@ export function TeamPage() {
         ) : (
           <div className="space-y-8">
             <TeamHeader
+              name={name}
               profile={profile}
               rows={rows}
               library={library.games}

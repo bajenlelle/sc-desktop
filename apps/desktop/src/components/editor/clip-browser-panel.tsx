@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, ChevronDown, Play, Plus, Scissors, Tag, VideoOff, X } from "lucide-react";
+import { Check, Plus, Scissors, Tag, VideoOff, X } from "lucide-react";
 import type { ClipKey, Label, LabelColor } from "@scoutable/shared/types/labels";
 import {
   eventColors,
@@ -13,20 +13,14 @@ import {
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, nextShuttleRate, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
 import { labelForKey, labelKeySlot } from "@scoutable/shared/lib/label-keys";
-import { clickSelection, extendSelection, moveFocus, type FocusMove } from "@scoutable/shared/lib/list-selection";
-import { orderForAdd, playerTeam, startGames } from "@scoutable/shared/lib/add-clips-games";
+import { clickSelection, extendSelection, moveFocus, pruneSelection, selectAll, selectAllState, toggleKey, type FocusMove } from "@scoutable/shared/lib/list-selection";
+import { MAX_BROWSER_GAMES, orderForAdd, playerTeam, startGames, type StartSource } from "@scoutable/shared/lib/add-clips-games";
 import { applyPresetFilters, presetLabelsGone, type FilterPreset } from "@scoutable/shared/lib/filter-presets";
 import {
-  EMPTY_CLIP_FILTERS,
-  EVENT_TYPE_OPTIONS,
-  SHOT_TYPE_OPTIONS,
-  SITUATION_OPTIONS,
-  applyClipFiltersByKey,
   keepKnownChoices,
   playerKey,
   playersByTeam,
   teamsOf,
-  type ClipFilters,
 } from "@scoutable/shared/lib/clip-filters";
 import type { PlayByPlayEvent, Playlist, PlaylistClipItem, StoredMatch } from "@/types/match";
 import { isClipItem } from "@/types/match";
@@ -44,21 +38,25 @@ import { usePlayerFullscreen } from "@/lib/use-player-fullscreen";
 import { isLocalPath, streamFileSrc } from "@/lib/stream";
 import type { VideoFileStatus } from "@/lib/video-probe";
 import { cn } from "@/lib/utils";
-import { LabelChip } from "@/components/labels/LabelChip";
+import { LIST_GROUP, listSelecting, PLAY_ROW_HEIGHT, PlayRowCells, playRowClass, RowLabelButton, RowPlaylistSlot } from "@/components/plays/play-row";
 import { LabelPickerPopover, type LabelTriState } from "@/components/labels/LabelPickerPopover";
 import { FilterPresetsMenu } from "@/components/filter-presets-menu";
 import { LeadersPopover } from "@/components/leaders-popover";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
-import { MultiSelectDropdown } from "@/components/ui/multi-select-dropdown";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { SheetClose, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { PopUpButton } from "@/components/ui/pop-up-button";
 import { Stepper } from "@/components/ui/stepper";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { EventTypeChips } from "./event-type-chips";
+import { PlaysFilterBar } from "@/components/plays/plays-filter-bar";
+import { usePlayMoments } from "@/components/plays/use-play-moments";
+import { EMPTY_PLAY_FILTERS, activeGroups, applyPlayFilters, playFiltersActive, type PlayFilters } from "@scoutable/shared/lib/play-filters";
+import { BarAddButton, BarButton, PlaysCountLine } from "@/components/plays/plays-count-line";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { GamePicker, type GamePickVia } from "./game-picker";
 import { PlayerStage } from "./player-stage";
+import { GameNowBar } from "@/components/game/game-now-bar";
 import { usePersistentVideo } from "./use-persistent-video";
 
 // ---------------------------------------------------------------------------
@@ -66,14 +64,15 @@ import { usePersistentVideo } from "./use-persistent-video";
 // ---------------------------------------------------------------------------
 
 // No Timeout chip: timeouts live in game marks, not in the play-by-play, so it would match nothing.
-const BROWSER_TYPE_OPTIONS = EVENT_TYPE_OPTIONS.filter((o) => o.value !== "timeout");
 
 // ---------------------------------------------------------------------------
 // A row in the browser
 // ---------------------------------------------------------------------------
 
 /** Every row is this tall, so the list can draw only the rows near the view (lib/use-list-window.ts). */
-const BROWSER_ROW_HEIGHT = 45;
+
+/** A play's key in the sheet: event ids repeat across games. */
+const activeKeyOf = (x: { matchId: string; event: PlayByPlayEvent }) => `${x.matchId}:${x.event.eventId}`;
 
 /** A clip with no labels: one array for every such row, so the row's memo holds. */
 const NO_LABELS: Label[] = [];
@@ -104,14 +103,18 @@ const BrowserRow = memo(function BrowserRow({
   matchTitle,
   showGame,
   isSelected,
-  alreadyIn,
+  slot,
+  slotWhere,
+  targetName,
   isActive,
   assignedLabels,
   canLabel,
   labelPicker,
-  onToggle,
+  onAdd,
   onPress,
   onLabel,
+  onRemove,
+  onDrag,
 }: {
   /** `matchId:eventId`: event ids repeat across games. */
   rowKey: string;
@@ -122,117 +125,74 @@ const BrowserRow = memo(function BrowserRow({
   matchTitle: string;
   showGame: boolean;
   isSelected: boolean;
-  alreadyIn: boolean;
+  /** Whether the target has the play (rowSlot): +, ✓, ⇄ (in another part of it) or a still ✓. */
+  slot: "none" | "in" | "added" | "elsewhere";
+  /** "elsewhere": where the play sits now ("Keys"). */
+  slotWhere?: string;
+  /** What the row's + adds to ("this playlist", "#11 Nilsson"). */
+  targetName: string;
   isActive: boolean;
   assignedLabels: Label[];
   /** Whether rows can be labelled at all (a space is active). */
   canLabel: boolean;
   /** The label picker, on the one row being labelled; null draws the plain Tag button. */
   labelPicker: React.ReactNode | null;
-  /** The checkbox: a tick, or with Shift the range from the anchor. */
-  onToggle: (rowKey: string, e: React.MouseEvent) => void;
-  /** The row: plain plays it, ⌘ ticks it, Shift ticks the range. */
-  onPress: (event: PlayByPlayEvent, matchId: string, e: React.MouseEvent) => void;
+  /** The + at the row's end: adds this play (the selection, when the row is in it), as in the game view. */
+  onAdd: (rowKey: string, anchor: HTMLElement) => void;
+  /** The row: plain plays it, ⌘ selects it, Shift selects the range. */
+  onPress: (event: PlayByPlayEvent, matchId: string, mods: { shift: boolean; toggle: boolean }) => void;
   /** The Tag button: opens the label picker on this row. */
   onLabel: (rowKey: string) => void;
+  /** ✓ on a play the target has: takes it out (a report's section); undefined keeps the ✓ still. */
+  onRemove?: (rowKey: string) => void;
+  /** Docked beside a report: the row drags out onto it (PLAYS_DRAG_TYPE). */
+  onDrag?: (rowKey: string, e: React.DragEvent) => void;
 }) {
-  const colors = eventColors(event);
-  const visible = assignedLabels.slice(0, 2);
-  const overflow = assignedLabels.slice(2);
   return (
     <div
       role="row"
       data-row-key={rowKey}
+      draggable={!!onDrag}
+      onDragStart={onDrag ? (e) => onDrag(rowKey, e) : undefined}
       aria-rowindex={index + 1}
       aria-selected={isSelected}
       aria-current={isActive ? "true" : undefined}
-      onClick={(e) => onPress(event, matchId, e)}
+      onClick={(e) => onPress(event, matchId, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })}
       className={cn(
-        // One height for every row, whatever it holds: the list is windowed by it (BROWSER_ROW_HEIGHT).
-        "group relative box-border flex h-[45px] cursor-default select-none items-stretch gap-1.5 pr-2 outline-none transition-colors duration-100",
+        // One height for every row, whatever it holds: the list is windowed by it (PLAY_ROW_HEIGHT).
+        playRowClass({ selected: isSelected }),
+        "box-border",
         // The separator goes by place in the list: the first row drawn isn't always the list's first.
         index > 0 && "shadow-[inset_0_1px_0_var(--separator)]",
-        isActive
-          ? "bg-row-selected"
-          : isSelected
-            ? "bg-fill-1 hover:bg-fill-2"
-            : "hover:bg-fill-1 active:bg-fill-2",
-        alreadyIn && "opacity-40",
+        // The playing row, when it isn't selected: the current row's fill, a step lighter than the selection's.
+        !isSelected && isActive && "bg-fill-2 hover:bg-fill-2",
       )}
     >
-      <div className={cn("w-[3px] shrink-0 self-stretch", colors.strip)} aria-hidden />
-      <div className="flex w-8 shrink-0 items-center justify-center" onClick={(e) => e.stopPropagation()}>
-        {alreadyIn ? (
-          <Check className="size-3.5 text-muted-foreground" aria-label="Already in this playlist" />
-        ) : (
-          <input
-            type="checkbox"
-            checked={isSelected}
-            onChange={() => {}}
-            // No focus on press: a focused checkbox counts as a text field
-            // for the sheet's keys, and they would stop after a tick.
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggle(rowKey, e);
-            }}
-            aria-label="Select"
-            className="size-3.5 rounded accent-primary"
-          />
-        )}
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col justify-center py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-[11px] font-medium", colors.badge)}>
-            {eventLabel(event)}
-          </span>
-          <span className="truncate text-sm font-medium">{playerName(event)}</span>
-          {visible.map((l) => (
-            <LabelChip key={l.id} label={l} className="shrink-0 whitespace-nowrap" />
-          ))}
-          {overflow.length > 0 && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="text-xs text-muted-foreground">+{overflow.length}</span>
-              </TooltipTrigger>
-              <TooltipContent>{overflow.map((l) => l.name).join(", ")}</TooltipContent>
-            </Tooltip>
-          )}
-        </div>
-        <div className="flex min-w-0 items-center gap-1 text-subheadline nums text-muted-foreground">
-          <span className="shrink-0">Q{event.period}</span>
-          <span aria-hidden>·</span>
-          <span className="shrink-0">{formatGameClock(event.gameClockTime)}</span>
-          {event.eventTeam?.teamName && (
-            <>
-              <span aria-hidden>·</span>
-              <span className="truncate">{event.eventTeam.teamName}</span>
-            </>
-          )}
-          {showGame && (
-            <>
-              <span aria-hidden>·</span>
-              <span className="truncate">{matchTitle}</span>
-            </>
-          )}
-        </div>
-      </div>
-      <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
-        {isActive && <Play className="mr-1 size-3.5 fill-current text-primary" />}
-        {/* A plain button until it is pressed: the picker itself is mounted on one row at a time. */}
-        {canLabel &&
-          (labelPicker ?? (
-            <button
-              type="button"
-              className="flex size-6 items-center justify-center rounded-md opacity-0 transition-[opacity,background-color] duration-100 group-hover:opacity-100 hover:bg-fill-2 hover:text-foreground active:scale-95 data-[state=open]:opacity-100 data-[state=open]:text-primary"
-              title="Labels"
-              aria-label="Labels"
-              onClick={() => onLabel(rowKey)}
-            >
-              <Tag className="size-3.5" />
-            </button>
-          ))}
-      </div>
+      <PlayRowCells
+        event={event}
+        clock="with-period"
+        now={isActive}
+        strong={isActive}
+        team={null}
+        labels={assignedLabels}
+        context={showGame ? matchTitle : undefined}
+        check={{ on: isSelected, onToggle: (shift) => onPress(event, matchId, { shift, toggle: !shift }) }}
+        actions={
+          <>
+            {/* A plain button until it is pressed: the picker itself is mounted on one row at a time. */}
+            {canLabel &&
+              (labelPicker ?? <RowLabelButton title="Labels" aria-label="Labels" onClick={() => onLabel(rowKey)} />)}
+            <RowPlaylistSlot
+              status={slot}
+              targetName={targetName}
+              where={slotWhere}
+              visible={isActive}
+              onAdd={(anchor) => onAdd(rowKey, anchor)}
+              onRemove={onRemove ? () => onRemove(rowKey) : undefined}
+            />
+          </>
+        }
+      />
     </div>
   );
 });
@@ -257,10 +217,68 @@ export interface ClipBrowserLabelHandlers {
   onSeedDefaults: () => Promise<void>;
 }
 
+/** The docked preview's widest: its 16:9 picture as tall as its part of the panel leaves after the controls (44), the Now bar (44) and the gaps. */
+const DOCKED_STAGE_MAX_WIDTH = "calc((100cqh - 44px - 44px - 32px) * 16 / 9)";
+
+/** What a dragged play carries (the docked panel's rows): its `matchId:eventId` keys, as JSON. */
+export const PLAYS_DRAG_TYPE = "application/x-scoutable-plays";
+
+/** The play keys a drop carries, or none for anything else dropped. */
+export function readPlaysDrag(data: DataTransfer): string[] {
+  try {
+    const raw: unknown = JSON.parse(data.getData(PLAYS_DRAG_TYPE));
+    return Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** What a page asks of the docked panel: adds plays dropped on it (the target's value at the time). */
+export interface ClipBrowserHandle {
+  addKeys: (keys: string[]) => boolean;
+}
+
+/** A report's "Sorted by player": no section, each clip goes where its player is (report-draft.ts). */
+export const SORTED_BY_PLAYER = "auto";
+
+/**
+ * Add clips to a part of what is open, not the whole of it: a scouting
+ * report's sections. The header names the section (a menu changes it), a row
+ * says where its play sits, ✓ in this section takes it out, ⇄ in another
+ * moves it here (+ / A on it, or ticked with the rest).
+ */
+export interface ClipBrowserTarget {
+  /** What the clips go into ("AIK · Sat 28 Nov"): "Add clips to {name}". */
+  name: string;
+  /** The parts to add to, in reading order; SORTED_BY_PLAYER first when it is offered. */
+  options: readonly { id: string; label: string; hidden?: boolean }[];
+  value: string;
+  onChange: (id: string) => void;
+  /** Where each play the report has sits, by `matchId:eventId` (id and label; "Not in report" for a left-out one). */
+  placement: ReadonlyMap<string, { id: string; label: string }>;
+  /** Plays the report has, elsewhere: moved to `value`. */
+  onMove: (keys: string[]) => void;
+  /** A play in `value`: taken out of the report. */
+  onRemove: (key: string) => void;
+}
+
+/** What the sheet starts on when the page knows better than the last round (a report's opponent and player). */
+export interface ClipBrowserStart {
+  /** The games, when nothing was browsed for this target yet (latest first; the first MAX_BROWSER_GAMES). */
+  games: readonly string[];
+  /** Team names to filter to, kept only where the plays name them so. */
+  teams: readonly string[];
+  /** Player filter (playerKey()s), kept only where the plays have them. */
+  players: readonly string[];
+}
+
 /**
  * Add clips to the open playlist: every imported game's play-by-play,
- * filtered down, previewed on its own stage, ticked and added. Lives in a
- * sheet over the editor and owns the keys while it is open.
+ * filtered down (the bar every list of plays has), previewed on its own stage
+ * with the game view's Now bar, and added as the game view adds: a row's + or
+ * A for one play, ⌘/Shift-click and the selection's pill for several, ✓ on
+ * what the playlist has. Lives in a sheet over the editor and owns the keys
+ * while it is open; Esc lets go of a selection before it closes the sheet.
  *
  * A coach adds in rounds (one player, then the next, from the same game), so
  * Add keeps the sheet open, and the sheet starts where the last round left
@@ -285,6 +303,13 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   onNeedLabels,
   videoStatusByMatch,
   preferredMatchId = null,
+  target,
+  start: given,
+  layout = "sheet",
+  onClose,
+  handleRef,
+  onPlay,
+  pauseSignal = 0,
 }: {
   /** The games to offer: read for their ids, titles, dates, teams and video, never their plays (the sheet reads those). */
   matches: StoredMatch[];
@@ -292,7 +317,8 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   playlist: Playlist;
   /** The game to start on when the coach came here from it ("Build a playlist" on a game page). */
   preferredMatchId?: string | null;
-  onAddClips: (clips: PlaylistClipItem[]) => void;
+  /** `already`: plays asked for that the target had (the page's toast says so, so the count adds up). */
+  onAddClips: (clips: PlaylistClipItem[], info?: { already: number }) => void;
   activeOrgId: string | null;
   labels: Label[];
   /** The page's per-clip label sets, keyed `${matchId}:${eventId}`. */
@@ -302,12 +328,33 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   onNeedLabels: (matchIds: string[]) => Promise<void>;
   /** Per-match video-file health from the page's probe (machine switches). */
   videoStatusByMatch: Map<string, VideoFileStatus>;
+  /** Adding to a part of the playlist (a report's section); undefined adds to the playlist. */
+  target?: ClipBrowserTarget;
+  /** Where to start when nothing was browsed for this playlist yet, and the filters to start with. */
+  start?: ClipBrowserStart;
+  /**
+   * "sheet": over the page, the list beside the preview, owning the keys while open. "panel": docked
+   * beside a report, the preview under the list, rows dragged out onto the page; its keys are its
+   * own only while the keyboard is inside it, and Esc there closes it (onClose).
+   */
+  layout?: "sheet" | "panel";
+  onClose?: () => void;
+  handleRef?: React.Ref<ClipBrowserHandle>;
+  /** Its preview started playing (the page stops its own). */
+  onPlay?: () => void;
+  /** Goes up when the page plays something of its own: the preview pauses. */
+  pauseSignal?: number;
 }) {
+  const docked = layout === "panel";
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [start] = useState(() => {
     const scope = getAddClipsScope(playlist.id);
     const s = startGames(matches, playlist.items, scope?.gameIds ?? [], preferredMatchId);
-    return { ...s, teams: s.source === "remembered" ? (scope?.teams ?? []) : [] };
+    const givenGames = (given?.games ?? []).filter((id) => matches.some((m) => m.id === id)).slice(0, MAX_BROWSER_GAMES);
+    const picked: { ids: string[]; source: StartSource | "given" } =
+      s.source !== "remembered" && s.source !== "preferred" && givenGames.length > 0 ? { ids: givenGames, source: "given" } : s;
+    const teams = s.source === "remembered" && picked === s ? (scope?.teams ?? []) : [...(given?.teams ?? [])];
+    return { ...picked, teams };
   });
   const [gameIds, setGameIds] = useState<string[]>(start.ids);
   // Once per opening: where it started, and that start is now the playlist's last games.
@@ -316,11 +363,12 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     if (start.ids.length > 0 && start.source !== "remembered") setAddClipsScope(playlist.id, { gameIds: start.ids, teams: [] });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [filters, setFilters] = useState<ClipFilters>(EMPTY_CLIP_FILTERS);
-  // One group's setter, for the dropdowns and chips.
-  const setGroup = (group: keyof ClipFilters) => (next: ReadonlySet<string>) => {
-    setFilters((f) => ({ ...f, [group]: next }));
-  };
+  // A given player is the filter from the start; pruned like any other once the games' plays are in.
+  const [filters, setFilters] = useState<PlayFilters>(() =>
+    given && given.players.length > 0 ? { ...EMPTY_PLAY_FILTERS, players: new Set(given.players) } : EMPTY_PLAY_FILTERS,
+  );
+  const [filterOpen, setFilterOpen] = useState(false);
+  const filterSearchRef = useRef<HTMLInputElement | null>(null);
 
   // The plays of every game the sheet has read, by game (kept when a game is unticked: ticking it again
   // reads nothing), and the games whose read failed, until they are read again.
@@ -411,6 +459,37 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     () => new Set(playlist.items.filter(isClipItem).map((c) => `${c.matchId}:${c.eventId}`)),
     [playlist.items],
   );
+  /**
+   * What a row's slot says: + (not there), ✓ just added here or in this section (a click takes it
+   * out), ⇄ in another section (moves here), a still ✓ (there, nothing to do).
+   */
+  const slotOf = useCallback(
+    (key: string): { status: "none" | "in" | "added" | "elsewhere"; where?: string } => {
+      if (!target) return { status: existingSet.has(key) ? "in" : "none" };
+      const at = target.placement.get(key);
+      if (!at) return { status: existingSet.has(key) ? "in" : "none" };
+      if (target.value === SORTED_BY_PLAYER) return { status: "in" };
+      return at.id === target.value ? { status: "added" } : { status: "elsewhere", where: at.label };
+    },
+    [target, existingSet],
+  );
+  // Plays nothing can be done with here: never ticked, never added.
+  const blockedSet = useMemo(() => {
+    if (!target) return existingSet;
+    const out = new Set<string>();
+    for (const key of existingSet) {
+      const s = slotOf(key).status;
+      if (s === "in" || s === "added") out.add(key);
+    }
+    return out;
+  }, [target, existingSet, slotOf]);
+  // What a + adds to: the section, or the report as a whole when its clips go where their players are.
+  const targetLabel = target
+    ? target.value === SORTED_BY_PLAYER
+      ? "report"
+      : (target.options.find((o) => o.id === target.value)?.label ?? target.name)
+    : "this playlist";
+  const onRowRemove = useMemo(() => (target && target.value !== SORTED_BY_PLAYER ? (key: string) => target.onRemove(key) : undefined), [target]);
 
   const gameIdSet = useMemo(() => new Set(gameIds), [gameIds]);
   // The chosen games in the page's order, each with the plays the sheet holds for it.
@@ -476,10 +555,43 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     });
   }, [keyNames]);
 
+  // The When section: the quarters the chosen games have, and each game's moments.
+  const momentGames = useMemo(() => chosenGames.map((m) => ({ gameId: m.id, events: m.events, gameMarks: m.gameMarks ?? null })), [chosenGames]);
+  const moments = usePlayMoments(momentGames);
+  const periods = useMemo(() => [...new Set(allEvents.map((x) => x.event.period))].sort((a, b) => a - b), [allEvents]);
+
+  /** Whether any filter narrows the list: the count line offers Clear filters. */
+  const anyFilter = playFiltersActive(filters);
   const filtered = useMemo(
-    () => applyClipFiltersByKey(allEvents, filters, (x) => labelAssignments.get(`${x.matchId}:${x.event.eventId}`)),
-    [allEvents, filters, labelAssignments],
+    () =>
+      applyPlayFilters(
+        allEvents,
+        filters,
+        (x) => labelAssignments.get(`${x.matchId}:${x.event.eventId}`),
+        (x) => moments.momentsOf(x.matchId, x.event.eventId),
+      ),
+    [allEvents, filters, labelAssignments, moments],
   );
+
+  // The listed plays' keys: what select all, the select-all check and the selection's pruning go by.
+  const filteredKeys = useMemo(() => filtered.map(({ event, matchId }) => `${matchId}:${event.eventId}`), [filtered]);
+  // The selection is what will be added: a filter or game change that hides selected plays lets go of them.
+  useEffect(() => setSelectedIds((prev) => pruneSelection(prev, filteredKeys) as Set<string>), [filteredKeys]);
+  const selectState = useMemo(() => selectAllState(filteredKeys, selectedIds, blockedSet), [filteredKeys, selectedIds, blockedSet]);
+  const selectable = useMemo(() => filteredKeys.reduce((n, k) => (blockedSet.has(k) ? n : n + 1), 0), [filteredKeys, blockedSet]);
+
+  // A filter change is one event once the coach has stopped changing it (the game view's game_view_filtered).
+  const firstFilter = useRef(true);
+  useEffect(() => {
+    if (firstFilter.current) {
+      firstFilter.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => trackEvent("plays_filtered", { surface: "add_clips", groups: activeGroups(filters), visible: filtered.length }), 800);
+    return () => window.clearTimeout(timer);
+    // The count rides along; it isn't what changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters]);
 
   // Each clip's labels, in the vocabulary's order: one array per clip, rebuilt only when the labels
   // or what is put on the clips change (a row is memoised on it).
@@ -556,14 +668,15 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     readPlays(ids, chosen);
   }
 
-  function handleTeamChange(newTeams: Set<string>) {
+  /** A change of team, from the Filter popover: remembered with the games, and the players narrowed to it. */
+  function handleTeamChange(newTeams: Set<string>, rest: PlayFilters = filters) {
     pendingTeamsRef.current = null;
     if (gameIds.length > 0) setAddClipsScope(playlist.id, { gameIds, teams: [...newTeams] });
     const source = newTeams.size > 0
       ? allEvents.filter(({ event }) => newTeams.has(event.eventTeam?.teamName ?? ""))
       : allEvents;
     const validPlayers = new Set(source.map((x) => playerKey(x.event)).filter((k): k is string => k !== null));
-    setFilters((f) => ({ ...f, teams: newTeams, players: new Set([...f.players].filter((p) => validPlayers.has(p))) }));
+    setFilters({ ...rest, teams: newTeams, players: new Set([...rest.players].filter((p) => validPlayers.has(p))) });
   }
 
   // A preset holds plays, shot types, situations and labels, never games, teams or players: applying
@@ -594,7 +707,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   // Five games are some 1,800 plays: only the rows near the view are drawn.
   const { scrollRef: listScrollRef, range: listRange, reveal: revealRow } = useListWindow({
     count: filtered.length,
-    rowHeight: BROWSER_ROW_HEIGHT,
+    rowHeight: PLAY_ROW_HEIGHT,
   });
 
   // Keep ref for the key handler (avoids stale closures)
@@ -730,6 +843,16 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     else el.addEventListener("loadedmetadata", doSeek, { once: true });
   }, [localVideoUrl, videoMatchId, seekToEvent]);
 
+  // The page is told when the preview plays (it stops its own), and pauses the preview when it plays.
+  useEffect(() => {
+    if (!onPlay) return;
+    video.addEventListener("play", onPlay);
+    return () => video.removeEventListener("play", onPlay);
+  }, [video, onPlay]);
+  useEffect(() => {
+    if (pauseSignal > 0) video.pause();
+  }, [pauseSignal, video]);
+
   // Stop playback when the sheet closes; the element outlives the stage.
   useEffect(() => () => { video.pause(); }, [video]);
 
@@ -801,6 +924,38 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
 
   const activeIdx = activeEventKey === null ? -1 : (indexByKey.get(activeEventKey) ?? -1);
   const activeEntry = activeIdx >= 0 ? filtered[activeIdx] : null;
+  // Esc lets go of a selection first and closes the sheet only after, as Finder does. The sheet closes on Esc
+  // at the document (Radix), so this listens before it, on the window; a menu or popover open over the sheet
+  // takes its own Esc.
+  const selectionSizeRef = useRef(0);
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
+  /** A docked row dragged out: the selection when the row is in it (Finder's rule), else that play. */
+  const onRowDrag = useCallback((key: string, e: React.DragEvent) => {
+    const keys = selectedIdsRef.current.has(key) ? [...selectedIdsRef.current] : [key];
+    e.dataTransfer.setData(PLAYS_DRAG_TYPE, JSON.stringify(keys));
+    e.dataTransfer.effectAllowed = "copy";
+  }, []);
+  const dockedRef = useRef(docked);
+  dockedRef.current = docked;
+  selectionSizeRef.current = selectedIds.size;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || selectionSizeRef.current === 0) return;
+      // Docked, an Esc from elsewhere on the page is the page's.
+      if (dockedRef.current && !panelRef.current?.contains(document.activeElement)) return;
+      if (document.querySelector('[data-slot="popover-content"], [role="menu"], [role="listbox"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setSelectedIds(new Set());
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, []);
+
+  // The Now bar's label picker (G), and its Add.
+  const [nowLabelOpen, setNowLabelOpen] = useState(false);
+  const nowAddRef = useRef<HTMLButtonElement | null>(null);
   const canPrev = isPlaying && activeIdx > 0;
   const canNext = isPlaying && activeIdx >= 0 && activeIdx < filtered.length - 1;
   const isQueueActive = isPlaying;
@@ -815,23 +970,8 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const clipWindowRef = useRef(clipWindow);
   clipWindowRef.current = clipWindow;
 
-  const allSelected = useMemo(
-    () => filtered.length > 0 && filtered.every(({ event, matchId }) => selectedIds.has(`${matchId}:${event.eventId}`)),
-    [filtered, selectedIds],
-  );
-
-  function toggleSelectAll() {
-    if (allSelected) setSelectedIds(new Set());
-    else setSelectedIds(new Set(filtered.map(({ event, matchId }) => `${matchId}:${event.eventId}`)));
-  }
-
   function toggleOne(key: string) {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+    setSelectedIds((prev) => toggleKey(prev, key));
   }
 
   // Ticking the way the editor's list selects (list-selection.ts): a plain
@@ -846,11 +986,11 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   }
   const orderOf = () => filteredRef.current.map(({ event, matchId }) => `${matchId}:${event.eventId}`);
   function withoutExisting(keys: Set<string>) {
-    for (const key of existingSet) keys.delete(key);
+    for (const key of blockedSet) keys.delete(key);
     return keys;
   }
   function applyClick(key: string, shift: boolean, toggle: boolean) {
-    if (!shift && existingSet.has(key)) {
+    if (!shift && blockedSet.has(key)) {
       setAnchor(key);
       return;
     }
@@ -867,28 +1007,23 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     anchorKeyRef.current = next.anchor;
     extendFocusRef.current = next.focus;
   }
-  function handleRowPress(event: PlayByPlayEvent, matchId: string, e: React.MouseEvent) {
+  function handleRowPress(event: PlayByPlayEvent, matchId: string, mods: { shift: boolean; toggle: boolean }) {
     const key = `${matchId}:${event.eventId}`;
-    if (e.shiftKey || e.metaKey || e.ctrlKey) {
-      applyClick(key, e.shiftKey, !e.shiftKey);
+    if (mods.shift || mods.toggle) {
+      applyClick(key, mods.shift, !mods.shift);
       return;
     }
     setAnchor(key);
     handleRowClick(event, matchId);
   }
-  function handleRowToggle(key: string, e: React.MouseEvent) {
-    if (!existingSet.has(key)) applyClick(key, e.shiftKey, !e.shiftKey);
-  }
   // What the rows are handed: made once, calling the latest handlers, so a row's memo holds.
   const handleRowPressRef = useRef(handleRowPress);
   handleRowPressRef.current = handleRowPress;
-  const handleRowToggleRef = useRef(handleRowToggle);
-  handleRowToggleRef.current = handleRowToggle;
   const onRowPress = useCallback(
-    (event: PlayByPlayEvent, matchId: string, e: React.MouseEvent) => handleRowPressRef.current(event, matchId, e),
+    (event: PlayByPlayEvent, matchId: string, mods: { shift: boolean; toggle: boolean }) => handleRowPressRef.current(event, matchId, mods),
     [],
   );
-  const onRowToggle = useCallback((key: string, e: React.MouseEvent) => handleRowToggleRef.current(key, e), []);
+  const onRowAdd = useCallback((key: string) => addFromRowRef.current(key), []);
   const onRowLabel = useCallback((key: string) => setLabelPickerFor(key), []);
   function playKey(key: string) {
     const idx = indexByKeyRef.current.get(key);
@@ -932,21 +1067,101 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
    * them (filtered out of view or not), in game order, and stays open for
    * the next round: the ticks clear, the filters stay.
    */
-  function handleAdd() {
-    // Every game the sheet holds, not only the chosen ones: a tick stays across a change of games, and the
-    // button counts it.
+  /** Adds these plays (those the playlist doesn't have), in game order; the page says "5 clips added" with an Undo. */
+  function addKeys(keysIn: Iterable<string>, opts: { elsewhere?: boolean } = {}): boolean {
+    const keys = [...keysIn];
+    // Every game the sheet holds, not only the chosen ones: a selection stays across a change of games.
     const held = playsRef.current;
     const games = matches.filter((m) => held.has(m.id)).map((m) => ({ ...m, events: held.get(m.id)! }));
-    const toAdd = orderForAdd([...selectedIds].filter((k) => !existingSet.has(k)), games);
-    if (toAdd.length === 0) return;
-    // The page says "5 clips added" with an Undo.
-    onAddClips(toAdd);
-    setSelectedIds(new Set());
+    // To another section than the one shown (the row menu's Add to section): what this one has counts too.
+    const wanted = opts.elsewhere ? [...keys] : [...keys].filter((k) => !blockedSet.has(k));
+    const toAdd = orderForAdd(wanted.filter((k) => !existingSet.has(k)), games);
+    // A report's play in another section moves here; the page says so with its own Undo.
+    const toMove = target ? wanted.filter((k) => existingSet.has(k)) : [];
+    if (toAdd.length === 0 && toMove.length === 0) return false;
+    if (toAdd.length > 0) onAddClips(toAdd, { already: keys.length - wanted.length });
+    if (toMove.length > 0) target!.onMove(toMove);
+    return true;
+  }
+  // Plays dropped on the page (the docked panel's rows): added as the + adds them, to the target as it is then.
+  const addKeysRef = useRef(addKeys);
+  addKeysRef.current = addKeys;
+  useImperativeHandle(
+    handleRef,
+    () => ({
+      addKeys: (keys) => {
+        const added = addKeysRef.current(keys);
+        // A drop of the selection lets go of it, as every other add does; a single unselected row leaves it.
+        const sel = selectedIdsRef.current;
+        if (added && keys.length === sel.size && keys.every((k) => sel.has(k))) setSelectedIds(new Set());
+        return added;
+      },
+    }),
+    [],
+  );
+
+  /** The selection's Add (⌘↩): the selected plays go in, and the sheet stays open for the next round. */
+  function handleAdd() {
+    if (addKeys(selectedIds)) setSelectedIds(new Set());
   }
   const handleAddRef = useRef(handleAdd);
   handleAddRef.current = handleAdd;
+  /** A row's +: the selection when the row is in it (Finder's rule), else that play alone. */
+  function addFromRow(key: string) {
+    if (selectedIds.has(key)) handleAdd();
+    else addKeys([key]);
+  }
+  const addFromRowRef = useRef(addFromRow);
+  addFromRowRef.current = addFromRow;
+  /** A: the selection, else the play on screen. */
+  function addFromKey() {
+    if (selectedIds.size > 0) handleAdd();
+    else if (activeEventKeyRef.current) addKeys([activeEventKeyRef.current]);
+  }
 
-  const newCount = Array.from(selectedIds).filter((k) => !existingSet.has(k)).length;
+  /** The row a right-click opened the list's menu on. */
+  const [menuKey, setMenuKey] = useState<string | null>(null);
+  /**
+   * A row's menu, as the game view's and Team Plays': Add to the target (the selection when the row is in it,
+   * Finder's rule), Add to another section of a report, and select all.
+   */
+  function rowMenu(key: string) {
+    const keys = selectedIds.has(key) ? [...selectedIds] : [key];
+    const n = keys.filter((k) => !blockedSet.has(k)).length;
+    const others = target ? target.options.filter((o) => o.id !== target.value) : [];
+    return (
+      <ContextMenuContent className="min-w-56">
+        <ContextMenuItem disabled={n === 0} onSelect={() => (selectedIds.has(key) ? handleAdd() : addKeys([key]))}>
+          {n === 0 ? `In ${targetLabel}` : n === 1 ? `Add to ${targetLabel}` : `Add ${n} plays to ${targetLabel}`}
+        </ContextMenuItem>
+        {others.length > 0 && (
+          <ContextMenuSub>
+            <ContextMenuSubTrigger>{keys.length === 1 ? "Add to section" : `Add ${keys.length} to section`}</ContextMenuSubTrigger>
+            <ContextMenuSubContent className="max-h-80 overflow-y-auto">
+              {others.map((o) => (
+                <ContextMenuItem
+                  key={o.id}
+                  onSelect={() => {
+                    // The section becomes the panel's target (the page reads it as the plays land), then they go in.
+                    target!.onChange(o.id);
+                    if (addKeys(keys, { elsewhere: true }) && selectedIds.has(key)) setSelectedIds(new Set());
+                  }}
+                >
+                  {o.label}
+                </ContextMenuItem>
+              ))}
+            </ContextMenuSubContent>
+          </ContextMenuSub>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem disabled={selectable === 0} onSelect={() => setSelectedIds(selectAll(filteredKeys, blockedSet))}>
+          Select all {selectable}
+        </ContextMenuItem>
+        {selectedIds.size > 0 && <ContextMenuItem onSelect={() => setSelectedIds(new Set())}>Deselect all</ContextMenuItem>}
+      </ContextMenuContent>
+    );
+  }
+
   const isMultiMatch = gameIds.length > 1;
 
   /**
@@ -980,15 +1195,56 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   // Keys belong to the sheet while it is open (one owner at a time), the
   // editor's where they make sense here: ↑/↓, Home/End and ⌘↑/⌘↓ walk the
   // clips, Shift with them ticks the range, ←/→ nudge (Shift: further),
-  // J/K/L shuttle, Space plays, R replays, F is full screen. Return ticks the
-  // playing clip, ⌘A ticks every shown clip, ⌘↩ adds.
-  useKeyScope("clip-browser", true, panelRef);
+  // J/K/L shuttle, Space plays, R replays, F is full screen. Return selects the
+  // playing clip, ⌘A selects every shown clip, ⌘↩ adds the selection, A adds
+  // (the selection, else the clip on screen), G labels the clip on screen.
+  // Docked, the keys are the panel's only while the keyboard is in it; the report keeps its own otherwise.
+  const [focusInside, setFocusInside] = useState(false);
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!docked || !el) return;
+    const sync = () => setFocusInside(el.contains(document.activeElement));
+    // Focus moving within the panel leaves it for a moment: read where it landed.
+    const later = () => window.setTimeout(sync, 0);
+    el.addEventListener("focusin", sync);
+    el.addEventListener("focusout", later);
+    return () => {
+      el.removeEventListener("focusin", sync);
+      el.removeEventListener("focusout", later);
+    };
+  }, [docked]);
+  useKeyScope("clip-browser", !docked || focusInside, panelRef);
   useHotkeys("clip-browser", (e) => {
+    // Docked: Esc puts the panel away (a selection went first, in the capture listener above).
+    if (docked && e.key === "Escape") {
+      e.preventDefault();
+      onClose?.();
+      return;
+    }
+    // ⌘F: the Filter popover with its search, as in the game view and Teams' Plays.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.code === "KeyF") {
+      e.preventDefault();
+      setFilterOpen(true);
+      window.setTimeout(() => filterSearchRef.current?.focus(), 50);
+      return;
+    }
     const labelKey = labelKeySlot(e);
     if (labelKey !== null) {
       e.preventDefault();
       // A held key would put the label on and take it off again.
       if (!e.repeat) labelByKey(labelKey);
+      return;
+    }
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+    // A adds the selection, else the play on screen; G labels the play on screen: as in the game view.
+    if (plain && !e.shiftKey && e.code === "KeyA") {
+      e.preventDefault();
+      addFromKey();
+      return;
+    }
+    if (plain && !e.shiftKey && e.code === "KeyG") {
+      e.preventDefault();
+      if (activeEventKeyRef.current && activeOrgId) setNowLabelOpen(true);
       return;
     }
     if (e.key === "Enter") {
@@ -998,14 +1254,15 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         return;
       }
       const key = activeEventKeyRef.current;
-      if (key && !existingSet.has(key)) toggleOne(key);
+      if (key && !blockedSet.has(key)) toggleOne(key);
       if (key) setAnchor(key);
       return;
     }
     const action = resolvePlayerKey(e);
     if (action === "select-all") {
       e.preventDefault();
-      setSelectedIds(new Set(filteredRef.current.map(({ event, matchId }) => `${matchId}:${event.eventId}`)));
+      // Every listed play the target can still take (those it has can't be added again).
+      setSelectedIds(selectAll(orderOf(), blockedSet));
       return;
     }
     if (action === "toggle-play") {
@@ -1127,109 +1384,348 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     videoStatusByMatch.get(videoMatchId) !== undefined &&
     videoStatusByMatch.get(videoMatchId) !== "ok";
 
-  return (
-    <div ref={panelRef} className="flex h-full flex-col overflow-hidden">
-      {/* Header */}
-      <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
-        <div className="min-w-0 flex-1">
-          <SheetTitle>Add clips</SheetTitle>
+  // The sheet's header, or the docked panel's: "Plays", the section it adds to, and its close button.
+  const header = docked ? (
+    <div className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-2">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-headline text-foreground">Plays</h2>
+        {target && (
+          <div className="-ml-1.5 flex min-w-0 items-center gap-0.5 text-callout text-muted-foreground">
+            <span className="shrink-0 pl-1.5">Adding to</span>
+            <PopUpButton
+              size="sm"
+              aria-label="Section to add to"
+              value={target.value}
+              onValueChange={target.onChange}
+              options={target.options.map((o) => ({ value: o.id, label: o.label, description: o.hidden ? "Hidden from players" : undefined }))}
+            />
+          </div>
+        )}
+      </div>
+      <Button variant="ghost" size="icon-sm" aria-label="Close Plays" onClick={onClose}>
+        <X />
+      </Button>
+    </div>
+  ) : (
+    <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
+      <div className="min-w-0 flex-1">
+        <SheetTitle>{target ? `Add clips to ${target.name}` : "Add clips"}</SheetTitle>
+        {target ? (
+          // The section the clips go to, changed without closing the sheet.
+          <SheetDescription asChild>
+            <div className="-ml-1.5 flex min-w-0 items-center gap-0.5">
+              <span className="pl-1.5">Adding to</span>
+              <PopUpButton
+                size="sm"
+                aria-label="Section to add to"
+                value={target.value}
+                onValueChange={target.onChange}
+                options={target.options.map((o) => ({
+                  value: o.id,
+                  label: o.label,
+                  description: o.hidden ? "Hidden from players" : undefined,
+                }))}
+              />
+            </div>
+          </SheetDescription>
+        ) : (
           <SheetDescription className="truncate">
             to <span className="font-medium text-foreground">{playlist.name}</span>
           </SheetDescription>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button asChild size="sm" variant="ghost">
-            <Link to="/upload">
-              <Plus />
-              Import game
-            </Link>
-          </Button>
-          {activeOrgId && selectedClipKeyPairs.length > 0 && (
-            <LabelPickerPopover
-              trigger={
-                <Button size="sm" variant="outline" title="Labels">
-                  <Tag />
-                  Apply label
-                  <ChevronDown className="size-3 text-muted-foreground" />
-                </Button>
-              }
-              labels={labels}
-              assignedAllIds={bulkAssignedAll}
-              assignedSomeIds={bulkAssignedSome}
-              onToggle={(labelId, state) => labelHandlers.onBulkToggle(selectedClipKeyPairs, labelId, state)}
-              onCreate={labelHandlers.onCreate}
-              onRename={labelHandlers.onRename}
-              onRecolor={labelHandlers.onRecolor}
-              onDelete={labelHandlers.onDelete}
-              onSetKey={labelHandlers.onSetKey}
-              onSeedDefaults={labelHandlers.onSeedDefaults}
-            />
-          )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex">
-                <Button size="sm" onClick={handleAdd} disabled={newCount === 0}>
-                  <Plus />
-                  Add {newCount > 0 ? newCount : ""} clip{newCount !== 1 ? "s" : ""}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" className="flex items-center gap-1.5">
-              {newCount === 0 ? "Tick clips to add them" : "Add to the playlist"}
-              <Kbd>⌘↩</Kbd>
-            </TooltipContent>
-          </Tooltip>
-          <SheetClose
-            aria-label="Close"
-            className="ml-1 flex size-7 items-center justify-center rounded-full bg-fill-2 text-muted-foreground outline-none transition-[background-color,transform] duration-150 hover:bg-fill-3 hover:text-foreground active:scale-95 active:bg-fill-4 focus-visible:ring-2 focus-visible:ring-selection"
-          >
-            <X className="size-3.5" />
-          </SheetClose>
-        </div>
+        )}
       </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button asChild size="sm" variant="ghost">
+          <Link to="/upload">
+            <Plus />
+            Import game
+          </Link>
+        </Button>
+        <SheetClose
+          aria-label="Close"
+          className="ml-1 flex size-7 items-center justify-center rounded-full bg-fill-2 text-muted-foreground outline-none transition-[background-color,transform] duration-150 hover:bg-fill-3 hover:text-foreground active:scale-95 active:bg-fill-4 focus-visible:ring-2 focus-visible:ring-selection"
+        >
+          <X className="size-3.5" />
+        </SheetClose>
+      </div>
+    </div>
+  );
+  // The list, and the selection's pill floating over its foot.
+  const listPane = (
+    <div className="relative flex h-full flex-col">
+    {failedChosen.length > 0 && (
+      <div className="flex shrink-0 items-center gap-3 border-b border-separator py-2 pr-3 pl-4">
+        <div className="min-w-0 flex-1 text-callout text-muted-foreground">
+          {failedChosen.map((m) => (
+            <p key={m.id}>Couldn&apos;t load plays for {m.title}.</p>
+          ))}
+        </div>
+        <Button size="sm" variant="outline" onClick={() => retryFailed(gameIds)}>
+          Try again
+        </Button>
+      </div>
+    )}
+    {/* The count line every list of plays has (PlaysCountLine). */}
+    <PlaysCountLine
+      className="border-b border-separator px-4"
+      count={filtered.length}
+      total={allEvents.length}
+      filtered={anyFilter}
+      onClear={() => setFilters(EMPTY_PLAY_FILTERS)}
+      // While filters narrow the list, its plays go in with one press (as the game view's Add all).
+      trail={
+        anyFilter &&
+        filtered.length > 0 && (
+          <Button variant="outline" size="xs" disabled={selectable === 0} onClick={() => addKeys(filteredKeys)}>
+            {selectable === 0 ? <Check /> : <Plus />}
+            {selectable === 0 ? "All added" : selectable === filtered.length ? `Add all ${selectable}` : `Add the other ${selectable}`}
+          </Button>
+        )
+      }
+      selection={{
+        state: selectState,
+        selected: selectedIds.size,
+        selectable,
+        onSelectAll: () => setSelectedIds(selectAll(filteredKeys, blockedSet)),
+        onClear: () => setSelectedIds(new Set()),
+        actions: (
+          <>
+            <BarAddButton count={selectedIds.size} targetName={targetLabel} onClick={handleAdd} />
+            {activeOrgId && (
+              <LabelPickerPopover
+                trigger={<BarButton icon={<Tag />} label="Label" title="Label the selected plays" />}
+                labels={labels}
+                assignedAllIds={bulkAssignedAll}
+                assignedSomeIds={bulkAssignedSome}
+                onToggle={(labelId, state) => labelHandlers.onBulkToggle(selectedClipKeyPairs, labelId, state)}
+                onCreate={labelHandlers.onCreate}
+                onRename={labelHandlers.onRename}
+                onRecolor={labelHandlers.onRecolor}
+                onDelete={labelHandlers.onDelete}
+                onSetKey={labelHandlers.onSetKey}
+                onSeedDefaults={labelHandlers.onSeedDefaults}
+              />
+            )}
+          </>
+        ),
+      }}
+    />
+    <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      {filtered.length === 0 ? (
+        eventsLoading ? (
+          // This game's play-by-play is still arriving — without this
+          // branch the filter-advice copy below would be plainly wrong.
+          <div className="py-12 text-center text-sm text-muted-foreground">Loading plays…</div>
+        ) : failedChosen.length > 0 ? null : (
+          <div className="flex flex-col items-center gap-3 py-12 text-center">
+            <p className="text-sm text-muted-foreground">
+              {matches.length === 0
+                ? "No games imported yet. Import a game to get started."
+                : "No plays match these filters."}
+            </p>
+            {matches.length > 0 && anyFilter && (
+              <Button size="sm" variant="outline" onClick={() => setFilters(EMPTY_PLAY_FILTERS)}>
+                Clear filters
+              </Button>
+            )}
+            {matches.length === 0 && (
+              <Button asChild size="sm" variant="outline">
+                <Link to="/upload">
+                  <Plus />
+                  Import game
+                </Link>
+              </Button>
+            )}
+          </div>
+        )
+      ) : (
+        <ContextMenu onOpenChange={(open) => !open && setMenuKey(null)}>
+        <ContextMenuTrigger asChild>
+        <div
+          role="grid"
+          aria-label="Events"
+          className={LIST_GROUP}
+          // One menu for the list: the row right-clicked is what it acts on (with the selection, when it is in it).
+          onContextMenu={(e) => {
+            const key = (e.target as HTMLElement).closest<HTMLElement>("[data-row-key]")?.dataset.rowKey;
+            if (!key) {
+              e.preventDefault();
+              return;
+            }
+            setMenuKey(key);
+          }}
+          {...listSelecting(selectedIds.size > 0)}
+          aria-rowcount={filtered.length}
+          // The rows not drawn, above and below: the list scrolls as if they were there.
+          style={{ paddingTop: listRange.padTop, paddingBottom: listRange.padBottom }}
+        >
+          {filtered.slice(listRange.start, listRange.end).map(({ event, matchId, matchTitle }, i) => {
+            const index = listRange.start + i;
+            const key = `${matchId}:${event.eventId}`;
+            return (
+              <BrowserRow
+                key={key}
+                rowKey={key}
+                index={index}
+                event={event}
+                matchId={matchId}
+                matchTitle={matchTitle}
+                showGame={isMultiMatch}
+                isSelected={selectedIds.has(key)}
+                slot={slotOf(key).status}
+                slotWhere={slotOf(key).where}
+                targetName={targetLabel}
+                onRemove={onRowRemove}
+                isActive={activeEventKey === key}
+                assignedLabels={canLabel ? (labelsByKey.get(key) ?? NO_LABELS) : NO_LABELS}
+                canLabel={canLabel}
+                labelPicker={canLabel && labelPickerFor === key ? rowLabelPicker(key, matchId, event.eventId) : null}
+                onAdd={onRowAdd}
+                onPress={onRowPress}
+                onLabel={onRowLabel}
+                onDrag={docked ? onRowDrag : undefined}
+              />
+            );
+          })}
+        </div>
+        </ContextMenuTrigger>
+        {menuKey && rowMenu(menuKey)}
+        </ContextMenu>
+      )}
+    </div>
+    </div>
+  );
+  const playerPane = (
+    <div className={docked ? "flex flex-col gap-2 p-3" : "flex h-full flex-col gap-3 overflow-y-auto p-4"}>
+      {localVideoUrl ? (
+        <div className={playerFs.active ? "fixed inset-0 z-50 flex flex-col bg-black" : "contents"}>
+        <div
+          className={playerFs.active ? "relative min-h-0 flex-1" : cn("relative", docked && "mx-auto w-full")}
+          // Docked: the picture as wide as the panel's height leaves room for, its controls and the Now bar in sight under it.
+          // Never narrower than its controls need: a short panel scrolls instead.
+          style={docked && !playerFs.active ? { maxWidth: DOCKED_STAGE_MAX_WIDTH, minWidth: "min(100%, 280px)" } : undefined}
+        >
+        <PlayerStage
+          video={video}
+          src={localVideoUrl}
+          fileMissing={videoMissing}
+          fullscreen={playerFs.active}
+          onToggleFullscreen={toggleFullscreen}
+          onExitFullscreen={() => void playerFs.exit()}
+          title={activeEntry ? `${eventLabel(activeEntry.event)} · ${playerName(activeEntry.event)}` : undefined}
+          clipWindow={clipWindow}
+          position={activeIdx >= 0 ? { index: activeIdx, total: filtered.length } : null}
+          onSeek={(t) => { video.currentTime = t; }}
+          transport={{
+            isQueueActive,
+            canPrev,
+            canNext,
+            onPrev: handlePrev,
+            onNext: handleNext,
+            onReplay: handleReplay,
+            onStop: handleStop,
+            onPlayAll: handlePlayAll,
+          }}
+          speed={speed}
+          onSpeedChange={setSpeed}
+        >
+          {videoMissing && (
+            <div className="absolute inset-0 z-[12] flex flex-col items-center justify-center gap-2 bg-black/85 px-6 text-center">
+              <VideoOff className="size-6 text-amber-400" />
+              <p className="text-sm font-medium text-white">This game's video file can't be found</p>
+              <p className="max-w-xs text-xs text-white/70">
+                It may have been moved or renamed, or it's on another computer.
+                Open the game and use Locate file to point at it.
+              </p>
+            </div>
+          )}
+        </PlayerStage>
+        </div>
+        </div>
+      ) : (
+        <div className="flex aspect-video w-full items-center justify-center rounded-lg bg-fill-1 px-6 text-center text-sm text-muted-foreground">
+          Select a game with video to preview clips
+        </div>
+      )}
+      {/* Under the player, the game view's Now bar: the play in words, its labels, Label (G) and Add (A). */}
+      {activeEntry ? (
+        <GameNowBar
+          play={{ key: activeKeyOf(activeEntry), event: activeEntry.event, time: 0, start: 0, reach: "in" }}
+          footage
+          moment={null}
+          score={null}
+          breakScore={null}
+          details={isMultiMatch ? [activeEntry.matchTitle] : []}
+          labels={labelsByKey.get(activeKeyOf(activeEntry)) ?? NO_LABELS}
+          collect={blockedSet.has(activeKeyOf(activeEntry)) ? "in" : "none"}
+          targetName={targetLabel}
+          inLabel={target ? `In ${slotOf(activeKeyOf(activeEntry)).status === "added" ? targetLabel : "report"}` : undefined}
+          labelButton={(trigger) =>
+            activeOrgId ? (
+              <LabelPickerPopover
+                open={nowLabelOpen}
+                onOpenChange={setNowLabelOpen}
+                trigger={trigger}
+                side="top"
+                align="end"
+                labels={labels}
+                assignedAllIds={labelAssignments.get(activeKeyOf(activeEntry)) ?? new Set()}
+                onToggle={(labelId, state) => labelHandlers.onToggleClip(activeEntry.matchId, activeEntry.event.eventId, labelId, state)}
+                onCreate={labelHandlers.onCreate}
+                onRename={labelHandlers.onRename}
+                onRecolor={labelHandlers.onRecolor}
+                onDelete={labelHandlers.onDelete}
+                onSetKey={labelHandlers.onSetKey}
+                onSeedDefaults={labelHandlers.onSeedDefaults}
+              />
+            ) : null
+          }
+          lastLabel={null}
+          onLabelAgain={() => {}}
+          addRef={nowAddRef}
+          onAdd={addFromKey}
+          addCount={selectedIds.size}
+          onSkip={null}
+        />
+      ) : (
+        <p className="flex h-11 shrink-0 items-center px-1 text-callout text-muted-foreground">
+          Choose a play to watch it. Plays run on to the next.
+        </p>
+      )}
+    </div>
+  );
 
-      {/* Filters */}
-      <div className="flex shrink-0 flex-col gap-2 border-b border-separator px-5 pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <GamePicker matches={matches} items={playlist.items} value={gameIds} onChange={handleGameChange} quickTeam={quickTeam} />
-          <MultiSelectDropdown options={SHOT_TYPE_OPTIONS} selected={filters.shotTypes} onChange={setGroup("shotTypes")} placeholder="Shot type" />
-          <MultiSelectDropdown options={SITUATION_OPTIONS} selected={filters.situations} onChange={setGroup("situations")} placeholder="Situation" />
-          <MultiSelectDropdown
-            options={teams.map((t) => ({ value: t, label: t }))}
-            selected={filters.teams}
-            onChange={handleTeamChange}
-            placeholder="Team"
-          />
-          <MultiSelectDropdown
-            groups={playerGroups.map((g) => ({
-              label: g.teamName || "Other players",
-              options: g.players.map((pl) => ({ value: pl.key, label: pl.number ? `#${pl.number} ${pl.name}` : pl.name, textValue: pl.name })),
-            }))}
-            selected={filters.players}
-            onChange={setGroup("players")}
-            placeholder="Player"
-          />
-          <LeadersPopover events={leaderEvents} selectedPlayers={leaderSelected} onTogglePlayer={handleLeaderToggle} />
-          {labels.length > 0 && (
-            <MultiSelectDropdown
-              options={labels.map((l) => ({ value: l.id, label: l.name }))}
-              selected={filters.labels ?? EMPTY_CLIP_FILTERS.labels!}
-              onChange={setGroup("labels")}
-              placeholder="Labels"
-            />
-          )}
-          {activeOrgId && (
-            <FilterPresetsMenu
-              modal
-              presets={presets.presets}
-              current={filters}
-              onApply={applyPreset}
-              onSave={(name) => presets.save(name, filters)}
-              onRename={presets.rename}
-              onDelete={presets.remove}
-            />
-          )}
-          <div className="ml-auto">
+  return (
+    // Focusable, so a press on a row (which takes no focus itself) leaves the keyboard inside the panel, where its
+    // keys are listened for, not on the sheet around it.
+    <div ref={panelRef} tabIndex={-1} className="flex h-full flex-col overflow-hidden outline-none">
+      {header}
+
+      {/* Filters: the bar every list of plays has (PlaysFilterBar), its scope the games and the Leaders. */}
+      <PlaysFilterBar
+        className={cn("border-b border-separator pb-3", docked ? "px-4" : "px-5")}
+        modal={!docked}
+        filters={filters}
+        onChange={(next) => (next.teams !== filters.teams ? handleTeamChange(new Set(next.teams), next) : setFilters(next))}
+        scope={
+          <div className="-ml-2 flex min-w-0 flex-wrap items-center gap-1">
+            <GamePicker matches={matches} items={playlist.items} value={gameIds} onChange={handleGameChange} quickTeam={quickTeam} />
+            <LeadersPopover events={leaderEvents} selectedPlayers={leaderSelected} onTogglePlayer={handleLeaderToggle} />
+          </div>
+        }
+        presets={
+          <>
+            {activeOrgId && (
+              <FilterPresetsMenu
+                modal={!docked}
+                presets={presets.presets}
+                current={filters}
+                onApply={applyPreset}
+                onSave={(name) => presets.save(name, filters)}
+                onRename={presets.rename}
+                onDelete={presets.remove}
+              />
+            )}
             <Popover>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1258,170 +1754,42 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
                 </div>
               </PopoverContent>
             </Popover>
-          </div>
-        </div>
-        <EventTypeChips options={BROWSER_TYPE_OPTIONS} selected={filters.types} onChange={setGroup("types")} />
-      </div>
+          </>
+        }
+        players={playerGroups}
+        labels={labels}
+        periods={periods}
+        moments={moments}
+        teams={teams}
+        open={filterOpen}
+        onOpenChange={setFilterOpen}
+        searchRef={filterSearchRef}
+      />
 
-      {/* Content: events | preview */}
-      <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
-        <ResizablePanel defaultSize="55" minSize="30">
-          <div className="flex h-full flex-col">
-          {failedChosen.length > 0 && (
-            <div className="flex shrink-0 items-center gap-3 border-b border-separator py-2 pr-3 pl-4">
-              <div className="min-w-0 flex-1 text-callout text-muted-foreground">
-                {failedChosen.map((m) => (
-                  <p key={m.id}>Couldn&apos;t load plays for {m.title}.</p>
-                ))}
-              </div>
-              <Button size="sm" variant="outline" onClick={() => retryFailed(gameIds)}>
-                Try again
-              </Button>
-            </div>
-          )}
-          <label className="flex h-8 shrink-0 cursor-default items-center gap-1.5 border-b border-separator pr-3 text-subheadline text-muted-foreground select-none">
-            <span aria-hidden className="w-[3px]" />
-            <span className="flex w-8 justify-center">
-              <input
-                type="checkbox"
-                checked={allSelected}
-                onChange={toggleSelectAll}
-                disabled={filtered.length === 0}
-                className="size-3.5 rounded accent-primary"
-              />
-            </span>
-            Select all
-            <span className="ml-auto nums">
-              {filtered.length} event{filtered.length !== 1 ? "s" : ""}
-            </span>
-          </label>
-          <div ref={listScrollRef} className="min-h-0 flex-1 overflow-y-auto">
-            {filtered.length === 0 ? (
-              eventsLoading ? (
-                // This game's play-by-play is still arriving — without this
-                // branch the filter-advice copy below would be plainly wrong.
-                <div className="py-12 text-center text-sm text-muted-foreground">Loading clips…</div>
-              ) : failedChosen.length > 0 ? null : (
-                <div className="flex flex-col items-center gap-3 py-12 text-center">
-                  <p className="text-sm text-muted-foreground">
-                    {matches.length === 0
-                      ? "No games imported yet. Import a game to get started."
-                      : "No events match the current filters. Try adjusting them."}
-                  </p>
-                  {matches.length === 0 && (
-                    <Button asChild size="sm" variant="outline">
-                      <Link to="/upload">
-                        <Plus />
-                        Import game
-                      </Link>
-                    </Button>
-                  )}
-                </div>
-              )
-            ) : (
-              <div
-                role="grid"
-                aria-label="Events"
-                aria-rowcount={filtered.length}
-                // The rows not drawn, above and below: the list scrolls as if they were there.
-                style={{ paddingTop: listRange.padTop, paddingBottom: listRange.padBottom }}
-              >
-                {filtered.slice(listRange.start, listRange.end).map(({ event, matchId, matchTitle }, i) => {
-                  const index = listRange.start + i;
-                  const key = `${matchId}:${event.eventId}`;
-                  return (
-                    <BrowserRow
-                      key={key}
-                      rowKey={key}
-                      index={index}
-                      event={event}
-                      matchId={matchId}
-                      matchTitle={matchTitle}
-                      showGame={isMultiMatch}
-                      isSelected={selectedIds.has(key)}
-                      alreadyIn={existingSet.has(key)}
-                      isActive={activeEventKey === key}
-                      assignedLabels={canLabel ? (labelsByKey.get(key) ?? NO_LABELS) : NO_LABELS}
-                      canLabel={canLabel}
-                      labelPicker={canLabel && labelPickerFor === key ? rowLabelPicker(key, matchId, event.eventId) : null}
-                      onToggle={onRowToggle}
-                      onPress={onRowPress}
-                      onLabel={onRowLabel}
-                    />
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          </div>
-        </ResizablePanel>
-
-        <ResizableHandle />
-
-        <ResizablePanel defaultSize="45" minSize="25">
-          <div className="flex h-full flex-col gap-3 overflow-y-auto p-4">
-            {localVideoUrl ? (
-              <div className={playerFs.active ? "fixed inset-0 z-50 flex flex-col bg-black" : "contents"}>
-              <div className={playerFs.active ? "relative min-h-0 flex-1" : "relative"}>
-              <PlayerStage
-                video={video}
-                src={localVideoUrl}
-                fileMissing={videoMissing}
-                fullscreen={playerFs.active}
-                onToggleFullscreen={toggleFullscreen}
-                onExitFullscreen={() => void playerFs.exit()}
-                title={activeEntry ? `${eventLabel(activeEntry.event)} · ${playerName(activeEntry.event)}` : undefined}
-                clipWindow={clipWindow}
-                position={activeIdx >= 0 ? { index: activeIdx, total: filtered.length } : null}
-                onSeek={(t) => { video.currentTime = t; }}
-                transport={{
-                  isQueueActive,
-                  canPrev,
-                  canNext,
-                  onPrev: handlePrev,
-                  onNext: handleNext,
-                  onReplay: handleReplay,
-                  onStop: handleStop,
-                  onPlayAll: handlePlayAll,
-                }}
-                speed={speed}
-                onSpeedChange={setSpeed}
-              >
-                {videoMissing && (
-                  <div className="absolute inset-0 z-[12] flex flex-col items-center justify-center gap-2 bg-black/85 px-6 text-center">
-                    <VideoOff className="size-6 text-amber-400" />
-                    <p className="text-sm font-medium text-white">This game's video file can't be found</p>
-                    <p className="max-w-xs text-xs text-white/70">
-                      It may have been moved or renamed, or it's on another computer.
-                      Open the game in the Library and use Locate file to point at it.
-                    </p>
-                  </div>
-                )}
-              </PlayerStage>
-              </div>
-              </div>
-            ) : (
-              <div className="flex aspect-video w-full items-center justify-center rounded-lg bg-fill-1 px-6 text-center text-sm text-muted-foreground">
-                Select a game with video to preview clips
-              </div>
-            )}
-            {activeEntry && (
-              <div className="flex min-w-0 items-center gap-2 px-1 text-sm">
-                <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-[11px] font-medium", eventColors(activeEntry.event).badge)}>
-                  {eventLabel(activeEntry.event)}
-                </span>
-                <span className="truncate font-medium">{playerName(activeEntry.event)}</span>
-                <span className="shrink-0 text-subheadline nums text-muted-foreground">
-                  Q{activeEntry.event.period} · {formatGameClock(activeEntry.event.gameClockTime)}
-                </span>
-                <span className="ml-auto shrink-0 text-subheadline nums text-muted-foreground">
-                  {queueIdx + 1} of {queueRef.current.length || 1} queued
-                </span>
-              </div>
-            )}
-          </div>
-        </ResizablePanel>
-      </ResizablePanelGroup>
+      {/* Content: the plays and the preview, side by side in the sheet; the preview under the list in the panel. */}
+      {docked ? (
+        // The list over the preview, the line between them dragged to give either more room.
+        <ResizablePanelGroup direction="vertical" autoSaveId="report-plays-split" className="min-h-0 flex-1">
+          <ResizablePanel id="plays" defaultSize="45" minSize="25">
+            {listPane}
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel id="player" defaultSize="55" minSize="25">
+            {/* A size container: the docked stage is sized by its height (DOCKED_STAGE_MAX_WIDTH). */}
+            <div className="h-full overflow-y-auto [container-type:size]">{playerPane}</div>
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      ) : (
+        <ResizablePanelGroup direction="horizontal" autoSaveId="add-clips" className="min-h-0 flex-1">
+          <ResizablePanel id="plays" defaultSize="55" minSize="30">
+            {listPane}
+          </ResizablePanel>
+          <ResizableHandle />
+          <ResizablePanel id="player" defaultSize="45" minSize="25">
+            {playerPane}
+          </ResizablePanel>
+        </ResizablePanelGroup>
+      )}
     </div>
   );
 });

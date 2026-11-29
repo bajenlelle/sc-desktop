@@ -29,6 +29,17 @@ export const OUT_DIR = path.join(HERE, "out");
 export const STATE_FILE = path.join(OUT_DIR, `state-${PORT}.json`);
 
 /**
+ * Who owns what a spec writes on the shared staging account: this worktree's
+ * port and this worker's slot, `headless-<port>-<slot>`. The slot is
+ * Playwright's parallelIndex (0 … workers-1): no two workers that run at the
+ * same time share one, and a worker that replaces a crashed one takes its
+ * slot, so its sweeps clear what the crashed one left. Outside a worker (the
+ * global setup) it is 0.
+ */
+export const SLOT = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+export const OWNER = `headless-${PORT}-${SLOT}`;
+
+/**
  * Page errors that are the browser's, not the app's. PostHog's config fetch
  * is refused by WebKit's CORS checks on localhost; the app never sees it.
  * WebKit raises "ResizeObserver loop completed with undelivered notifications"
@@ -70,7 +81,106 @@ export async function waitForQuiet(page: Page): Promise<void> {
   throw new Error(`headless: ${open.size} Supabase request(s) still open after 15 s: ${[...open].map((r) => r.url().slice(0, 120)).join(", ")}`);
 }
 
-export const test = base.extend<{ headlessProblems: void }>({
+/*
+ * Running alone. Most tests only read the shared account, or write rows named
+ * by their own OWNER, so they run side by side in several workers. A few
+ * change what every other test sees (archive a game, link a game to the test
+ * video, put labels on a game's plays): those carry the tag `@alone` (on the
+ * test, or on its describe) and run with no other test of this worktree's run
+ * in flight. Tests that only see each other's writes (presets, which the whole
+ * space lists; reports, found by the made-up league's team ids) carry
+ * `@alone:<group>` instead: one test of the group at a time, beside
+ * everything else. Every test holds the account lock, shared or alone, for its
+ * whole length, hooks included: a lock directory in the system's temp folder,
+ * one file per holder named by its process, so a holder that died (a killed
+ * worker, a stopped run) is noticed and cleared. An alone test that is waiting
+ * keeps new tests from starting, so it never waits on a stream of short ones.
+ */
+const LOCK_DIR = path.join(tmpdir(), `scoutable-headless-lock-${PORT}`);
+const ALONE_FILE = path.join(LOCK_DIR, "alone");
+
+function holderAlive(file: string): boolean {
+  let pid = 0;
+  try {
+    pid = Number(readFileSync(file, "utf8").split(" ")[0]);
+  } catch {
+    return false; // Gone between the listing and the read.
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** True when the file is held by a live process; a dead holder's file is removed. */
+function heldByLive(file: string): boolean {
+  if (!existsSync(file)) return false;
+  if (holderAlive(file)) return true;
+  rmSync(file, { force: true });
+  return false;
+}
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+/** Takes `file` once no live process holds it. */
+async function takeFile(file: string, stamp: string): Promise<void> {
+  for (;;) {
+    try {
+      writeFileSync(file, stamp, { flag: "wx" });
+      return;
+    } catch {
+      heldByLive(file);
+      await pause(200);
+    }
+  }
+}
+
+async function takeAccountLock(tags: readonly string[], title: string): Promise<() => void> {
+  sidebarFs.mkdirSync(LOCK_DIR, { recursive: true });
+  const stamp = `${process.pid} ${title}`;
+  if (tags.includes("@alone")) {
+    await takeFile(ALONE_FILE, stamp);
+    // Wait for the tests already running to finish; new ones wait on ALONE_FILE.
+    while (sidebarFs.readdirSync(LOCK_DIR).some((f) => f.startsWith("shared-") && heldByLive(path.join(LOCK_DIR, f)))) await pause(200);
+    return () => rmSync(ALONE_FILE, { force: true });
+  }
+  // A group's turn first, then a place beside the others (never the other way round, so nothing waits in a circle).
+  const groups = tags.filter((t) => t.startsWith("@alone:")).map((t) => path.join(LOCK_DIR, `group-${t.slice("@alone:".length)}`));
+  for (const group of groups) await takeFile(group, stamp);
+  const releaseGroups = () => groups.forEach((group) => rmSync(group, { force: true }));
+  const mine = path.join(LOCK_DIR, `shared-${process.pid}`);
+  for (;;) {
+    if (heldByLive(ALONE_FILE)) {
+      await pause(200);
+      continue;
+    }
+    writeFileSync(mine, stamp);
+    // An alone test may have taken its file between the check and the write: let it go first.
+    if (!heldByLive(ALONE_FILE)) {
+      return () => {
+        rmSync(mine, { force: true });
+        releaseGroups();
+      };
+    }
+    rmSync(mine, { force: true });
+  }
+}
+
+export const test = base.extend<{ accountLock: void; headlessProblems: void }>({
+  accountLock: [
+    async ({}, use, testInfo) => {
+      const release = await takeAccountLock(testInfo.tags, testInfo.titlePath.join(" › "));
+      try {
+        await use();
+      } finally {
+        release();
+      }
+    },
+    // The wait for the lock is not the test's: it has its own, long timeout.
+    { auto: true, timeout: 20 * 60_000 },
+  ],
   headlessProblems: [
     async ({ page }, use) => {
       const problems: string[] = [];
@@ -82,6 +192,9 @@ export const test = base.extend<{ headlessProblems: void }>({
       });
       trackSupabaseReads(page);
       await use();
+      // A spec's route handler can still be waiting on route.fetch() when its test ends (more often with
+      // several workers): that fetch then throws outside any test and takes the worker down. Let it go quietly.
+      await page.unrouteAll({ behavior: "ignoreErrors" });
       if (problems.length > 0) {
         throw new Error(`headless: the page reported ${problems.length} problem(s):\n${problems.join("\n")}`);
       }
@@ -91,8 +204,8 @@ export const test = base.extend<{ headlessProblems: void }>({
 });
 export { expect };
 
-/** The Home or Library toolbar title: the app is signed in and past its loading screens. */
-const signedInTitle = (page: Page) => page.getByRole("heading", { level: 1, name: /^(Home|Library)$/ });
+/** The Main navigation is visible: the app is signed in and past its loading screens. */
+const signedInTitle = (page: Page) => page.getByRole("navigation", { name: "Main" });
 
 /** Signs in through the real login form with the staging test account from .env.headless. */
 export async function signIn(page: Page): Promise<void> {
@@ -112,7 +225,7 @@ export async function signIn(page: Page): Promise<void> {
   if (await skipTeam.waitFor({ state: "visible", timeout: 10_000 }).then(() => true, () => false)) {
     await skipTeam.click();
   }
-  await expect(signedInTitle(page), "signed in and on Home or Library").toBeVisible({ timeout: 30_000 });
+  await expect(signedInTitle(page), "signed in").toBeVisible({ timeout: 30_000 });
 }
 
 /** A full-page screenshot at headless/out/<port>-<name>.png; returns its path. */
@@ -131,9 +244,9 @@ export async function shot(page: Page, name: string): Promise<string> {
  */
 export async function openFirstGame(page: Page, options: { shotLibraryAs?: string } = {}): Promise<string> {
   await page.goto("/matches");
-  await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Games" })).toBeVisible();
   const first = page.locator('a[href^="/matches/"]').first();
-  await expect(first, "the test account has a game in its Library").toBeVisible();
+  await expect(first, "the test account has a game").toBeVisible();
   // The row's first text is the game's title (components/match-row.tsx).
   const title = (await first.locator("span").first().innerText()).trim();
   if (options.shotLibraryAs) await shot(page, options.shotLibraryAs);
@@ -169,9 +282,9 @@ export async function openPlaylists(page: Page): Promise<void> {
   await expect(page.locator("[data-playlist-id]").or(page.getByText("No playlists yet")).first()).toBeVisible({ timeout: 30_000 });
 }
 
-/** The account's own playlists whose names start with `prefix` (this worktree's `headless-<port> `), deleted. Returns their names. */
+/** The account's own playlists whose names start with `prefix` (this worker's `headless-<port>-<slot> `, OWNER), deleted. Returns their names. */
 export async function deletePlaylistsNamed(page: Page, prefix: string): Promise<string[]> {
-  if (!prefix.startsWith(`headless-${PORT} `)) throw new Error(`headless: refusing to delete playlists outside "headless-${PORT} "`);
+  if (!prefix.startsWith(`${OWNER} `)) throw new Error(`headless: refusing to delete playlists outside "${OWNER} "`);
   if (page.url() === "about:blank") await openPlaylists(page);
   return withAppModule(page, "/src/lib/supabase/client.ts", `
     const sb = mod.createClient();
@@ -239,7 +352,7 @@ async function walkSheetList(sheet: Locator, visit: (grid: Locator) => Promise<b
 /**
  * Every row of the Add clips list by key, in list order, read by scrolling the
  * list through and back to the top: only rows near the viewport are in the DOM.
- * Empty when the list has no rows (wait for "Loading clips…" first). Call it
+ * Empty when the list has no rows (wait for "Loading plays…" first). Call it
  * with no popover open (an open one hides the sheet from role queries).
  */
 export async function readSheetRows(sheet: Locator): Promise<Map<string, SheetRowText>> {
@@ -249,7 +362,8 @@ export async function readSheetRows(sheet: Locator): Promise<Map<string, SheetRo
       els.map((el) => ({
         key: el.getAttribute("data-row-key")!,
         text: el.textContent ?? "",
-        badge: el.querySelector("span.rounded-full")?.textContent ?? "",
+        // The event's word: its cell carries it as a title (the row's first), whether or not the row is wide enough to show it.
+        badge: el.querySelector("span[title]")?.getAttribute("title") ?? "",
       })),
     );
     for (const { key, ...row } of seen) if (!rows.has(key)) rows.set(key, row);
@@ -279,7 +393,8 @@ export async function newPlaylistWithClips(
   options: { count?: number; pick?: (rowKeys: string[]) => Promise<string[]> | string[] } = {},
 ): Promise<string[]> {
   await openPlaylists(page);
-  await page.getByRole("button", { name: "New playlist" }).first().click();
+  await expect(listNewPlaylist(page)).toBeEnabled({ timeout: 30_000 });
+  await listNewPlaylist(page).click();
   const field = page.locator("input:focus");
   await field.fill(name);
   await field.press("Enter");
@@ -293,13 +408,32 @@ export async function newPlaylistWithClips(
   const all = [...(await readSheetRows(sheet)).keys()];
   const keys = options.pick ? await options.pick(all) : all.slice(0, options.count ?? 2);
   expect(keys.length, "Add clips lists the rows the spec wants").toBeGreaterThan(0);
-  for (const key of keys) await (await sheetRow(sheet, key)).getByRole("checkbox", { name: "Select" }).click();
-  await sheet.getByRole("button", { name: `Add ${keys.length} clip${keys.length === 1 ? "" : "s"}` }).click();
+  await addSheetRows(sheet, keys);
   await sheet.getByRole("button", { name: "Close" }).click();
   await expect(sheet).toBeHidden();
   const editorRows = page.locator("[role=row][data-row-key]");
   await expect(editorRows).toHaveCount(keys.length);
   return keys;
+}
+
+/** The selection's bar: the count line over a list of plays while plays are selected (the game view, Teams' Plays, Add clips), or the editor's pill. */
+export const selectionPill = (scope: Page | Locator) => scope.getByRole("toolbar", { name: "Selection" });
+
+/**
+ * In Add clips: selects these rows (⌘-click, as a coach does) and adds them with the selection bar's Add, which
+ * lets go of the selection. Each row is reached by scrolling the windowed list (sheetRow).
+ */
+export async function addSheetRows(sheet: Locator, keys: readonly string[]): Promise<void> {
+  for (const key of keys) {
+    const row = await sheetRow(sheet, key);
+    // The clock, left of everything a press on the row could hit instead (labels, +).
+    await row.locator("span.nums").first().click({ modifiers: ["Meta"] });
+    await expect(row).toHaveAttribute("aria-selected", "true");
+  }
+  const pill = selectionPill(sheet);
+  await expect(pill).toContainText(String(keys.length));
+  await pill.getByRole("button", { name: /^Add \d+ plays? to / }).click();
+  await expect(pill).toBeHidden();
 }
 
 /** This worktree's test video: what the dialog mock picks for Locate file…. */
@@ -312,7 +446,7 @@ export const FIXTURE_VIDEO = path.join(HERE, "fixtures", "game.mp4");
  * file there reloads the open page (mid-test, that cancels the app's own
  * requests); out/ is also emptied when a run starts.
  */
-export const VIDEO_LINK_JOURNAL = path.join(tmpdir(), `scoutable-headless-video-link-${PORT}.json`);
+export const VIDEO_LINK_JOURNAL = path.join(tmpdir(), `scoutable-headless-video-link-${PORT}-${SLOT}.json`);
 
 /** A game linked to the test video for a spec, and what to put back. */
 export interface FixtureLink {
@@ -398,8 +532,8 @@ export async function sheetScrimPoint(page: Page): Promise<{ x: number; y: numbe
   throw new Error("headless: the sheet leaves no scrim to click");
 }
 
-/** A name for something a spec creates on the shared account: `headless-<port> <what>`. */
-export const owned = (what: string) => `headless-${PORT} ${what}`;
+/** A name for something a spec creates on the shared account: `headless-<port>-<slot> <what>` (OWNER). */
+export const owned = (what: string) => `${OWNER} ${what}`;
 
 /** What a play row of the game view's list is, as a selector: not a period header, not a marker row (those are buttons). */
 export const PLAY_ROW = 'div[data-row-key]:not([data-row-key^="period:"])';
@@ -413,13 +547,13 @@ export const playRows = (page: Page) => page.getByRole("list", { name: "Plays" }
  * /matches otherwise) and waits for its page. Returns its id and title.
  */
 export async function openLibraryGame(page: Page, index: number): Promise<{ id: string; title: string }> {
-  const library = page.locator("header").getByRole("button", { name: "Library", exact: true });
+  const library = page.locator("header").getByRole("button", { name: "Games", exact: true });
   if (await library.isVisible()) await library.click();
   // Already loaded at /matches (a spec's cleanup ran there): no second load.
   else if (new URL(page.url(), BASE_URL).pathname !== "/matches" || !page.url().startsWith(BASE_URL)) await page.goto("/matches");
-  await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Games" })).toBeVisible({ timeout: 30_000 });
   const row = page.locator('a[href^="/matches/"]').nth(index);
-  await expect(row, `the test account has a game at Library row ${index}`).toBeVisible({ timeout: 30_000 });
+  await expect(row, `the test account has a game at Games row ${index}`).toBeVisible({ timeout: 30_000 });
   const id = (await row.getAttribute("href"))!.replace("/matches/", "");
   const title = (await row.locator("span").first().innerText()).trim();
   await row.click();
@@ -454,12 +588,12 @@ export const addingCount = (page: Page, name: string) =>
 /**
  * Deletes the test account's playlists with exactly these names through the
  * app's own signed-in Supabase client (Vite serves its modules). For a spec's
- * cleanup: every name must be this worktree's (`owned(…)`, `headless-<port> …`),
+ * cleanup: every name must be this worker's (`owned(…)`, `headless-<port>-<slot> …`),
  * anything else is refused. Returns how many went.
  */
 export async function deleteOwnedPlaylists(page: Page, names: readonly string[]): Promise<number> {
-  const outside = names.filter((n) => !n.startsWith(`headless-${PORT} `));
-  if (outside.length > 0) throw new Error(`headless: refusing to delete playlists outside "headless-${PORT} …": ${outside.join(", ")}`);
+  const outside = names.filter((n) => !n.startsWith(`${OWNER} `));
+  if (outside.length > 0) throw new Error(`headless: refusing to delete playlists outside "${OWNER} …": ${outside.join(", ")}`);
   if (!page.url().startsWith(BASE_URL)) await page.goto("/matches");
   return page.evaluate(async (names) => {
     const { createClient } = await import("/src/lib/supabase/client.ts" as string);
@@ -504,7 +638,7 @@ async function onAppOrigin(page: Page): Promise<void> {
 
 /**
  * Creates a playlist in the active space (the first one the account belongs
- * to when none is stored) and returns its id. Name it `headless-<port> …` and
+ * to when none is stored) and returns its id. Name it `headless-<port>-<slot> …` and
  * delete it in the same spec (deleteOwnRowsNamed).
  */
 export async function createPlaylist(page: Page, name: string): Promise<string> {
@@ -527,11 +661,11 @@ export async function createPlaylist(page: Page, name: string): Promise<string> 
 
 /**
  * Deletes the signed-in account's rows in `table` (playlists, filter_presets)
- * whose name starts with `prefix`: a spec's own `headless-<port> …` rows, in
+ * whose name starts with `prefix`: a spec's own `headless-<port>-<slot> …` rows, in
  * its afterEach, so a failed run leaves nothing behind. Returns how many.
  */
 export async function deleteOwnRowsNamed(page: Page, table: "playlists" | "filter_presets", prefix: string): Promise<number> {
-  if (!prefix.startsWith(`headless-${PORT}`)) throw new Error(`headless: only delete what this port created (headless-${PORT} …)`);
+  if (!prefix.startsWith(`${OWNER} `)) throw new Error(`headless: only delete what this worker created (${OWNER} …)`);
   await onAppOrigin(page);
   return page.evaluate(async ({ table, prefix }) => {
     const { createClient } = await import("/src/lib/supabase/client.ts" as string);
@@ -562,16 +696,36 @@ export const addClipsSheet = (page: Page) =>
 
 /**
  * Goes to a sidebar page the way a coach does, without a full page load
- * (see waitForQuiet).
+ * (see waitForQuiet). Already on that page (the app opens on Playlists, where
+ * a press on its row hides the list instead), it loads the page afresh, so it
+ * reads what was made since.
  */
-export async function goViaSidebar(page: Page, link: "Home" | "Playlists" | "Library" | "Teams"): Promise<void> {
+export async function goViaSidebar(page: Page, link: "Playlists" | "Games" | "Teams"): Promise<void> {
   const nav = page.getByRole("navigation", { name: "Main" });
-  if (!page.url().startsWith(BASE_URL) || !(await nav.isVisible())) {
+  const row = nav.getByRole("link", { name: link, exact: true });
+  if (!page.url().startsWith(BASE_URL) || !(await nav.isVisible()) || (await row.getAttribute("aria-current")) === "page") {
     await waitForQuiet(page);
-    await page.goto(link === "Library" ? "/matches" : link === "Playlists" ? "/playlists" : link === "Teams" ? "/teams" : "/");
+    await page.goto(link === "Games" ? "/matches" : link === "Playlists" ? "/playlists" : "/teams");
     return;
   }
-  await nav.getByRole("link", { name: link, exact: true }).click();
+  await row.click();
+}
+
+/**
+ * Forgets where the coach was on this computer: the page the app reopens on
+ * (`scoutable_last_page:*`) and every list of what was opened last
+ * (`scoutable_recent_opens:*`), from which Playlists reopens the playlist
+ * opened last. For a spec that needs a fresh start: the app opening on
+ * Playlists, and Playlists loading with nothing open. Goes to the app first
+ * when the page is elsewhere.
+ */
+export async function forgetLastPlaces(page: Page): Promise<void> {
+  await onAppOrigin(page);
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith("scoutable_last_page:") || key.startsWith("scoutable_recent_opens:")) localStorage.removeItem(key);
+    }
+  });
 }
 
 /**
@@ -592,18 +746,19 @@ export async function openAddClips(page: Page, playlistId: string) {
   return sheet;
 }
 
-/** The sheet's "N events" counter: how many plays the filters leave. */
+/** The sheet's count line: how many plays the filters leave. */
 export async function eventCount(sheet: Locator): Promise<number> {
-  const text = await sheet.getByText(/^\d+ events?$/).innerText();
+  // The count line: "432 plays", or "24 of 432 plays" while filters narrow the list.
+  const text = await sheet.getByText(/^\d+ (of \d+ )?plays?$/).innerText();
   return Number(text.split(" ")[0]);
 }
 
 /**
- * Waits until the chosen games' plays are listed: no "Loading clips…" and at
+ * Waits until the chosen games' plays are listed: no "Loading plays…" and at
  * least one event. Only for filters that leave some plays.
  */
 export async function waitForPlays(sheet: Locator): Promise<number> {
-  await expect(sheet.getByText("Loading clips…")).toBeHidden({ timeout: 30_000 });
+  await expect(sheet.getByText("Loading plays…")).toBeHidden({ timeout: 30_000 });
   await expect.poll(() => eventCount(sheet), { message: "the chosen games' plays are listed", timeout: 30_000 }).toBeGreaterThan(0);
   return eventCount(sheet);
 }
@@ -626,23 +781,105 @@ export async function pickOnlyGame(page: Page, sheet: Locator, title: string): P
   await waitForPlays(sheet);
 }
 
-/** A Radix menu read in order: each group heading with its options' labels (flat menus give one group named ""). */
-export async function menuGroups(menu: Locator): Promise<{ heading: string; options: string[] }[]> {
-  return menu.evaluate((el) => {
-    const groups: { heading: string; options: string[] }[] = [];
-    for (const child of Array.from(el.children)) {
-      const role = child.getAttribute("role");
-      const text = (child.textContent ?? "").trim();
-      if (role === "menuitemcheckbox") {
-        if (groups.length === 0) groups.push({ heading: "", options: [] });
-        groups[groups.length - 1].options.push(text);
-      } else if (!role && text) {
-        groups.push({ heading: text, options: [] });
-      }
-    }
-    return groups;
-  });
+// ---------------------------------------------------------------------------
+// The filter bar over every list of plays (components/plays/plays-filter-bar.tsx): the scope, Filter and
+// Presets; the event chips ("Event type"); a token per filter that is on ("Filters on").
+
+/** The bar's Filter button: "Filters", or "Filters, N on" while something in its popover is on. */
+export const filterButton = (scope: Page | Locator) => scope.getByRole("button", { name: /^Filters(, \d+ on)?$/ });
+
+/** The open Filter menu (portalled to the page, so found there): the one with the "Search filters" field. */
+export const filterPopover = (page: Page) =>
+  page.locator('[data-slot="popover-content"]').filter({ has: page.getByLabel("Search filters", { exact: true }) });
+
+/** The menu's search: on the fields it finds values across every field; on a field's page it narrows that field. */
+export const filterSearch = (page: Page) => filterPopover(page).getByLabel("Search filters", { exact: true });
+
+/** Opens the Filter menu of the bar in `scope` (the page, or the Add clips sheet), unless it is open; returns it. */
+export async function openFilters(page: Page, scope: Page | Locator = page): Promise<Locator> {
+  const popover = filterPopover(page);
+  if (!(await popover.isVisible())) await filterButton(scope).click();
+  await expect(popover, "the Filter menu opens").toBeVisible();
+  return popover;
 }
+
+/** Closes the Filter menu: Escape goes back from a field's page to the fields, and then closes. */
+export async function closeFilters(page: Page): Promise<void> {
+  for (let i = 0; i < 3 && (await filterPopover(page).isVisible()); i++) await page.keyboard.press("Escape");
+  await expect(filterPopover(page), "Escape closes the Filter menu").toBeHidden();
+}
+
+/** The menu's fields, as they are named on their rows. Any other section name is a team: its players are on Player's page. */
+export const FILTER_FIELDS = ["Player", "Team", "Shot type", "Situation", "When", "Labels"] as const;
+const fieldOf = (section: string) => ((FILTER_FIELDS as readonly string[]).includes(section) ? section : "Player");
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The menu's list: the fields, or a field's values (named by the field while its page is open). */
+export const filterList = (popover: Locator) => popover.getByRole("listbox");
+
+/** Opens a field's page in the open menu (back to the fields first, when another page is open). */
+export async function openFilterPage(popover: Locator, field: string): Promise<void> {
+  const list = filterList(popover);
+  if ((await list.getAttribute("aria-label")) === field) return;
+  const back = popover.getByRole("button", { name: "Back to all filters" });
+  if (await back.isVisible()) await back.click();
+  await filterList(popover).getByRole("option", { name: new RegExp(`^${escapeRe(field)}(,|$)`) }).click();
+  await expect(list, `the menu shows ${field}`).toHaveAttribute("aria-label", field);
+}
+
+/**
+ * Where a section's values are, with its page open: a field's whole list, or a team's group on Player's page.
+ * Its rows are `option`s named as they read ("#7 Ada Lind", "Layup"), `aria-selected` while on.
+ */
+export async function filterSection(popover: Locator, section: string): Promise<Locator> {
+  const field = fieldOf(section);
+  await openFilterPage(popover, field);
+  return field === section ? filterList(popover) : filterList(popover).getByRole("group", { name: section, exact: true });
+}
+
+/** Whether the menu lists a field at all (Labels only with labels, Team only with several teams…). */
+export async function hasFilterField(popover: Locator, field: string): Promise<boolean> {
+  const back = popover.getByRole("button", { name: "Back to all filters" });
+  if (await back.isVisible()) await back.click();
+  return (await filterList(popover).getByRole("option", { name: new RegExp(`^${escapeRe(field)}(,|$)`) }).count()) > 0;
+}
+
+/** The teams on Player's page, in order (it stays open). */
+export async function playerSectionNames(popover: Locator): Promise<string[]> {
+  await openFilterPage(popover, "Player");
+  return filterList(popover).getByRole("group").evaluateAll((all) => all.map((g) => g.getAttribute("aria-label") ?? ""));
+}
+
+/** A section's values in order, as they read ("#7 Ada Lind", "Layup"), and whether each is on (its page stays open). */
+export async function sectionChips(popover: Locator, section: string): Promise<{ label: string; pressed: boolean }[]> {
+  const area = await filterSection(popover, section);
+  return area
+    .getByRole("option")
+    .evaluateAll((all) => all.map((o) => ({ label: o.getAttribute("aria-label") ?? "", pressed: o.getAttribute("aria-selected") === "true" })));
+}
+
+/**
+ * Turns one value of a section on or off in the Filter menu of the bar in `scope` (its first that can be chosen,
+ * without `value`), checks that it flipped, and closes the menu. Returns the value as it reads ("#7 Ada Lind").
+ */
+export async function pickFilter(page: Page, scope: Page | Locator, section: string, value?: string | RegExp): Promise<string> {
+  const popover = await openFilters(page, scope);
+  const area = await filterSection(popover, section);
+  await expect(area.getByRole("option").first(), `the Filter menu lists ${section}`).toBeVisible({ timeout: 30_000 });
+  const option =
+    value === undefined
+      ? area.locator('[role="option"]:not([aria-disabled="true"])').first()
+      : area.getByRole("option", { name: value, exact: typeof value === "string" });
+  const was = await option.getAttribute("aria-selected");
+  const label = (await option.getAttribute("aria-label")) ?? "";
+  await option.click();
+  await expect(option, `"${label}" in ${section} is ${was === "true" ? "off" : "on"}`).toHaveAttribute("aria-selected", was === "true" ? "false" : "true");
+  await closeFilters(page);
+  return label;
+}
+
+/** The token of a filter that is on, by what it filters ("Player", "Shot type", "Team", "Label", "Quarter", "When"). */
+export const filterToken = (scope: Page | Locator, name: string) => scope.getByRole("group", { name: `${name} filter`, exact: true });
 
 export default async function globalSetup(): Promise<void> {
   if (!process.env.HEADLESS_DEVICE_ID) {
@@ -704,19 +941,30 @@ export async function focusedField(page: Page): Promise<{ value: string; start: 
   });
 }
 
-/** Opens /playlists and waits until the sidebar has loaded (its footer's New Playlist shows once loading ends). */
+/**
+ * The playlist list's own New playlist, in its header beside New folder: there whether or not a playlist is
+ * open (the toolbar's and the empty states' share its name, so it is found through its header).
+ */
+export function listNewPlaylist(page: Page): Locator {
+  return page
+    .getByLabel("Search playlists")
+    .locator("xpath=ancestor::div[.//button[@aria-label='New folder']][1]")
+    .getByRole("button", { name: "New playlist", exact: true });
+}
+
+/** Opens /playlists and waits until the list has loaded (its New playlist is enabled once loading ends). */
 export async function openPlaylistsSidebar(page: Page): Promise<void> {
   await page.goto("/playlists");
-  await expect(page.getByRole("button", { name: "New Playlist", exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(listNewPlaylist(page)).toBeEnabled({ timeout: 30_000 });
 }
 
 /**
- * The sidebar's New Playlist (or, with `folder`, the New folder button), named
+ * The playlist list's New playlist (or, with `folder`, the New folder button), named
  * through the field it opens. Waits for the saved row. Inherits the selected
  * playlist's folder, like the button does.
  */
 export async function createInSidebar(page: Page, kind: "playlist" | "folder", name: string): Promise<Locator> {
-  if (kind === "playlist") await page.getByRole("button", { name: "New Playlist", exact: true }).click();
+  if (kind === "playlist") await listNewPlaylist(page).click();
   else await page.getByRole("button", { name: "New folder", exact: true }).click();
   const field = page.locator("input:focus");
   await expect(field).toHaveValue(kind === "playlist" ? "New Playlist" : "New Folder");
@@ -763,11 +1011,11 @@ export async function sidebarRowsNamed(page: Page, table: SidebarTable, prefix: 
 
 /**
  * Deletes the account's playlists, then folders, whose name starts with
- * `prefix` (a port-named prefix, `headless-<port> `, so only what a spec made).
+ * `prefix` (this worker's prefix, `headless-<port>-<slot> `, so only what a spec made).
  * Returns how many rows went.
  */
 export async function deleteSidebarRowsNamed(page: Page, prefix: string): Promise<number> {
-  if (!prefix.startsWith(`headless-${PORT} `)) throw new Error(`headless: refusing to delete rows outside "headless-${PORT} …"`);
+  if (!prefix.startsWith(`${OWNER} `)) throw new Error(`headless: refusing to delete rows outside "${OWNER} …"`);
   let removed = 0;
   for (const table of ["playlists", "playlist_folders"] as const) {
     removed += ((await sidebarRest(page, "DELETE", `${table}?name=like.${encodeURIComponent(`${prefix}*`)}`)) as unknown[]).length;
@@ -820,12 +1068,12 @@ export async function archiveRestoreGame(page: Page, matchId: string): Promise<v
       if (error) throw new Error("headless: " + error.message);
     `, matchId);
   }
-  await expect.poll(() => archiveStateOnServer(page, matchId), { message: "the game is back in the Library on the server", timeout: 15_000 }).toBeNull();
+  await expect.poll(() => archiveStateOnServer(page, matchId), { message: "the game is back on the server", timeout: 15_000 }).toBeNull();
 }
 
 /**
  * Creates an empty playlist in the active space and returns its id. Name it
- * `headless-<port> …`; archiveDeletePlaylistsNamed removes it.
+ * `headless-<port>-<slot> …`; archiveDeletePlaylistsNamed removes it.
  */
 export async function archiveCreatePlaylist(page: Page, name: string): Promise<string> {
   return archiveWithClient(page, `
@@ -840,9 +1088,9 @@ export async function archiveCreatePlaylist(page: Page, name: string): Promise<s
   `, name);
 }
 
-/** Deletes the account's own playlists whose names start with `prefix` (this port's `headless-<port> `). Returns their names. */
+/** Deletes the account's own playlists whose names start with `prefix` (this worker's `headless-<port>-<slot> `). Returns their names. */
 export async function archiveDeletePlaylistsNamed(page: Page, prefix: string): Promise<string[]> {
-  if (!prefix.startsWith(`headless-${PORT} `)) throw new Error(`headless: refusing to delete playlists outside "headless-${PORT} "`);
+  if (!prefix.startsWith(`${OWNER} `)) throw new Error(`headless: refusing to delete playlists outside "${OWNER} "`);
   return archiveWithClient(page, `
     const { data, error } = await sb.from("playlists").delete().eq("user_id", user.id).like("name", arg + "%").select("name");
     if (error) throw new Error("headless: " + error.message);
@@ -859,7 +1107,7 @@ export async function archivePlaylistNames(page: Page, prefix: string): Promise<
   `, prefix);
 }
 
-/** The Library's toolbar subtitle, "N games", as a number. */
+/** The Games toolbar subtitle, "N games", as a number. */
 export async function libraryGameCount(page: Page): Promise<number> {
   const text = await page.getByText(/^\d+ games$/).innerText();
   return Number(text.split(" ")[0]);
@@ -871,7 +1119,7 @@ export const videoDuration = (page: Page) => page.evaluate(() => document.queryS
 /** The sample game on its Game view, with its footage ready to seek. */
 export async function openSampleGame(page: Page): Promise<number> {
   await page.goto("/matches");
-  await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("heading", { level: 1, name: "Games" })).toBeVisible({ timeout: 30_000 });
   const row = page.locator('a[href^="/matches/"]').filter({ hasText: "Sample game" }).first();
   await expect(row, "the test account has the sample game").toBeVisible({ timeout: 30_000 });
   await row.click();
@@ -953,6 +1201,10 @@ export interface GameReadPatch {
   timeout?: { matchId: string; eventId: number; period: number; clock: string; realWorldTime: string; resumeRealWorldTime: string };
   /** null: every game read loses its video, as if none were linked on this computer; a path: every game read has that video. */
   videoUrl?: string | null;
+  /** The feed's team codes on every play, home then away. */
+  teamCodes?: [string, string];
+  /** Every play is in this period (5 = the first overtime). */
+  period?: number;
 }
 
 /**
@@ -969,6 +1221,13 @@ export async function patchGameReads(page: Page, patch: GameReadPatch): Promise<
       e.event_team = null;
       e.player = null;
       done++;
+    }
+  };
+  const recode = (events: Record<string, unknown>[]) => {
+    for (const e of events) {
+      const team = e.event_team as { teamCode?: string; teamNumber?: number } | null;
+      if (patch.teamCodes && team && (team.teamNumber === 1 || team.teamNumber === 2)) team.teamCode = patch.teamCodes[team.teamNumber - 1];
+      if (patch.period !== undefined) e.period = patch.period;
     }
   };
   const walk = (node: unknown) => {
@@ -1004,6 +1263,7 @@ export async function patchGameReads(page: Page, patch: GameReadPatch): Promise<
       }
     }
     if (patch.teamless && Array.isArray(o.play_by_play_events)) unteam(o.play_by_play_events as Record<string, unknown>[]);
+    if (Array.isArray(o.play_by_play_events)) recode(o.play_by_play_events as Record<string, unknown>[]);
     for (const v of Object.values(o)) walk(v);
   };
   const rewrite = (change: (body: unknown) => void) => async (route: Route) => {
@@ -1019,7 +1279,16 @@ export async function patchGameReads(page: Page, patch: GameReadPatch): Promise<
     await route.fulfill({ response, json: body });
   };
   await page.route("**/rest/v1/matches*", rewrite(walk));
-  if (patch.teamless) await page.route("**/rest/v1/play_by_play_events*", rewrite((body) => Array.isArray(body) && unteam(body as Record<string, unknown>[])));
+  if (patch.teamless || patch.teamCodes || patch.period !== undefined) {
+    await page.route(
+      "**/rest/v1/play_by_play_events*",
+      rewrite((body) => {
+        if (!Array.isArray(body)) return;
+        if (patch.teamless) unteam(body as Record<string, unknown>[]);
+        recode(body as Record<string, unknown>[]);
+      }),
+    );
+  }
 }
 
 /** The page's reads of plays: GETs of `matches` that embed `play_by_play_events` (the game list's reads don't). */
@@ -1165,4 +1434,64 @@ export async function giveSampleGameATimeout(page: Page): Promise<number> {
     },
   });
   return eventId;
+}
+
+/** The space `addSecondSpace` adds: a club the account isn't in, so staging holds nothing of it. */
+export const OTHER_SPACE = { id: "00000000-0000-4000-8000-00000000c1ab", name: `headless-${PORT} other club` } as const;
+
+/**
+ * Tells the page the account is in a second space, a club it coaches (the test
+ * account has one space only). The read of its orgs (get_my_orgs) gets the club
+ * added, and the read of its team answers says it skipped the team question
+ * there, so no prompt covers the page. The account's own space stays the open
+ * one until the spec switches (switchSpace). Every write that names the club (the
+ * sample-game seeding, any other) is answered here and never reaches staging;
+ * its reads go to staging, which has nothing of it. Returns the writes answered,
+ * as "METHOD url". Call it before the page loads.
+ */
+export async function addSecondSpace(page: Page): Promise<string[]> {
+  const answered: string[] = [];
+  await page.route(
+    (url) => url.hostname.endsWith(".supabase.co"),
+    async (route: Route) => {
+      const request = route.request();
+      const names = request.url().includes(OTHER_SPACE.id) || (request.postData() ?? "").includes(OTHER_SPACE.id);
+      // A get_* function is a read sent as a POST.
+      if (request.method() === "GET" || request.url().includes("/rpc/get_") || !names) return route.fallback();
+      answered.push(`${request.method()} ${request.url()}`);
+      if (request.url().includes("/rpc/")) return route.fulfill({ status: 200, json: null });
+      return route.fulfill({ status: 204, body: "" });
+    },
+  );
+  await page.route("**/rpc/get_my_orgs*", async (route: Route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    const rows = (await response.json()) as Record<string, unknown>[];
+    const club = { ...rows[0], org_id: OTHER_SPACE.id, org_name: OTHER_SPACE.name, role: "coach", is_personal: false, is_nt_org: false, expires_at: null };
+    // The app opens a club before a personal space when none is stored: keep the account's own space the open one.
+    const own = rows[0]?.org_id;
+    if (typeof own === "string") await page
+      .evaluate((id) => {
+        if (!localStorage.getItem("scoutable_active_org_id")) localStorage.setItem("scoutable_active_org_id", id);
+      }, own)
+      .catch(() => {});
+    await route.fulfill({ response, json: [...rows, club] });
+  });
+  await page.route("**/rest/v1/space_team_choices*", async (route: Route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    const response = await route.fetch();
+    const rows = (await response.json()) as Record<string, unknown>[];
+    const skipped = { org_id: OTHER_SPACE.id, unlisted_team: null, updated_at: new Date().toISOString(), league_teams: null };
+    await route.fulfill({ response, json: Array.isArray(rows) ? [...rows, skipped] : rows });
+  });
+  return answered;
+}
+
+/** Switches to the space named `name` through the sidebar's space menu. */
+export async function switchSpace(page: Page, name: string): Promise<void> {
+  await page.locator("aside button").filter({ has: page.locator(".lucide-chevrons-up-down") }).click();
+  const menu = page.getByRole("menu");
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem").filter({ hasText: name }).click();
+  await expect(menu).toBeHidden();
 }

@@ -22,7 +22,7 @@ stretch where a game turned.
   on a play, and every `openQuarters` link lands on Details.
 - **Only one view is mounted.** Details' tip-off picker has a video of its
   own, and two decoders on one file is how paused frames go black. The game is
-  read again when Game is entered from Details or from outside (Library, a
+  read again when Game is entered from Details or from outside (Games, a
   link), so a sync changed in Details shows; a tab switch serves the copy read
   on this visit until any `matches-changed`, or for 10 minutes.
 - A game comes back as it was left: its position across launches
@@ -30,7 +30,7 @@ stretch where a game turned.
   for the app session its filters, quarter zoom, list scroll and (on a switch
   between open games) view (`lib/game-tabs.ts`), labels and playlists shown at
   once and read again behind. A link to a play opens without the filters.
-  Not kept: the filter sheet, the selection, and Undo for adds made on an
+  Not kept: the Filter popover, the selection, and Undo for adds made on an
   earlier visit. All of it but the position is dropped when the signed-in
   user changes (sign-out doesn't reload the webview).
 
@@ -43,23 +43,23 @@ stretch where a game turned.
 - **They are rows in the sidebar, under "Open games"**
   (`components/shell/open-games.tsx`), there from any page. Decided
   2026-11-20: the tabs used to be a bar above the game page (2.0.0), and
-  leaving the game for a playlist hid them, so the way back was Library → the
+  leaving the game for a playlist hid them, so the way back was Games → the
   game. With the rows in the sidebar the bar showed the same thing twice and
   was removed (Arc and Edge's vertical tabs have one tab list, not two), and
   the game got its 44 px back. Everything the bar did moved with it:
   - The caption's **+** opens the game picker (`game-tab-picker.tsx`,
-    `packages/shared/lib/game-picker.ts`): the Library's games in the
-    Library's order, archived ones left out, searched by title and team. An
+    `packages/shared/lib/game-picker.ts`): the Games page's games in the
+    that page's order, archived ones left out, searched by title and team. An
     open game says "Open" and choosing it goes to it; Return opens the first.
     New Tab (⌘T, File menu; Ctrl+T without a menu bar) opens the same picker.
   - A row is the game's title alone, starting at the caption's edge (no icon:
     a team-colour bar there read as a missing logo, 2026-11-20), cut short
     team by team ("Fryshuset Bask… vs AIK", `tabTitleParts`), with the whole
     title and date as a tooltip. The game on screen is the selected row, and
-    the Library row is not. A switch selects its game from the click, before
+    the Games row is not. A switch selects its game from the click, before
     the page has drawn (`setHeadingToGame`): the router keeps the page it
     leaves on screen until the next one is ready, and closing the game on
-    screen otherwise lit the Library for a moment, then the next game.
+    screen otherwise lit Games for a moment, then the next game.
   - A row lights on the press and opens on the release, so a press can turn
     into a drag that moves it without opening anything (framer-motion's
     `Reorder` on y; the others slide aside on the app's springs, no bounce;
@@ -84,9 +84,12 @@ stretch where a game turned.
   games, the one on screen checked, and New Tab…, which opens the picker under
   the title. ⌘T off the game page with the sidebar hidden shows the sidebar
   for the picker.
-- Six at most: a seventh game closes the one shown least recently, and a
-  notice says which, with Reopen. The notice stays eight seconds, twice the
-  app's others: nobody asked for that game to close. New games go last.
+- Six at most: a seventh game quietly closes the one shown least recently
+  (no notice since 2026-11-26: it was noise); Reopen Closed Tab (⇧⌘T) brings
+  it back. New games go first, at the
+  top of the list, where the newest is easiest to find (since 2026-11-25; an
+  open game shown again keeps its place, so a row never jumps from under the
+  pointer). Open teams do the same.
 - **The keys and menus work from any page** (`components/game/game-tab-keys.tsx`,
   drawn by the window's layout, so it answers wherever the coach is):
   - ⌃Tab and ⌃⇧Tab, and the Window menu's Show Next Game Tab (⌘⇧]) and Show
@@ -113,7 +116,7 @@ stretch where a game turned.
     not for the window behind it. Close Tab also waits while a dialog is open.
     Without a menu bar, Ctrl+W closes the tab under the same rule
     (`packages/shared/lib/menu-shortcuts.ts`).
-- **The Library, Home's Recent imports and the search mark the open games**
+- **Games and the search mark the open games**
   ("Open"); a click on one goes back to it as it was left, with nothing to
   load. The search's Recent lists the open games first.
 - **They come back after the app is quit.** Per user and space in
@@ -139,11 +142,11 @@ stretch where a game turned.
 - Not built, and why (looked up 2026-11-14 against W3C's Tabs pattern, NN/g's
   tab guidelines, Safari, Chrome, Notion and VS Code, and again 2026-11-20
   against Arc, Edge's vertical tabs and Figma): ⌘1–⌘9 for the nth game (⌘1–⌘6
-  are the Go menu); a Library click that changes the game in a row and doesn't
+  are the Go menu); a Games click that changes the game in a row and doesn't
   open a new one (a row per opened game is what lets games be found again; the
   notice at the cap is its price); moving a row with the keyboard; a "Pick up
-  where you left off" card on Home (the open games already come back in the
-  sidebar, and it would say the same thing twice).
+  where you left off" card (the open games already come back in the sidebar,
+  and the app opens on the page the coach left on).
 
 ### Ways into the game
 
@@ -154,7 +157,7 @@ lead to it, as references in the text, not new buttons:
   · Fryshuset vs AIK" names the playlist's one game, and the name opens it;
   with several, "3 games" opens a menu of them with their clips, in the order
   the playlist first uses them (`packages/shared/lib/playlist-games.ts`). Quiet
-  until pointed at, then the link it is. A game the Library doesn't hold
+  until pointed at, then the link it is. A game Games doesn't hold
   (deleted, another space) is left out.
 - **Show in game** on a clip row's menu, and Go → Show Clip in Game (⌘G,
   Ctrl+G; ⇧⌘J was first, and other apps' global keys such as Notion's took
@@ -166,30 +169,48 @@ lead to it, as references in the text, not new buttons:
   them.
 - **A shared playlist's footage** (`components/playlist/watch-view.tsx`): for a
   coach, the game under the footage is named, and opens at the clip's play
-  when the game is in the space's Library. Players get the name only.
+  when the game is in the space's Games. Players get the name only.
 - **Back goes the way it came.** A game opened from a playlist shows
-  "‹ {playlist}" where it otherwise has "‹ Library" (`GameBackButton`), as the
+  "‹ {playlist}" where it otherwise has "‹ Games" (`GameBackButton`), as the
   editor shows "‹ {game}" when it was opened from a game; it reopens that
   playlist (the editor, or the shared playlist). It is remembered per game
   for the visit, across the Game | Details switch and a return through the open
-  games; opening the game any other way makes it the Library's again. The
+  games; opening the game any other way makes it Games' again. The
   game's Add collects into that playlist (`setCollectTarget`).
 
 ### The player and its timeline
 
-- **One unit, in the left column** (`game-watch-view.tsx`): the footage, the
+- **The play list on the left, the play on the right**, as in Teams' Plays, Add
+  clips and the editor: the eye goes from the sidebar to the filters, the list
+  and then the footage it plays, and a coach who goes from a team's Plays to
+  Show in Game finds everything where it was.
+- **One unit, in the right column** (`game-watch-view.tsx`): the footage, the
   Now bar, the game's timeline, and under the track one line with the game's
-  facts and the zoom. The timeline is as wide as the footage and sits 44 px
+  facts and the sync's control. The timeline is as wide as the footage and sits 44 px
   under it, so the control is by what it moves; the play list has the other
   column's whole height. The stage is as large as its column allows once the
-  Now bar and the timeline have their room (`UNDER_STAGE`). A sync warning
-  opens at the foot of the column.
-- **Two ways through the video, on purpose.** The player's own scrubber (the
-  stage's floating bar, the one the editor and Add clips have) spans the whole
-  file on a straight scale, with elapsed and total time and a mark where each
-  quarter starts: it is how warm-up, the breaks and whatever follows the final
-  whistle are reached. The timeline folds those stretches into the gaps
-  between the quarters and spends its width on basketball. In a window the player's controls don't
+  Now bar and the timeline have their room (`UNDER_STAGE`, `useStageFit` in
+  `components/plays/use-stage-fit.ts`, which Teams' Plays shares). A sync
+  warning opens at the foot of the column: plays past the video's end (the
+  quarters are set in Details), two quarters that overlap (Check sync), or a
+  recording that starts after tip-off. The sync itself is checked and fixed
+  here, on this video: see Sync.
+- **The divider between the columns drags** (`components/ui/resizable.tsx`):
+  a narrower list, a larger player. The line thickens and darkens under
+  the pointer and while it is dragged, a double-click puts the columns back,
+  and the split is kept for the session (panel ids `player` and `plays`, which
+  the saved layout is matched by).
+- **One way through the video: the timeline** (revised 2026-11-26). The
+  player's controls are docked under the footage, never over it, because the
+  broadcast's score and clock sit at the foot of the picture and a sync is
+  fixed by reading them (see "Player controls" in
+  `docs/desktop-design-audit.md`). In the game view the controls hold the
+  buttons and the video's time ("0:31 / 20:50") but no scrubber of their own:
+  the timeline right under them is the scrubber, and warm-up, the breaks and
+  what follows the final whistle are reached on it (the gaps between the
+  quarters), with the arrow keys, or with a swipe. While a play's sync is
+  checked, the controls get that play's clip as a scrubber, with the moment
+  the sync has it at marked. In a window the player's controls don't
   repeat the quarter, clock and score, which the Now bar says right below
   them; in full screen, where there is no Now bar, they say what it would:
   the play's quarter, clock and score, or between plays where the video is
@@ -209,8 +230,8 @@ lead to it, as references in the text, not new buttons:
   timeline, K or the label picker in that moment takes over, so the video
   never starts up under what the coach does next.
 - **A scrub is one `game_view_seeked`**, sent when it ends, not one per
-  frame: `via` is `scrubber` (the player's bar: a drag, or a key pressed on
-  it, once however long it is held), `timeline_drag`, `wheel` (a swipe; one
+  frame: `via` is `scrubber` (the clip's scrubber while a play's sync is
+  checked: a drag, or a key pressed on it, once however long it is held), `timeline_drag`, `wheel` (a swipe; one
   that rests longer than 400 ms and goes on is two), or `timeline` for a click
   on the timeline, with the kind of what was clicked: `time` (a second),
   `play` (a play's mark), `run` or `timeout`.
@@ -265,8 +286,11 @@ lead to it, as references in the text, not new buttons:
   `ACTIVE_LEAD_SECONDS` before the playhead reaches it; a jump to a quarter
   lands `PERIOD_LEAD_SECONDS` ahead of it, and those seconds already count as
   the quarter.
-- **Moments** (one at a time, combined with the team filter): After timeouts,
-  Quarter starts, Quarter ends, Clutch, Runs, Fast breaks. "After timeouts" is
+- **Moments** (one at a time, under When in the Filter popover, combined with
+  the rest): After timeouts, Quarter starts, Quarter ends, Clutch, Runs. Fast
+  break is a Situation (the feed's own qualifier), so it isn't offered twice.
+  Teams' Plays, Add clips and the editor filter by them too, each game's read
+  from its plays and marks (`usePlayMoments`). "After timeouts" is
   the first shot, turnover or foul after each team timeout in the same
   quarter.
 - **A filter keeps the game's frame.** Filtered, the list shows only the plays
@@ -278,6 +302,16 @@ lead to it, as references in the text, not new buttons:
   match" instead of an empty frame. A run's row needs all of its baskets under
   it, so it is there unfiltered and under Runs only (`gameRows` in
   `game-list.ts`).
+- **A play's row** is the shared play row (`components/plays/play-row.tsx`,
+  the same in Teams Plays, Add clips and the editor), one line: the clock,
+  the team's code when both teams are listed ("SÖD", `teamCode`), the event as
+  a dot and a word, the player with up to two labels, the score after a
+  basket (the scoring side's number bold), then Label and the playlist slot
+  (+, or a ✓ once the play is in the target). What used to be the row's second
+  line is in the Now bar, after the clock and score: the feed's qualifiers in
+  words, "Lead change" or "Tied at 51", and "Before the video starts" for a
+  play outside the video (`playDetails`), whose row is dimmed with the same
+  words as its tooltip.
 - **On court**: with a player chosen, "While on the floor" lists the plays
   during that player's stints (from `onCourtHome` / `onCourtAway`, exact to
   the gap between two plays) and the strip shows the stints as a band.
@@ -379,11 +413,14 @@ released app lists each row there as a clip.
   click targets: the quarter before ends at the left edge, and its last play
   is not there to be clicked. Double-click a
   quarter to zoom: the strip springs from the scale on screen to the
-  quarter's. The second click of a double-click, on anything, is the
+  quarter's. The quarters' bands are the zoom, with no control of its own (a
+  menu beside the sync's control read as part of the sync): the band's line
+  under the pointer says how, and zoomed in, "Whole game" at the start of the
+  band row (or another double-click) goes back. The second click of a double-click, on anything, is the
   same visit: it asks for nothing again and is reported once. What the
   pointer is on is said in one line
   in the row under the track, by the pointer, inside the strip and clear of
-  the zoom beside it: above the track is the footage, and when the footage
+  the sync's control beside it: above the track is the footage, and when the footage
   is as tall as the window allows there is no room for more below. For a run
   it gives the score and the clocks it went from and to (both quarters named
   when it crossed a break), and the time in the video is where a click would
@@ -409,8 +446,19 @@ released app lists each row there as a clip.
   The player's name keeps room for its number and a few letters: in a narrow
   column the keys' hints go first, then the same-label-again button (⇧G still
   does it).
-- `game-filters.tsx`: team, moments, and the filter sheet (presets, search,
-  event and shot types, situations, players, quarters, labels, on court).
+- `game-filters.tsx`: the game's own fields (team, on court, the Stats pick)
+  around the bar every list of plays has (`components/plays/plays-filter-bar.tsx`,
+  over `PlayFilters` in `packages/shared/lib/play-filters.ts`, shared with
+  Teams' Plays, Add clips and the editor): the team switch, Filter (one
+  popover: players by team, shot type, situation, When with the quarters and
+  the moments, labels; its search narrows the choices, "#7" or a name) and
+  Presets; the event chips; a token per filter that is on ("Player is #13
+  Larsson ×"), as Linear draws them. Filter and Presets follow the scope on
+  its line (in the game view the team switch fills the line, so they sit at
+  its end). The editor has no bar: its toolbar's Filter opens the same menu
+  in place (`usePlaylistFilters` in `components/playlist-filter-bar.tsx`),
+  with Event and Game as fields since it has no chips, Presets at the menu's
+  foot, and the tokens over the list only while something is on.
   Presets are saved per account and space (`filter_presets`,
   `lib/filter-presets.ts`) and shared with Add clips; a preset keeps plays,
   shot types, situations and labels, never the team or players, so the same
@@ -421,15 +469,270 @@ released app lists each row there as a clip.
   `LabelPickerPopover`, the key scope (`game`) and `resolvePlayerKey`.
   `lib/use-clip-labels.ts` gives the view the labels of one game.
 
-**Keys**: the player's own (Space, K, J, L, arrows, R, M, F) as in the editor;
+**Keys** (while the sync is checked or fixed, see Sync): the player's own (Space, K, J, L, arrows, R, M, F) as in the editor;
 ↑ ↓ the previous or next listed play; Page Up and Page Down the previous or
 next marker (quarter start, timeout, run); 1–9 the start of that period; A
 add; G label; ⇧G the same label again; ⌥1–⌥9 the label that has that key
-(held: which key is which label); ⌘F the player search. ⌘-click toggles a
-play into the selection and Shift-click selects a range; Shift+↑ ↓ extends it
-and plays there; ⌘A selects every listed play; Esc lets go. The pill over the
-list adds the selection to the target or another playlist; a row's menu acts
-on the selection when that row is in it.
+(held: which key is which label); ⌘F the Filter popover, its search focused (in every list of plays).
+
+**Picking plays** (the same in the game view, Teams' Plays and Add clips;
+`packages/shared/lib/list-selection.ts`, research on bulk actions: NN/g,
+PatternFly, Gmail, Material's contextual header, Apple Photos, Linear):
+- **Selecting.** A plain click plays a play and keeps the picked ones picked
+  (`clickSelection`'s `keepOnPlain`, a list with checks as in Gmail).
+  ⌘-click toggles a play, as a press on the row's check does (under the
+  pointer at the row's start; every row shows its box while anything is
+  selected); Shift-click and Shift+↑ ↓ select a range (and play there);
+  Return picks the play on screen or lets it go; Esc lets go. A selected row
+  is a step darker than the playing row (`--row-checked` over
+  `--row-selected`) and carries a filled check.
+- **Select all.** The count line leads with a check (`PlaysCountLine`'s
+  `selection`): none, some (a dash) or all of the listed plays the target can
+  still take. A press selects them all ("Select all 62"), or lets them go
+  when all are; ⌘A does the same and a row's menu has "Select all n". Plays
+  the target already has are never selected.
+- **What is selected is what is added.** A filter that hides picked plays
+  lets go of them (`pruneSelection`), so the count never includes a play the
+  coach can't see.
+- **The bar.** While plays are selected the count line becomes the
+  selection's bar (a toolbar named "Selection") in place, over the rows
+  rather than a pill covering them: "12 selected", **Add 12 to {target}**
+  (its words shorten to "Add 12" in a narrow list, never to an icon), Add to…
+  (another playlist or a report; `components/plays/plays-selection-bar.tsx`),
+  Label in Add clips, and ×.
+- **Every way to add acts on the same plays**: the bar's Add, A, ⌘↩ in Add
+  clips, the Now bar's Add (which then says "Add 12"), a row's + and its
+  right-click menu all add the selection when there is one (a row's + and
+  menu when that row is in it, Finder's rule), else the play on screen or
+  that row. "Add all n" stays on the count line while a filter is on. The
+  toast says how many went in, and how many were already there.
+
+**A narrow list** (the column under about 370 px, a 1180 px window) keeps
+each play's event name: the score column goes first (the quarter header
+carries the score), the event narrows, and under about 300 px the team code
+goes too (`PlayRowCells`). **The moment chips** and every event chip row
+scroll sideways and fade where more chips wait; under the pointer a ‹ or ›
+in the fade moves the row a page (`ui/scroll-row.tsx`), so a chip that ends
+at the edge isn't taken for the last.
+
+## Sync: finding what is off, and fixing it here
+
+A game's plays are placed by the league's wall-clock stamps (`computeVideoTime`).
+Three things put them in the wrong place, and each has its own answer:
+
+1. **A play logged late.** The scorer's table types a forgotten play in at the
+   next break, stamped with that moment, minutes after it happened. Its game
+   clock is right. `lib/late-plays.ts` finds such plays and places them between
+   the plays around them by game clock; every reader of a game's plays gets them
+   placed (`lib/matches-db.ts`), with the feed's stamp kept as `loggedAt` (the
+   table keeps the stamps as they came). A clock the table puts back and plays
+   on from looks the same at first and is told apart by the entries after it.
+   Checked against 83 cached feeds with the whole feed as reference: 26 found,
+   none wrong, 10 short ones left where they were. The list marks them, and the
+   Now bar says "Logged late".
+2. **A stretch that is off.** The tip-off was set wrong, the video skips a
+   break, or it jumps where the livestream dropped. Everything from some
+   point on is off by the same amount.
+3. **One play off on its own**, a second or two: logged a moment late.
+
+**Parts and checks** (`lib/sync-check.ts`). The game is placed in stretches:
+each quarter from its start, and inside a quarter from each cut. Within a
+stretch every play is off by the same amount or by none, so one play seen in
+the right place near the end of a stretch says the stretch is right. That
+play is a check (`SyncPoint.checks`, with where it was when it was confirmed:
+a check holds only while the sync still has the play there, so a tip-off moved
+in Details or a save from an older desktop unchecks what it moved). While a
+play is being checked or fixed the timeline has one more row, which draws the
+parts (out of the way the rest of the time: the footage gives it its 16 px): dotted until checked, then a green line
+with a tick where the checked play is; a cut breaks the row. The row's line
+under the pointer says which part it is and whether it is checked, and a
+click on an unchecked part checks it. On a break it says what the fix there
+did, as a move ("Plays after this were moved 8 s later in the video",
+`cutShiftSeconds`: the cut's own moment against where the sync before it had
+that moment); "8 s later" alone read as the plays running late.
+
+The control at the end of the line under the track names what is left: "Check sync" before anything
+is checked, the part itself when one is left ("Check sync · Q1 to 6:14"),
+else how many parts ("Check sync · 3 parts left"), and on hover what a part
+is. The first play a check asks about says what a check is: one play from
+each part, and nothing moves unless one is off. The game is placed by its
+sync whether or not it is checked; a check only says someone has seen it.
+
+**Fixes** (`sync-fixes-menu.tsx`, beside Check sync for a game that has any)
+lists the cuts and the plays placed on their own (`syncFixes`), each with what
+it did, and takes one back with the × at its end (the row itself does
+nothing: a click on it was not read as removing), or all: the plays follow the sync before it again
+(`withoutFix`, `withoutFixes`), with the toast's Undo and no confirmation. A
+play placed on its own also has "Put back with the others" in its row's menu.
+A fix that moved a whole quarter changed that quarter's sync and isn't listed:
+Details sets it again.
+
+**Check sync** (the control under the track, or a part of the row while a check is on) asks about
+each unchecked part in turn, with its last made basket: the play's clip plays
+(6 s before to 4 s after), and over the footage the app's own score turns to
+the play's score, and lights up, at the moment the sync has the play at
+(`sync-cue.tsx`). Looks right saves a check and moves on.
+
+Checking and fixing is a mode, and reads as one (NN/g on mode slips: a strong
+signal, the mode named, the way out in view; Apple's modal tasks end in Done).
+While it lasts (`game-sync-bar.tsx`):
+- **A panel over the footage**, tinted in the accent and in the Now bar's
+  stead: the mode's name ("Checking sync", "Checking the jumps", "Finding where
+  it starts", "Fixing sync"), the step ("Check 1 of 2 · Q1"), the score change,
+  the answers (Skip, It's off, Looks right), and **Done**, which leaves the mode
+  from any step and keeps what was answered. Its second line has the play in a
+  sentence and then what to do, in full (two lines are kept for it, so the
+  footage doesn't move as the words change), with Replay and Try another play.
+  In a column under 600 px the step and Done move to that line.
+- **A frame round the player's column**, which fades in with the mode.
+- **The list stands back** (inert, dimmed) with "Paused while you check the
+  sync" over it.
+The panel takes 52 px more than the Now bar did, so the footage is that much
+smaller while it shows.
+
+**Fix sync** (the Now bar, a row's menu, or It's off): the video stops where
+the sync has the play, and a close-up of the video around it takes the
+timeline's place (`sync-find-strip.tsx`: a minute and a half, the play on the
+playhead, the plays after it riding along with their scores, a ring where the
+play was and how far it has come). The coach scrubs to the moment (the arrow
+keys step a second here) and sets it. Then the app proposes how far the move
+reaches (`suggestedScope`): under 3 s, or a play logged late, that play alone
+("Only this play": `SyncPoint.playTimes`, on the game, so every playlist and
+every clip of the play follows; the playlist editor's "Only this clip" stays a
+clip offset); else the play and the ones after it, up to the next checked
+play, which is held where it is with everything after it, and up to the next
+quarter or cut placed on its own (`planFix`). The bar says how many plays move
+and from where to where; the other choice is one button away. Every move has
+its toast and Undo, and shared clips are cut again as after any sync change
+(`afterSyncChange`). A save that only records a check moves nothing and
+touches no shipped clip.
+
+**Where it starts.** A fix from a play leaves the plays before it as they
+were, and they may be off too. After the move the app narrows it down by
+looking at earlier plays (`NarrowGap`, `gapCandidate`): first the stretch's
+first basket, then the basket halfway between the last play seen right and the
+cut, and when no basket is left between the two, the missed shots, turnovers
+and fouls there. Looks right: the shift starts after that play, which becomes
+a check. It's off: the video goes to where the same shift would put the play;
+when it is there (within 1.5 s) the cut moves back to that play, and when it
+isn't the coach scrubs to it, and it becomes a fix of its own, with a gap on
+either side (`narrowFound`). A stretch whose first basket has the shift too
+was off as a whole: the cut goes and the stretch moves from its start, which
+is the tip-off or the quarter's own sync (`narrowClose`). What the looks work
+out is saved once, at the end or on Stop here. From Check sync this follows on
+its own; after a fix from the Now bar it is offered ("Check earlier plays").
+Run on the game the first coach reported (three jumps in the video, a
+quarter's sync 12 s off, six late entries), with every answer truthful: 170 of
+369 plays more than 2 s off before, none after, in 19 looks and 4 searches.
+
+**Keys while a play is checked or found**: Return is the bar's main button,
+Escape steps back out (a question ends the check, a search goes back to its
+question or to watching), R replays the clip; Space, the arrows and J K L move
+the footage as ever; the keys that would leave the play rest.
+
+`use-game-sync.ts` is the host: the mode, the video, the saves, analytics
+(`sync_check_started`, `sync_check_answered`, `sync_check_finished`, and
+`sync_fix_opened` / `sync_fix_applied` / `sync_fix_undone` with `surface:
+game_view`). Headless: `W-game-sync` (the sample game read as two quarters
+with one late entry, every save answered in the browser).
+
+Not built yet: finding the jumps in the picture when a video is linked
+(ffmpeg's scene filter finds them in about a minute and a half for a whole
+game), which would start each part at a jump instead of asking the coach to
+narrow it down, and reading the video's own scoreboard to check a part
+without the coach. The quarter guide in Details is still the way to place the
+quarters of a video that skips the breaks when their plays fall outside the
+video.
+
+## When the tip-off isn't in the video
+
+A game is placed on the wall clock, so any play seen in the footage places it
+as well as the tip-off does (`packages/shared/lib/sync-anchor.ts`). Found on a
+coach's game (Basketettan Dam, 2026-11-22): the replay's score graphic has no
+clock, the stream shows the warm-up and then jumps into the game 85 s in, and
+the tip-off was lost in the jump. The detector took the first frame of play
+after the jump for the tip-off (24 s out), and the coach tried three times
+before the clips lined up. Of 33 detections in 60 days, 7 said the recording
+starts after the tip-off.
+
+- **The first basket you can see** (`components/first-basket.tsx`): the
+  tip-off step, in the import and on Details, has "Tip-off not in the video?"
+  beside its set button, where the coach decides (and "Use the tip-off" in the
+  same place to go back), and the suggestion offers "Use a basket instead"
+  when it finds the recording starts late or finds nothing. The picker then
+  sets a basket ("Set a basket you can see"): under the set row, where the
+  click was, grows "Find one of these baskets in the video and set it",
+  the first quarter's made baskets from the field in order (`q1Baskets`,
+  plays logged late left out), each with its score, its player, its clock and
+  how long after the tip-off it came, ‹ › to step through them. The first one
+  in the footage is the one to use. The tip-off is that much before
+  it (`tipoffFromBasket`), before the recording if need be (a negative sync).
+- **The detector lines the graphic up with the feed** (`tipoff-detect.ts`,
+  signal 5): given how long after the tip-off the feed has the first points
+  (`firstScoreAfterS`), the moment a clockless graphic leaves 0-0 (read twice a
+  second) says roughly where the game starts. Only roughly: the graphic is
+  typed in by hand, and on the replay measured it ran 3–18 s behind the feed.
+  So the suggestion offers "Set a basket", the picker looks for one from 15 s
+  before the graphic's estimate, and the estimate is never offered as a tip-off
+  or saved as a shared hint (a wrong hint from an earlier import put the
+  picker 16 s out on the same replay). Play seen starting on a hard cut (`find_cuts`,
+  ffmpeg's scene score, a fraction of a second for the first minutes) is a jump
+  into the game, not the tip-off, and is reported as a late start.
+- **Where the game's footage starts** (`SyncPoint.footageStart`): setting the
+  first basket also looks for a hard cut between the tip-off and the basket
+  (`footageStartFromCuts`). Before it the recording shows something else, so
+  the plays the sync puts there are "Not in the video" like plays before the
+  recording: grey in the list, no clip, never asked about by Check sync. The
+  banner says "The start of the game isn't in the video". It is the
+  first entry in the Fixes menu ("Game footage starts at 1:25 · 4 plays not in
+  the video"), with its ×. A re-import onto the same video keeps it.
+- Not done: other surfaces (Add clips, the editor, players' apps) still clip a
+  play before the footage start from the warm-up, as before; drops inside the
+  game (this replay has two more) are left to Fix sync.
+
+## Jumps in the video
+
+A replay whose stream dropped is joined back on with a hard cut: the play in
+between is lost, and every later play is off by as much until a fix places
+them again. On a coach's game (Basketettan Dam, 2026-11-22) the replay jumped
+at 1:25, 6:26 and 41:11.
+
+- **Finding the cuts** (`apps/desktop/src/lib/video-cut-scan.ts`): after an
+  import, when a game opens in the game view, and when the app starts with a
+  search left unfinished, the recording is looked up by its fingerprint among
+  the scans coaches have shared (`video_cut_scans`, migration
+  20261125100000; RPCs `find_video_cut_scans`, `save_video_cut_scan`). One
+  nobody has searched is read here with ffmpeg's scene score (`find_cuts`,
+  two threads), fifteen minutes at a time, one recording at a time; the
+  progress is kept on this computer (`scoutable_cut_scan:<fingerprint>`,
+  `scoutable_cut_scans_pending`), so a quit loses at most fifteen minutes of
+  work and the next start picks it up. A finished search is shared. Nothing
+  waits on it: about 1.5 minutes for a 2.5-hour game. Only the fingerprint and
+  the cut times leave the machine.
+- **Which cuts are jumps** (`packages/shared/lib/video-jumps.ts`): measured
+  on nine downloaded games, a dropped stream is a cut on its own and a
+  production's graphics in a break a run of cuts a few seconds apart. A jump
+  is a cut with no other within 30 s (cuts under 2 s apart count as one: a
+  stream joined back on can flash through a frame or two, measured on Älmhult
+  Beasts P16 vs Södertälje), inside a quarter's play by the sync
+  (not before the tip-off, in a break or after the final play), after where
+  the game's footage starts.
+- **The warning**: "The video has 2 jumps in it (Q1 6:58, Q2 1:10).
+  Plays after a jump may be off." with **Check the jumps**, while a
+  jump is unanswered. A jump is answered by a fix within 30 s of it or a play
+  after it seen in the right place.
+- **Check the jumps** asks about a made basket at least 45 s after each jump
+  (the plays just after it may be in what was lost), as Check sync does:
+  Looks right saves a check; It's off finds the basket ("After the jump",
+  likely earlier by what the jump left out), and The play is here saves the fix
+  at once, starting at the jump itself (`syncFromJump`, `SyncCut.jump`): no
+  scope to choose and nothing to narrow down, since the jump is known to the
+  frame. The plays the old sync put after the jump that came before the new
+  sync starts were lost: they read "Missing at a jump in the video" (reach
+  "lost") and are not asked about. The toast says how many plays moved and
+  how many were lost, with Undo.
+- Not done: the editor, Add clips and the players' apps don't read lost
+  plays yet.
 
 ## Collecting (`use-collect.ts`, `collect-control.tsx`)
 
@@ -448,12 +751,29 @@ game; a team's Plays view (`docs/teams.md`, "Plays") passes the team's games.
   playlist, so quick adds get increasing positions. Undo and removing through
   the row's check are `writePlaylistItems`, and only for clips added on this
   visit: a clip that was already in the playlist may carry notes and trims.
-  "Add all n" appears only while a filter or a moment is on.
+  "Add all n" appears only while a filter or a moment is on, on the count line
+  over the list (`components/plays/plays-count-line.tsx`, the same line Teams'
+  Plays, Add clips and the editor have): always "430 plays", "24 of 430
+  plays" and Clear filters while the list is narrowed.
 - **Any playlist, once**: a row's menu (right-click) adds the play to the
   target or, under "Add to another playlist", to any other playlist or a new
   one named after the game. The target doesn't change. The menu is one
   `ContextMenu` around the list (`game-play-menu.tsx`), not one per row, so
   adding doesn't redraw every row; markers and headers have none.
+- **Into a report** (docs/scouting-reports.md, "The report's clips"): a
+  report's own clips (`kind = 'report'`) are a group of their own in the
+  target picker ("Playlists", then "Reports") and in the selection's Add to.
+  A report as the target adds as any target does, each clip going to its
+  player's section (else Their actions), and "Open report" opens it on its
+  page. The row menu's **Add to report ▸ AIK · Sat 28 Nov ▸ Keys** puts the
+  plays in one section: "Sorted by player" first, then the sections in
+  reading order (`reportClipTargets`, read from the draft when that submenu
+  opens; hidden ones say so). The clips go in as any add, then
+  `patchDraft` (`components/report/use-report-draft.ts`) places them, after
+  any save running for that report and on the copy this session holds, so it
+  never writes over an edit the report hasn't saved. A play the report has in
+  another section moves there. The toast names the section, and its Undo
+  takes the clips out of the report again.
 - **A playlist players already have**: the add is the same write, and the
   clips go out by themselves, with no Send to remember. Each add to a shared
   playlist schedules its send (`packages/shared/lib/ship-scheduler.ts`, one
@@ -548,14 +868,20 @@ opened and the footage playing on.
   on: in the game view another play may be on screen by then. A label put on
   this way counts as used, so Recent and ⇧G follow it. A key no label has
   says so, and where a key is given.
-- **Where**: the game view (the play on screen), the editor (the selected
+- **Where**: the game view (the play on screen), Teams' Plays (the
+  selection, else the play on screen), the editor (the selected
   clips, else the clip on screen) and Add clips (the clip that is playing;
   the ticks are what will be added, so they are left to "Apply label"). Keys
   are off while a field has the keyboard, as all the app's keys are, so the
   characters Option types (@ and $ on a Swedish layout) still type.
-- **Holding Option** for a moment in the game view shows which key is which
-  label over the corner of the stage (`game-label-keys.tsx`), with a check on
-  the labels the play on screen has.
+- **Holding Option** for a moment in the game view and Teams' Plays shows
+  which key is which label over the corner of the stage (`game-label-keys.tsx`),
+  with a check on the labels the play on screen has.
+- **One hook for both pages**: the game view and Teams' Plays answer ⌥1–⌥9,
+  ⇧G and a held Option through `usePlayLabelKeys`
+  (`components/plays/use-play-label-keys.ts`), so the toasts, Undo and the
+  last label are the same on both. On several plays, a key that puts a label
+  on changes only the plays that lack it, and Undo takes it off those alone.
 - **Option with a digit** because nothing else is free: the digits alone are
   the quarters here and the arrow kinds while drawing, ⌘1–⌘6 are the Go menu,
   Control with a digit switches desktops on a Mac, and the letters are the

@@ -17,6 +17,7 @@ export type AnalyticsEvent =
   | "login_provider_clicked"
   | "declared_role_selected"
   | "page_viewed"
+  | "start_page_opened" // desktop: page, restored (the page the coach left on, or a fallback): where `/` sent the app
   // Welcome email (web + desktop). result: sent | too_soon | disabled | error
   | "welcome_link_resent"
   | "desktop_first_signin"
@@ -26,7 +27,7 @@ export type AnalyticsEvent =
   | "team_step_skipped"
   | "team_unlisted" // surface, spaces
   // Import funnel (desktop)
-  | "game_synced" // …, picked_from (latest_card | team_list | all_list), team_game
+  | "game_synced" // …, picked_from (latest_card | team_list | all_list), team_game, provider (genius | profixio)
   | "game_sync_failed"
   | "sync_point_skipped"
   | "shared_clips_recut" // game_id, clips, failed, hidden, playlists: a sync change re-cut (or hid) moved shared clips
@@ -51,15 +52,32 @@ export type AnalyticsEvent =
   | "tipoff_suggestion_dismissed" // source, kind, method, agreement (was tipoff_hint_rejected in 0.6.17, hints only)
   | "tipoff_suggestion_resolved" // path (lib/tipoff-analytics.ts), source, suggested_seconds, confirmed_seconds, delta_seconds, ms_since_link
   | "tipoff_hint_saved" // method
+  // Player highlights (desktop Highlights page). Props in comments.
+  | "highlight_page_opened" // has_player, games
+  | "highlight_player_set" // changed
+  | "highlight_suggestions_shown" // games, candidates, picked
+  | "highlight_clip_toggled" // on, kind, rank
+  | "highlight_framing_completed" // clips, ok, failed, checks, elapsed_ms, model, fallback
+  | "highlight_framing_failed" // error
+  | "highlight_crop_adjusted" // kind
+  | "highlight_rendered" // clips, seconds, watermark
   // Quarter-by-quarter sync, for a video that skips the breaks (desktop). surface: import | game_page | editor
   | "sync_cut_detected" // surface, overrun_s
   | "sync_cut_mode_toggled" // surface, on, detected
   | "period_sync_set" // surface, period, anchor_kind, predicted_delta_s
   | "period_sync_skipped" // surface, period
   | "period_sync_cleared" // surface, period (all = every quarter)
-  | "sync_fix_opened" // entry (clip_menu | this_clip | banner)
-  | "sync_fix_applied" // scope (quarter | play | game | clip), period, delta_s
-  | "sync_fix_undone" // scope: the toast's Undo put the sync back
+  | "sync_fix_opened" // entry (clip_menu | this_clip | banner; in the game view game_now_bar | game_row_menu | game_check: Check sync's "It's off" | game_jump: checking the video's jumps)
+  | "sync_fix_applied" // scope (quarter | play | game | clip; in the game view jump: from a jump in the video on, with lost (plays the jump lost) | play_only: the play alone, on the game | play: from the play on | narrowed: what looking at earlier plays moved after such a fix), period, delta_s; from the game view also surface (game_view), suggested (the app proposed that scope), plays (how many moved), late (the play was logged late)
+  | "sync_first_basket_opened" // surface (import | game_page), from (link | strip: the suggestion's "Use the first basket"), baskets (how many the first quarter has)
+  | "sync_first_basket_set" // surface, basket (1-based: which of the first quarter's baskets), after_tipoff_s, tipoff_s (negative: before the recording), footage_start (a jump into the game was found before the basket)
+  | "sync_fix_removed" // kind (cut | own | all): a fix taken back in the game view, from the Fixes menu or a row's menu; surface (game_view)
+  | "sync_fix_undone" // scope: the toast's Undo put the sync back; surface (game_view) from the game view
+  // Check sync in the game view (desktop): one play of each part of the game, right or off
+  | "sync_check_started" // entry (button | lane: a click on a part of the timeline's sync row | banner | jumps: the video's jumps, then parts = jumps, left = not answered), parts, left (parts without a check)
+  | "sync_check_answered" // answer (right | off | another | skip; while narrowing also same: found where the shift puts it | own: found somewhere else), purpose (check | narrow: finding where a shift starts), period
+  | "sync_check_finished" // left; purpose (jump) when the video's jumps were checked
+  | "video_cut_scan_done" // source (shared: another coach's scan of the same recording | local: searched here), cuts, jumps (isolated cuts), seconds (search time, local only)
   | "sync_fix_peeked" // period: another quarter's play looked at inside Fix sync
   | "sync_cut_removed" // surface: a "From this play on" fix removed
   | "sync_hint_shown" // reason (past_end | looks_cut), clips
@@ -69,7 +87,7 @@ export type AnalyticsEvent =
   // Playlist production (desktop)
   | "playlist_created"
   | "clip_added_to_playlist" // playlist_id, match_id; from the game view also surface (game_view), via (row | now_bar | bulk | menu | selection), moment, to_target (it went to the "Adding to" playlist)
-  | "clip_trimmed" // desktop trim handles (props: playlist_id, in_changed, out_changed, length_seconds)
+  | "clip_trimmed" // desktop trim handles (props: playlist_id, in_changed, out_changed, length_seconds; via: report from the report's Edit clip)
   | "playlist_filtered"
   | "clips_grouped"
   | "clips_ungrouped"
@@ -80,13 +98,23 @@ export type AnalyticsEvent =
   | "clip_drawing_set" // shapes, spotlights, arrows, texts, hold_seconds, drawings_on_clip, removed: the editor saved a drawing on a clip
   | "clip_slow_motion_set" // rate, length_seconds, sections_on_clip, removed: the editor saved a slow-motion section
   // Scouting report (lib/scouting-report.ts, lib/report-draft.ts). origin: "web" from the web.
+  | "scouting_report_started" // from (team_page | next_game | reports | playlist: the editor's New report, from its clips), opponent (league | typed | none), players, keys, game (bool)
   | "scouting_report_opened" // players, clips, has_draft, shared
   | "scouting_report_players_picked" // players (in the report after), added, removed, with_clips, from_leaders, sorted_by
-  | "scouting_report_clip_moved" // to (player | team | out | in: put back), clips, via (drag | keys | menu), reorder (stayed in its section)
+  | "scouting_report_clip_moved" // to (player | team | out | in: put back), clips, via (drag | keys | menu | add_clips: the Add clips sheet), reorder (stayed in its section)
+  | "scouting_report_add_clips_opened" // from (toolbar | player | team | section), docked (the plays beside the report, else the sheet): the report's own Add clips
+  | "scouting_report_saved_as_playlist" // clips: the report page's Save as playlist (a copy, in reading order)
+  | "scouting_report_deleted" // own_clips (the report owned its clips: they went with it), was_live
+  | "scouting_report_clips_added" // clips, to (sorted | player | team | section): added from the report's Add clips sheet
   | "scouting_report_clip_played" // via (tile | panel), source (local | shared | none)
   | "scouting_report_section_removed" // had_note, clips, undone
+  | "scouting_report_section_hidden" // section (keys | players | actions | profile | games | custom), hidden
+  | "scouting_report_section_added" // section
   | "scouting_report_previewed" // players, clips (the share sheet opened)
   | "scouting_report_generated" // players, clips, shipped (clips cut for it), posters, regenerated, seconds, plan (the space's tier), limited (free tier: one live report)
+  | "scouting_report_sent" // teams, people (picked), reached (people the report reaches after): sent to players' phones
+  | "scouting_report_update_notified" // people: the coach told players about an update
+  | "scouting_report_read" // a player opened a report sent to them, in the app (first open this session)
   | "scouting_report_failed" // stage (ship | posters | publish), error
   | "scouting_report_cancelled" // stage
   | "scouting_report_link_copied" // method (button | qr)
@@ -98,7 +126,7 @@ export type AnalyticsEvent =
   | "scouting_report_footer_clicked" // fired by the public page's "Made with Scoutable"
   | "folder_created"
   | "label_created"
-  | "filter_preset_saved" // surface (add_clips | game_view), groups (how many groups it holds)
+  | "filter_preset_saved" // surface (add_clips | game_view | team_plays | playlist), groups (how many groups it holds)
   | "filter_preset_applied" // surface
   | "label_applied" // bulk; surface (game_view) where it isn't the editor
   | "label_picked" // by (key | pointer | repeat: the game view's "same label again" | hotkey: the label's own key, position then its key), position (row in the picker), recent (from its Recent group), searched, created: a label put on from the label picker or by a key
@@ -106,7 +134,8 @@ export type AnalyticsEvent =
   // Game view (desktop /matches/:id: the whole game, its plays and its timeline; docs/game-view.md)
   | "game_view_opened" // plays, synced, video (ok | missing | unreadable | none | remote), score (plays | feed | none), timeouts, entry (library | details | link | tab | library_tab: a game marked Open in the Library | picker: the tab bar's + | search: the search over the space), restored (came back with filters or a quarter zoom), is_demo
   | "game_view_seeked" // via (row | timeline | key | marker | quarter | transport | now_bar | scrubber: the player's own bar | timeline_drag | wheel: a sideways swipe), kind (play | time | timeout | period | run), period; a drag or a swipe is one event, sent when it ends
-  | "game_view_filtered" // team, moment, groups (the filter sheet's active groups), search, on_court, picked (the plays behind a number in Stats), visible
+  | "game_view_filtered" // team, moment, groups (the Filter bar's active fields: types, players, shots, situations, quarters, moment, labels), on_court, picked (the plays behind a number in Stats), visible
+  | "plays_filtered" // surface (team_plays | add_clips), groups (the Filter bar's active fields), visible: a filter change in a list of plays other than the game view's, once the coach has stopped changing it
   | "game_view_closed" // seconds_played, clips_added, labels_applied
   | "game_stats_viewed" // entry, has_shots (shot positions stored), has_lineups (fives stored), plays, minutes_source (box: the league's box score | stints: from the fives | none), season (shown | none: not a Genius game or not in its season | failed), season_gaps (captions the factor bars wrote)
   | "game_stats_plays_opened" // kind (player_stat | team_stat | shot | zone | lineup | quarter | run), stat, plays
@@ -124,10 +153,12 @@ export type AnalyticsEvent =
   | "collect_sent" // clips, target (it was the "Adding to" playlist), in_place (true: cut and uploaded from the game view; absent: opened the editor to upload what was held)
   | "game_marks_filled" // outcome (filled | unsaved | failed | skipped), timeouts, error
   // The Teams pages (docs/teams.md)
-  | "team_page_viewed" // once per open when the season is in: league, season, games (played), library_games, keys (sentences shown), own_team, from (teams | game | search | team | other)
+  | "team_page_viewed" // once per open when the season is in: league, season, games (played), library_games, keys (sentences shown), own_team, from (teams | game | search | team | open_teams: a row of the sidebar's Open teams | other)
   | "team_page_action" // action (open_game | import | open_team | show_all_players | show_all_games | watch_all | watch_key | watch_shots | watch_player); key (end.metric) for watch_key, zone for watch_shots
   | "teams_league_changed" // league, season: the Teams page's league pop-up
   | "team_plays_viewed" // once per open of a team's Plays when its games are read: games, plays (on the side shown), from (switch | watch_all | key | shots | player), side (with | without)
+  | "team_tab_closed" // via (button: the row's × | middle_click | key: Delete on the row | tab_menu: the row's own menu | close_others: every other team, one event), tabs (how many are left)
+  | "team_tabs_reordered" // tabs: an open team's row was dragged to another place
   // Distribution & virality
   | "video_exported"
   | "playlist_shipped"
@@ -152,6 +183,7 @@ export type AnalyticsEvent =
   | "notification_permission_denied"
   | "notification_opened"
   // Onboarding
+  | "checklist_opened"
   | "onboarding_step_clicked"
   | "onboarding_dismissed"
   | "onboarding_completed"

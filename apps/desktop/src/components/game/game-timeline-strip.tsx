@@ -1,5 +1,6 @@
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { animate, motion, useMotionValue } from "framer-motion";
+import { ChevronLeft } from "lucide-react";
 import { describePlay, formatGameClock, periodLabel } from "@scoutable/shared/lib/events";
 import { flowChart, scoreAfter, type CourtStint, type GameFlow, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import {
@@ -17,12 +18,12 @@ import {
   type StripTimeout,
   type StripZone,
 } from "@scoutable/shared/lib/game-strip";
+import { describeShiftSeconds } from "@scoutable/shared/lib/sync-check";
 import { gameScale, playIndexAt, type GameScale, type GameTimeline, type ScaleSegment, type TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import { clamp, rubberband } from "@scoutable/shared/lib/motion-math";
 import { swipeTime } from "@scoutable/shared/lib/wheel-scrub";
 import type { GameMarks } from "@scoutable/shared/types/game-marks";
 import { useFrameSeek } from "@/components/editor/use-frame-seek";
-import { PopUpButton } from "@/components/ui/pop-up-button";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { teamTints, type TeamTints } from "./team-tints";
@@ -39,6 +40,10 @@ const Y = {
   lane: 93,
   laneH: 11,
   height: 104,
+  /** Under the lanes, only for a game whose sync can be checked: the sync row. */
+  sync: 108,
+  syncH: 10,
+  syncRow: 16,
 } as const;
 
 /** The middle of the lane under the graph: home's play marks stand above it, away's below, the playlist's dots on it. */
@@ -46,11 +51,46 @@ const LANE_MID = Y.lane + Y.laneH / 2;
 /** A play's mark in the lane. */
 const MARK_H = 5;
 
-/** Everything the timeline takes under the Now bar: its track, the line of facts and zoom under it, and the air below. */
+/** The middle of the sync row, the strip's last: which stretches of the game the coach has checked. */
+const SYNC_MID = Y.sync + Y.syncH / 2;
+
+/** What the sync row adds to the track, for a game that has one (footage, synced). */
+export const GAME_SYNC_ROW_HEIGHT = Y.syncRow;
+/** The track's height with its sync row: what stands in for it (the find strip, while a play is being found) is as tall. */
+export const GAME_TRACK_HEIGHT = Y.height + Y.syncRow;
+/** Everything the timeline takes under the Now bar without a sync row: its track, the line of facts and zoom under it, and the air below. */
 export const GAME_TIMELINE_HEIGHT = Y.height + 44;
+
+/**
+ * One stretch of the game that is placed as a whole (lib/sync-check.ts), for
+ * the strip's sync row: a quarter, or a part of one that a cut divides.
+ */
+export interface StripSyncPart {
+  index: number;
+  period: number;
+  /** Where the part starts in the video when a cut starts it; null when it starts with its quarter. */
+  cutAt: number | null;
+  /** How far that cut moved the plays after it, in seconds of video (below zero: earlier); null when it can't be told. */
+  cutShift: number | null;
+  name: string;
+  /** "open": no play in it checked yet. "current": the one being checked or fixed. */
+  state: "open" | "checked" | "current";
+  /** The checked plays' places in the video. */
+  checks: readonly number[];
+}
+
+/** A sync part on the strip: where it is drawn. */
+interface PlacedPart extends StripSyncPart {
+  x0: number;
+  x1: number;
+  /** A cut starts it: the row breaks there. */
+  cutX: number | null;
+}
 
 /** How near (px) the pointer must be to a play for a click to mean that play. */
 const SNAP_PX = 4;
+/** How near (px) the pointer must be to a break in the sync row to be on it. */
+const CUT_HIT = 8;
 /** Movement (px) that makes a press a scrub and not a click. */
 const DRAG_PX = 4;
 /** How near (px) a press must be to the playhead to grab it where it is. */
@@ -171,6 +211,7 @@ const StripDrawing = memo(function StripDrawing({
   clutch,
   zoomed,
   patternId,
+  syncParts,
 }: {
   scale: GameScale;
   timeline: GameTimeline;
@@ -191,8 +232,11 @@ const StripDrawing = memo(function StripDrawing({
   /** Settled on one quarter (not the whole game, and not on the way between the two). */
   zoomed: boolean;
   patternId: string;
+  /** The sync row's parts, where they are; null when the game has no sync to check. */
+  syncParts: readonly PlacedPart[] | null;
 }) {
   const width = scale.width;
+  const height = Y.height + (syncParts ? Y.syncRow : 0);
   const xOfEvent = (eventId: number) => {
     const p = playByEvent.get(eventId);
     return p ? scale.xOf(p.time) : null;
@@ -276,14 +320,14 @@ const StripDrawing = memo(function StripDrawing({
       : null;
 
   return (
-    <svg width={width} height={Y.height} className="absolute inset-0 block text-foreground" aria-hidden>
+    <svg width={width} height={height} className="absolute inset-0 block text-foreground" aria-hidden>
       <defs>
         <pattern id={`${patternId}-away`} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(135)">
           <line x1="0" y1="0" x2="0" y2="5" strokeWidth="1.5" stroke={tints.away} strokeOpacity={0.55} />
         </pattern>
         {/* While a zoom is under way, what leaves the strip gathers at its edges: keep the last pixel of each side clear. */}
         <clipPath id={`${patternId}-clip`}>
-          <rect x={1} y={-2} width={Math.max(0, width - 2)} height={Y.height + 4} />
+          <rect x={1} y={-2} width={Math.max(0, width - 2)} height={height + 4} />
         </clipPath>
       </defs>
 
@@ -294,7 +338,7 @@ const StripDrawing = memo(function StripDrawing({
         if (w < 0.5) return null;
         if (s.kind !== "period") {
           return w > 3 ? null : (
-            <line key={i} x1={s.x0 + w / 2} x2={s.x0 + w / 2} y1={0} y2={Y.height} strokeWidth="1" style={{ stroke: "var(--separator-strong)" }} />
+            <line key={i} x1={s.x0 + w / 2} x2={s.x0 + w / 2} y1={0} y2={height} strokeWidth="1" style={{ stroke: "var(--separator-strong)" }} />
           );
         }
         const score = flow.periods.find((p) => p.period === s.period);
@@ -469,6 +513,65 @@ const StripDrawing = memo(function StripDrawing({
             </g>
           );
         })}
+
+        {/* The sync row: each stretch of the game that is placed as a whole. Dotted until a play in it has been
+            seen in the right place, then a line with a tick where that play is. Where a cut divides a quarter the
+            row breaks, as the video does there. */}
+        {(syncParts ?? []).map((part) => {
+          const w = part.x1 - part.x0;
+          if (w < 3) return null;
+          const from = part.x0 + (part.cutX !== null ? 6 : 1.5);
+          const to = part.x1 - 1.5;
+          const color = part.state === "checked" ? "var(--success)" : part.state === "current" ? "var(--foreground)" : "var(--muted-foreground)";
+          return (
+            <g key={part.index} data-strip="sync-part" data-state={part.state} data-index={part.index}>
+              {part.cutX !== null && (
+                <path
+                  data-strip="sync-cut"
+                  d={`M${part.cutX - 3} ${SYNC_MID + 4} l3 -8 M${part.cutX + 1} ${SYNC_MID + 4} l3 -8`}
+                  fill="none"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  style={{ stroke: "var(--muted-foreground)" }}
+                />
+              )}
+              {to > from && (
+                <line
+                  x1={from}
+                  x2={to}
+                  y1={SYNC_MID}
+                  y2={SYNC_MID}
+                  strokeWidth={part.state === "open" ? 2 : 3}
+                  strokeLinecap="round"
+                  strokeDasharray={part.state === "open" ? "0.1 5" : undefined}
+                  strokeOpacity={part.state === "open" ? 0.7 : 1}
+                  style={{ stroke: color }}
+                />
+              )}
+              {part.state !== "open" &&
+                w >= (part.cutX !== null ? 22 : 14) &&
+                part.checks.map((t, i) => {
+                  // Clear of the row's ends, and of the break a cut makes at its start.
+                  const least = part.x0 + (part.cutX !== null ? 14 : 6);
+                  const x = clamp(scale.xOf(t), least, Math.max(least, part.x1 - 6));
+                  return (
+                    <g key={i} data-strip="sync-check">
+                      <circle cx={x} cy={SYNC_MID} r="5.5" style={{ fill: "var(--background)" }} />
+                      <circle cx={x} cy={SYNC_MID} r="4.5" style={{ fill: "var(--success)" }} />
+                      <path
+                        d={`M${x - 2.1} ${SYNC_MID + 0.1} l1.5 1.6 l2.8 -3.2`}
+                        fill="none"
+                        strokeWidth="1.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        style={{ stroke: "var(--background)" }}
+                      />
+                    </g>
+                  );
+                })}
+            </g>
+          );
+        })}
       </g>
 
       {/* Who is above and who is below: the graph's legend, on the graph, starting where the first quarter does
@@ -505,6 +608,12 @@ interface Hover {
   play: TimedPlay | null;
   time: number;
   segment: ScaleSegment | null;
+  /** The sync part the pointer is on, in the sync row; null anywhere else. */
+  part: number | null;
+  /** The part whose cut the pointer is on, in the sync row: the break is what the line under the track describes. */
+  cut: number | null;
+  /** The pointer is on a quarter's band: what the line under the track describes is the zoom. */
+  band: boolean;
 }
 
 /** A run (by its first basket's event) or a timeout (by its event) on the strip. */
@@ -557,6 +666,9 @@ export function GameTimelineStrip({
   landmarkTime,
   onScrubEnd,
   hint,
+  syncParts,
+  onCheckPart,
+  syncControl,
   className,
   handleRef,
 }: {
@@ -585,8 +697,14 @@ export function GameTimelineStrip({
   landmarkTime: (landmark: StripLandmark) => number | null;
   /** The timeline moved the video, said once: a drag let go, a swipe come to rest, or a click on a second (a click on a play's mark is `onPlay`, on a run or a timeout `onLandmark`). */
   onScrubEnd?: (via: "timeline" | "timeline_drag" | "wheel") => void;
-  /** A first-visit line under the track, in the game facts' place; gone after the first use. */
-  hint: string | null;
+  /** A line under the track, in the game facts' place: how the timeline works on a first visit, what to do while the sync is checked. */
+  hint: ReactNode | null;
+  /** The game's parts for the sync row (lib/sync-check.ts); none when there is no sync to check. */
+  syncParts?: readonly StripSyncPart[];
+  /** A click on a part of the sync row that has no check yet. */
+  onCheckPart?: (index: number) => void;
+  /** At the end of the line under the track: the sync's state, its fixes and the way to check it. */
+  syncControl?: ReactNode;
   className?: string;
   handleRef?: Ref<GameTimelineHandle>;
 }) {
@@ -669,6 +787,19 @@ export function GameTimelineStrip({
       }),
     [marks, timeline, scale, width],
   );
+
+  // The sync row's parts on the strip: a quarter's first part starts with its band, each later one at its cut.
+  const placedParts = useMemo<PlacedPart[] | null>(() => {
+    if (!syncParts || syncParts.length === 0 || timeline.axis !== "video") return null;
+    const out: PlacedPart[] = [];
+    for (const seg of scale.segments) {
+      if (seg.kind !== "period" || seg.period === undefined) continue;
+      const mine = syncParts.filter((p) => p.period === seg.period);
+      const starts = mine.map((p, i) => (i === 0 || p.cutAt === null ? seg.x0 : clamp(scale.xOf(p.cutAt), seg.x0, seg.x1)));
+      mine.forEach((p, i) => out.push({ ...p, x0: starts[i], x1: i + 1 < mine.length ? starts[i + 1] : seg.x1, cutX: i > 0 && p.cutAt !== null ? starts[i] : null }));
+    }
+    return out;
+  }, [syncParts, scale, timeline.axis]);
 
   const clutch = useMemo(() => {
     let from = Infinity;
@@ -770,7 +901,11 @@ export function GameTimelineStrip({
       const i = playIndexAt(timeline.plays, timeline.byTime, time);
       play = i >= 0 ? timeline.plays[timeline.byTime[i]] : null;
     }
-    return { x: at, target, play, time, segment };
+    const onRow = y >= Y.sync - 3 && segment?.kind === "period";
+    const part = onRow ? (placedParts?.find((p) => at >= p.x0 && at <= p.x1)?.index ?? null) : null;
+    const cut = onRow ? (placedParts?.find((p) => p.cutX !== null && Math.abs(at - p.cutX) <= CUT_HIT)?.index ?? null) : null;
+    const band = zoneOf(y) === "band" && segment?.kind === "period" && part === null;
+    return { x: at, target: part !== null ? { kind: "time" } : target, play: part !== null ? null : play, time, segment, part, cut, band };
   }
 
   /** Moves the held playhead to the pointer: 1:1 inside the strip, resisting past its ends. */
@@ -818,7 +953,8 @@ export function GameTimelineStrip({
     // pointer is dragged (it then follows it). Taking it to the pointer first gave it two places to go to, the
     // second asked for while the first was under way, and WebKit now and then keeps the first: the timeout's row
     // came up in the list and the video played from the pointer.
-    if (at.target.kind === "time") takeHold(s, x, !onPlayhead);
+    // On the sync row a click asks to check that part: the video is left alone unless the pointer is dragged.
+    if (at.target.kind === "time" && at.part === null) takeHold(s, x, !onPlayhead);
   }
 
   function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
@@ -861,6 +997,12 @@ export function GameTimelineStrip({
     // A click, on what the press was on. Both clicks of a double-click land here, on the same spot, before the
     // zoom: the second is the same visit, so it asks for nothing again and is not reported again.
     const at = s.at;
+    if (at.part !== null) {
+      const part = placedParts?.find((p) => p.index === at.part);
+      if (part && part.state === "open") onCheckPart?.(part.index);
+      if (s.wasPlaying) video?.play().catch(() => {});
+      return;
+    }
     const what = at.target.kind === "time" ? "time" : at.target.kind === "play" ? `play:${at.target.key}` : `${at.target.kind}:${at.target.id}`;
     const now = performance.now();
     const was = lastClick.current;
@@ -921,7 +1063,7 @@ export function GameTimelineStrip({
   useLayoutEffect(() => {
     const el = readoutRef.current;
     if (!el || !hover) return;
-    // Up to the zoom, which shares the row: the line never lies over it.
+    // Up to the sync's control, which shares the row: the line never lies over it.
     const room = Math.max(0, width - (zoomRef.current ? zoomRef.current.offsetWidth + 8 : 0));
     el.style.maxWidth = `${room}px`;
     // In a column too narrow for the line even with the team's name cut short, the time in the video is left
@@ -932,7 +1074,10 @@ export function GameTimelineStrip({
       if (el.scrollWidth > el.clientWidth) time.hidden = true;
     }
     const w = el.offsetWidth;
-    el.style.transform = `translateX(${clamp(hover.x - w / 2, 0, Math.max(0, room - w))}px)`;
+    // Placed with `left`, not a transform: the measuring above lays the line out where the last hover had it, which
+    // can be past the column's edge, and WebKit keeps that overflow after a transform moves it back. The column
+    // then grows a scrollbar, the footage shrinks under the pointer, and the hover flips back and forth.
+    el.style.left = `${clamp(hover.x - w / 2, 0, Math.max(0, room - w))}px`;
   });
 
   function onDoubleClick(e: React.MouseEvent<HTMLDivElement>) {
@@ -944,6 +1089,42 @@ export function GameTimelineStrip({
   // What the tooltip says: the score first, then where and what.
   const tip = useMemo(() => {
     if (!hover) return null;
+    if (hover.cut !== null) {
+      const part = placedParts?.find((p) => p.index === hover.cut);
+      if (!part) return null;
+      // What a fix did here, said as the move it was: "8 s later" on its own reads as the plays running late.
+      const shift = part.cutShift;
+      return {
+        head: "Sync changes here",
+        name: null,
+        where: null,
+        what: shift !== null && Math.abs(shift) >= 0.05 ? `Plays after this were moved ${describeShiftSeconds(shift)} in the video` : "Plays after this are placed from a fix made here",
+        extra: null,
+      };
+    }
+    if (hover.part !== null) {
+      const part = placedParts?.find((p) => p.index === hover.part);
+      if (!part) return null;
+      return {
+        head: part.name,
+        name: null,
+        where: null,
+        what: part.state === "checked" ? "Sync checked" : part.state === "current" ? "Being checked" : "Sync not checked yet",
+        extra: part.state === "open" && onCheckPart ? "Click to check it" : null,
+      };
+    }
+    // On a quarter's band: the quarter, and how to zoom (a double-click is the only way in: the band is the control).
+    if (hover.band && hover.segment?.period !== undefined && timeline.bands.length > 1) {
+      const period = hover.segment.period;
+      const score = flow.periods.find((p) => p.period === period);
+      return {
+        head: periodLabel(period),
+        name: null,
+        where: score ? `${score.home}–${score.away}` : null,
+        what: zoomPeriod === null ? "Double-click to zoom in" : "Double-click for the whole game",
+        extra: null,
+      };
+    }
     const target = hover.target;
     if (target.kind === "timeout") {
       const t = marks?.timeouts.find((x) => x.eventId === target.id);
@@ -1000,7 +1181,7 @@ export function GameTimelineStrip({
       what: describePlay(e),
       extra: extra || null,
     };
-  }, [hover, flow, marks, moments, teams, stints, stintName]);
+  }, [hover, flow, marks, moments, teams, stints, stintName, placedParts, onCheckPart, zoomPeriod, timeline.bands.length]);
 
   const final = flow.final;
   const lead = flow.largestLead.home && (!flow.largestLead.away || flow.largestLead.home.lead >= flow.largestLead.away.lead)
@@ -1023,6 +1204,7 @@ export function GameTimelineStrip({
   };
   /** The hover line sits on what a click would mean: the play's mark, the timeout's line, else the pointer. */
   const hoverLineX = (h: Hover) => {
+    if (h.cut !== null) return placedParts?.find((p) => p.index === h.cut)?.cutX ?? h.x;
     if (h.target.kind === "play" && h.play) return scale.xOf(h.play.time);
     if (h.target.kind === "timeout") {
       const id = h.target.id;
@@ -1031,10 +1213,6 @@ export function GameTimelineStrip({
     return h.x;
   };
 
-  const zoomOptions = [
-    { value: "all", label: "Whole game" },
-    ...timeline.bands.map((b) => ({ value: String(b.period), label: b.label })),
-  ];
 
   const valueText = activePlay
     ? `${[periodLabel(activePlay.event.period), activePlay.event.gameClockTime && formatGameClock(activePlay.event.gameClockTime)].filter(Boolean).join(" ")}${(() => {
@@ -1044,7 +1222,11 @@ export function GameTimelineStrip({
     : "Before the first play";
 
   return (
-    <section aria-label="Game timeline" className={cn("relative z-10 shrink-0 pb-3 select-none", className)}>
+    <section
+      aria-label="Game timeline"
+      data-zoom={zoomPeriod === null ? "Whole game" : periodLabel(zoomPeriod)}
+      className={cn("relative z-10 shrink-0 pb-3 select-none", className)}
+    >
       <div
         ref={trackRef}
         role="slider"
@@ -1071,7 +1253,7 @@ export function GameTimelineStrip({
         }}
         onDoubleClick={onDoubleClick}
         className="relative cursor-default touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-selection"
-        style={{ height: Y.height }}
+        style={{ height: Y.height + (placedParts ? Y.syncRow : 0) }}
       >
         {width > 0 && (
           <StripDrawing
@@ -1089,6 +1271,7 @@ export function GameTimelineStrip({
             clutch={clutch}
             zoomed={zoomedIn}
             patternId={patternId}
+            syncParts={placedParts}
           />
         )}
 
@@ -1129,26 +1312,36 @@ export function GameTimelineStrip({
             {tip.where && <span data-readout="where" className="shrink-0 text-muted-foreground">{tip.where}</span>}
             {tip.what && <span data-readout="what" className={tip.name ? "shrink-0" : "min-w-0 truncate"}>{tip.what}</span>}
             {tip.extra && <span data-readout="extra" className="min-w-0 shrink-[4] truncate text-muted-foreground">{tip.extra}</span>}
-            {timeline.axis === "video" && video && hover.segment?.kind === "period" && (
+            {timeline.axis === "video" && video && hover.segment?.kind === "period" && hover.part === null && !hover.band && (
               <span data-readout="time" className="shrink-0 text-muted-foreground">{formatVideoTime(hoverVideoTime(hover))} in the video</span>
             )}
           </div>
         )}
       </div>
 
-      {/* Under the track, as a chart's legend is: the game in a line (on a first visit, how the timeline works, in the same place) and the zoom. */}
+      {/* Zoomed into a quarter, the way back sits on the band row, where the zoom was asked for: the band is the zoom. */}
+      {zoomPeriod !== null && timeline.bands.length > 1 && (
+        <button
+          type="button"
+          data-strip="zoom-out"
+          onClick={() => onZoom(null)}
+          className="absolute top-0 left-0 z-20 flex h-[18px] items-center gap-0.5 rounded-md pr-1.5 pl-0.5 text-footnote font-medium text-muted-foreground transition-colors duration-100 outline-none hover:bg-fill-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-selection active:scale-[0.97]"
+        >
+          <ChevronLeft className="size-3.5" aria-hidden />
+          Whole game
+        </button>
+      )}
+
+      {/* Under the track, as a chart's legend is: the game in a line (on a first visit, how the timeline works, in the same place) and the sync's control. */}
       <div className="mt-1 flex h-7 items-center gap-3">
-        {(hint || facts.length > 0) && <p className="min-w-0 truncate text-subheadline text-muted-foreground nums">{hint ?? facts.join(" · ")}</p>}
-        {timeline.bands.length > 1 && (
-          <span ref={zoomRef} className="ml-auto shrink-0">
-            <PopUpButton
-              aria-label="Timeline zoom"
-              size="sm"
-              align="end"
-              value={zoomPeriod === null ? "all" : String(zoomPeriod)}
-              onValueChange={(v) => onZoom(v === "all" ? null : Number(v))}
-              options={zoomOptions}
-            />
+        {hint && typeof hint !== "string" ? (
+          hint
+        ) : (
+          (hint || facts.length > 0) && <p className="min-w-0 truncate text-subheadline text-muted-foreground nums">{hint ?? facts.join(" · ")}</p>
+        )}
+        {syncControl && (
+          <span ref={zoomRef} className="ml-auto flex shrink-0 items-center gap-1">
+            {syncControl}
           </span>
         )}
       </div>

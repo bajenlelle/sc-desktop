@@ -6,11 +6,9 @@
  * Reads only.
  */
 import type { Page } from "@playwright/test";
-import { emulateWindowDragRegions, expect, goViaSidebar, openLibraryGame, showGameView, test } from "../helpers";
+import { emulateWindowDragRegions, expect, filterButton, filterPopover as filterPanel, goViaSidebar, openLibraryGame, showGameView, test } from "../helpers";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
-const filterButton = (page: Page) => page.getByRole("button", { name: /^Filters/ });
-const filterPanel = (page: Page) => page.getByRole("dialog").filter({ has: page.getByPlaceholder("Player name or number") });
 const searchPanel = (page: Page) => page.getByRole("dialog", { name: "Search", exact: true });
 
 /** The middle of the drag region under a point, after checking that a drag region is what lies there. */
@@ -50,8 +48,8 @@ test("the game's filter closes on a press on the title zone: the toolbar and the
 
 test("the search closes on a press on the window's title strip", async ({ page }) => {
   await emulateWindowDragRegions(page);
-  await goViaSidebar(page, "Library");
-  await expect(heading(page)).toHaveText("Library", { timeout: 30_000 });
+  await goViaSidebar(page, "Games");
+  await expect(heading(page)).toHaveText("Games", { timeout: 30_000 });
   await page.locator("aside").getByRole("button", { name: "Search", exact: true }).click();
   await expect(searchPanel(page)).toBeVisible();
   // The strip is the title bar's height, kept so the window can be moved with the panel open.

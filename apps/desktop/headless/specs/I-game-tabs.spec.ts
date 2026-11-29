@@ -3,7 +3,7 @@
  * "Open games", there from any page, with a + that opens a game picker, rows
  * that drag into another order, Close Tab, New Tab and Reopen Closed Tab, the
  * keys of a list, a row's menu, ⌃Tab from any page, the title's menu with the
- * sidebar hidden, the Library and Home marking the games that are open, and
+ * sidebar hidden, the Library marking the games that are open, and
  * the open games back after the app is quit. No tab bar over the game page.
  * It opens the test account's games and writes nothing: the open games live
  * in the browser's storage.
@@ -60,12 +60,22 @@ const menu = (page: Page, event: "menu-new-game-tab" | "menu-reopen-game-tab" | 
 const focusedRow = (page: Page) =>
   page.evaluate(() => (document.activeElement?.hasAttribute("data-open-game") ? (document.activeElement.getAttribute("aria-label") ?? "") : null));
 
+test("Import game sits under the pages and above the open games, wherever they leave it", async ({ page }) => {
+  await openGames(page, 2);
+  const importGame = page.locator("aside").getByRole("link", { name: "Import game", exact: true });
+  const pages = await boxOf(mainNav(page), "the pages");
+  const action = await boxOf(importGame, "Import game");
+  const games = await boxOf(nav(page), "the open games");
+  expect(action.y, "Import game is under the pages").toBeGreaterThanOrEqual(pages.y + pages.height - 1);
+  expect(action.y + action.height, "Import game is above the open games").toBeLessThanOrEqual(games.y + 1);
+});
+
 test("the open games are sidebar rows, the game on screen selected, with no tab bar over the page", async ({ page, browserName }) => {
   const [g0] = await openGames(page, 1);
   await expect(heading(page)).toHaveText(g0.title);
   await expect(rows(page), "one game is one row").toHaveCount(1);
   await expect(row(page, g0.title)).toHaveAttribute("aria-current", "page");
-  await expect(mainNav(page).getByRole("link", { name: "Library", exact: true }), "the game's row is selected, not the Library").not.toHaveAttribute("aria-current", "page");
+  await expect(mainNav(page).getByRole("link", { name: "Games", exact: true }), "the game's row is selected, not Games").not.toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("tablist"), "no tab bar over the game").toHaveCount(0);
   // The game on screen is the only one: there is no game to give the page to, so nothing closes it.
   await row(page, g0.title).hover();
@@ -73,7 +83,7 @@ test("the open games are sidebar rows, the game on screen selected, with no tab 
 
   const g1 = await openLibraryGame(page, 1);
   await expect(rows(page)).toHaveCount(2);
-  expect(await titles(page), "new games go last").toEqual([g0.title, g1.title]);
+  expect(await titles(page), "new games go first").toEqual([g1.title, g0.title]);
   await expect(row(page, g1.title)).toHaveAttribute("aria-current", "page");
   await expect(row(page, g0.title)).not.toHaveAttribute("aria-current", "page");
   // The rows are in the sidebar, under its pages.
@@ -136,9 +146,9 @@ test("⌃Tab steps through the open games on the game page, and from another pag
   await expect(heading(page)).toHaveText(g1.title, { timeout: 10_000 });
 });
 
-test("the + opens a picker of the Library's games: a new one opens as a new row, an open one goes to it", async ({ page, browserName }) => {
+test("the + opens a picker of the games: a new one opens as a new row, an open one goes to it", async ({ page, browserName }) => {
   const [g0, g1] = await openGames(page, 2);
-  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
+  await page.locator("header").getByRole("button", { name: "Games", exact: true }).click();
   const third = page.locator('main a[href^="/matches/"]').nth(2);
   await expect(third).toBeVisible({ timeout: 30_000 });
   const g2: Game = { id: (await third.getAttribute("href"))!.replace("/matches/", ""), title: (await third.locator("span").first().innerText()).trim() };
@@ -159,7 +169,7 @@ test("the + opens a picker of the Library's games: a new one opens as a new row,
   await page.keyboard.press("Enter");
   await expect(picker(page)).toHaveCount(0);
   await expect(heading(page)).toHaveText(g2.title, { timeout: 30_000 });
-  expect(await titles(page), "the new game goes last").toEqual([g0.title, g1.title, g2.title]);
+  expect(await titles(page), "the new game goes first").toEqual([g2.title, g1.title, g0.title]);
 
   await plus(page).click();
   await option(g0).click();
@@ -169,9 +179,12 @@ test("the + opens a picker of the Library's games: a new one opens as a new row,
 
 test("a row dragged past its neighbour changes places with it, and the order stays", async ({ page }) => {
   const [g0, g1, g2] = await openGames(page, 3);
-  expect(await titles(page)).toEqual([g0.title, g1.title, g2.title]);
+  expect(await titles(page)).toEqual([g2.title, g1.title, g0.title]);
 
-  /** Presses a row and drags it until its middle is `past` px beyond the middle of another. */
+  /**
+   * Presses a row and drags it until its middle is `past` px beyond the middle of another, then holds still before
+   * letting go: a row let go while it still moves is a flick, and lands where the flick is going (use-list-drag.ts).
+   */
   const drag = async (from: Game, to: Game, past: number) => {
     const a = await boxOf(row(page, from.title), "the dragged row");
     const b = await boxOf(row(page, to.title), "the row it passes");
@@ -184,26 +197,27 @@ test("a row dragged past its neighbour changes places with it, and the order sta
       await page.mouse.move(x, startY + ((endY - startY) * i) / 12);
       await page.waitForTimeout(30);
     }
+    await page.waitForTimeout(200);
     await page.mouse.up();
   };
 
-  await drag(g0, g1, 12);
-  await expect.poll(() => titles(page), { message: "the first row is now the second" }).toEqual([g1.title, g0.title, g2.title]);
+  await drag(g2, g1, 12);
+  await expect.poll(() => titles(page), { message: "the first row is now the second" }).toEqual([g1.title, g2.title, g0.title]);
   // A drag only moves the row: the game on screen stays (a row opens on a click, not on the press).
   await expect(heading(page)).toHaveText(g2.title);
 
-  await drag(g2, g1, -12);
-  await expect.poll(() => titles(page), { message: "the last row is now the first" }).toEqual([g2.title, g1.title, g0.title]);
+  await drag(g0, g1, -12);
+  await expect.poll(() => titles(page), { message: "the last row is now the first" }).toEqual([g0.title, g1.title, g2.title]);
 
-  await goViaSidebar(page, "Home");
-  expect(await titles(page), "the order after leaving the games").toEqual([g2.title, g1.title, g0.title]);
+  await goViaSidebar(page, "Games");
+  expect(await titles(page), "the order after leaving the games").toEqual([g0.title, g1.title, g2.title]);
 });
 
 test("Close Tab closes the game on screen, and leaves the last one", async ({ page }) => {
   const [g0, g1, g2] = await openGames(page, 3);
   await expect(heading(page)).toHaveText(g2.title);
   await menu(page, "menu-close-game-tab");
-  await expect.poll(() => titles(page), { message: "the closed row leaves" }).toEqual([g0.title, g1.title]);
+  await expect.poll(() => titles(page), { message: "the closed row leaves" }).toEqual([g1.title, g0.title]);
   await expect(heading(page), "the neighbour's game is shown").toHaveText(g1.title, { timeout: 10_000 });
   await menu(page, "menu-close-game-tab");
   await expect(rows(page)).toHaveCount(1);
@@ -234,19 +248,13 @@ test.describe("where there is no menu bar", () => {
   });
 });
 
-test("the Library and Home mark the games that are open, from one", async ({ page, browserName }) => {
+test("Games marks the games that are open, from one", { tag: "@smoke" }, async ({ page, browserName }) => {
   const [g0] = await openGames(page, 1);
-  await page.locator("header").getByRole("button", { name: "Library", exact: true }).click();
+  await page.locator("header").getByRole("button", { name: "Games", exact: true }).click();
   await expect(libraryRow(page, g0.id).getByText("Open", { exact: true }), "one open game is marked").toBeVisible({ timeout: 30_000 });
   const other = page.locator('main a[href^="/matches/"]').nth(1);
   await expect(other.getByText("Open", { exact: true }), "a game not open isn't").toHaveCount(0);
   await shot(page, `${browserName}-I-open-games-library`);
-
-  await goViaSidebar(page, "Home");
-  const homeRow = libraryRow(page, g0.id);
-  if (await homeRow.isVisible({ timeout: 15_000 }).catch(() => false)) {
-    await expect(homeRow.getByText("Open", { exact: true }), "Home's Recent imports marks it too").toBeVisible();
-  }
 });
 
 test("the keyboard works the rows as a list: one stop, ↓ and ↑ to move, Return to open, Delete to close", async ({ page }) => {
@@ -258,18 +266,19 @@ test("the keyboard works the rows as a list: one stop, ↓ and ↑ to move, Retu
     "the close buttons aren't Tab stops",
   ).toBe(true);
 
+  // The newest game is the first row: g2, g1, g0.
   await row(page, g2.title).focus();
-  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowDown");
   expect(await focusedRow(page)).toBe(g1.title);
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
-  expect(await focusedRow(page), "↑ from the first row goes round to the last").toBe(g2.title);
+  expect(await focusedRow(page), "↑ from the first row goes round to the last").toBe(g0.title);
   await page.keyboard.press("Home");
-  expect(await focusedRow(page)).toBe(g0.title);
-  await page.keyboard.press("End");
   expect(await focusedRow(page)).toBe(g2.title);
+  await page.keyboard.press("End");
+  expect(await focusedRow(page)).toBe(g0.title);
   await page.keyboard.press("ArrowDown");
-  expect(await focusedRow(page), "↓ from the last row goes round to the first").toBe(g0.title);
+  expect(await focusedRow(page), "↓ from the last row goes round to the first").toBe(g2.title);
   await expect(heading(page), "moving the focus hasn't changed the game").toHaveText(g2.title);
 
   await page.keyboard.press("ArrowDown");
@@ -279,8 +288,8 @@ test("the keyboard works the rows as a list: one stop, ↓ and ↑ to move, Retu
 
   await page.keyboard.press("Delete");
   await expect(rows(page)).toHaveCount(2);
-  expect(await titles(page)).toEqual([g0.title, g2.title]);
-  await expect.poll(() => focusedRow(page), { message: "the focus is on the row that followed" }).toBe(g2.title);
+  expect(await titles(page)).toEqual([g2.title, g0.title]);
+  await expect.poll(() => focusedRow(page), { message: "the focus is on the row that followed" }).toBe(g0.title);
 });
 
 test("a click on a row leaves the keyboard with the page", async ({ page }) => {
@@ -306,10 +315,10 @@ test("New Tab opens the picker, a row's menu closes others, and closed games com
   await menu(page, "menu-reopen-game-tab");
   await expect(rows(page)).toHaveCount(2);
   await menu(page, "menu-reopen-game-tab");
-  expect(await titles(page), "both are back in their places").toEqual([g0.title, g1.title, g2.title]);
+  expect(await titles(page), "both are back in their places").toEqual([g2.title, g1.title, g0.title]);
 });
 
-test("a seventh game says which it closed, and can bring it back", async ({ page }) => {
+test("a seventh game closes the oldest quietly, and Reopen Closed Tab brings it back", async ({ page }) => {
   const [g0] = await openGames(page, 1);
   await page.evaluate((game) => {
     const key = Object.keys(localStorage).find((k) => k.startsWith("scoutable_game_tabs:"))!;
@@ -327,11 +336,11 @@ test("a seventh game says which it closed, and can bring it back", async ({ page
   const g1 = await openLibraryGame(page, 1);
   await expect(heading(page)).toHaveText(g1.title);
   await expect(rows(page)).toHaveCount(6);
-  const notice = page.locator("[data-sonner-toast]").filter({ hasText: g0.title });
-  await expect(notice, "the game that made room is named").toBeVisible();
-  await page.waitForTimeout(6000);
-  await expect(notice, "the notice is still there six seconds on").toBeVisible();
-  await notice.getByRole("button", { name: "Reopen" }).click();
+  expect(await titles(page), "the oldest game made room").not.toContain(g0.title);
+  await page.waitForTimeout(500);
+  await expect(page.locator("[data-sonner-toast]"), "without a notice").toHaveCount(0);
+  // The File menu's Reopen Closed Tab (⇧⌘T).
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent("menu-reopen-game-tab")));
   await expect(heading(page)).toHaveText(g0.title, { timeout: 10_000 });
   await expect(rows(page)).toHaveCount(6);
   expect((await titles(page))[0], "it is back in its place").toBe(g0.title);

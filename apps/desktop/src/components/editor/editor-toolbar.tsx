@@ -4,11 +4,9 @@ import {
   ArrowDownUp,
   BarChart3,
   ChevronDown,
-  ChevronLeft,
   CircleX,
   Columns2,
   FileDown,
-  Filter,
   Loader2,
   Lock,
   MoreHorizontal,
@@ -21,11 +19,12 @@ import {
   Timer,
   Trash2,
   Type,
+  FileText,
 } from "lucide-react";
 import { exportProgressLabel, exportProgressPercent, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import type { ExportAction } from "@/components/export-format-dialog";
-import { Toolbar, ToolbarAction } from "@/components/shell/toolbar";
-import { PlaylistViewSwitch } from "@/components/editor/playlist-view-switch";
+import { Toolbar, ToolbarAction, useToolbarCompact } from "@/components/shell/toolbar";
+import { useBack } from "@/lib/nav-history";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -46,28 +45,12 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { ENTITY_LINK } from "@/components/entity-link";
 
 export type ClockSort = "none" | "asc" | "desc";
 
-/** The game the coach came from, when they came from one: "‹ {title}" leads the toolbar and takes them back. */
-export interface BackToGame {
-  title: string;
-  onBack: () => void;
-}
-
-/** The toolbar's leading back button, the one the game page uses for "‹ Library". */
-export function BackButton({ title, onBack }: BackToGame) {
-  return (
-    <Button variant="ghost" size="sm" className="-ml-1 min-w-0 shrink text-muted-foreground" onClick={onBack}>
-      <ChevronLeft className="shrink-0" />
-      <span className="max-w-48 truncate">{title}</span>
-    </Button>
-  );
-}
-
-/** A reference in running text: quiet until pointed at, then the link it is. */
-const REFERENCE =
-  "cursor-pointer rounded-sm underline-offset-2 outline-none transition-colors duration-100 hover:text-primary hover:underline focus-visible:ring-2 focus-visible:ring-selection data-[state=open]:text-primary";
+/** A reference in running text: quiet until pointed at, then the link it is, as every name of a game or team is. */
+const REFERENCE = cn(ENTITY_LINK, "data-[state=open]:underline");
 
 /**
  * The playlist's games, in its subtitle: one game is named, a link that opens it; several are counted
@@ -117,8 +100,6 @@ function GamesReference({ games, onOpen }: { games: PlaylistGame[]; onOpen: (mat
 
 export interface EditorToolbarProps {
   name: string;
-  /** Set while the editor was opened from a game page. */
-  backTo?: BackToGame | null;
   itemCount: number;
   /** The games the playlist's clips come from (packages/shared/lib/playlist-games.ts), named in the subtitle. */
   games: PlaylistGame[];
@@ -144,10 +125,8 @@ export interface EditorToolbarProps {
   onAddClips: () => void;
   highlightAddClips: boolean;
 
-  filtersOpen: boolean;
-  filtersActive: boolean;
-  activeFilterDims: number;
-  onToggleFilters: () => void;
+  /** Filter: the Filter menu's trigger and popover (usePlaylistFilters), compact or with its word. */
+  filter: (compact: boolean) => React.ReactElement;
 
   onAddTextCard: () => void;
   addTextCardDisabledReason: string | null;
@@ -183,6 +162,8 @@ export interface EditorToolbarProps {
   onOpenReport: () => void;
   /** "Shared · expires 19 Nov 2026" while the playlist has a live report. */
   reportStatus: string | null;
+  /** "Report" (opens it), or "New report" (one made from a copy of these clips). */
+  reportLabel?: string;
 
   shareVisible: boolean;
   isShipping: boolean;
@@ -192,6 +173,11 @@ export interface EditorToolbarProps {
   shareDisabledReason: string | null;
   highlightShare: boolean;
   onShare: () => void;
+}
+
+/** The toolbar's Filter, compact as the bar is. */
+function FilterAction({ render }: { render: (compact: boolean) => React.ReactElement }) {
+  return render(useToolbarCompact());
 }
 
 /** A disabled button still explains itself: the tooltip wraps a span. */
@@ -239,6 +225,8 @@ function CardMenuItem({
  * the menu beside Add clips, everything that goes into the video in one place.
  */
 export function EditorToolbar(p: EditorToolbarProps) {
+  // The toolbar leads with "‹ {page}" when the editor was opened from another page (a game, a report).
+  const hasBack = useBack() !== null;
   const title = p.editing ? (
     <input
       autoFocus
@@ -281,15 +269,28 @@ export function EditorToolbar(p: EditorToolbarProps) {
       variant="static"
       leading={
         <>
-          {p.backTo && <BackButton {...p.backTo} />}
-          <PlaylistViewSwitch value="clips" onChange={(v) => v === "report" && p.onOpenReport()} sharedStatus={p.reportStatus} />
+          <ToolbarAction label={p.reportLabel ?? "Report"}>
+            {(compact) => (
+              <Button
+                variant="ghost"
+                size={compact ? "icon-sm" : "sm"}
+                onClick={p.onOpenReport}
+                aria-label={compact ? (p.reportLabel ?? "Report") : undefined}
+                title={p.reportStatus ?? (p.reportLabel === "New report" ? "A scouting report with a copy of these clips" : "The playlist's scouting report")}
+              >
+                <FileText />
+                {!compact && (p.reportLabel ?? "Report")}
+                {p.reportStatus && <span aria-hidden className="size-1.5 rounded-full bg-success" />}
+              </Button>
+            )}
+          </ToolbarAction>
         </>
       }
       title={title}
       subtitle={subtitle}
       // Below this the actions show their icons only, so the title and the game keep their room. Measured on the
       // bar itself: the labels take some 180 px, and a back button to a game needs room of its own.
-      compactBelow={p.backTo ? 1240 : 1100}
+      compactBelow={hasBack ? 1240 : 1100}
       actions={
         <>
           {/* Clip length: pre/post roll, set once per playlist. */}
@@ -320,24 +321,8 @@ export function EditorToolbar(p: EditorToolbarProps) {
             </PopoverContent>
           </Popover>
 
-          <ToolbarAction label="Filter">
-            {(compact) => (
-              <Button
-                variant={p.filtersActive ? "secondary" : "ghost"}
-                size={compact && p.activeFilterDims === 0 ? "icon-sm" : "sm"}
-                onClick={p.onToggleFilters}
-                aria-pressed={p.filtersOpen}
-                aria-label={compact ? "Filter" : undefined}
-                title={compact ? undefined : "Filter clips by player, label, event type, period or game"}
-              >
-                <Filter />
-                {!compact && "Filter"}
-                {p.activeFilterDims > 0 && (
-                  <span className="rounded-full bg-primary px-1.5 text-caption nums text-primary-foreground">{p.activeFilterDims}</span>
-                )}
-              </Button>
-            )}
-          </ToolbarAction>
+          {/* Not a ToolbarAction: its trigger sits inside the menu's popover, and says "Filter (⌘F)" itself. */}
+          <FilterAction render={p.filter} />
 
           {p.isPlaying ? (
             <ToolbarAction label="Stop">
@@ -399,7 +384,7 @@ export function EditorToolbar(p: EditorToolbarProps) {
 
           {p.isExporting ? (
             // Progress with its own stop control, like a download in Safari.
-            <div className="flex h-8 items-center gap-2 rounded-md bg-card pr-1 pl-2.5 text-sm shadow-xs ring-1 ring-separator">
+            <div className="flex h-8 items-center gap-2 rounded-md bg-fill-1 pr-1 pl-2.5 text-sm">
               <Loader2 className="size-4 animate-spin text-muted-foreground" />
               <span className="nums">{p.exportProgress ? exportProgressLabel(p.exportProgress) : "Exporting…"}</span>
               {p.exportProgress && <ProgressBar percent={exportProgressPercent(p.exportProgress)} className="w-16" />}

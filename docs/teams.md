@@ -7,12 +7,13 @@ each team's season from the league's numbers. Step 1 of the opponent page
 plays in the coach's own games (design:
 `docs/superpowers/specs/2026-11-21-team-plays-design.md`, plan:
 `docs/superpowers/plans/2026-11-21-team-plays.md`). Step 3 is reports that
-start from a team.
+start from a team: New report in a team's toolbar and beside "Your next
+game" (docs/scouting-reports.md, "Starting from a team").
 
 ## Where it lives
 
-- **Sidebar:** Teams, the last row a coach or admin sees (Go menu, ⌘6 in a
-  club; Organization moved to ⌘7). Players don't get it.
+- **Sidebar:** Teams, the last row a coach or admin sees (Go menu, ⌘5 in a
+  club; Organization is ⌘6). Players don't get it.
 - **`/teams`:** the league picked in the toolbar's pop-up, each league's
   current season only (rosters are synced for current seasons alone). It opens
   on the league chosen last in this space (localStorage
@@ -23,8 +24,9 @@ start from a team.
   (Genius gives a team a new id each season).
 - **`/teams/find/:leagueTeamId`:** a stable team (`league_teams`) to its newest
   season's page; search uses it, and a report's opponent will.
-- **From a game:** in the Stats view's score table, each team's name opens its
-  page once the season is in; Back returns to the game.
+- **From a game:** in the Stats view, each team's name opens its page once the
+  season is in; Back returns to the game. Back from a team is always the page
+  before, whatever opened it (`docs/navigation.md`).
 - **Search (⌘K):** a Teams group after Games, this season's teams from the team
   catalogue (`docs/search.md`).
 
@@ -34,7 +36,7 @@ One table per group (Basketettan Herr and Dam are played as Norra and Södra;
 the other leagues are one table): place, team, W–L, points per possession
 scored and allowed, how many of its games the coach has, and the last five as
 dots. "Your next game" sits above when the space's team plays in this
-competition. Built by `leagueTables` and `nextGame` in
+competition, with New report (or Open report) for that opponent beside it. Built by `leagueTables` and `nextGame` in
 `packages/shared/lib/team-schedule.ts`.
 
 ## A team
@@ -45,8 +47,8 @@ store a section in a report and the web page will draw it):
 - **Header:** the standing line, the next or last meeting with the coach's
   team ("You play them Sat 28 Nov, away."), a bar per regular-season game (up
   for a win, down for a loss, as tall as the margin up to 20; a dot under a
-  game in the library, which opens it on Stats), and "12 games played · 3 in
-  your library" (`team-copy.ts`, `formStrip`).
+  game you have imported, which opens it on Stats), and "12 games played · 3
+  imported" (`team-copy.ts`, `formStrip`).
 - **What stands out** (`team-keys.ts`): up to three keys with the ball and
   three without, as sentences. A number is a key when the team has played 5
   regular-season games (`MIN_KEY_GAMES`), sits among the best or worst two of
@@ -66,7 +68,7 @@ store a section in a report and the web page will draw it):
   `league_player_teams` for this season's team id; the lines are the league's
   season page. Earlier seasons have no roster.
 - **Games:** the next two still to play, then the played ones newest first:
-  "In your library" opens the game on Stats, **Import** opens the import page
+  "Imported" opens the game on Stats, **Import** opens the import page
   with that game chosen (`ImportPick`), else "No play-by-play" or the tip-off.
 
 A team is measured against its own group: places, averages and keys count only
@@ -75,7 +77,7 @@ view ranks within the group too (`seasonContext`), so the two pages agree.
 Values equal but for rounding in the sums share a place and are never a key
 (`apart`).
 
-"In your library" is per coach: a coach reads only their own games
+"Imported" is per coach: a coach reads only their own games
 (`useLibraryGames`, `listMatchesLight` with `ownOnly`), archived ones included.
 
 ## Plays
@@ -113,9 +115,15 @@ the Stats view's own rules (`gameBox`, `gameShots`).
 
 **Plays** (`components/team/team-plays-view.tsx`): With the ball | Without the
 ball (what the team's opponents did against it); Games, every one of the
-team's games ticked to start, no limit; Add clips' Player, Shot type,
-Situation, Labels and Presets (surface `team_plays`); what Watch picked as one
-pill ("Turnovers · 41") with Clear; the event chips. The list is newest game
+team's games ticked to start, no limit; then the bar every list of plays has
+(`PlaysFilterBar`, see docs/game-view.md): Filter (players, shot type,
+situation, When with quarters and moments, labels; ⌘F) and Presets (surface
+`team_plays`); what Watch picked as a token ("Turnovers · 41") with ×; the
+event chips. The filters sit over the list, so the footage starts at the top
+of its column. Over the list, the count
+line every list of plays has (`PlaysCountLine`): "231 plays in 3 games",
+Clear filters while a filter or the pick is on (it clears both), and "Newest
+game first". The list is newest game
 first, each game's plays in game order, a header per game (the top one pinned),
 windowed (`teamPlayRows`, `team-play-list.tsx`). A game whose video isn't on
 this computer, or isn't synced, is dimmed under one line with the way to fix
@@ -135,19 +143,73 @@ it, and playback skips it.
   team's games, the target remembered per team as `team:competition:team`, no
   way back from the editor, surface `team_plays`). Labels are read for all the
   games at once (`useClipLabels` takes several games).
+- **A play's row** is the shared play row (`components/plays/play-row.tsx`,
+  the same as the game view, Add clips and the editor): clock, the event as a
+  dot and a word, the player with up to two labels, then Label and the
+  playlist slot (+, or a ✓ once the play is in the target). Label and + show
+  on hover and on the play on screen; the ✓ always shows. A right-click opens
+  the game view's menu (the target, another playlist, a new one). A row's
+  Label, + and menu act on the selection when the row is in it, else on that
+  row alone (Finder's rule); the keys act on the selection, else the play on
+  screen. Picking plays is the game view's (docs/game-view.md, "Picking
+  plays"): a plain click plays and keeps the picked ones, the count line's
+  check selects all, and while plays are selected it becomes the bar (Add 12
+  to the target, Add to…, ×). "Add all n" while a filter or a pick is on.
+- **Under the player** is the game view's Now bar (`GameNowBar`): quarter,
+  clock and the game, the event, the player, the labels the play has, the
+  same label again (⇧G), Label (G) and Add (A), or "In playlist" once the
+  play is in the target. A label put on by a key shows there at once.
+  Holding Option shows which label each key puts on over the footage
+  (`GameLabelKeys`), and the footage holds while a label picker is open, as
+  in the game view.
 - **Keys** (scope `team-plays`, only while Plays shows): Space, J K L, ← →, R;
   ↑ ↓ the previous or next play that can play; A add; G label; ⇧G the label
-  used last; ⌥1–⌥9 a label's key; ⌘-click and Shift-click select, ⌘A every
-  listed play, Esc lets go. A click on a play takes the keyboard from the
-  toolbar's switch, whose arrows would otherwise move between its options.
+  used last (it only puts it on); ⌥1–⌥9 a label's key (a toggle); both say
+  what they did in a toast with Undo, through the game view's
+  `usePlayLabelKeys`. ⌘-click and Shift-click select, Shift+↑ ↓ extend,
+  Return picks the play on screen, ⌘A every listed play the target can take,
+  Esc lets go. A click on a play takes the keyboard from the toolbar's
+  switch, whose arrows would otherwise move between its options.
+- **The divider between the list and the player drags** (`autoSaveId`
+  `team-plays`, panels `plays` and `player`): the list from 320 px to 60 %,
+  the player as large as its column allows at 16:9 (`useStageFit`), never in
+  a scroll. A double-click puts it back; the split is kept for the session.
 - **With none of the team's games**, Plays offers their latest importable
   game ("Import their latest game: at Beta, 22 Nov").
 - Plays is mounted the first time it shows and kept: switching back and forth
   keeps each view's scroll and Plays' filters, and nothing plays while Season
   shows. Plays fades in the first time it shows (150 ms; none with reduced
   motion). Until the coach's library is read, Plays shows its skeleton, never
-  "None of their games are in your library."; a filter menu's type-ahead keeps
+  "None of their games are imported yet."; a filter menu's type-ahead keeps
   its letters (Plays' keys ignore keys inside a menu, list box or dialog).
+
+## Open teams
+
+A coach scouting two or three opponents goes back and forth between them, so
+every team whose page is visited becomes a row under **Open teams** in the
+sidebar, after Open games (`apps/desktop/src/components/shell/open-teams.tsx`).
+
+- The rows are the open games' own (`components/shell/open-tab-rows.tsx`, which
+  Open games draws too): a row opens on the click and can be dragged into
+  another order; its ×, a middle click, Delete and its menu (Close Tab, Close
+  Other Tabs) close it; ↓ and ↑ move between rows. The team on screen is the
+  selected row, and the Teams row is not.
+- A row opens its team as it was left: Season or Plays, the side and the pick
+  (the page's search and router state, kept in memory for the app session).
+  The scroll is not kept.
+- Closing the team on screen goes to the next open team (the one after it,
+  else before), and closing the last goes to Teams. A team that isn't on
+  screen just leaves the list.
+- Six at most, by the open games' rules (`packages/shared/lib/game-tabs.ts`):
+  the team shown least recently makes room, without a notice, since every team
+  is one click away under Teams. A team joins the list once its name is known,
+  so a team the season doesn't list never does.
+- Kept per user and space across launches (localStorage
+  `scoutable_team_tabs:<user>:<space>`, `apps/desktop/src/lib/team-tabs.ts`)
+  and forgotten on sign-out. Ids are `<competition>:<team>`
+  (`packages/shared/lib/team-tabs.ts`).
+- No + and no keys of their own: Teams is the row above, and ⌘T, ⌘W, ⌃Tab and
+  Reopen Closed Tab stay the games'.
 
 ## Data
 
@@ -182,16 +244,18 @@ isn't an open; league, season, games, library_games, keys, own_team, from), `tea
 show_all_games, watch_all, watch_key with `key`, watch_shots with `zone`,
 watch_player), `team_plays_viewed` (games, plays, from: switch, watch_all,
 key, shots, player; side), `teams_league_changed`, and
-`search_result_opened` with kind `team`. Collecting from Plays sends the game
+`search_result_opened` with kind `team`. Open teams: `team_page_viewed` with
+from `open_teams`, `team_tab_closed` (via, tabs) and `team_tabs_reordered` (tabs). Collecting from Plays sends the game
 view's events with surface `team_plays`.
 
 ## Checking it
 
 - `packages/shared`: `npm test` (`league-season`, `team-keys`, `team-schedule`,
   `team-players`, `team-copy`, `teams-league`, `league-players-db`,
-  `team-video`).
+  `team-video`, `team-tabs`).
 - Headless: `P-teams` runs on a made-up league (`headless/team-league.ts`,
-  answered by `mockLeague`), plus `K-search`, `F-go-keys` and `O-game-stats`.
+  answered by `mockLeague`), and `Q-open-teams` with `I-game-tabs` (the rows
+  Open games shares), plus `K-search`, `F-go-keys` and `O-game-stats`.
   The Plays tests map the test account's first Library game onto Alfa and
   answer its reads with the test video (`patchGameReads` `videoUrl`); nothing
   is written to the account but the playlist they make and delete.
