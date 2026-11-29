@@ -79,6 +79,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   menu_game_tabs: none,
   menu_open_games: none,
   menu_set_go_keys: none,
+  menu_remove_go_item: none,
   menu_sync_theme: none,
   grab_frames: native("grab_frames"),
   // The cuts a spec has set inside the stretch asked about; none otherwise.

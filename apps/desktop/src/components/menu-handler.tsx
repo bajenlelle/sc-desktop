@@ -29,6 +29,7 @@ import { menuAppearanceFor } from "@scoutable/shared/lib/appearance";
 import { toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar-store";
 import { reportSections, toggleBrowser, useBrowserCollapsed } from "@/lib/playlist-browser-store";
 import { toggleQuickSearch } from "@/lib/quick-search-store";
+import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 
 const ZOOM_KEY = "scoutable_zoom";
 const ZOOM_MIN = 0.5;
@@ -148,6 +149,11 @@ export function MenuHandler() {
   const { theme, setTheme } = useTheme();
   const zoomRef = useRef(storedZoom());
 
+  // A page this build doesn't release leaves the Go menu (lib/release-flags.ts).
+  useEffect(() => {
+    if (HAS_NATIVE_MENU && !HIGHLIGHTS_PAGE) invoke("menu_remove_go_item", { id: "go-highlights" }).catch(() => {});
+  }, []);
+
   // Zoom is a webview-level factor; re-apply the persisted value on startup.
   useEffect(() => {
     if (zoomRef.current !== 1) {
@@ -214,6 +220,7 @@ export function MenuHandler() {
           navigate("/teams");
           break;
         case "go-highlights":
+          if (!HIGHLIGHTS_PAGE) break;
           markNextNavRoot();
           navigate("/highlights");
           break;
@@ -373,8 +380,8 @@ export function MenuHandler() {
   useEffect(() => {
     for (const id of COACH_ADMIN_IDS) setEnabled(id, isCoachOrAdmin);
     setEnabled("go-my-playlists", !!user && !activeOrgIsPersonal);
-    // A player's own highlights live in their personal space (pages/highlights.tsx).
-    setEnabled("go-highlights", !!user && activeOrgIsPersonal);
+    // A player's own highlights live in their personal space (pages/highlights.tsx), in builds that release it.
+    setEnabled("go-highlights", HIGHLIGHTS_PAGE && !!user && activeOrgIsPersonal);
     // Club staff only — role alone would enable it in personal spaces, where
     // there is no organization to manage.
     setEnabled("go-organization", activeOrgCanManage);
@@ -385,7 +392,7 @@ export function MenuHandler() {
   // are known, so the keys don't pass through a sidebar nobody sees on the way.
   useEffect(() => {
     if (!user || profileLoading || !activeOrgId) return;
-    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal }));
+    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE }));
   }, [user, profileLoading, activeOrgId, isCoachOrAdmin, activeOrgIsPersonal]);
 
   // A report with its Sections panel to show (components/report/report-view.tsx) takes ⌘B.

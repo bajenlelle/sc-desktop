@@ -1399,6 +1399,7 @@ pub fn run() {
             menu::menu_game_tabs,
             menu::menu_open_games,
             menu::menu_set_go_keys,
+            menu::menu_remove_go_item,
             menu::menu_sync_theme
         ])
         .build(tauri::generate_context!())

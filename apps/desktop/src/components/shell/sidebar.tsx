@@ -26,6 +26,7 @@ import { OpenGames } from "./open-games";
 import { OpenTeams } from "./open-teams";
 import { SpaceSwitcher } from "./space-switcher";
 import { UserMenu } from "./user-menu";
+import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 
 /** The action row above the pages (Search): a page row's look, never selected. */
 const ACTION_ROW =
@@ -276,7 +277,7 @@ export function Sidebar() {
             ⌘n, or Ctrl+n, opens the nth row shown here. */}
         {ready && (
           <nav aria-label="Main" className={cn("flex flex-col gap-0.5 px-2", isCoachOrAdmin ? "mt-0.5" : "mt-3")}>
-            {sidebarPages({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal }).map(row)}
+            {sidebarPages({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE }).map(row)}
           </nav>
         )}
 

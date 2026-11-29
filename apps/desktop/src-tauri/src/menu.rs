@@ -109,6 +109,8 @@ pub struct MenuHandles {
     /// The Window menu, and the open games listed in it now (`menu_open_games`).
     window: Submenu<Wry>,
     open_games: std::sync::Mutex<Vec<OpenGameItem>>,
+    /// The Go menu, for pages a build doesn't release (`menu_remove_go_item`).
+    go: Submenu<Wry>,
 }
 
 /// An open game's line in the Window menu, or the separator above them.
@@ -347,6 +349,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         close_tab_shown: std::sync::atomic::AtomicBool::new(false),
         window: window_menu,
         open_games: std::sync::Mutex::new(Vec::new()),
+        go: go_menu,
     });
     Ok(())
 }
@@ -428,6 +431,29 @@ pub fn menu_set_go_keys(app: tauri::AppHandle, order: Vec<String>) {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, order);
+    }
+}
+
+/// A page this build doesn't release (apps/desktop/src/lib/release-flags.ts)
+/// leaves the Go menu, rather than sit there greyed out. Only Go pages; doing
+/// it twice is harmless.
+#[tauri::command]
+pub fn menu_remove_go_item(app: tauri::AppHandle, id: String) {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(handles) = app.try_state::<MenuHandles>() else {
+            return;
+        };
+        if !GO_PAGES.contains(&id.as_str()) {
+            return;
+        }
+        if let Some(item) = handles.items.get(id.as_str()) {
+            let _ = handles.go.remove(item);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, id);
     }
 }
 

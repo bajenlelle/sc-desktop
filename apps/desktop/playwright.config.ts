@@ -39,7 +39,8 @@ export default defineConfig({
     command: "vite --mode headless",
     url: BASE_URL,
     reuseExistingServer: true,
-    env: { HEADLESS_PORT: String(PORT) },
+    // Unreleased pages are on here so their specs run (src/lib/release-flags.ts).
+    env: { HEADLESS_PORT: String(PORT), VITE_HIGHLIGHTS_PAGE: "on" },
     timeout: 60_000,
   },
   projects: [

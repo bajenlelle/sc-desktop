@@ -26,17 +26,20 @@ export type GoPage = (typeof GO_PAGES)[number];
 export interface SidebarFor {
   staff: boolean;
   personal: boolean;
+  /** Whether the Highlights page is released in this build (desktop `HIGHLIGHTS_PAGE`); off unless said. */
+  highlights?: boolean;
 }
 
 /**
  * The rows the sidebar shows, top to bottom. Playlists, Reports, the Library
  * and Teams are the staff's; the playlists shared in a club ("Shared playlists"
  * to its staff, "My playlists" to a player) are there in a club space only, and
- * a player's own Highlights (pages/highlights.tsx) in a personal space only.
+ * a player's own Highlights (pages/highlights.tsx) in a personal space only,
+ * and only in a build where that page is released.
  */
 export function sidebarPages(who: SidebarFor): GoPage[] {
   return GO_PAGES.filter((id) =>
-    id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? who.personal : who.staff,
+    id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? who.personal && who.highlights === true : who.staff,
   );
 }
 

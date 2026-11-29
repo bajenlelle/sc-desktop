@@ -6405,11 +6405,8 @@ export function PlaylistsPage() {
                 onShowInGame={
                   matchLookup.has(queueItem.matchId) ? () => openGame(queueItem.matchId, queueItem.event.eventId, "clip_menu") : undefined
                 }
-                gameLink={
-                  matchLookup.has(queueItem.matchId)
-                    ? { id: queueItem.matchId, open: () => openGame(queueItem.matchId, queueItem.event.eventId, "clip_row") }
-                    : undefined
-                }
+                // No gameLink: the game's name in a row is plain text, a link there was clicked by mistake too
+                // often (Leonard, 2026-11-29). Show in game (the row's menu, ⌘G) opens it.
                 onRemove={inSelection ? handleRemoveSelected : () => { if (clip) handleRemoveSingleClip(clip); }}
                 removeCount={inSelection ? selectedClipIds.size : 1}
                 labelControls={activeOrgId ? {

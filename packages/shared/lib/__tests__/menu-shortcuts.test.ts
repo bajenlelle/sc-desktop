@@ -108,7 +108,8 @@ describe("isBrowserShortcut", () => {
 });
 
 const coachInClub = { staff: true, personal: false };
-const coachAlone = { staff: true, personal: true };
+const coachAlone = { staff: true, personal: true, highlights: true };
+const coachAloneNoHighlights = { staff: true, personal: true };
 const playerInClub = { staff: false, personal: false };
 
 describe("sidebarPages", () => {
@@ -118,6 +119,11 @@ describe("sidebarPages", () => {
 
   it("has no shared playlists in a personal space, and Highlights last", () => {
     expect(sidebarPages(coachAlone)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams", "go-highlights"]);
+  });
+
+  it("has no Highlights row in a personal space while the page isn't released", () => {
+    expect(sidebarPages(coachAloneNoHighlights)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams"]);
+    expect(goKeyOrder(coachAloneNoHighlights).slice(0, 4)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams"]);
   });
 
   it("is only their playlists for a player in a club: no Teams row", () => {
@@ -140,7 +146,7 @@ describe("goKeyOrder", () => {
 });
 
 describe("menuIdForChord with the rows a sidebar shows", () => {
-  const press = (key: string, who: { staff: boolean; personal: boolean }) => menuIdForChord(chord(key, { ctrlKey: true }), goKeyOrder(who));
+  const press = (key: string, who: { staff: boolean; personal: boolean; highlights?: boolean }) => menuIdForChord(chord(key, { ctrlKey: true }), goKeyOrder(who));
 
   it("opens the nth row: the Library is the third in a personal space and the fourth in a club", () => {
     expect(press("3", coachAlone)).toBe("go-library");
