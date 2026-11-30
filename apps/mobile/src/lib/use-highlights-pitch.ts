@@ -5,7 +5,8 @@
  * Club and league data only (the App Store position: the app shows club
  * content and reads no plan tier). The player is the one they picked on the
  * desktop (`my_players`) if they did, else the roster player of the team they
- * picked for this club whose name is their account's name. Anything missing
+ * picked for this club (or, without one, for another space) whose name is
+ * their account's name. Anything missing
  * or ambiguous gives null, and the screen shows its generic pitch.
  */
 import { useEffect, useState } from "react";
@@ -37,7 +38,11 @@ export function useHighlightsPitch(): HighlightsPitch {
   const { profile, activeOrgId, activeOrgIsPersonal } = useAuth();
   const { choices, loaded: teamsLoaded } = useMyTeam();
   const clubId = activeOrgId && !activeOrgIsPersonal ? activeOrgId : null;
-  const team = clubId ? (choices.find((c) => c.orgId === clubId)?.team ?? null) : null;
+  // The team they picked for this club, else the one they picked anywhere else (often their personal space, from
+  // the desktop): either way it's their own answer about the real team they play for.
+  const team = clubId
+    ? (choices.find((c) => c.orgId === clubId)?.team ?? choices.find((c) => c.team)?.team ?? null)
+    : null;
   const fullName = profile?.fullName ?? null;
   const [state, setState] = useState<{ key: string; pitch: HighlightsPitch } | null>(null);
   const key = `${clubId}|${team?.id ?? ""}|${fullName ?? ""}`;
