@@ -1,91 +1,116 @@
 /**
- * My highlights: the player's own space as a first-class destination
- * (apps/web .../my-highlights/page.tsx, at phone width).
+ * My highlights: the pitch for the player's own highlight videos, which they
+ * make in the free desktop app (apps/web .../my-highlights/page.tsx is the
+ * web's version).
  *
- * One static pitch for everyone, whose only ask is the FREE desktop
- * download: activation before monetization. The free tier (3 imports) is the
- * trial, and the upsell happens inside the desktop app at the quota and
- * watermark gates, where intent is highest.
+ * It shows the outcome instead of the tool: a real highlight playing as a
+ * muted 9:16 loop (ReelLoop; Pedro's, with his OK), then one line on what the
+ * player gets. When the player can be found on their team's roster, a card
+ * greets them as themselves with their plays in the club's games
+ * (use-highlights-pitch.ts). The ask is the free download, the upsell happens
+ * in the desktop app at its quota and watermark gates.
  *
- * This screen used to list the player's own personal-space playlists, for
- * players it considered "upgraded". That list was inert (rows didn't open,
- * and personal playlists never get an r2Url, so nothing here could play), and
- * it was gated on plan tier, i.e. it unlocked a screen on the strength of a
- * purchase made on the web: the literal wording of App Store 3.1.1, and half
- * of why build 3 was rejected. The other half was a CTA pointing at the
- * marketing page, which sells Rookie and Pro.
- *
- * So: no branch, no user data read, nothing unlocked, and, since a .dmg or
- * .exe is useless on the device holding this screen, no outbound link either.
- * The close is an instruction to act on later, from a computer. Don't turn it
- * back into a button: a link to anywhere on scoutable.se is two taps from the
- * price list, and "no calls to action for purchase outside of the app" is the
- * condition the 3.1.3(f) exemption rests on. (The web's eyebrow and download
- * button are left out for the same reason.)
+ * App Store 3.1.1 / 3.1.3: this screen reads club and league data only (the
+ * team the player picked, its roster, and play counts over the club's games
+ * through `my_club_play_counts`), never plan tier or personal-space content,
+ * and unlocks nothing. No outbound link either: a link to anywhere on
+ * scoutable.se is two taps from the price list, and "no calls to action for
+ * purchase outside of the app" is the condition the 3.1.3(f) exemption rests
+ * on. The close is an instruction to act on later, from a computer; the loop
+ * is a media file on scoutable.se, fetched, not linked. Don't turn the close
+ * back into a button. (Build 3 was rejected for both: a list unlocked by a
+ * web purchase and a CTA pointing at the marketing page.)
  */
-import { View } from "react-native";
+import { useEffect, useRef } from "react";
+import { useWindowDimensions, View } from "react-native";
 import { Image } from "expo-image";
+import { useIsFocused } from "expo-router";
+import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import { playCountLine } from "@scoutable/shared/lib/highlight-pitch";
+import { MEDIA_BASE, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { useThemeColors } from "@/lib/theme-context";
+import { trackEvent } from "@/lib/analytics";
+import { timing } from "@/lib/motion";
+import { useHighlightsPitch, type HighlightsPitchPlayer } from "@/lib/use-highlights-pitch";
+import { Avatar } from "@/components/Avatar";
+import { Card } from "@/components/ui/Card";
+import { ReelLoop } from "@/components/highlights/ReelLoop";
 import { Icon, type IconName } from "@/components/ui/Icon";
 import { Screen } from "@/components/shell/Screen";
 import { Text } from "@/components/ui/Text";
 
-// The landing site's /players hero poster: the editor mid vertical-crop. A
-// still, not the web's looping video: a loop on a tab isn't worth the data
-// and battery here.
-const SCREENSHOT_URL = "https://scoutable.se/posters/hero-players.jpg";
+// Twelve seconds of a real highlight, 640×1136, no audio track (sc-landing public/videos), and its first frame.
+const REEL_URL = "https://scoutable.se/videos/highlights-pedro.mp4";
+const REEL_POSTER_URL = "https://scoutable.se/posters/highlights-pedro.jpg";
 
-const BULLETS: { icon: IconName; title: string; body: string }[] = [
+const ROWS: { icon: IconName; title: string; body: string }[] = [
   {
     icon: "wand",
-    title: "Every clip, cut for you",
-    body: "Import your own games and Scoutable auto-generates a named clip for every shot, rebound and steal. No scrubbing.",
+    title: "Found for you",
+    body: "Every basket, block and steal with your name, from every game you add.",
   },
   {
-    icon: "film",
-    title: "Your tape, your story",
-    body: "Drag your best plays into a highlight tape. Reorder, trim, add title cards.",
-  },
-  {
-    icon: "share",
-    title: "Straight to your phone",
-    body: "Scan a QR code and your tape is on your phone, ready for Instagram, TikTok or a recruiting DM.",
+    icon: "phone",
+    title: "Framed for your phone",
+    body: "Each play is cropped around you, ready for Instagram and TikTok.",
   },
 ];
 
+const cardIn = FadeIn.duration(timing.fadeIn * 2).reduceMotion(ReduceMotion.System);
+
 export default function HighlightsScreen() {
   const colors = useThemeColors();
+  const { width } = useWindowDimensions();
+  const reelWidth = Math.min(260, Math.round(width * 0.58));
+  const pitch = useHighlightsPitch();
+
+  // Once per visit, when the lookup has settled, so `personalised` is known.
+  const focused = useIsFocused();
+  const sentRef = useRef(false);
+  useEffect(() => {
+    if (!focused) {
+      sentRef.current = false;
+      return;
+    }
+    if (!pitch.loaded || sentRef.current) return;
+    sentRef.current = true;
+    trackEvent("highlights_pitch_viewed", { personalised: !!pitch.player, plays: pitch.counts?.plays ?? null });
+  }, [focused, pitch.loaded, pitch.player, pitch.counts]);
+
   return (
-    <Screen title="My highlights" menu contentClassName="gap-6 pt-2">
-      <View className="gap-1 px-4">
-        <Text variant="title2" accessibilityRole="header">
-          Build your own highlight tape
+    <Screen title="My highlights" menu contentClassName="gap-6 pt-4 pb-6">
+      <ReelLoop
+        videoUrl={REEL_URL}
+        posterUrl={REEL_POSTER_URL}
+        width={reelWidth}
+        accessibilityLabel="A player's highlight video: his baskets from one game, each framed around him in portrait"
+      />
+
+      <View className="gap-1.5 px-6">
+        <Text variant="title2" accessibilityRole="header" className="text-center">
+          Your best plays, ready for Reels
         </Text>
-        <Text variant="subheadline" className="text-muted-foreground">
-          This is your space, separate from your club. Import your own games and turn them into tapes that are yours to
-          keep and share.
+        <Text variant="subheadline" className="text-center text-muted-foreground">
+          Every basket, block and steal of yours, framed around you in 9:16. Automatically.
         </Text>
       </View>
 
-      <View className="mx-4 overflow-hidden rounded-window bg-black">
-        <Image
-          source={{ uri: SCREENSHOT_URL }}
-          contentFit="cover"
-          accessibilityLabel="The Scoutable editor cropping a play into a vertical highlight reel"
-          style={{ width: "100%", aspectRatio: 1600 / 1034 }}
-        />
-      </View>
+      {pitch.player ? (
+        <Animated.View entering={cardIn}>
+          <PlayerCard player={pitch.player} countLine={playCountLine(pitch.counts)} />
+        </Animated.View>
+      ) : null}
 
       <View>
-        {BULLETS.map((b) => (
-          <View key={b.title} className="flex-row items-start gap-3 px-4 py-2.5">
+        {ROWS.map((r) => (
+          <View key={r.title} className="flex-row items-start gap-3 px-4 py-2.5">
             <View className="mt-0.5">
-              <Icon name={b.icon} size={18} color={colors.mutedForeground} />
+              <Icon name={r.icon} size={18} color={colors.mutedForeground} />
             </View>
             <View className="min-w-0 flex-1">
-              <Text>{b.title}</Text>
+              <Text>{r.title}</Text>
               <Text variant="subheadline" className="text-muted-foreground">
-                {b.body}
+                {r.body}
               </Text>
             </View>
           </View>
@@ -100,9 +125,54 @@ export default function HighlightsScreen() {
           Get it on your computer
         </Text>
         <Text variant="subheadline" className="max-w-[320px] text-center text-muted-foreground">
-          The Scoutable editor runs on Mac and Windows. Open scoutable.se on your computer to download it. It&apos;s free.
+          Free for Mac and Windows. Download it at scoutable.se on your computer and sign in with this account.
         </Text>
       </View>
     </Screen>
+  );
+}
+
+const PHOTO = 52;
+
+/** The player as themselves: photo (or initials), number and name, team, and their plays in the club's games. */
+function PlayerCard({ player, countLine }: { player: HighlightsPitchPlayer; countLine: string | null }) {
+  const colors = useThemeColors();
+  const photo = playerPhotoUrl(MEDIA_BASE, player.photoKey, "S1");
+  const title = player.number ? `#${player.number} ${player.name}` : player.name;
+  return (
+    <Card>
+      <View
+        className="flex-row items-center gap-3 px-4 py-3"
+        accessible
+        accessibilityLabel={[player.number ? `Number ${player.number}` : null, player.name, player.teamName, countLine].filter(Boolean).join(", ")}
+      >
+        {photo ? (
+          <Image
+            source={{ uri: photo }}
+            style={{ width: PHOTO, height: PHOTO, borderRadius: PHOTO / 2, backgroundColor: colors.fill2 }}
+            contentFit="cover"
+            transition={150}
+            accessibilityIgnoresInvertColors
+          />
+        ) : (
+          <Avatar name={player.name} size={PHOTO} />
+        )}
+        <View className="min-w-0 flex-1">
+          <Text variant="headline" numberOfLines={1}>
+            {title}
+          </Text>
+          {player.teamName ? (
+            <Text variant="subheadline" className="text-muted-foreground" numberOfLines={1}>
+              {player.teamName}
+            </Text>
+          ) : null}
+          {countLine ? (
+            <Text variant="subheadline" className="mt-1">
+              {countLine}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+    </Card>
   );
 }

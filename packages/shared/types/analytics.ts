@@ -167,6 +167,7 @@ export type AnalyticsEvent =
   | "playlist_shared"
   | "highlight_sent_to_phone"
   | "highlight_page_viewed"
+  | "highlights_pitch_viewed" // mobile My highlights, once per visit: personalised (the player was found on their team's roster), plays (their count in the club's games, or null)
   | "highlight_saved"
   | "invite_link_viewed"
   | "invite_link_copied"
