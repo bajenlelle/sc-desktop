@@ -2,9 +2,18 @@ import * as React from "react";
 import { motion } from "framer-motion";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { markNextNavRoot } from "@/lib/nav-history";
-import { BookOpen, FileText, Film, ListVideo, Plus, Search, Share2, Shield, Sparkles } from "lucide-react";
+import { BookOpen, Ellipsis, FileText, Film, ListVideo, Plus, Search, Share2, Shield, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { UpdateCard } from "@/components/UpdateChecker";
 import { useAuth } from "@/lib/auth-context";
@@ -16,7 +25,9 @@ import { useColumnResize } from "@/lib/use-column-resize";
 import { toggleBrowser } from "@/lib/playlist-browser-store";
 import { openQuickSearch } from "@/lib/quick-search-store";
 import { cn } from "@/lib/utils";
-import { sidebarPages, type GoPage } from "@scoutable/shared/lib/menu-shortcuts";
+import { goKeyOrder, HIDEABLE_PAGES, sidebarLayout, type GoPage, type HideablePage } from "@scoutable/shared/lib/menu-shortcuts";
+import { useSidebarHidden } from "@/lib/sidebar-hidden";
+import { EditSidebarDialog } from "./edit-sidebar-dialog";
 import { useHeadingToGame } from "@/components/game/use-game-tab-actions";
 import { gameTabsScope, useGameTabs } from "@/lib/game-tabs";
 import { teamTabOfPath } from "@scoutable/shared/lib/team-tabs";
@@ -69,6 +80,51 @@ function NavItem({
       <Icon className="size-4 shrink-0 text-primary" />
       <span className="truncate">{label}</span>
     </Link>
+  );
+}
+
+/**
+ * The More row: the pages kept off the sidebar (Edit sidebar…), one click away in a menu that opens from the
+ * row, each with its key, and Edit sidebar… last. Selected while one of those pages is the one shown, so the
+ * sidebar always says where you are.
+ */
+function MoreRow({
+  pages,
+  onOpen,
+  onEdit,
+}: {
+  pages: { page: GoPage; to: string; icon: React.ComponentType<{ className?: string }>; label: string; active: boolean; keys: string | null }[];
+  onOpen: (to: string) => void;
+  onEdit: () => void;
+}) {
+  const active = pages.some((p) => p.active);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-current={active ? "page" : undefined}
+          className={cn(
+            "flex h-7 w-full items-center gap-2 rounded-md px-2 text-sm font-medium outline-none transition-[background-color,transform] duration-100 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-selection data-[state=open]:bg-fill-2",
+            active ? "bg-row-selected text-foreground" : "text-foreground hover:bg-fill-1 active:bg-fill-2",
+          )}
+        >
+          <Ellipsis className="size-4 shrink-0 text-primary" />
+          <span className="truncate">More</span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="right" align="start" className="min-w-48">
+        {pages.map(({ page, to, icon: Icon, label, keys }) => (
+          <DropdownMenuItem key={page} onSelect={() => onOpen(to)}>
+            <Icon className="size-4 text-primary" />
+            {label}
+            {keys && <DropdownMenuShortcut>{keys}</DropdownMenuShortcut>}
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={onEdit}>Edit sidebar…</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -185,38 +241,55 @@ export function Sidebar() {
   const headingTo = useHeadingToGame();
   const libraryActive = !headingTo && pathname.startsWith("/matches") && !(shownGame && openGames.tabs.some((t) => t.id === shownGame));
 
-  const row = (page: GoPage) => {
+  /** Where each page goes, how it looks, and whether it is the page shown: one place for its row, the More menu and Edit sidebar. */
+  const pageOf = (page: GoPage) => {
     switch (page) {
       case "go-playlists":
-        return (
-          <NavItem
-            key={page}
-            to="/playlists"
-            icon={ListVideo}
-            label="Playlists"
-            active={pathname.startsWith("/playlists") && !pathname.startsWith("/my-playlists")}
-            onClickWhileActive={toggleBrowser}
-          />
-        );
+        return { to: "/playlists", icon: ListVideo, label: "Playlists", active: pathname.startsWith("/playlists") && !pathname.startsWith("/my-playlists") };
       case "go-reports":
-        return <NavItem key={page} to="/reports" icon={FileText} label="Reports" active={pathname.startsWith("/reports")} />;
+        return { to: "/reports", icon: FileText, label: "Reports", active: pathname.startsWith("/reports") };
       case "go-my-playlists":
-        return (
-          <NavItem
-            key={page}
-            to="/my-playlists"
-            icon={isCoachOrAdmin ? Share2 : BookOpen}
-            label={isCoachOrAdmin ? "Shared playlists" : "My playlists"}
-            active={pathname.startsWith("/my-playlists")}
-          />
-        );
+        return {
+          to: "/my-playlists",
+          icon: isCoachOrAdmin ? Share2 : BookOpen,
+          label: isCoachOrAdmin ? "Shared playlists" : "My playlists",
+          active: pathname.startsWith("/my-playlists"),
+        };
       case "go-library":
-        return <NavItem key={page} to="/matches" icon={Film} label="Games" active={libraryActive} />;
+        return { to: "/matches", icon: Film, label: "Games", active: libraryActive };
       case "go-teams":
-        return <NavItem key={page} to="/teams" icon={Shield} label="Teams" active={teamsActive} />;
+        return { to: "/teams", icon: Shield, label: "Teams", active: teamsActive };
       case "go-highlights":
-        return <NavItem key={page} to="/highlights" icon={Sparkles} label="Highlights" active={pathname.startsWith("/highlights")} />;
+        return { to: "/highlights", icon: Sparkles, label: "Highlights", active: pathname.startsWith("/highlights") };
     }
+  };
+
+  const row = (page: GoPage) => {
+    const { to, icon, label, active } = pageOf(page);
+    return (
+      <NavItem
+        key={page}
+        to={to}
+        icon={icon}
+        label={label}
+        active={active}
+        onClickWhileActive={page === "go-playlists" ? toggleBrowser : undefined}
+      />
+    );
+  };
+
+  // The rows, and the pages the person keeps under More (Edit sidebar…; a player starts with Reports and Teams there).
+  const hidden = useSidebarHidden();
+  const who = { staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE, hidden };
+  const layout = sidebarLayout(who);
+  const keys = goKeyOrder(who);
+  /** The pages of this space that Edit sidebar can move under More. */
+  const editable = HIDEABLE_PAGES.map((h) => h.page).filter((p): p is HideablePage => layout.rows.includes(p) || layout.more.includes(p));
+  const [editOpen, setEditOpen] = React.useState(false);
+  const keyLabel = (page: GoPage) => {
+    const n = keys.indexOf(page) + 1;
+    if (n < 1 || n > 9) return null;
+    return IS_MACOS ? `\u2318${n}` : `Ctrl ${n}`;
   };
 
   return (
@@ -276,9 +349,29 @@ export function Sidebar() {
         {/* The rows come from one list (`sidebarPages`), the one the Go menu's number keys follow:
             ⌘n, or Ctrl+n, opens the nth row shown here. */}
         {ready && (
-          <nav aria-label="Main" className={cn("flex flex-col gap-0.5 px-2", isCoachOrAdmin ? "mt-0.5" : "mt-3")}>
-            {sidebarPages({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE }).map(row)}
-          </nav>
+          <ContextMenu>
+            <ContextMenuTrigger asChild disabled={editable.length === 0}>
+              <nav aria-label="Main" className={cn("flex flex-col gap-0.5 px-2", isCoachOrAdmin ? "mt-0.5" : "mt-3")}>
+                {layout.rows.map(row)}
+                {layout.more.length > 0 && (
+                  <MoreRow
+                    pages={layout.more.map((page) => ({ page, ...pageOf(page), keys: keyLabel(page) }))}
+                    onEdit={() => setEditOpen(true)}
+                    onOpen={(to) => {
+                      markNextNavRoot();
+                      navigate(to);
+                    }}
+                  />
+                )}
+              </nav>
+            </ContextMenuTrigger>
+            <ContextMenuContent>
+              <ContextMenuItem onSelect={() => setEditOpen(true)}>Edit sidebar…</ContextMenuItem>
+            </ContextMenuContent>
+          </ContextMenu>
+        )}
+        {ready && editable.length > 0 && (
+          <EditSidebarDialog open={editOpen} onOpenChange={setEditOpen} pages={editable} hidden={hidden} look={pageOf} />
         )}
 
         {/* The one action a coach reaches for from any page, under the pages and above the open games and

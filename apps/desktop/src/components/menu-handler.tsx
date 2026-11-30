@@ -30,6 +30,7 @@ import { toggleSidebar, useSidebarCollapsed } from "@/lib/sidebar-store";
 import { reportSections, toggleBrowser, useBrowserCollapsed } from "@/lib/playlist-browser-store";
 import { toggleQuickSearch } from "@/lib/quick-search-store";
 import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
+import { useSidebarHidden } from "@/lib/sidebar-hidden";
 
 const ZOOM_KEY = "scoutable_zoom";
 const ZOOM_MIN = 0.5;
@@ -388,12 +389,13 @@ export function MenuHandler() {
     setEnabled("sign-out", !!user);
   }, [user, isCoachOrAdmin, activeOrgIsPersonal, activeOrgCanManage]);
 
-  // The number keys follow the sidebar: ⌘n (Ctrl+n) opens its nth row. Told once the space and the role
-  // are known, so the keys don't pass through a sidebar nobody sees on the way.
+  // The number keys follow the sidebar: ⌘n (Ctrl+n) opens its nth row, then the pages under its More row.
+  // Told once the space and the role are known, so the keys don't pass through a sidebar nobody sees on the way.
+  const sidebarHidden = useSidebarHidden();
   useEffect(() => {
     if (!user || profileLoading || !activeOrgId) return;
-    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE }));
-  }, [user, profileLoading, activeOrgId, isCoachOrAdmin, activeOrgIsPersonal]);
+    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE, hidden: sidebarHidden }));
+  }, [user, profileLoading, activeOrgId, isCoachOrAdmin, activeOrgIsPersonal, sidebarHidden]);
 
   // A report with its Sections panel to show (components/report/report-view.tsx) takes ⌘B.
   const sectionsPresent = reportSections.usePresent();

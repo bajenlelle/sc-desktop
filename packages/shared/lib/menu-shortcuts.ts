@@ -28,31 +28,85 @@ export interface SidebarFor {
   personal: boolean;
   /** Whether the Highlights page is released in this build (desktop `HIGHLIGHTS_PAGE`); off unless said. */
   highlights?: boolean;
+  /** The pages the person keeps under More (`hiddenPages`); only those in `HIDEABLE_PAGES` count. */
+  hidden?: readonly GoPage[];
 }
 
 /**
- * The rows the sidebar shows, top to bottom. Playlists, Reports, the Library
- * and Teams are the staff's; the playlists shared in a club ("Shared playlists"
- * to its staff, "My playlists" to a player) are there in a club space only, and
- * a player's own Highlights (pages/highlights.tsx) in a personal space only,
- * and only in a build where that page is released.
+ * The pages a person can keep under More (Edit sidebar…), with the id each is
+ * stored as in `profiles.sidebar_hidden`. Playlists is always a row: it is
+ * what everyone opens the app for. A club player's one page is never hidden.
  */
-export function sidebarPages(who: SidebarFor): GoPage[] {
+export const HIDEABLE_PAGES = [
+  { page: "go-reports", stored: "reports" },
+  { page: "go-library", stored: "library" },
+  { page: "go-teams", stored: "teams" },
+] as const satisfies readonly { page: GoPage; stored: string }[];
+
+export type HideablePage = (typeof HIDEABLE_PAGES)[number]["page"];
+
+/** The coach's tools a player starts with under More: they come for playlists and their own games. */
+const PLAYER_HIDDEN: readonly HideablePage[] = ["go-reports", "go-teams"];
+
+/**
+ * The pages kept under More for this person: what they chose in Edit sidebar…
+ * (`profiles.sidebar_hidden`, the full list once edited, empty when every page
+ * shows), else the default for how they signed up (`declared_role`): a player
+ * keeps Reports and Teams under More, a coach or an older account sees every
+ * page. Ids this build doesn't know are left out.
+ */
+export function hiddenPages(stored: readonly string[] | null | undefined, declaredRole: string | null | undefined): HideablePage[] {
+  if (!stored) return declaredRole === "player" ? [...PLAYER_HIDDEN] : [];
+  return HIDEABLE_PAGES.filter((h) => stored.includes(h.stored)).map((h) => h.page);
+}
+
+/** What `profiles.sidebar_hidden` stores for these pages, in the sidebar's order. */
+export function storedHidden(pages: readonly GoPage[]): string[] {
+  return HIDEABLE_PAGES.filter((h) => pages.includes(h.page)).map((h) => h.stored);
+}
+
+/** The pages the space offers this person, shown or under More, in the sidebar's order. */
+function availablePages(who: SidebarFor): GoPage[] {
   return GO_PAGES.filter((id) =>
     id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? who.personal && who.highlights === true : who.staff,
   );
 }
 
+function isHidden(who: SidebarFor, id: GoPage): boolean {
+  return HIDEABLE_PAGES.some((h) => h.page === id) && (who.hidden ?? []).includes(id);
+}
+
+/**
+ * The sidebar's pages split in two: the rows, top to bottom, and the pages
+ * under its More row (empty when nothing is hidden, and then there is no More).
+ * Playlists, Reports, the Library and Teams are the staff's; the playlists
+ * shared in a club ("Shared playlists" to its staff, "My playlists" to a
+ * player) are there in a club space only, and a player's own Highlights
+ * (pages/highlights.tsx) in a personal space only, and only in a build where
+ * that page is released.
+ */
+export function sidebarLayout(who: SidebarFor): { rows: GoPage[]; more: GoPage[] } {
+  const pages = availablePages(who);
+  return { rows: pages.filter((id) => !isHidden(who, id)), more: pages.filter((id) => isHidden(who, id)) };
+}
+
+/** The rows the sidebar shows, top to bottom (`sidebarLayout`'s rows). */
+export function sidebarPages(who: SidebarFor): GoPage[] {
+  return sidebarLayout(who).rows;
+}
+
 /**
  * Which page each number key opens, first key first: ⌘ or Ctrl with n is the
- * nth row the sidebar shows. The pages it doesn't show take the keys after
- * the rows, so every page always has a key of its own: the native menu can
- * move an item's key but not take it away, and two items must never share one.
- * Those pages are off, so their keys do nothing.
+ * nth row the sidebar shows, then the pages under More in their menu's order,
+ * so a page kept there still opens from the keyboard. The pages the space
+ * doesn't offer take the keys after those, so every page always has a key of
+ * its own: the native menu can move an item's key but not take it away, and
+ * two items must never share one. Those pages are off, so their keys do nothing.
  */
 export function goKeyOrder(who: SidebarFor): GoPage[] {
-  const shown = sidebarPages(who);
-  return [...shown, ...GO_PAGES.filter((id) => !shown.includes(id))];
+  const { rows, more } = sidebarLayout(who);
+  const offered = [...rows, ...more];
+  return [...offered, ...GO_PAGES.filter((id) => !offered.includes(id))];
 }
 
 /**

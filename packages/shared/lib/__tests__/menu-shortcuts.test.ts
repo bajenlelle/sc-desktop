@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { GO_PAGES, goKeyOrder, historyKeyFor, isBrowserShortcut, menuIdForChord, sidebarPages, type KeyChord } from "../menu-shortcuts";
+import {
+  GO_PAGES,
+  goKeyOrder,
+  hiddenPages,
+  historyKeyFor,
+  isBrowserShortcut,
+  menuIdForChord,
+  sidebarLayout,
+  sidebarPages,
+  storedHidden,
+  type KeyChord,
+} from "../menu-shortcuts";
 
 const chord = (key: string, mods: Partial<KeyChord> = {}): KeyChord => ({
   key,
@@ -142,6 +153,60 @@ describe("goKeyOrder", () => {
     for (const who of [coachInClub, coachAlone, playerInClub, { staff: false, personal: true }]) {
       expect([...goKeyOrder(who)].sort()).toEqual([...GO_PAGES].sort());
     }
+  });
+});
+
+describe("hiddenPages", () => {
+  it("keeps Reports and Teams under More for a player who never edited the sidebar", () => {
+    expect(hiddenPages(null, "player")).toEqual(["go-reports", "go-teams"]);
+    expect(hiddenPages(undefined, "player")).toEqual(["go-reports", "go-teams"]);
+  });
+
+  it("hides nothing for a coach or an account from before the signup question", () => {
+    expect(hiddenPages(null, "coach")).toEqual([]);
+    expect(hiddenPages(null, null)).toEqual([]);
+  });
+
+  it("follows the person's own choice once made, even an empty one, over their role", () => {
+    expect(hiddenPages([], "player")).toEqual([]);
+    expect(hiddenPages(["teams"], "player")).toEqual(["go-teams"]);
+    expect(hiddenPages(["library", "reports"], "coach")).toEqual(["go-reports", "go-library"]);
+  });
+
+  it("leaves out ids it doesn't know, and never hides Playlists", () => {
+    expect(hiddenPages(["playlists", "someday", "teams"], "coach")).toEqual(["go-teams"]);
+  });
+
+  it("stores the pages back as the ids it reads, in the sidebar's order", () => {
+    expect(storedHidden(["go-teams", "go-reports", "go-playlists"])).toEqual(["reports", "teams"]);
+    expect(hiddenPages(storedHidden(["go-teams", "go-library"]), "player")).toEqual(["go-library", "go-teams"]);
+  });
+});
+
+describe("sidebarLayout", () => {
+  const player = { ...coachAloneNoHighlights, hidden: hiddenPages(null, "player") };
+
+  it("shows a player Playlists and Games, with Reports and Teams under More", () => {
+    expect(sidebarLayout(player)).toEqual({ rows: ["go-playlists", "go-library"], more: ["go-reports", "go-teams"] });
+  });
+
+  it("has nothing under More when nothing is hidden", () => {
+    expect(sidebarLayout(coachInClub).more).toEqual([]);
+  });
+
+  it("puts under More only pages the space offers", () => {
+    // A club player has one page; what their personal space hides doesn't reach it.
+    expect(sidebarLayout({ ...playerInClub, hidden: ["go-reports", "go-teams"] })).toEqual({ rows: ["go-my-playlists"], more: [] });
+  });
+
+  it("can't hide Playlists or the club's shared playlists", () => {
+    expect(sidebarLayout({ ...coachInClub, hidden: ["go-playlists", "go-my-playlists"] }).rows).toEqual(sidebarPages(coachInClub));
+  });
+
+  it("gives the pages under More the keys right after the rows", () => {
+    expect(goKeyOrder(player).slice(0, 4)).toEqual(["go-playlists", "go-library", "go-reports", "go-teams"]);
+    expect(menuIdForChord(chord("3", { ctrlKey: true }), goKeyOrder(player))).toBe("go-reports");
+    expect([...goKeyOrder(player)].sort()).toEqual([...GO_PAGES].sort());
   });
 });
 
