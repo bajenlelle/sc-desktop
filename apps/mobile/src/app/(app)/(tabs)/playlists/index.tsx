@@ -196,7 +196,7 @@ export default function PlaylistsScreen() {
             {pill ? (
               <ActionPill
                 icon="play"
-                label={pill.kind === "continue" ? "Resume" : "Watch new"}
+                label={pill.kind === "continue" ? "Resume" : "Watch latest"}
                 accessibilityLabel={`${pill.kind === "continue" ? "Resume" : "Watch"} ${pill.playlist.name}`}
                 onPress={() => resumePlaylist(pill.playlist.id)}
               />
