@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 import { getMyPlayer } from "@scoutable/shared/lib/my-player-db";
 import { getMyClubPlayCounts, listLeagueTeamRoster, type ClubPlayCounts } from "@scoutable/shared/lib/highlight-pitch-db";
 import { matchRosterPlayer, rosterPlayerName } from "@scoutable/shared/lib/roster-match";
+import { TINT_PALETTE, teamTint } from "@scoutable/shared/lib/watch-queue";
 import { useAuth } from "@/lib/auth-context";
 import { useMyTeam } from "@/lib/my-team";
 import { supabase } from "@/lib/supabase";
@@ -28,11 +29,16 @@ export interface HighlightsPitchPlayer {
 export interface HighlightsPitch {
   /** True once the lookup has settled (with or without a player). */
   loaded: boolean;
+  /** The colour the screen wears: the player's team's (teamTint, as on their playlists and reports), else teal. */
+  tint: string;
   player: HighlightsPitchPlayer | null;
   counts: ClubPlayCounts | null;
 }
 
-const EMPTY: HighlightsPitch = { loaded: false, player: null, counts: null };
+type Lookup = Omit<HighlightsPitch, "tint">;
+
+const EMPTY: Lookup = { loaded: false, player: null, counts: null };
+const NO_TEAM_TINT = TINT_PALETTE[7];
 
 export function useHighlightsPitch(): HighlightsPitch {
   const { profile, activeOrgId, activeOrgIsPersonal } = useAuth();
@@ -44,13 +50,13 @@ export function useHighlightsPitch(): HighlightsPitch {
     ? (choices.find((c) => c.orgId === clubId)?.team ?? choices.find((c) => c.team)?.team ?? null)
     : null;
   const fullName = profile?.fullName ?? null;
-  const [state, setState] = useState<{ key: string; pitch: HighlightsPitch } | null>(null);
+  const [state, setState] = useState<{ key: string; pitch: Lookup } | null>(null);
   const key = `${clubId}|${team?.id ?? ""}|${fullName ?? ""}`;
 
   useEffect(() => {
     if (!teamsLoaded) return;
     let cancelled = false;
-    (async (): Promise<HighlightsPitch> => {
+    (async (): Promise<Lookup> => {
       if (!clubId) return { loaded: true, player: null, counts: null };
       const [mine, roster] = await Promise.all([
         getMyPlayer(supabase),
@@ -79,5 +85,6 @@ export function useHighlightsPitch(): HighlightsPitch {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, teamsLoaded]);
 
-  return state?.key === key ? state.pitch : EMPTY;
+  const tint = team ? teamTint(team.name) : NO_TEAM_TINT;
+  return { ...(state?.key === key ? state.pitch : EMPTY), tint };
 }

@@ -22,3 +22,21 @@ export function playCountLine(c: ClubPlayCounts | null | undefined): string | nu
   const games = c.games === 1 ? "1 of your club's games" : `${c.games} of your club's games`;
   return `${count(c.plays, "play", "plays")} in ${games}: ${parts.join(", ")}.`;
 }
+
+/** "34 plays in 5 of your club's games", or null when there is nothing to count (the stat strip's context). */
+export function playCountContext(c: ClubPlayCounts | null | undefined): string | null {
+  if (!c || c.plays <= 0 || c.games <= 0) return null;
+  return `${count(c.plays, "play", "plays")} in ${c.games === 1 ? "1 of your club's games" : `${c.games} of your club's games`}`;
+}
+
+/** The kinds of play as stat cells (BASKETS 26, STEALS 6, BLOCKS 2), leaving out the ones with none. */
+export function playCountCells(c: ClubPlayCounts | null | undefined): { label: string; value: string }[] {
+  if (!c) return [];
+  return [
+    { label: "Baskets", value: c.baskets },
+    { label: "Steals", value: c.steals },
+    { label: "Blocks", value: c.blocks },
+  ]
+    .filter((x) => x.value > 0)
+    .map((x) => ({ label: x.label, value: String(x.value) }));
+}
