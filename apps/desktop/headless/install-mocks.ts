@@ -23,6 +23,12 @@ declare global {
     __headlessFiles: Map<string, Uint8Array>;
     /** The hard cuts find_cuts reports for any stretch of any video: a spec may set them before a step looks. */
     __headlessCuts?: number[];
+    /** What the updater finds (the plugin's metadata: rid, version, body…): a spec sets it to show the update card. */
+    __headlessUpdate?: Record<string, unknown>;
+    /** Where the app runs (Tauri's resourceDir); Applications unless a spec says otherwise. */
+    __headlessResourceDir?: string;
+    /** The error an install ends with, when a spec wants one; else the install works. */
+    __headlessInstallError?: string;
     /** Set up by mockWindows/mockIPC; `convertFileSrc` is the one piece written here. */
     __TAURI_INTERNALS__: { convertFileSrc: (filePath: string, protocol?: string) => string };
   }
@@ -96,7 +102,17 @@ const commands: Record<string, (args: Args) => unknown> = {
   cancel_export: none,
 
   "plugin:app|version": () => __APP_VERSION__,
-  "plugin:updater|check": none,
+  "plugin:updater|check": () => window.__headlessUpdate ?? null,
+  "plugin:updater|download": () => 2,
+  "plugin:updater|install": () => {
+    if (window.__headlessInstallError) throw window.__headlessInstallError;
+    return null;
+  },
+  "plugin:path|resolve_directory": () => window.__headlessResourceDir ?? "/Applications/Scoutable.app/Contents/Resources",
+  "plugin:resources|close": none,
+  // The install stops what ffmpeg is doing first, and lets it go on when the install fails.
+  stop_all_exports: none,
+  resume_exports: none,
   "plugin:deep-link|get_current": none,
   "plugin:dialog|open": (args) => {
     const options = (args?.options ?? {}) as { directory?: boolean; multiple?: boolean };
