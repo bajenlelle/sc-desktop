@@ -193,7 +193,22 @@ export function playlistTint(
   matchFor: (matchId: string) => Pick<StoredMatch, "homeTeam" | "awayTeam"> | undefined,
   seed: string,
 ): string {
-  const votes = new Map<string, { n: number; color: string | null }>();
+  const team = playlistTeam(items, matchFor);
+  if (team?.color) return team.color;
+  return team ? teamTint(team.name) : TINT_PALETTE[hashString(seed) % TINT_PALETTE.length];
+}
+
+/**
+ * The team behind most of a playlist's clips (the team the playlist is
+ * about), with the colour the coach set for it in the first of its games
+ * that has one, normalised; null when no clip names a team. Ties go to the
+ * team counted first.
+ */
+export function playlistTeam(
+  items: WatchItem[],
+  matchFor: (matchId: string) => Pick<StoredMatch, "homeTeam" | "awayTeam"> | undefined,
+): { name: string; color: string | null } | null {
+  const votes = new Map<string, { n: number; name: string; color: string | null }>();
   for (const item of items) {
     if (item.kind !== "clip") continue;
     const side = item.event.eventTeam?.teamNumber ?? item.event.player?.teamNumber;
@@ -203,12 +218,11 @@ export function playlistTint(
     const key = team.name.trim().toLowerCase();
     if (!key) continue;
     const v = votes.get(key);
-    votes.set(key, { n: (v?.n ?? 0) + 1, color: v?.color ?? hexColor(team.color) });
+    votes.set(key, { n: (v?.n ?? 0) + 1, name: v?.name ?? team.name.trim(), color: v?.color ?? hexColor(team.color) });
   }
-  let best: { key: string; n: number; color: string | null } | null = null;
-  for (const [key, v] of votes) if (!best || v.n > best.n) best = { key, ...v };
-  if (best?.color) return best.color;
-  return best ? teamTint(best.key) : TINT_PALETTE[hashString(seed) % TINT_PALETTE.length];
+  let best: { n: number; name: string; color: string | null } | null = null;
+  for (const v of votes.values()) if (!best || v.n > best.n) best = v;
+  return best ? { name: best.name, color: best.color } : null;
 }
 
 /**

@@ -23,6 +23,9 @@ import Animated, {
 } from "react-native-reanimated";
 import { eventHue, eventLabel, eventShortLabel, formatGameClock, periodLabel, playerName } from "@scoutable/shared/lib/events";
 import { cardRowSummary } from "@scoutable/shared/lib/stats-card";
+import type { GameHeading } from "@scoutable/shared/lib/watch-groups";
+import { shortTeamName } from "@scoutable/shared/lib/team-names";
+import { shortDate } from "@/lib/format";
 import { rgba } from "@scoutable/shared/lib/theme-derived";
 import type { PlayByPlayEvent, PlaylistTextCard } from "@scoutable/shared/types/match";
 import { Icon } from "@/components/ui/Icon";
@@ -35,9 +38,12 @@ import { cn } from "@/lib/cn";
 
 const TILE = 44;
 
-/** "3PT made · Q2 05:12 · Viby Basket": what the play was and when (the team only when the list mixes teams). */
-function clipMeta(event: PlayByPlayEvent, withLabel: boolean, team?: string): string {
-  return [withLabel ? eventLabel(event) : null, `${periodLabel(event.period)} ${formatGameClock(event.gameClockTime)}`, team]
+/**
+ * "3PT made · Q2 05:12 · ALV–FRY · Viby": what the play was and when (the game only when the list mixes games out
+ * of order, the team, without its club words, only when the list mixes teams).
+ */
+function clipMeta(event: PlayByPlayEvent, withLabel: boolean, team?: string, game?: string): string {
+  return [withLabel ? eventLabel(event) : null, `${periodLabel(event.period)} ${formatGameClock(event.gameClockTime)}`, game, team ? shortTeamName(team) : null]
     .filter(Boolean)
     .join(" · ");
 }
@@ -195,6 +201,7 @@ const rowClass = (active: boolean) => ({ pressed }: { pressed: boolean }) =>
 export function WatchClipRow({
   event,
   team,
+  game,
   note,
   drawings = 0,
   watched,
@@ -205,6 +212,8 @@ export function WatchClipRow({
   event: PlayByPlayEvent;
   /** The play's team, shown only when the playlist mixes teams. */
   team?: string;
+  /** The play's game ("ALV–FRY"), shown only when the playlist mixes games out of order (watchGameGroups). */
+  game?: string;
   note?: string;
   /** How many drawings the coach made on the clip. */
   drawings?: number;
@@ -225,7 +234,7 @@ export function WatchClipRow({
       accessibilityLabel={[
         eventLabel(event),
         player,
-        clipMeta(event, false, team),
+        clipMeta(event, false, team, game),
         note ? `note from your coach: ${note}` : null,
         active ? "playing" : watched ? "watched" : null,
       ]
@@ -238,7 +247,7 @@ export function WatchClipRow({
       <RowBody
         tile={<PlayTile code={eventShortLabel(event)} color={colors.eventDot[eventHue(event)]} watched={watched} playing={active} />}
         title={title}
-        meta={clipMeta(event, !!player, team)}
+        meta={clipMeta(event, !!player, team, game)}
         note={!!note}
         drawings={drawings}
         active={active}
@@ -294,15 +303,64 @@ export function WatchTextCardRow({
   );
 }
 
-/** A small heading over a run of clips from one game, in multi-game playlists. */
-export function WatchGroupHeader({ title, count }: { title: string; count: number }) {
+/** A game's team as a small disc in its colour, with its three letters (no crest: games don't link to a league team). */
+function TeamDisc({ code, tint }: { code: string; tint: string }) {
   return (
-    <View accessibilityRole="header" className="flex-row items-baseline justify-between gap-3 px-4 pb-1 pt-5">
-      <Text variant="footnote" numberOfLines={2} className="shrink font-semibold text-muted-foreground">
-        {title}
+    <View
+      accessible={false}
+      style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: tint, alignItems: "center", justifyContent: "center" }}
+    >
+      <Text maxFontSizeMultiplier={1} style={[displayStyle(700), { fontSize: 9, color: "#fff", letterSpacing: 0.2 }]}>
+        {code}
       </Text>
-      <Text variant="footnote" nums className="shrink-0 text-muted-foreground">
-        {count} {count === 1 ? "clip" : "clips"}
+    </View>
+  );
+}
+
+/**
+ * The heading over one game's clips in a multi-game playlist, as a
+ * scoreboard names a game: the two teams as discs and short names on one
+ * line ("ALVIKS vs FRYSHUSET"), then the date and the game's clips.
+ */
+export function WatchGroupHeader({ game }: { game: GameHeading }) {
+  const known = !!(game.home && game.away);
+  const date = game.date ? shortDate(game.date) : null;
+  const count = `${game.count} ${game.count === 1 ? "clip" : "clips"}`;
+  return (
+    <View
+      accessible
+      accessibilityRole="header"
+      accessibilityLabel={[known ? `${game.home} versus ${game.away}` : game.title, date, count].filter(Boolean).join(", ")}
+      className="flex-row items-center gap-2 px-4 pb-1.5 pt-5"
+    >
+      {known ? (
+        <View className="flex-row">
+          <TeamDisc code={game.homeCode} tint={game.homeTint} />
+          <View style={{ marginLeft: -5 }}>
+            <TeamDisc code={game.awayCode} tint={game.awayTint} />
+          </View>
+        </View>
+      ) : null}
+      <Text
+        numberOfLines={1}
+        maxFontSizeMultiplier={1.4}
+        className="min-w-0 shrink text-foreground"
+        style={[displayStyle(700), { fontSize: 17, letterSpacing: 0.4, textTransform: "uppercase" }]}
+      >
+        {known ? (
+          <>
+            {game.home}
+            <Text className="text-muted-foreground" style={[displayStyle(700), { fontSize: 17 }]}>
+              {" vs "}
+            </Text>
+            {game.away}
+          </>
+        ) : (
+          game.title
+        )}
+      </Text>
+      <Text variant="footnote" nums numberOfLines={1} className="ml-auto shrink-0 text-muted-foreground">
+        {[date, count].filter(Boolean).join(" · ")}
       </Text>
     </View>
   );
