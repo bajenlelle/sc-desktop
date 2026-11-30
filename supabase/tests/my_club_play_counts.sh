@@ -71,10 +71,11 @@ d() { printf '$$%s$$' "$1"; }   # dollar-quote a literal
 W="00000000-0000-4000-8000-0000001c7001"    # the player, a member of K
 C="00000000-0000-4000-8000-0000001c7002"    # the coach who imported the games
 V="00000000-0000-4000-8000-0000001c7003"    # someone outside the club
+C2="00000000-0000-4000-8000-0000001c7004"   # a second coach, who imported the same game again
 K="00000000-0000-4000-8000-0000001c7101"    # the club
 K2="00000000-0000-4000-8000-0000001c7102"   # another club (C coaches it too)
 G1=mcpc-probe-g1     # K, source probe-mcpc-a
-G2=mcpc-probe-g2     # K, the same source game imported again
+G2=mcpc-probe-g2     # K, the same source game, imported again by C2
 GA=mcpc-probe-ga     # K, archived
 GD=mcpc-probe-gd     # K, a sample game
 GX=mcpc-probe-gx     # K2
@@ -86,31 +87,35 @@ NT=$(d sweden-national-men)
 #   made 2pt · missed 3pt · steal → own made 2pt 5 s later (one play) · steal → teammate's basket (a steal) ·
 #   block · a made 2pt without a wall-clock time (left out) · a Profixio row with the same id (left out)
 plays() {
-  local m="$1" t="2026-11-01 18:00:"
-  echo "($(d $m), 1, '2pt', 1, 1, $(d "${t}00+00"), $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 2, '3pt', 1, 0, $(d "${t}10+00"), $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 3, 'steal', 1, NULL, $(d "${t}20+00"), $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 4, '2pt', 1, 1, $(d "${t}25+00"), $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 5, 'steal', 1, NULL, $(d "${t}40+00"), $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 6, '2pt', 1, 1, $(d "${t}44+00"), $(d "{\"playerId\": $MATE}")::jsonb),
-    ($(d $m), 7, 'block', 1, NULL, $(d "${t}50+00"), $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 8, '2pt', 2, 1, NULL, $(d "{\"playerId\": $ME}")::jsonb),
-    ($(d $m), 9, '2pt', 2, 1, $(d "${t}55+00"), $(d "{\"playerId\": $ME, \"source\": \"profixio\"}")::jsonb)"
+  local m t="2026-11-01 18:00:"
+  m="$(d "$1")"
+  local me="jsonb_build_object('playerId', $ME)" mate="jsonb_build_object('playerId', $MATE)"
+  local px="jsonb_build_object('playerId', $ME, 'source', 'profixio')"
+  printf '%s' "($m, 1, '2pt', 1, 1, '${t}00+00', $me),
+    ($m, 2, '3pt', 1, 0, '${t}10+00', $me),
+    ($m, 3, 'steal', 1, NULL, '${t}20+00', $me),
+    ($m, 4, '2pt', 1, 1, '${t}25+00', $me),
+    ($m, 5, 'steal', 1, NULL, '${t}40+00', $me),
+    ($m, 6, '2pt', 1, 1, '${t}44+00', $mate),
+    ($m, 7, 'block', 1, NULL, '${t}50+00', $me),
+    ($m, 8, '2pt', 2, 1, NULL, $me),
+    ($m, 9, '2pt', 2, 1, '${t}55+00', $px)"
 }
 
 SEED="INSERT INTO auth.users (id, email, created_at, raw_user_meta_data) VALUES
     ($(d $W), $(d probe-mcpc-w@example.invalid), now(), $(d '{"full_name":"Probe W"}')::jsonb),
     ($(d $C), $(d probe-mcpc-c@example.invalid), now(), $(d '{"full_name":"Probe C"}')::jsonb),
-    ($(d $V), $(d probe-mcpc-v@example.invalid), now(), $(d '{"full_name":"Probe V"}')::jsonb);
+    ($(d $V), $(d probe-mcpc-v@example.invalid), now(), $(d '{"full_name":"Probe V"}')::jsonb),
+    ($(d $C2), $(d probe-mcpc-c2@example.invalid), now(), $(d '{"full_name":"Probe C2"}')::jsonb);
   INSERT INTO organizations (id, name, plan_tier) VALUES ($(d $K), $(d 'Probe club'), $(d pro)), ($(d $K2), $(d 'Probe club 2'), $(d pro));
   INSERT INTO org_memberships (user_id, org_id, role) VALUES
-    ($(d $W), $(d $K), $(d player)), ($(d $C), $(d $K), $(d coach)), ($(d $C), $(d $K2), $(d coach));
+    ($(d $W), $(d $K), $(d player)), ($(d $C), $(d $K), $(d coach)), ($(d $C), $(d $K2), $(d coach)), ($(d $C2), $(d $K), $(d coach));
   INSERT INTO import_log (user_id, org_id, match_id, league_id, game_key) VALUES
-    ($(d $C), $(d $K), $(d $G1), $NT, $(d probe-mcpc-a)), ($(d $C), $(d $K), $(d $G2), $NT, $(d probe-mcpc-a)),
+    ($(d $C), $(d $K), $(d $G1), $NT, $(d probe-mcpc-a)), ($(d $C2), $(d $K), $(d $G2), $NT, $(d probe-mcpc-a)),
     ($(d $C), $(d $K), $(d $GA), $NT, $(d probe-mcpc-b)), ($(d $C), $(d $K2), $(d $GX), $NT, $(d probe-mcpc-c));
   INSERT INTO matches (id, user_id, org_id, title, league_id, source_game_id) VALUES
     ($(d $G1), $(d $C), $(d $K), $(d 'Probe 1'), $NT, $(d probe-mcpc-a)),
-    ($(d $G2), $(d $C), $(d $K), $(d 'Probe 1 again'), $NT, $(d probe-mcpc-a)),
+    ($(d $G2), $(d $C2), $(d $K), $(d 'Probe 1 again'), $NT, $(d probe-mcpc-a)),
     ($(d $GA), $(d $C), $(d $K), $(d 'Probe archived'), $NT, $(d probe-mcpc-b)),
     ($(d $GX), $(d $C), $(d $K2), $(d 'Probe other club'), $NT, $(d probe-mcpc-c));
   UPDATE matches SET archived_at = now() WHERE id = $(d $GA);
