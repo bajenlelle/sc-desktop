@@ -12,6 +12,7 @@ import { appendClips, getPlaylist, writePlaylistItems } from "@/lib/playlists-db
 import { announcePlaylistsChanged } from "@/lib/playlist-events";
 import { enqueuePlaylistWrite } from "@/lib/playlist-write-queue";
 import { itemKey } from "@scoutable/shared/lib/playlist-edits";
+import { restoreItems } from "@scoutable/shared/lib/playlist-history";
 import { generateScoutingReport, type GenerateOutcome } from "@/lib/scouting-report";
 import { getMyScoutingReport, type MyScoutingReport } from "@/lib/scouting-reports-db";
 import { buildShipSegments, DEFAULT_POST_ROLL, DEFAULT_PRE_ROLL, demoShipBlockReason } from "@/lib/ship-clips";
@@ -23,6 +24,12 @@ import { probeMatches, type VideoFileStatus } from "@/lib/video-probe";
 export interface AddedClips {
   clips: PlaylistClipItem[];
   events: ReadonlyMap<string, PlayByPlayEvent>;
+}
+
+/** Clips deleted from the report, to put back with their Undo: as they were (trim, note, drawing), and the list they left. */
+export interface DeletedClips {
+  removed: PlaylistItem[];
+  before: PlaylistItem[];
 }
 
 export type ReportWorkspaceStatus = "loading" | "ready" | "missing" | "failed";
@@ -170,6 +177,44 @@ export function useReportWorkspace(playlistId: string) {
     return ok;
   }, []);
 
+  /** Deletes clips from the report (Delete clip): what to put back with restoreClips, or null when the write failed and they stay. */
+  const deleteClips = useCallback(
+    async (keys: readonly string[]): Promise<DeletedClips | null> => {
+      const pl = playlistRef.current;
+      if (!pl) return null;
+      const gone = new Set(keys);
+      const before = pl.items;
+      const removed = before.filter((i) => isClipItem(i) && gone.has(itemKey(i)));
+      if (removed.length === 0) return null;
+      return (await removeClips(keys)) ? { removed, before } : null;
+    },
+    [removeClips],
+  );
+
+  /** A deletion's Undo: the clips go back where they were, as they were. False when the write failed: they stay gone. */
+  const restoreClips = useCallback(async (deleted: DeletedClips): Promise<boolean> => {
+    const pl = playlistRef.current;
+    if (!pl) return false;
+    const back = new Set(deleted.removed.map(itemKey));
+    setState((s) => (s.playlist?.id !== pl.id ? s : { ...s, playlist: { ...s.playlist, items: restoreItems(s.playlist.items, deleted.removed, deleted.before) } }));
+    let ok = true;
+    await enqueuePlaylistWrite(pl.id, async () => {
+      const base = saved.current?.id === pl.id ? saved.current.items : pl.items;
+      const items = restoreItems(base, deleted.removed, deleted.before);
+      if (items.length === base.length) return;
+      try {
+        await writePlaylistItems(pl.id, base, items);
+        saved.current = { id: pl.id, items };
+        announcePlaylistsChanged();
+      } catch (e) {
+        console.error("[report] restoring clips failed:", e);
+        ok = false;
+      }
+    });
+    if (!ok) setState((s) => (s.playlist?.id !== pl.id ? s : { ...s, playlist: { ...s.playlist, items: s.playlist.items.filter((i) => !back.has(itemKey(i))) } }));
+    return ok;
+  }, []);
+
   /**
    * Shows a change to one of the playlist's clips (the report's Edit clip, which saves it itself,
    * lib/use-clip-edit.ts), here and in what later writes start from.
@@ -313,6 +358,8 @@ export function useReportWorkspace(playlistId: string) {
     run,
     addClips,
     removeClips,
+    deleteClips,
+    restoreClips,
     patchClip,
     setName,
     /** Reads the labels on more games' clips (the Add clips sheet's games). */

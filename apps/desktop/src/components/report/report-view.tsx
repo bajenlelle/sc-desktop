@@ -16,7 +16,7 @@ import { useClipEdit } from "@/lib/use-clip-edit";
 import { ReportClipEditor } from "./report-clip-editor";
 import { useAuth } from "@/lib/auth-context";
 import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
-import type { AddedClips } from "@/lib/use-report-workspace";
+import type { AddedClips, DeletedClips } from "@/lib/use-report-workspace";
 import { Button } from "@/components/ui/button";
 import { Toolbar } from "@/components/shell/toolbar";
 import type { BackFallback } from "@/lib/nav-history";
@@ -51,6 +51,7 @@ import {
   deriveReportLayout,
   clearPlacement,
   includeClips,
+  restoreClipPlaces,
   moveClips,
   placeClips,
   reportAsPlaylistClips,
@@ -141,6 +142,14 @@ export interface ReportViewProps {
   patchClip?: (key: string, patch: Partial<PlaylistClipItem>) => void;
   /** Delete report (the toolbar's ⋯, on the report's own page): resolves once it is gone; the page goes on to Reports. */
   onDeleteReport?: () => Promise<void>;
+  /**
+   * Delete clip, in a report that owns its clips: takes them out of its clips (null when that failed)
+   * and puts them back for the Undo. Without it (a report on a playlist the coach keeps) there is none.
+   */
+  clipDelete?: {
+    remove: (keys: readonly string[]) => Promise<DeletedClips | null>;
+    restore: (deleted: DeletedClips) => Promise<boolean>;
+  };
   /** The title was changed on the page: the report's name everywhere follows (pages/report.tsx). */
   onRenamed?: (name: string) => void;
   /** Open with the Title field focused (a blank report, just made). */
@@ -155,6 +164,8 @@ export interface ReportViewProps {
 
 /** One toast for the report's adds: a new one replaces the last. */
 const ADD_TOAST = "report-add-clips";
+/** One toast for deleted clips and their Undo. */
+const DELETE_TOAST = "report-delete-clips";
 
 const STATS_CONCURRENCY = 3;
 
@@ -508,6 +519,42 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       if (apply((d) => includeClips(d, keys), `Put back ${noun}`)) trackEvent("scouting_report_clip_moved", { to: "in", clips: keys.length, via, reorder: false });
     },
     [apply],
+  );
+
+  // Delete clip: gone from the report's own clips at once, with an Undo that puts them back as they
+  // were (trim, note, drawing) and where they were. No ⌘Z: the report's history is its structure only.
+  const clipDelete = props.clipDelete;
+  const deleteClips = useCallback(
+    (keys: string[], via: "tile" | "panel" | "keys") => {
+      if (!clipDelete || !draft || keys.length === 0) return;
+      const before = draft;
+      const one = keys.length === 1;
+      void clipDelete.remove(keys).then((deleted) => {
+        if (!deleted) {
+          toast.error(one ? "Couldn’t delete the clip" : "Couldn’t delete the clips", { id: DELETE_TOAST, description: "Check your connection and try again." });
+          return;
+        }
+        const n = deleted.removed.length;
+        trackEvent("scouting_report_clip_deleted", { clips: n, via, undone: false });
+        toast(n === 1 ? "Clip deleted" : `${n} clips deleted`, {
+          id: DELETE_TOAST,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void clipDelete.restore(deleted).then((ok) => {
+                if (!ok) {
+                  toast.error(n === 1 ? "Couldn’t bring the clip back" : "Couldn’t bring the clips back", { id: DELETE_TOAST, description: "Check your connection and try again." });
+                  return;
+                }
+                apply((d) => restoreClipPlaces(d, before, keys));
+                trackEvent("scouting_report_clip_deleted", { clips: n, via, undone: true });
+              });
+            },
+          },
+        });
+      });
+    },
+    [clipDelete, draft, apply],
   );
 
   const [activeId, setActiveId] = useState<Placement | null>(null);
@@ -1096,6 +1143,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
             onNudgeClips={nudge}
             onIncludeClips={include}
             onOpenClip={openClip}
+            onDeleteClips={clipDelete ? (keys, via) => deleteClips(keys, via === "keys" ? "keys" : "panel") : undefined}
             onAddPlayers={openPicker}
             onBlockHidden={blockHidden}
             onMoveBlock={moveBlockBy}
@@ -1163,6 +1211,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 onStopClip={() => setPlaying(null)}
                 onMoveClips={(keys, to) => moveClipsTo(keys, to, null, "menu")}
                 onOpenClip={openClip}
+                onDeleteClips={clipDelete ? (keys) => deleteClips(keys, "tile") : undefined}
                 onRemoveSection={removeWithUndo}
                 season={season}
                 hasTeam={!!draft.team}

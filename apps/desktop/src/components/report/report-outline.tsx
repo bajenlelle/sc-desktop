@@ -79,6 +79,8 @@ export interface ReportOutlineProps {
   onIncludeClips: (keys: string[], via: MoveVia) => void;
   /** Edit clip: the clip in the Clips view. */
   onOpenClip: (key: string) => void;
+  /** Delete clip (the row's menu, ⌘⌫): out of the report's own clips, with an Undo. Undefined offers none. */
+  onDeleteClips?: (keys: string[], via: MoveVia) => void;
   onAddPlayers: () => void;
   onBlockHidden: (id: string, hidden: boolean) => void;
   /** One place up (-1) or down (1) among the sections. */
@@ -111,7 +113,7 @@ const clipsNoun = (n: number) => (n === 1 ? "clip" : `${n} clips`);
  * another player, into the team or out of the report; dragging a section's
  * header moves it with its clips (a player among the players, any other
  * section between sections). The keys do the same: ⌥↑/⌥↓ moves the focused
- * row, ⌫ leaves clips out (or removes a player), ←/→ fold and unfold, A adds
+ * row, ⌫ leaves clips out (or removes a player), ⌘⌫ deletes clips, ←/→ fold and unfold, A adds
  * clips to the focused section. ⌘-click and ⇧-click select clips, as in the
  * playlist; a plain click or Return plays the clip in its tile. Where a drop
  * lands is worked out in lib/report-outline.ts.
@@ -261,6 +263,16 @@ export function ReportOutline(props: ReportOutlineProps) {
     }
     if (e.key === "Backspace" || e.key === "Delete") {
       e.preventDefault();
+      const keys = row.kind === "clip" ? actionKeys(row.key) : [];
+      const gone = new Set(keys);
+      // The row that takes the first one's place, else the one above.
+      const next = () => rows.slice(at + 1).find((r) => !gone.has(r.key)) ?? rows.slice(0, at).reverse().find((r) => !gone.has(r.key));
+      // ⌘⌫ deletes, as it moves to the Trash in the Finder; left-out clips too.
+      if (row.kind === "clip" && (e.metaKey || e.ctrlKey) && props.onDeleteClips) {
+        props.onDeleteClips(keys, "keys");
+        focusRow(next()?.key);
+        return;
+      }
       if (row.kind === "section") {
         const block = sectionInfo.get(row.id)?.block;
         if (block) {
@@ -273,12 +285,8 @@ export function ReportOutline(props: ReportOutlineProps) {
         return;
       }
       if (row.id === LEFT_OUT) return;
-      const keys = actionKeys(row.key);
-      const gone = new Set(keys);
-      // The row that takes the first one's place, else the one above.
-      const next = rows.slice(at + 1).find((r) => !gone.has(r.key)) ?? rows.slice(0, at).reverse().find((r) => !gone.has(r.key));
       props.onMoveClips(keys, LEFT_OUT, null, "keys");
-      focusRow(next?.key);
+      focusRow(next()?.key);
     }
   }
 
@@ -400,6 +408,7 @@ export function ReportOutline(props: ReportOutlineProps) {
               onInclude={(keys) => props.onIncludeClips(keys, "menu")}
               onShow={() => props.onShowClip(row.key)}
               onOpen={() => props.onOpenClip(row.key)}
+              onDelete={props.onDeleteClips ? (keys) => props.onDeleteClips!(keys, "menu") : undefined}
             />
           ),
         )}
@@ -600,6 +609,7 @@ function ClipRow({
   onInclude,
   onShow,
   onOpen,
+  onDelete,
 }: {
   row: OutlineRowRef;
   info: OutlineClipInfo | undefined;
@@ -615,6 +625,8 @@ function ClipRow({
   onInclude: (keys: string[]) => void;
   onShow: () => void;
   onOpen: () => void;
+  /** Delete clip; undefined offers none. */
+  onDelete?: (keys: string[]) => void;
 }) {
   if (!info) return null;
   const { event, item } = info;
@@ -688,6 +700,14 @@ function ClipRow({
         <ContextMenuSeparator />
         {!leftOut && <ContextMenuItem onSelect={onShow}>Show in report</ContextMenuItem>}
         <ContextMenuItem onSelect={onOpen}>Edit clip</ContextMenuItem>
+        {onDelete && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onSelect={() => onDelete(keys)} className="text-destructive focus:text-destructive">
+              {n === 1 ? "Delete clip" : `Delete ${n} clips`}
+            </ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );

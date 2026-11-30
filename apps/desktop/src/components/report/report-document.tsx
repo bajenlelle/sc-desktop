@@ -121,6 +121,8 @@ export interface ReportDocumentProps {
   onMoveClips: (keys: string[], to: Placement) => void;
   /** Edit clip: the clip in the Clips view. */
   onOpenClip: (key: string) => void;
+  /** Delete clip: out of the report's own clips, with an Undo. Undefined offers none (a report on a playlist the coach keeps). */
+  onDeleteClips?: (keys: string[]) => void;
   onRemoveSection: (id: string) => void;
   /** How they play and Their games as the report would show them now; null without a team or before its season is read. */
   season: ReportSeasonSnapshot | null;
@@ -412,6 +414,7 @@ const ClipTileCard = memo(function ClipTileCard({
   onStop,
   onMove,
   onOpen,
+  onDelete,
 }: {
   clip: ViewClip;
   /** Where the clip sits now. */
@@ -434,6 +437,8 @@ const ClipTileCard = memo(function ClipTileCard({
   onStop: () => void;
   onMove: (to: Placement) => void;
   onOpen: () => void;
+  /** Delete clip; undefined offers none. */
+  onDelete?: () => void;
 }) {
   const { event, item } = clip;
   const when = `${periodLabel(event.period)} · ${formatGameClock(event.gameClockTime).replace(/^0/, "")}`;
@@ -546,6 +551,14 @@ const ClipTileCard = memo(function ClipTileCard({
           <DropdownMenuItem onSelect={() => onMove(LEFT_OUT)}>{count === 1 ? "Leave out of report" : `Leave ${count} clips out of report`}</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onOpen}>Edit clip</DropdownMenuItem>
+          {onDelete && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
+                {count === 1 ? "Delete clip" : `Delete ${count} clips`}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </figure>
@@ -617,6 +630,7 @@ function ClipGrid({
             onStop={props.onStopClip}
             onMove={(to) => props.onMoveClips(many ? [...props.selected] : [clip.key], to)}
             onOpen={() => props.onOpenClip(clip.key)}
+            onDelete={props.onDeleteClips ? () => props.onDeleteClips!(many ? [...props.selected] : [clip.key]) : undefined}
           />
         );
       })}

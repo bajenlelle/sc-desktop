@@ -64,6 +64,10 @@ export function ReportPage() {
   // Add clips from the report itself: the sheet adds to the report's playlist through the page.
   const { addClips: add, removeClips, ensureLabels, labelHandlers } = ws;
   const addClips = useMemo(() => ({ add, remove: removeClips, ensureLabels, labelHandlers }), [add, removeClips, ensureLabels, labelHandlers]);
+  // Delete clip, in a report that owns its clips (one on a kept playlist never touches that playlist).
+  const { deleteClips, restoreClips } = ws;
+  const ownClips = !!ws.playlist && isReportClips(ws.playlist);
+  const clipDelete = useMemo(() => (ownClips ? { remove: deleteClips, restore: restoreClips } : undefined), [ownClips, deleteClips, restoreClips]);
   // Delete report, from the toolbar's ⋯: then on to Reports, where it no longer is.
   const myReport = ws.myReport;
   const deleteThis = useCallback(async () => {
@@ -153,6 +157,7 @@ export function ReportPage() {
         onAutoShared={clearShare}
         addClips={addClips}
         patchClip={isReportClips(ws.playlist) ? ws.patchClip : undefined}
+        clipDelete={clipDelete}
         onDeleteReport={deleteThis}
         onRenamed={renamed}
         focusTitle={!!state.focusTitle}

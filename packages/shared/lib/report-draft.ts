@@ -746,6 +746,38 @@ export function moveClips(draft: ReportDraft, layout: ReportLayout, keys: readon
   return { ...draft, placements, order: [...lists.values()].flat() };
 }
 
+/**
+ * Deleted clips put back (Delete clip's Undo): each takes the place it had in
+ * `before` again, its section and its spot in the reading order (after the
+ * nearest clip before it that is still in the order), unless it has one now.
+ */
+export function restoreClipPlaces(draft: ReportDraft, before: ReportDraft, keys: readonly string[]): ReportDraft {
+  let placements = draft.placements;
+  for (const key of keys) {
+    if (key in placements || !(key in before.placements)) continue;
+    const to = before.placements[key];
+    if (to !== LEFT_OUT && !isTarget(draft, to)) continue;
+    placements = { ...placements, [key]: to };
+  }
+  const order = [...draft.order];
+  const present = new Set(order);
+  const wanted = new Set(keys);
+  for (let at = 0; at < before.order.length; at++) {
+    const key = before.order[at];
+    if (!wanted.has(key) || present.has(key)) continue;
+    let index = 0;
+    for (let back = at - 1; back >= 0; back--) {
+      if (!present.has(before.order[back])) continue;
+      index = order.indexOf(before.order[back]) + 1;
+      break;
+    }
+    order.splice(index, 0, key);
+    present.add(key);
+  }
+  if (placements === draft.placements && order.length === draft.order.length) return draft;
+  return { ...draft, placements, order };
+}
+
 /** Puts clips back in the report: each follows its player again (to the end of their clips). */
 export function includeClips(draft: ReportDraft, keys: readonly string[]): ReportDraft {
   const placed = keys.filter((key) => key in draft.placements);

@@ -123,6 +123,17 @@ never sees as a playlist:
   for one goes to the report, and one remembered as opened last opens
   nothing. A report made on a kept playlist still edits a clip in the
   editor.
+- **Delete clip.** A tile's ⋯ and a clip row's menu in the Sections panel
+  (⌘⌫ there; left-out clips too) delete clips from the report's own clips,
+  with their trim, note, drawing and slow motion (`deleteClips` in
+  `lib/use-report-workspace.ts`). The play stays in its game, to add again
+  from Add clips. Nothing asks first: the toast's **Undo** puts them back as
+  they were and where they were (`restoreClips` with `restoreItems` in
+  `playlist-history.ts`, then `restoreClipPlaces` for the section and reading
+  order). ⌘Z doesn't undo a delete (the report's history is its structure).
+  **Leave out of report** stays beside it, for a clip parked under "Not in
+  report". A report made on a playlist the coach keeps has no Delete clip:
+  the report never takes clips out of that playlist.
 - **Deleted with the report.** Delete report (Reports' row menu, the report
   page's ⋯) asks first. A report that owns its clips deletes its row (the
   delete trigger stops its link and takes its uploads down); one made on a
@@ -345,7 +356,7 @@ every clip in place.
   `sectionDropIndex`, `blockGap`, `blockDropBefore`) over the drag engine's
   flat rows; a drop on a folded section appends. Keys: ↑/↓, ⇧↑/⇧↓, ←/→ fold,
   ⌥↑/⌥↓ moves (`nudgeClips` crosses into the next section), ⌫ leaves clips
-  out or removes a player, Return shows a section in the document, A adds
+  out or removes a player, ⌘⌫ deletes clips (a report that owns its clips), Return shows a section in the document, A adds
   clips to a section, ⌘A, Esc
   stops a playing clip, then clears the selection, before it leaves the view.
   A plain click on a clip row, or Return on it, scrolls to its tile and plays

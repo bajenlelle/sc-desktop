@@ -33,6 +33,7 @@ import {
   pruneDraft,
   recordReportEdit,
   removeSection,
+  restoreClipPlaces,
   restoreStructure,
   sectionLabel,
   sectionOf,
@@ -666,5 +667,27 @@ describe("reportAsPlaylistClips", () => {
     ]);
     // Hiding Keys leaves its clip out.
     expect(reportAsPlaylistClips(setBlockHidden(draft, "keys", true), items, events).map((c) => c.eventId)).toEqual([1, 2]);
+  });
+});
+
+describe("restoreClipPlaces", () => {
+  const base: ReportDraft = { ...emptyDraft(), placements: { "m:1": LEFT_OUT, "m:2": TEAM_SECTION }, order: ["m:3", "m:1", "m:2", "m:4"] };
+
+  it("gives deleted clips their section and reading spot back", () => {
+    const now: ReportDraft = { ...base, placements: {}, order: ["m:3", "m:4"] };
+    const back = restoreClipPlaces(now, base, ["m:1", "m:2"]);
+    expect(back.placements).toEqual(base.placements);
+    expect(back.order).toEqual(base.order);
+  });
+
+  it("leaves a draft that still has them as it is", () => {
+    expect(restoreClipPlaces(base, base, ["m:1", "m:2"])).toBe(base);
+  });
+
+  it("keeps a place the clip has been given since", () => {
+    const now: ReportDraft = { ...base, placements: { "m:1": TEAM_SECTION }, order: ["m:1", "m:3", "m:4"] };
+    const back = restoreClipPlaces(now, base, ["m:1"]);
+    expect(back.placements["m:1"]).toBe(TEAM_SECTION);
+    expect(back.order).toEqual(["m:1", "m:3", "m:4"]);
   });
 });
