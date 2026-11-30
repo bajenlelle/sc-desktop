@@ -17,9 +17,15 @@
  *   (see gameEfficiency).
  *
  * Pure string work, no DOM: it runs in the desktop webview, in vitest and in
- * a Deno edge function alike.
+ * a Deno edge function alike (the `genius` function imports this file
+ * directly, so it has no runtime imports: only types, which compile away).
  */
-import { addKnown, type GameLine, type SeasonLine } from "./stat-lines";
+import type { GameLine, SeasonLine } from "./stat-lines";
+
+/** stat-lines' addKnown, kept here so the file has no runtime imports. */
+function addKnown(a: number | null, b: number | null): number | null {
+  return a === null || b === null ? null : a + b;
+}
 
 export const HOSTED_STATS_BASE = "https://hosted.dcd.shared.geniussports.com/SBF/en";
 

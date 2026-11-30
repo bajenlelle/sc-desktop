@@ -1,9 +1,11 @@
 /**
  * Reads behind the mobile My highlights screen's personal card: the roster of
- * the team a player picked for their club (league_player_teams + the public
- * columns of league_players) and their play counts over the club's games
- * (`my_club_play_counts`, 20261201200000). Club and league data only: nothing
- * from a personal space, no plan tier. Isomorphic: callers pass their client.
+ * the team a player picked (league_player_teams + the public columns of
+ * league_players) with its league and season, for the player's season stats
+ * (genius-client's getGeniusPlayerSeason). `getMyClubPlayCounts` (the counts
+ * over the club's games, 20261201200000) is no longer shown. League data
+ * only: nothing from a personal space, no plan tier. Isomorphic: callers pass
+ * their client.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { reportDbError } from "./report";
@@ -21,24 +23,33 @@ export interface ClubPlayCounts {
 /** PostgREST's and Postgres's "no such function": a database the migration hasn't reached. */
 const MISSING_FUNCTION = new Set(["PGRST202", "42883"]);
 
+export interface LeagueTeamRoster {
+  /** The league and season the roster is from (the newest the team has), for its season stats. */
+  leagueId: string | null;
+  seasonId: string | null;
+  players: RosterPlayer[];
+}
+
+const NO_ROSTER: LeagueTeamRoster = { leagueId: null, seasonId: null, players: [] };
+
 /**
  * The newest season's roster of a league team (Scoutable's stable team id), with names, numbers and photo keys.
  * A failed read reports and returns an empty roster: the screen then shows its generic pitch.
  */
-export async function listLeagueTeamRoster(supabase: SupabaseClient, leagueTeamId: string): Promise<RosterPlayer[]> {
+export async function listLeagueTeamRoster(supabase: SupabaseClient, leagueTeamId: string): Promise<LeagueTeamRoster> {
   const { data: links, error } = await supabase
     .from("league_player_teams")
-    .select("source_person_id, season_id, shirt_number")
+    .select("source_person_id, league_id, season_id, shirt_number")
     .eq("source", "genius")
     .eq("league_team_id", leagueTeamId);
   if (error) {
     reportDbError("listLeagueTeamRoster", error);
-    return [];
+    return NO_ROSTER;
   }
-  const rows = (links ?? []) as { source_person_id: string; season_id: string; shirt_number: string | null }[];
-  if (rows.length === 0) return [];
-  const newest = rows.reduce((a, r) => (r.season_id > a ? r.season_id : a), rows[0].season_id);
-  const numbers = new Map(rows.filter((r) => r.season_id === newest).map((r) => [r.source_person_id, r.shirt_number]));
+  const rows = (links ?? []) as { source_person_id: string; league_id: string; season_id: string; shirt_number: string | null }[];
+  if (rows.length === 0) return NO_ROSTER;
+  const newest = rows.reduce((a, r) => (r.season_id > a.season_id ? r : a), rows[0]);
+  const numbers = new Map(rows.filter((r) => r.season_id === newest.season_id).map((r) => [r.source_person_id, r.shirt_number]));
 
   // Only the columns signed-in users are granted (20261119100000); `*` is refused.
   const { data: people, error: peopleErr } = await supabase
@@ -48,16 +59,20 @@ export async function listLeagueTeamRoster(supabase: SupabaseClient, leagueTeamI
     .in("source_person_id", [...numbers.keys()]);
   if (peopleErr) {
     reportDbError("listLeagueTeamRoster", peopleErr);
-    return [];
+    return NO_ROSTER;
   }
   type Person = { source_person_id: string; first_name: string; family_name: string; default_shirt_number: string | null; photo_key: string | null };
-  return ((people ?? []) as Person[]).map((p) => ({
-    personId: p.source_person_id,
-    firstName: p.first_name,
-    familyName: p.family_name,
-    shirtNumber: numbers.get(p.source_person_id) ?? p.default_shirt_number,
-    photoKey: p.photo_key,
-  }));
+  return {
+    leagueId: newest.league_id,
+    seasonId: newest.season_id,
+    players: ((people ?? []) as Person[]).map((p) => ({
+      personId: p.source_person_id,
+      firstName: p.first_name,
+      familyName: p.family_name,
+      shirtNumber: numbers.get(p.source_person_id) ?? p.default_shirt_number,
+      photoKey: p.photo_key,
+    })),
+  };
 }
 
 /**
