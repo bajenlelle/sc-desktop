@@ -92,7 +92,9 @@ never sees as a playlist:
   **New report** (`createReportFromPlaylist`: a copy of the playlist's clips
   with their trim, notes and drawings, not their uploads) make a `report`
   row. The editor's button reads **Report** for a playlist that already has
-  one (a draft or a live link) and opens it.
+  one (a draft or a live link) and opens it. Pressed before the page knows,
+  it asks then (`openReport`, `pages/playlists.tsx`): never the playlist
+  opened as a report, whose first edit would make a report on it.
 - **Never listed as a playlist.** The desktop reads the kind with its own
   reads (`listPlaylists` passes `withKind`; `listPlaylistNames` and
   `listPlaylistIndex` select it): the Playlists list, the editor's Add to,
@@ -420,7 +422,9 @@ playlist's Report view.
   name becomes a field; Enter or leaving it saves, Esc puts it back). A report
   made on a playlist the coach keeps leaves that playlist's name alone. The
   list shows the draft's title for a shared report too; the shared link keeps
-  its title until it is shared again (the title is not in the content key).
+  its title until it is updated, so a rename reads "Changed since sharing"
+  (`changedSinceSharing` compares the title beside the content key, which
+  leaves it out).
 - **What a team report starts with** (`createTeamReport`, the Team page's own
   cached reads): the playlist named `teamReportName` ("AIK · Sat 28 Nov", or
   "AIK" without a game), and a draft with `opponent` = the team, `team`

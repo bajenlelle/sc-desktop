@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildScoutingReport, clampReportTitle, clipKeyFromUrl, parseScoutingReport, reportClipTargets, reportContentKey, reportJumpItems, reportOutline, type BuildReportInput, type ReportClip } from "../scouting-report";
+import { buildScoutingReport, changedSinceSharing, clampReportTitle, clipKeyFromUrl, parseScoutingReport, reportClipTargets, reportContentKey, reportJumpItems, reportOutline, type BuildReportInput, type ReportClip } from "../scouting-report";
 import type { DrawingShape } from "../clip-drawing";
 import {
   LEFT_OUT,
@@ -508,5 +508,23 @@ describe("reportClipTargets", () => {
       { id: "s1", label: "#7 Alva Berg", hidden: false },
       { id: "c-1", label: "Out of bounds", hidden: true },
     ]);
+  });
+});
+
+describe("changedSinceSharing", () => {
+  const shared = { contentKey: "k1", title: "AIK · Sat 28 Nov" };
+  it("is unchanged when the content and the title are what was shared", () => {
+    expect(changedSinceSharing(shared, { contentKey: "k1", title: "AIK · Sat 28 Nov" })).toBe(false);
+  });
+  it("is changed when the content is", () => {
+    expect(changedSinceSharing(shared, { contentKey: "k2", title: "AIK · Sat 28 Nov" })).toBe(true);
+  });
+  it("is changed by a rename alone", () => {
+    expect(changedSinceSharing(shared, { contentKey: "k1", title: "AIK away" })).toBe(true);
+  });
+  it("compares the title as it is stored: trimmed and clamped", () => {
+    expect(changedSinceSharing(shared, { contentKey: "k1", title: "  AIK · Sat 28 Nov  " })).toBe(false);
+    const long = `${"a".repeat(119)} b`;
+    expect(changedSinceSharing({ contentKey: "k1", title: "a".repeat(119) }, { contentKey: "k1", title: long })).toBe(false);
   });
 });
