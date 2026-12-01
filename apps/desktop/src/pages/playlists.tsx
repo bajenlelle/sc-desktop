@@ -5393,8 +5393,9 @@ export function PlaylistsPage() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id]);
-  // A live report means there is one, whatever the read says (liveReport is read below; the flag is set at render).
-  const newReportRef = useRef(false);
+  // What the last read said, for openReport (set at render).
+  const hasReportRef = useRef(hasReport);
+  hasReportRef.current = hasReport;
   const makingReport = useRef(false);
 
   /** Opens the playlist's report on its own page; nothing keeps playing behind it, and Back comes back to this playlist. */
@@ -5404,14 +5405,25 @@ export function PlaylistsPage() {
     handleStop();
     videoRef.current?.pause();
     if (playerFs.active) void playerFs.exit();
-    if (!newReportRef.current) {
+    if (makingReport.current) return;
+    const known = hasReportRef.current;
+    if (known?.id === pl.id && known.has) {
       navigate(reportPath(pl.id));
       return;
     }
-    if (makingReport.current) return;
+    // Not known to have one (or not known yet): asked now, not from what this page read. A report made on
+    // this playlist before reports owned their clips opens; without one, a report from a copy of its clips.
+    // Never the playlist opened as a report: its first edit would make a report on the coach's playlist.
     makingReport.current = true;
-    createReportFromPlaylist(pl, { orgId: pl.orgId ?? activeOrgId ?? null })
-      .then((id) => navigate(reportPath(id)))
+    Promise.all([getReportDraft(pl.id), getMyScoutingReport(pl.id)])
+      .then(async ([draft, shared]) => {
+        if (draft || shared) {
+          setHasReport({ id: pl.id, has: true });
+          navigate(reportPath(pl.id));
+          return;
+        }
+        navigate(reportPath(await createReportFromPlaylist(pl, { orgId: pl.orgId ?? activeOrgId ?? null })));
+      })
       .catch((e) => {
         console.error("[report] couldn't make the report:", e);
         toast.error("Couldn’t create the report. Check your connection and try again.");
@@ -5550,7 +5562,6 @@ export function PlaylistsPage() {
   const liveReport = isLiveReport(myReport) ? myReport : null;
   // New report (from a copy of these clips) only when it is known that this playlist has no report.
   const newReportHere = !!selected && !isReportClips(selected) && !liveReport && hasReport?.id === selected.id && !hasReport.has;
-  newReportRef.current = newReportHere;
 
   /** Why the report can't be shared (a demo game), else null. */
   const reportShareDisabledReason = selected ? demoShipBlockReason(selected, matchLookup) : null;

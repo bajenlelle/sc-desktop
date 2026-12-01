@@ -71,7 +71,7 @@ import {
 } from "@scoutable/shared/lib/report-draft";
 import { leaderCompetition, leaderRows } from "@scoutable/shared/lib/report-leaders";
 import { reportClipEffects, reportClipSource, reportFirstFrame, type ReportClipSource } from "@scoutable/shared/lib/report-clip-source";
-import { buildScoutingReport, reportOutline } from "@scoutable/shared/lib/scouting-report";
+import { buildScoutingReport, changedSinceSharing, reportOutline } from "@scoutable/shared/lib/scouting-report";
 import type { Label } from "@scoutable/shared/types/labels";
 import type { League } from "@scoutable/shared/types/league";
 import type { OrgPlanTier } from "@scoutable/shared/types/org";
@@ -867,7 +867,8 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const lastBuilt = useRef(built);
   if (built) lastBuilt.current = built;
   const shownBuilt = built ?? lastBuilt.current;
-  const stale = !!liveReport && !!built && liveReport.contentKey !== built.contentKey;
+  // A rename since sharing counts: the link keeps the title it was shared with until it is updated.
+  const stale = !!liveReport && !!built && changedSinceSharing(liveReport, { contentKey: built.contentKey, title: effectiveTitle });
   const summary = useMemo(() => {
     const rows = draft ? reportOutline(draft, items, eventByKey) : [];
     const players = rows.filter((r) => /^p\d+$/.test(r.id));
@@ -1353,6 +1354,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
           onClose={() => setShareOpen(false)}
           summary={summary}
           contentKey={shownBuilt.contentKey}
+          title={effectiveTitle}
           existing={myReport}
           onExistingChange={props.onRefreshReport}
           onOtherReportStopped={props.onOtherReportStopped}

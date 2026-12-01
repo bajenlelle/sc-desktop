@@ -730,6 +730,16 @@ export function clampReportTitle(title: string): string {
   return title.trim().slice(0, REPORT_TITLE_MAX);
 }
 
+/**
+ * Whether a shared report says something other than the report does now: its
+ * content (reportContentKey), or its title. The title is not in the content
+ * key, so a rename since sharing is compared here, as the database stores it
+ * (clamped, then trimmed again).
+ */
+export function changedSinceSharing(shared: { contentKey: string; title: string }, now: { contentKey: string; title: string }): boolean {
+  return shared.contentKey !== now.contentKey || shared.title !== clampReportTitle(now.title).trim();
+}
+
 // ---------------------------------------------------------------------------
 // The share sheet's preview
 // ---------------------------------------------------------------------------

@@ -3,10 +3,12 @@
  * docs/game-view.md, "Collecting"): the game view's play menu adds a play to
  * a report's section, the target picker lists reports apart, the playlist
  * editor's New report makes a report from a copy of its clips, and Delete
- * report takes a report and its own clips away. Creates
+ * report takes a report and its own clips away; pressed before the editor
+ * knows whether the playlist has a report, it still makes one from a copy,
+ * never a report on the playlist itself. Creates
  * "headless-<port>-<slot> Report target", "… Kept playlist" and deletes them.
  */
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { deleteOwnedPlaylists, expect, newPlaylistWithClips, openLibraryGame, owned, playRows, selectRows, showGameView, test, withAppModule } from "../helpers";
 
 const REPORT = owned("Report target");
@@ -104,4 +106,26 @@ test("the editor's New report makes a report from a copy of the playlist's clips
   await dialog.getByRole("button", { name: "Delete report" }).click();
   await expect(page).toHaveURL(/\/reports$/, { timeout: 30_000 });
   await expect.poll(async () => (await selectRows<{ kind: string }>(page, "playlists", "kind", { name: KEPT })).map((r) => r.kind), { timeout: 15_000 }).toEqual(["playlist", "playlist"]);
+});
+
+test("the editor's Report pressed before the page knows makes a report from a copy, never one on the playlist", { tag: "@alone:report-clips" }, async ({ page }) => {
+  // The editor's own read of each playlist's draft never lands; the press asks again, and that read does.
+  const held: Route[] = [];
+  const seen = new Set<string>();
+  await page.route("**/rest/v1/scouting_report_drafts?*playlist_id=eq.*", (route) => {
+    const id = /playlist_id=eq\.([0-9a-f-]{36})/.exec(route.request().url())?.[1];
+    if (route.request().method() !== "GET" || !id || seen.has(id)) return route.fallback();
+    seen.add(id);
+    held.push(route);
+  });
+  await newPlaylistWithClips(page, KEPT, { count: 1 });
+  const [kept] = await selectRows<{ id: string }>(page, "playlists", "id", { name: KEPT });
+  expect(seen.has(kept.id)).toBe(true);
+  const button = page.getByRole("button", { name: "Report", exact: true });
+  await expect(button).toBeVisible();
+  await button.click();
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+  expect(new URL(page.url()).pathname.split("/").at(-1)).not.toBe(kept.id);
+  await expect.poll(async () => (await selectRows<{ kind: string }>(page, "playlists", "kind", { name: KEPT })).map((r) => r.kind).sort(), { timeout: 15_000 }).toEqual(["playlist", "report"]);
+  for (const route of held) await route.fallback().catch(() => {});
 });
