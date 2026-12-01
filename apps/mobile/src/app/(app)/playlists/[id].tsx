@@ -31,6 +31,11 @@ import { CardStage } from "@/components/player/CardStage";
 import { ActivePill, WatchClipRow, WatchGroupHeader, WatchTextCardRow, useActivePill } from "@/components/WatchClipRow";
 import { WatchCover } from "@/components/watch/WatchCover";
 import { FinishedCard } from "@/components/watch/FinishedCard";
+import { HighlightNudge } from "@/components/watch/HighlightNudge";
+import { canShowNudge, clipsOfPlayer, NUDGE_MIN_CLIPS, nudgeDismissed, nudgeShown } from "@scoutable/shared/lib/highlight-nudge";
+import { loadNudgeMemory, markNudgeShownThisSession, nudgeShownThisSession, updateNudgeMemory, useNudgeMemory } from "@/lib/highlight-nudge-store";
+import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
+import { trackEvent } from "@/lib/analytics";
 import { successHaptic } from "@/lib/haptics";
 import { WatchHeader, type HeaderAction } from "@/components/watch/WatchHeader";
 import { relativeTime } from "@/lib/format";
@@ -125,6 +130,25 @@ export default function WatchScreen() {
   // a success tap, once. Only a live watch counts, never opening a playlist
   // that is already finished (its views come from the server).
   const [finished, setFinished] = useState(false);
+  // Finishing a playlist with the player's own plays in it is the moment to point to My highlights (players only;
+  // the rules on how often are lib/highlight-nudge.ts).
+  const me = useMyLeaguePlayer();
+  const userId = user?.id ?? null;
+  useEffect(() => loadNudgeMemory(userId), [userId]);
+  const nudgeMemory = useNudgeMemory();
+  const myClips = useMemo(
+    () => (me.player ? clipsOfPlayer(items.flatMap((i) => (i.kind === "clip" ? [i.event] : [])), me.player.personId) : 0),
+    [items, me.player],
+  );
+  const [nudge, setNudge] = useState<"hidden" | "shown" | "gone">("hidden");
+  useEffect(() => {
+    if (!finished || nudge !== "hidden" || !isPlayerOnly || !nudgeMemory.loaded || myClips < NUDGE_MIN_CLIPS) return;
+    if (!canShowNudge(nudgeMemory.memory, Date.now(), nudgeShownThisSession())) return;
+    markNudgeShownThisSession();
+    updateNudgeMemory((m) => nudgeShown(m, Date.now()));
+    setNudge("shown");
+    trackEvent("highlights_nudge_shown", { clips: myClips });
+  }, [finished, nudge, isPlayerOnly, nudgeMemory, myClips]);
   const latest = useRef({ progress, clipViews });
   latest.current = { progress, clipViews };
   const onWatched = useCallback(
@@ -367,6 +391,22 @@ export default function WatchScreen() {
             }}
           >
             {finished ? <FinishedCard total={progress.total} color={teamColor} /> : null}
+            {nudge === "shown" ? (
+              <HighlightNudge
+                clips={myClips}
+                color={teamColor}
+                onOpen={() => {
+                  trackEvent("highlights_nudge_opened", { clips: myClips });
+                  setNudge("gone");
+                  router.push("/highlights");
+                }}
+                onDismiss={() => {
+                  trackEvent("highlights_nudge_dismissed", { clips: myClips });
+                  updateNudgeMemory(nudgeDismissed);
+                  setNudge("gone");
+                }}
+              />
+            ) : null}
             <ActivePill style={pill.style} />
             {items.map((item, i) => {
               const group = gameGroups.mode === "headings" ? gameGroups.at.get(i) : undefined;

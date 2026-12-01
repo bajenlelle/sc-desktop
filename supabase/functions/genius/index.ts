@@ -43,6 +43,7 @@ import {
   type PersonRow,
 } from "../../../packages/shared/lib/genius-roster.ts";
 import { seasonPayload } from "../../../packages/shared/lib/season-payload.ts";
+import { hostedPlayerStatsUrl, parseHostedPlayerStats, type HostedSeasonPlayer } from "../../../packages/shared/lib/hosted-stats.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -63,6 +64,10 @@ const SEASON_TTL_MS = 12 * 60 * 60 * 1000;
 // A season whose every fixture is played won't change: keep it a month.
 const SEASON_DONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PAGE_LIMIT = 500; // Warehouse max per page
+// The federation's public season page (player averages): kept per competition, refreshed after this.
+const PLAYER_STATS_TTL_MS = 6 * 60 * 60 * 1000;
+const PLAYER_STATS_MAX_BYTES = 3_000_000;
+const PLAYER_STATS_TIMEOUT_MS = 25_000;
 
 // The league catalogue, and the single source of what this function will
 // fetch. Clients read it through the `leagues` action instead of bundling
@@ -406,6 +411,42 @@ async function loadSeason(admin: SupabaseClient, competitionId: number): Promise
     if (!cached) throw e;
     console.error("[genius] season refresh failed, serving stale:", e instanceof Error ? e.message : String(e));
     return cached.payload as Json;
+  }
+}
+
+/**
+ * Every player's season line in a competition, from the federation's public
+ * statistics page (hosted-stats.ts parses it; it costs no Warehouse quota),
+ * kept per competition in genius_player_stats_cache so a page is read at
+ * most once per PLAYER_STATS_TTL_MS for everyone. A failed refresh serves
+ * the stale copy.
+ */
+async function loadPlayerStats(admin: SupabaseClient, competitionId: number): Promise<Record<string, HostedSeasonPlayer>> {
+  const { data: cached, error: readError } = await admin
+    .from("genius_player_stats_cache")
+    .select("players, fetched_at")
+    .eq("competition_id", competitionId)
+    .maybeSingle();
+  if (readError) throw new Error(`player stats cache read failed: ${readError.message}`);
+  if (cached && Date.now() - new Date(cached.fetched_at).getTime() <= PLAYER_STATS_TTL_MS) {
+    return cached.players as Record<string, HostedSeasonPlayer>;
+  }
+  try {
+    const res = await fetch(hostedPlayerStatsUrl(competitionId), { signal: AbortSignal.timeout(PLAYER_STATS_TIMEOUT_MS) });
+    if (!res.ok) throw new Error(`hosted page ${res.status}`);
+    const html = await res.text();
+    if (html.length > PLAYER_STATS_MAX_BYTES) throw new Error("hosted page too large");
+    const players = Object.fromEntries(parseHostedPlayerStats(html));
+    const fetchedAt = new Date().toISOString();
+    const { error: upsertError } = await admin
+      .from("genius_player_stats_cache")
+      .upsert({ competition_id: competitionId, players, fetched_at: fetchedAt }, { onConflict: "competition_id" });
+    if (upsertError) console.error("[genius] player stats cache upsert failed:", upsertError.message);
+    return players;
+  } catch (e) {
+    if (!cached) throw e;
+    console.error("[genius] player stats refresh failed, serving stale:", e instanceof Error ? e.message : String(e));
+    return cached.players as Record<string, HostedSeasonPlayer>;
   }
 }
 
@@ -776,7 +817,7 @@ Deno.serve(async (req) => {
   const { data: userData, error: userError } = await admin.auth.getUser(jwt);
   if (userError || !userData?.user) return err(401, "not_authenticated");
 
-  let payload: { action?: string; competitionId?: number; matchId?: number };
+  let payload: { action?: string; competitionId?: number; matchId?: number; personId?: string | number };
   try {
     payload = await req.json();
   } catch {
@@ -832,6 +873,16 @@ Deno.serve(async (req) => {
     // signed-in user; the catalogue check above guards the competition.
     if (payload.action === "season") {
       return ok(await loadSeason(admin, competitionId));
+    }
+
+    // One player's season averages (mobile My highlights). Any signed-in
+    // user; the catalogue check above guards the competition. Only that one
+    // player's line goes back, never the whole league's.
+    if (payload.action === "player_season") {
+      const personId = String(payload.personId ?? "");
+      if (!/^[0-9]{1,12}$/.test(personId)) return err(400, "invalid_person");
+      const players = await loadPlayerStats(admin, competitionId);
+      return ok({ player: players[personId] ?? null });
     }
 
     if (payload.action === "match") {

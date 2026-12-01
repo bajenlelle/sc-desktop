@@ -8,12 +8,12 @@
  * colour, then one line on what the player gets, in the watch screen's
  * condensed type. When the player can be found on their team's roster, a
  * trading card greets them as themselves (photo, number, name) with their
- * plays in the club's games as a box-score strip (use-highlights-pitch.ts). The ask is the free download, the upsell happens
+ * league season as a box-score strip (use-highlights-pitch.ts). The ask is the free download, the upsell happens
  * in the desktop app at its quota and watermark gates.
  *
  * App Store 3.1.1 / 3.1.3: this screen reads club and league data only (the
- * team the player picked, its roster, and play counts over the club's games
- * through `my_club_play_counts`), never plan tier or personal-space content,
+ * team the player picked, its roster, and the player's season from the
+ * league's public statistics), never plan tier or personal-space content,
  * and unlocks nothing. No outbound link either: a link to anywhere on
  * scoutable.se is two taps from the price list, and "no calls to action for
  * purchase outside of the app" is the condition the 3.1.3(f) exemption rests
@@ -28,15 +28,15 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Image } from "expo-image";
 import { useIsFocused } from "expo-router";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
-import { playCountCells, playCountContext } from "@scoutable/shared/lib/highlight-pitch";
 import { rgba } from "@scoutable/shared/lib/theme-derived";
 import { MEDIA_BASE, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { useAppTheme, useThemeColors } from "@/lib/theme-context";
 import { displayStyle } from "@/lib/fonts";
 import { trackEvent } from "@/lib/analytics";
 import { timing } from "@/lib/motion";
-import { useHighlightsPitch, type HighlightsPitchPlayer } from "@/lib/use-highlights-pitch";
-import type { ClubPlayCounts } from "@scoutable/shared/lib/highlight-pitch-db";
+import { useHighlightsPitch, type HighlightsPitchPlayer, type SeasonStrip } from "@/lib/use-highlights-pitch";
+import { highlightsOpened } from "@scoutable/shared/lib/highlight-nudge";
+import { updateNudgeMemory, useNudgeMemory } from "@/lib/highlight-nudge-store";
 import { Avatar } from "@/components/Avatar";
 import { StatTiles } from "@/components/report/ReportSectionView";
 import { PlayTile } from "@/components/WatchClipRow";
@@ -77,8 +77,21 @@ export default function HighlightsScreen() {
   const reelWidth = Math.min(260, Math.round(width * 0.58));
   const pitch = useHighlightsPitch();
 
-  // Once per visit, when the lookup has settled, so `personalised` is known.
   const focused = useIsFocused();
+  // Each visit counts (it clears the sidebar's "New" and, after two, retires the nudge card).
+  const nudge = useNudgeMemory();
+  const visitRef = useRef(false);
+  useEffect(() => {
+    if (!focused) {
+      visitRef.current = false;
+      return;
+    }
+    if (!nudge.loaded || visitRef.current) return;
+    visitRef.current = true;
+    updateNudgeMemory(highlightsOpened);
+  }, [focused, nudge.loaded]);
+
+  // Once per visit, when the lookup has settled, so `personalised` is known.
   const sentRef = useRef(false);
   useEffect(() => {
     if (!focused) {
@@ -87,8 +100,8 @@ export default function HighlightsScreen() {
     }
     if (!pitch.loaded || sentRef.current) return;
     sentRef.current = true;
-    trackEvent("highlights_pitch_viewed", { personalised: !!pitch.player, plays: pitch.counts?.plays ?? null });
-  }, [focused, pitch.loaded, pitch.player, pitch.counts]);
+    trackEvent("highlights_pitch_viewed", { personalised: !!pitch.player });
+  }, [focused, pitch.loaded, pitch.player]);
 
   return (
     <Screen title="My highlights" menu contentClassName="gap-6 pb-6">
@@ -114,7 +127,7 @@ export default function HighlightsScreen() {
 
       {pitch.player ? (
         <Animated.View entering={cardIn}>
-          <PlayerCard player={pitch.player} tint={pitch.tint} counts={pitch.counts} />
+          <PlayerCard player={pitch.player} tint={pitch.tint} season={pitch.season} />
         </Animated.View>
       ) : null}
 
@@ -169,14 +182,12 @@ const PHOTO = 64;
 /**
  * The player as themselves, the way a scouting report heads a player: the
  * photo ringed in the team's colour with the number on a disc, the name in
- * the condensed type, the team; then their plays in the club's games as a
- * box-score strip (StatTiles), with how many plays in how many games under it.
+ * the condensed type, the team; then their league season as the report's
+ * box-score strip (StatTiles), "Season averages · … · 12 games" under it.
  */
-function PlayerCard({ player, tint, counts }: { player: HighlightsPitchPlayer; tint: string; counts: ClubPlayCounts | null }) {
+function PlayerCard({ player, tint, season }: { player: HighlightsPitchPlayer; tint: string; season: SeasonStrip | null }) {
   const colors = useThemeColors();
   const photo = playerPhotoUrl(MEDIA_BASE, player.photoKey, "S1");
-  const cells = playCountCells(counts);
-  const context = playCountContext(counts);
   return (
     <View className="mx-4 gap-3 rounded-[16px] bg-card p-3.5" style={{ backgroundColor: rgba(tint, 0.14) }}>
       <View
@@ -242,7 +253,11 @@ function PlayerCard({ player, tint, counts }: { player: HighlightsPitchPlayer; t
           ) : null}
         </View>
       </View>
-      {cells.length > 0 && context ? <StatTiles stats={{ cells, context, asOf: "" }} /> : null}
+      {season && season.cells.length > 0 ? (
+        <Animated.View entering={cardIn}>
+          <StatTiles stats={{ cells: season.cells, context: season.context, asOf: "" }} />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }

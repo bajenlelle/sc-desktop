@@ -167,7 +167,10 @@ export type AnalyticsEvent =
   | "playlist_shared"
   | "highlight_sent_to_phone"
   | "highlight_page_viewed"
-  | "highlights_pitch_viewed" // mobile My highlights, once per visit: personalised (the player was found on their team's roster), plays (their count in the club's games, or null)
+  | "highlights_pitch_viewed" // mobile My highlights, once per visit: personalised (the player was found on their team's roster)
+  | "highlights_nudge_shown" // mobile: the "make it your highlight" card at a finished playlist; clips (the player's clips in it)
+  | "highlights_nudge_opened" // ...its See how, to My highlights
+  | "highlights_nudge_dismissed" // ...its Not now
   | "highlight_saved"
   | "invite_link_viewed"
   | "invite_link_copied"

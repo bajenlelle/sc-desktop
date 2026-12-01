@@ -1,8 +1,13 @@
 /**
- * Copy for the mobile My highlights screen's personal card. Pure, so it is
- * tested here; the counts come from `getMyClubPlayCounts` (highlight-pitch-db.ts).
+ * The mobile My highlights screen's personal card: the player's league season
+ * as a box-score strip (the scouting report's season card, built the same
+ * way), and the older club-count copy. Pure, so it is tested here.
  */
 import type { ClubPlayCounts } from "./highlight-pitch-db";
+import type { HostedSeasonPlayer } from "./hosted-stats";
+import type { League } from "../types/league";
+import { cardContent, type StatsCardSeason } from "./stats-card";
+import { makeSeasonCard } from "./stats-card-data";
 
 function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -39,4 +44,27 @@ export function playCountCells(c: ClubPlayCounts | null | undefined): { label: s
   ]
     .filter((x) => x.value > 0)
     .map((x) => ({ label: x.label, value: String(x.value) }));
+}
+
+/** The Genius competition a roster season belongs to, named as a stats card names it; null outside the catalogue. */
+export function rosterCompetition(leagues: League[], leagueId: string, seasonId: string): StatsCardSeason | null {
+  const league = leagues.find((l) => l.id === leagueId && l.provider !== "profixio");
+  const season = league?.seasons.find((s) => s.id === seasonId && s.provider !== "profixio");
+  if (!league || !season || !season.competitionId) return null;
+  return { competitionId: season.competitionId, leagueId, seasonId, label: `${league.name} ${season.label}` };
+}
+
+/**
+ * The player's season as the strip under their card: the same cells and
+ * context line a scouting report's season card shows ("Season averages ·
+ * Superettan Herr 2026/27 · 12 games"; PTS first, then what stands out).
+ */
+export function seasonStrip(
+  season: StatsCardSeason,
+  player: { personId: string; name: string; number: string | null; teamName: string | null },
+  line: HostedSeasonPlayer,
+): { cells: { label: string; value: string }[]; context: string } {
+  const card = makeSeasonCard(season, { id: player.personId, name: player.name, number: player.number, teamId: null, teamName: player.teamName ?? "" }, line);
+  const content = cardContent(card);
+  return { cells: content.cells, context: content.context };
 }
