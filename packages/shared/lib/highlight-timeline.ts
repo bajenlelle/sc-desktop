@@ -145,3 +145,35 @@ export function splitClip(doc: HighlightProjectDoc, id: string, at: number, newI
   items.splice(index, 1, first, second);
   return { ...doc, items };
 }
+
+/** One effect on a clip's Effects lane: where it is, in the clip's source seconds. */
+export interface LaneSpan {
+  id: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * Which row of a clip's Effects lane each effect goes on: the first row it doesn't overlap anything already on,
+ * so effects that share a moment (a zoom during slow motion) stack and the rest stay on one row.
+ */
+export function laneRows(spans: readonly LaneSpan[], maxRows = 3): Map<string, number> {
+  const rows: LaneSpan[][] = [];
+  const out = new Map<string, number>();
+  for (const s of [...spans].sort((a, b) => a.from - b.from || a.to - b.to)) {
+    let r = rows.findIndex((row) => row.every((x) => s.from >= x.to - 1e-6 || s.to <= x.from + 1e-6));
+    if (r < 0) r = rows.length < maxRows ? rows.length : maxRows - 1;
+    (rows[r] ??= []).push(s);
+    out.set(s.id, r);
+  }
+  return out;
+}
+
+/** A clip's effects as lane spans: slow motion, frames held (a moment, given a little room), zooms. */
+export function clipLaneSpans(clip: Pick<HighlightClipItem, "slows" | "drawings" | "zooms">): LaneSpan[] {
+  return [
+    ...(clip.slows ?? []).map((s) => ({ id: s.id, from: s.t, to: s.t + s.length })),
+    ...(clip.drawings ?? []).map((d) => ({ id: d.id, from: d.t - 0.05, to: d.t + 0.05 })),
+    ...(clip.zooms ?? []).map((z) => ({ id: z.id, from: z.from, to: z.to })),
+  ];
+}

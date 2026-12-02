@@ -126,7 +126,7 @@ export function EffectsSection({
         </div>
       ))}
       {slows.map((s) => (
-        <div key={s.id} className="flex flex-col gap-1.5 rounded-md bg-fill-1 p-2 text-sm" aria-label="Slow motion">
+        <div key={s.id} className="flex flex-col gap-1.5 rounded-md bg-fill-1 p-2 text-sm" aria-label="Slow motion" data-inspector-slow={s.id}>
           <div className="flex items-center gap-1">
             <span className="min-w-0 flex-1 truncate">Slow motion from {seconds(s.t - clip.in)}</span>
             <Button variant="ghost" size="icon-xs" aria-label="Remove slow motion" onClick={() => onSlows(slows.filter((x) => x.id !== s.id))}><X /></Button>
