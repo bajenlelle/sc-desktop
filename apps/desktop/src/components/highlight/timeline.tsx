@@ -1,0 +1,508 @@
+/**
+ * The highlight's timeline: every clip as a block as long as it plays, end to end with no gaps, over a ruler of the
+ * whole video, with the playhead across both (2026-12-02, the highlight editor, step 5).
+ *
+ * - A block shows its game's frames (lib/highlight-filmstrips.ts), cut to the 9:16 window when the video is 9:16.
+ * - Drag a block to move it: the others make room (framer's Reorder), and the new order is one step of the history.
+ * - Drag a block's edge to trim it. The edge follows the pointer from where it was grabbed; the end moves the rest
+ *   of the video with it, the start keeps the block's end where it is and the rest closes up when it's let go. The
+ *   game's footage beyond the clip shows dimmed while an edge moves, the preview shows the frame under the edge,
+ *   and the edge snaps to the playhead and to the play's own moment.
+ * - Click a block to select it with the playhead where it was clicked; double-click to zoom to it.
+ * - The ruler and the empty track scrub. ⌘ or pinch zooms around the pointer; Fit shows the whole video.
+ *
+ * Positions are written outside React while things move (the playhead every frame); React lays out the blocks.
+ */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { animate, Reorder, useDragControls } from "framer-motion";
+import { Minus, Plus, Scissors } from "lucide-react";
+import { cxAt } from "@scoutable/shared/lib/crop-path";
+import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
+import { clipKeyframes, type HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
+import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
+import { clampPps, fitScale, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
+import type { StoredMatch } from "@scoutable/shared/types/match";
+import { formatLength } from "@/components/highlight/highlight-parts";
+import { subjectPlayName } from "@/components/highlight/plays-panel";
+import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useFilmstrip } from "@/lib/highlight-filmstrips";
+import { springs, useReducedMotionSafe } from "@/lib/motion";
+import type { SequencePlayer } from "@/lib/sequence-player";
+import { cn } from "@/lib/utils";
+
+const TRACK_H = 72;
+const RULER_H = 20;
+const PAD = 12;
+/** Footage shown beyond a clip's edges while one moves, seconds. */
+const BEYOND = 8;
+/** An edge snaps within this many pixels. */
+const SNAP_PX = 8;
+
+interface Trim {
+  id: string;
+  edge: "in" | "out";
+  value: number;
+}
+
+export function Timeline({
+  clips,
+  sequence,
+  player,
+  selected,
+  playing,
+  vertical,
+  matchById,
+  missingVideo,
+  playOf,
+  framing,
+  sourceDuration,
+  inactive = false,
+  onSelect,
+  onReorder,
+  onTrim,
+  onSplit,
+}: {
+  clips: HighlightClipItem[];
+  /** The preview's sequence: where each clip sits and how long it plays. */
+  sequence: Sequence;
+  player: SequencePlayer;
+  selected: string | null;
+  playing: string | null;
+  vertical: boolean;
+  matchById: ReadonlyMap<string, StoredMatch>;
+  missingVideo: ReadonlySet<string>;
+  playOf: (playKey: string | null) => SubjectPlay | undefined;
+  framing: ReadonlySet<string>;
+  /** How long a game's video is, seconds, when known. */
+  sourceDuration: (matchId: string) => number | undefined;
+  /** The preview shows something else (a game being cut from): no playhead, nothing to press. */
+  inactive?: boolean;
+  onSelect: (id: string) => void;
+  onReorder: (ids: string[]) => void;
+  onTrim: (id: string, ends: { in?: number; out?: number }) => void;
+  onSplit: () => void;
+}) {
+  const reduced = useReducedMotionSafe();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef<HTMLDivElement>(null);
+  const [pps, setPps] = useState(20);
+  const zoomed = useRef(false);
+  const [trim, setTrim] = useState<Trim | null>(null);
+  const [dragOrder, setDragOrder] = useState<string[] | null>(null);
+  const dragOrderRef = useRef<string[] | null>(null);
+  const dragging = useRef(false);
+
+  const duration = sequence.duration;
+  const byId = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);
+  const ids = dragOrder ?? clips.map((c) => c.id);
+  useEffect(() => {
+    setDragOrder(null);
+    dragOrderRef.current = null;
+  }, [clips]);
+
+  // Fit the whole video until the user zooms.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || zoomed.current) return;
+    const fit = () => setPps(fitScale(duration, el.clientWidth, PAD * 2 + 80));
+    fit();
+    const observer = new ResizeObserver(() => !zoomed.current && fit());
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [duration]);
+
+  const zoomTo = useCallback((nextPps: number, anchorX?: number, smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    zoomed.current = true;
+    const anchor = anchorX ?? el.clientWidth / 2;
+    const target = zoomAround({ pps, scrollLeft: el.scrollLeft }, nextPps, anchor);
+    if (!smooth || reduced) {
+      setPps(target.pps);
+      requestAnimationFrame(() => { el.scrollLeft = target.scrollLeft; });
+      return;
+    }
+    const from = { pps, scroll: el.scrollLeft };
+    animate(0, 1, {
+      ...springs.standard,
+      onUpdate: (k) => {
+        setPps(from.pps + (target.pps - from.pps) * k);
+        el.scrollLeft = from.scroll + (target.scrollLeft - from.scroll) * k;
+      },
+    });
+  }, [pps, reduced]);
+
+  const fit = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    zoomed.current = false;
+    setPps(fitScale(duration, el.clientWidth, PAD * 2 + 80));
+    el.scrollLeft = 0;
+  };
+
+  // ⌘-scroll and pinch zoom around the pointer (WebView2 sends a wheel with ctrlKey; WKWebView a gesture).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      zoomTo(pps * Math.exp(-e.deltaY * 0.01), e.clientX - rect.left);
+    };
+    let base = pps;
+    const onStart = (e: Event) => {
+      e.preventDefault();
+      base = pps;
+    };
+    const onChange = (e: Event) => {
+      e.preventDefault();
+      const g = e as Event & { scale: number; clientX: number };
+      const rect = el.getBoundingClientRect();
+      zoomTo(base * g.scale, (g.clientX ?? rect.left + rect.width / 2) - rect.left);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    el.addEventListener("gesturestart", onStart);
+    el.addEventListener("gesturechange", onChange);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      el.removeEventListener("gesturestart", onStart);
+      el.removeEventListener("gesturechange", onChange);
+    };
+  }, [pps, zoomTo]);
+
+  // The playhead, every frame; while playing it keeps itself in view.
+  useEffect(() => {
+    let raf = 0;
+    let last = -1;
+    const tick = () => {
+      const x = PAD + player.time() * pps;
+      if (x !== last && playheadRef.current) {
+        playheadRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
+        last = x;
+        const el = scrollRef.current;
+        if (el && player.getSnapshot().playing && (x < el.scrollLeft || x > el.scrollLeft + el.clientWidth - 40)) {
+          el.scrollLeft = Math.max(0, x - el.clientWidth * 0.2);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [player, pps]);
+
+  const scrubAt = (clientX: number) => {
+    const el = scrollRef.current!;
+    const rect = el.getBoundingClientRect();
+    player.seek((clientX - rect.left + el.scrollLeft - PAD) / pps);
+  };
+  const scrubbing = useRef<number | null>(null);
+  const scrubHandlers = {
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button !== 0 || e.target !== e.currentTarget) return;
+      player.pause();
+      scrubbing.current = e.pointerId;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      scrubAt(e.clientX);
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      if (scrubbing.current === e.pointerId) scrubAt(e.clientX);
+    },
+    onPointerUp: () => {
+      scrubbing.current = null;
+    },
+  };
+
+  const ticks = useMemo(() => rulerTicks(pps, duration), [pps, duration]);
+  const width = PAD * 2 + duration * pps + 80;
+  const endCard = [...sequence.itemRange.entries()].find(([id]) => !byId.has(id));
+  const playheadSource = () => {
+    const snap = player.getSnapshot();
+    return snap.itemId ? player.pictureTime() : null;
+  };
+
+  return (
+    <div className={cn("flex flex-col", inactive && "pointer-events-none opacity-50")} aria-label="Timeline" role="region">
+      <div className="flex h-9 items-center gap-1 px-3">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="sm" onClick={onSplit} disabled={clips.length === 0}>
+              <Scissors />
+              Split
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">Split the clip at the playhead <Kbd>S</Kbd></TooltipContent>
+        </Tooltip>
+        <span className="flex-1" />
+        <Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => zoomTo(pps / 1.5, undefined, true)}><Minus /></Button>
+        <Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => zoomTo(pps * 1.5, undefined, true)}><Plus /></Button>
+        <Button variant="ghost" size="xs" onClick={fit}>Fit</Button>
+      </div>
+      <div ref={scrollRef} className="relative overflow-x-auto overflow-y-hidden pb-2" data-pps={pps.toFixed(2)}>
+        <div className="relative" style={{ width }}>
+          <div className="relative cursor-pointer select-none" style={{ height: RULER_H }} {...scrubHandlers} aria-label="Ruler">
+            {ticks.map((t) => (
+              <span key={t.t} className="pointer-events-none absolute bottom-0" style={{ left: PAD + t.t * pps }}>
+                <span className={cn("absolute bottom-0 w-px", t.major ? "h-2 bg-muted-foreground/60" : "h-1 bg-muted-foreground/30")} />
+                {t.major && <span className="absolute bottom-2 left-1 text-[10px] text-muted-foreground nums">{rulerLabel(t.t)}</span>}
+              </span>
+            ))}
+          </div>
+          <div className="relative flex" style={{ height: TRACK_H, paddingLeft: PAD }} {...scrubHandlers}>
+            <Reorder.Group
+              as="div"
+              axis="x"
+              values={ids}
+              onReorder={(next) => {
+                dragOrderRef.current = next;
+                setDragOrder(next);
+              }}
+              className="flex h-full"
+            >
+              {ids.flatMap((id) => {
+                const clip = byId.get(id);
+                const range = sequence.itemRange.get(id);
+                if (!clip) return [];
+                const seconds = range ? range[1] - range[0] : clip.out - clip.in;
+                return [
+                  <TimelineClip
+                    key={id}
+                    clip={clip}
+                    seconds={seconds}
+                    pps={pps}
+                    reduced={reduced}
+                    selected={selected === id}
+                    playing={playing === id}
+                    vertical={vertical}
+                    match={matchById.get(clip.source.matchId)}
+                    missing={missingVideo.has(clip.source.matchId)}
+                    play={playOf(clip.source.playKey)}
+                    framing={!!clip.source.playKey && framing.has(clip.source.playKey)}
+                    trim={trim?.id === id ? trim : null}
+                    sourceDuration={sourceDuration(clip.source.matchId)}
+                    snapTargets={() => {
+                      const at = playheadSource();
+                      return [...(at !== null && player.getSnapshot().itemId === id ? [at] : []), ...(clip.source.anchorAt !== null ? [clip.source.anchorAt] : [])];
+                    }}
+                    onDragStart={() => { dragging.current = true; }}
+                    onDragEnd={() => {
+                      window.setTimeout(() => { dragging.current = false; }, 100);
+                      const next = dragOrderRef.current;
+                      if (next && next.some((x, k) => x !== clips[k]?.id)) onReorder(next);
+                      else setDragOrder(null);
+                    }}
+                    onClick={(offsetSeconds) => {
+                      if (dragging.current) return;
+                      onSelect(id);
+                      if (range) player.seek(range[0] + Math.min(seconds - 0.04, Math.max(0, offsetSeconds)));
+                    }}
+                    onDoubleClick={() => {
+                      const el = scrollRef.current;
+                      if (!el || !range) return;
+                      const target = clampPps((el.clientWidth - 160) / Math.max(1, seconds));
+                      zoomed.current = true;
+                      const from = { pps, scroll: el.scrollLeft };
+                      const toScroll = Math.max(0, PAD + range[0] * target - 80);
+                      animate(0, 1, {
+                        ...(reduced ? { duration: 0 } : springs.standard),
+                        onUpdate: (k) => {
+                          setPps(from.pps + (target - from.pps) * k);
+                          el.scrollLeft = from.scroll + (toScroll - from.scroll) * k;
+                        },
+                      });
+                    }}
+                    onTrimMove={(t) => {
+                      setTrim(t);
+                      const file = matchById.get(clip.source.matchId)?.videoUrl;
+                      if (file) player.peek(id, file, t.edge === "in" ? t.value : t.value - 0.04);
+                    }}
+                    onTrimEnd={(t) => {
+                      setTrim(null);
+                      if (t) onTrim(id, { [t.edge]: t.value });
+                      const start = sequence.itemRange.get(id)?.[0];
+                      if (start !== undefined) player.seek(start);
+                    }}
+                  />,
+                ];
+              })}
+            </Reorder.Group>
+            {endCard && (
+              <div className="ml-px flex h-full shrink-0 items-center justify-center rounded-md bg-fill-2 text-[11px] text-muted-foreground" style={{ width: (endCard[1][1] - endCard[1][0]) * pps }} title="End card">
+                {(endCard[1][1] - endCard[1][0]) * pps > 50 ? "End card" : ""}
+              </div>
+            )}
+          </div>
+          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + TRACK_H }} aria-hidden>
+            <div className="absolute -left-[5px] top-0 size-2.5 rounded-full bg-destructive" />
+            <div className="absolute left-0 top-0 h-full w-px -translate-x-1/2 bg-destructive" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function TimelineClip({
+  clip,
+  seconds,
+  pps,
+  reduced,
+  selected,
+  playing,
+  vertical,
+  match,
+  missing,
+  play,
+  framing,
+  trim,
+  sourceDuration,
+  snapTargets,
+  onDragStart,
+  onDragEnd,
+  onClick,
+  onDoubleClick,
+  onTrimMove,
+  onTrimEnd,
+}: {
+  clip: HighlightClipItem;
+  /** How long it plays in the video. */
+  seconds: number;
+  pps: number;
+  reduced: boolean;
+  selected: boolean;
+  playing: boolean;
+  vertical: boolean;
+  match: StoredMatch | undefined;
+  missing: boolean;
+  play: SubjectPlay | undefined;
+  framing: boolean;
+  trim: Trim | null;
+  sourceDuration: number | undefined;
+  snapTargets: () => number[];
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onClick: (offsetSeconds: number) => void;
+  onDoubleClick: () => void;
+  onTrimMove: (t: Trim) => void;
+  onTrimEnd: (t: Trim | null) => void;
+}) {
+  const controls = useDragControls();
+  const file = match?.videoUrl && !missing ? match.videoUrl : null;
+  const strip = useFilmstrip(file, clip.in - BEYOND, clip.out + BEYOND);
+  // The clip as it is now, the edge being dragged included.
+  const a = trim?.edge === "in" ? trim.value : clip.in;
+  const b = trim?.edge === "out" ? trim.value : clip.out;
+  // Played length scales with the edit (a slowed clip keeps its stretch).
+  const stretch = clip.out > clip.in ? seconds / (clip.out - clip.in) : 1;
+  const w = Math.max(6, (b - a) * stretch * pps);
+  // Dragging the start keeps the end where it is: the block grows or shrinks to the left.
+  const shift = trim?.edge === "in" ? (clip.in - a) * stretch * pps : 0;
+  const kfs = clipKeyframes(clip);
+  const name = play ? subjectPlayName(play) : "Clip";
+  const grab = useRef<{ pointerId: number; x: number; value: number; edge: "in" | "out" } | null>(null);
+
+  const edgeDown = (edge: "in" | "out") => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    grab.current = { pointerId: e.pointerId, x: e.clientX, value: edge === "in" ? clip.in : clip.out, edge };
+  };
+  const edgeMove = (e: React.PointerEvent) => {
+    const g = grab.current;
+    if (!g || g.pointerId !== e.pointerId) return;
+    const limits = trimLimits(clip, g.edge, sourceDuration);
+    const raw = g.value + (e.clientX - g.x) / (pps * stretch);
+    const snapped = snapTo(raw, snapTargets(), SNAP_PX / (pps * stretch));
+    onTrimMove({ id: clip.id, edge: g.edge, value: Math.round(Math.min(limits.max, Math.max(limits.min, snapped)) * 1000) / 1000 });
+  };
+  const edgeUp = (e: React.PointerEvent) => {
+    const g = grab.current;
+    grab.current = null;
+    if (!g || g.pointerId !== e.pointerId) return;
+    onTrimEnd(trim && Math.abs(trim.value - g.value) > 0.001 ? trim : null);
+  };
+
+  return (
+    <Reorder.Item
+      as="div"
+      value={clip.id}
+      dragListener={false}
+      dragControls={controls}
+      transition={reduced ? { duration: 0 } : springs.standard}
+      whileDrag={{ scale: 1.03, zIndex: 30 }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      className={cn("relative h-full shrink-0 px-px", trim && "z-10")}
+      style={{ width: w + 2, marginLeft: -shift }}
+      data-clip-id={clip.id}
+      data-crop={clip.crop.mode}
+      data-selected={selected || undefined}
+    >
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label={play ? `${name}, ${formatLength(clip.out - clip.in)}` : name}
+        aria-pressed={selected}
+        onPointerDown={(e) => {
+          if (e.button === 0) controls.start(e);
+        }}
+        onClick={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect();
+          onClick((e.clientX - rect.left) / pps);
+        }}
+        onDoubleClick={onDoubleClick}
+        className={cn(
+          "group/clip relative h-full cursor-grab touch-none rounded-md bg-fill-2 active:cursor-grabbing",
+          trim ? "overflow-visible" : "overflow-hidden",
+          selected && "ring-2 ring-primary",
+        )}
+      >
+        {strip.map((f) => {
+          const left = (f.t - a) * stretch * pps;
+          const outside = f.t + 1 <= a || f.t >= b;
+          if (!trim && outside) return null;
+          return (
+            <img
+              key={f.t}
+              src={f.url}
+              alt=""
+              draggable={false}
+              className={cn("pointer-events-none absolute top-0 h-full object-cover", outside && "opacity-30 grayscale")}
+              style={{ left, width: Math.max(1, stretch * pps) + 0.5, objectPosition: vertical ? `${cxAt(kfs, f.t + 0.5) * 100}% 50%` : "50% 50%" }}
+            />
+          );
+        })}
+        <div className={cn("pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset", selected ? "ring-transparent" : "ring-black/10 dark:ring-white/10")} />
+        <span className="pointer-events-none absolute top-1 left-1.5 max-w-[calc(100%-12px)] truncate rounded bg-black/55 px-1 text-[10px] leading-4 font-medium text-white">
+          {name}
+          <span className="font-normal text-white/70 nums"> {formatLength(b - a)}</span>
+        </span>
+        {framing && <span className="pointer-events-none absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">Framing…</span>}
+        {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
+        {(["in", "out"] as const).map((edge) => (
+          <div
+            key={edge}
+            role="slider"
+            aria-label={edge === "in" ? `Start of ${name}` : `End of ${name}`}
+            aria-valuenow={edge === "in" ? a : b}
+            tabIndex={-1}
+            onPointerDown={edgeDown(edge)}
+            onPointerMove={edgeMove}
+            onPointerUp={edgeUp}
+            onPointerCancel={edgeUp}
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              "absolute top-0 z-10 flex h-full w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/clip:opacity-100",
+              edge === "in" ? "left-0" : "right-0",
+              (selected || trim?.edge === edge) && "opacity-100",
+            )}
+          >
+            <span className="h-7 w-1 rounded-full bg-white shadow ring-1 ring-black/20" />
+          </div>
+        ))}
+      </div>
+    </Reorder.Item>
+  );
+}

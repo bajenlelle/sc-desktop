@@ -82,6 +82,8 @@ export class SequencePlayer {
   private vfc = 0;
   private vfcOn: HTMLVideoElement | null = null;
   private scrub: { file: string; source: number } | null = null;
+  /** A frame shown outside the sequence (peek): under a trim handle. */
+  private peeking: { itemId: string; t: number } | null = null;
   private scrubRaf = 0;
   private listeners = new Set<() => void>();
   private snapshot: SequenceSnapshot;
@@ -133,6 +135,7 @@ export class SequencePlayer {
 
   /** The source second on screen (for the crop window); null on a card. */
   pictureTime(): number | null {
+    if (this.peeking) return this.peeking.t;
     const span = this.seq.spans[this.index];
     if (!span || span.kind === "card") return null;
     if (this.mode === "bridge" && this.bridge) return this.bridge.target;
@@ -156,6 +159,7 @@ export class SequencePlayer {
 
   play() {
     if (this.seq.spans.length === 0 || this.wantPlaying) return;
+    this.peeking = null;
     if (this.t >= this.seq.duration - 0.01) this.t = 0;
     const at = locate(this.seq, this.t)!;
     this.wantPlaying = true;
@@ -177,6 +181,7 @@ export class SequencePlayer {
 
   /** Go to a second of the whole: playing goes on from there, paused shows the frame there. */
   seek(t: number) {
+    this.peeking = null;
     this.t = Math.min(Math.max(t, 0), this.seq.duration);
     const at = locate(this.seq, this.t);
     if (!at) {
@@ -196,6 +201,18 @@ export class SequencePlayer {
       this.flushScrub();
     }
     this.emit();
+  }
+
+  /**
+   * Shows source second `t` of `file` as the clip `itemId`, whether or not the sequence reaches it: the frame under
+   * a trim handle being dragged past the clip's end. Pauses; a seek or play ends it. At most one seek a frame.
+   */
+  peek(itemId: string, file: string, t: number) {
+    if (this.wantPlaying) this.stop();
+    this.peeking = { itemId, t };
+    this.scrub = { file, source: Math.max(0, t) };
+    if (!this.scrubRaf) this.scrubRaf = requestAnimationFrame(this.flushScrub);
+    if (this.snapshot.itemId !== itemId) this.emit();
   }
 
   /** The elements were given back (release-video.ts): nothing is loaded any more. */
@@ -473,8 +490,8 @@ export class SequencePlayer {
       mode: this.mode,
       playing: this.wantPlaying,
       index: this.index,
-      itemId: span?.itemId ?? null,
-      spanKind: span?.kind ?? null,
+      itemId: this.peeking?.itemId ?? span?.itemId ?? null,
+      spanKind: this.peeking ? "play" : (span?.kind ?? null),
       bridge: this.bridge ? { file: this.bridge.file, at: this.bridge.target } : null,
       holdDrawingId: this.mode === "hold" && span?.kind === "hold" ? span.drawingId : null,
       active: this.active,
