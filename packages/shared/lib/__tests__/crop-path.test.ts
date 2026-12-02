@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CropKeyframe } from "../crop-path";
-import { clampCx, cropWidthFrac, cxAt, DEFAULT_CX, shiftKeyframes, toSegmentKeyframes } from "../crop-path";
+import { clampCx, cropTranslateX, cropWidthFrac, cxAt, DEFAULT_CX, shiftKeyframes, toSegmentKeyframes } from "../crop-path";
 
 const kf = (t: number, cx: number): CropKeyframe => ({ t, cx });
 
@@ -73,6 +73,25 @@ describe("clampCx", () => {
   it("pins the center at 0.5 when the window spans the full frame", () => {
     expect(clampCx(0.1, 1)).toBe(0.5);
     expect(clampCx(0.9, 1.5)).toBe(0.5);
+  });
+});
+
+describe("cropTranslateX", () => {
+  // A 1920x1080 frame drawn 640 px wide and 360 high; its 9:16 window is 202.5 px wide.
+  const w = cropWidthFrac(1920, 1080);
+  const viewport = 202.5;
+
+  it("puts the window's centre on the viewport's centre", () => {
+    expect(cropTranslateX(0.5, w, 640, viewport)).toBeCloseTo(-218.75, 6);
+  });
+
+  it("stops at the frame's edges, as the export does", () => {
+    expect(cropTranslateX(0, w, 640, viewport)).toBeCloseTo(0, 6);
+    expect(cropTranslateX(1, w, 640, viewport)).toBeCloseTo(viewport - 640, 6);
+  });
+
+  it("doesn't move a frame that is the viewport's own width", () => {
+    expect(cropTranslateX(0.2, 1, 300, 300)).toBe(0);
   });
 });
 
