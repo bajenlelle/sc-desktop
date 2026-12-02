@@ -9,6 +9,7 @@ import { frameHighlight, SILENT_FRAME_ERRORS, type FramedClip } from "@scoutable
 import { FRAME_SAMPLE_WIDTH } from "@scoutable/shared/lib/highlight-framing";
 import type { HighlightCandidate } from "@scoutable/shared/lib/highlight-picks";
 import { trackEvent } from "@/lib/analytics";
+import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
 import { createClient } from "@/lib/supabase/client";
 import { grabFramesParallel, probeVideo, type VideoProbe } from "./video-frames";
@@ -33,6 +34,8 @@ export interface FrameAllOptions {
 
 /** Frames every job, three at a time, and returns the outcomes in job order. Stops starting new ones when aborted. */
 export async function frameHighlightClips(jobs: FrameJob[], opts: FrameAllOptions = {}): Promise<FrameOutcome[]> {
+  // Switched off for this build (VITE_HIGHLIGHT_FRAMING=off): no frame is grabbed or sent.
+  if (!highlightFramingEnabled()) return jobs.map((j) => ({ key: j.candidate.key, ok: false, error: "framing_disabled" }));
   const supabase = createClient();
   const probes = new Map<string, Promise<VideoProbe>>();
   const probe = (path: string) => {
