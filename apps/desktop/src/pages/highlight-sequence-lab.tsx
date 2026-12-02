@@ -280,7 +280,7 @@ export function HighlightSequenceLabPage() {
 
   return (
     <Page>
-      <Toolbar variant="static" title="Sequence lab" subtitle={data ? [data.who, ...data.games].join(" · ") : "Measuring the highlight preview"} />
+      <Toolbar variant="static" back={{ path: "/highlights", label: "Highlights" }} title="Sequence lab" subtitle={data ? [data.who, ...data.games].join(" · ") : "Measuring the highlight preview"} />
       {load.state !== "ready" ? (
         <p className="px-6 py-8 text-sm text-muted-foreground" aria-busy={load.state === "loading"}>
           {load.state === "loading" ? "Loading your games…" : load.why}
