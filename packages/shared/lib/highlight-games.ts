@@ -19,27 +19,51 @@ export interface GamePlayer {
   teamName: string;
   /** How many of the games they appear in. */
   games: number;
+  /** Their plays in these games that a highlight can show (`subjectPlays`): every suggestion, assist and rebound. */
+  plays: number;
 }
 
 type GameWithEvents = Pick<StoredMatch, "id" | "date" | "homeTeam" | "awayTeam" | "syncPoint" | "videoUrl"> & { events: PlayByPlayEvent[] };
 
-/** Everyone with a play in these games, the most games first, then by name. */
+/** Everyone with a play in these games, the most games first, then the most plays, then by name. */
 export function playersInGames(games: GameWithEvents[]): GamePlayer[] {
+  return collectPlayers(games, () => true);
+}
+
+/** The players whose plays `keep` accepts, counted over whole games (a steal's basket and an and-one read the game). */
+function collectPlayers(games: GameWithEvents[], keep: (g: GameWithEvents, e: PlayByPlayEvent) => boolean): GamePlayer[] {
   const byId = new Map<string, GamePlayer>();
   for (const g of games) {
     const seen = new Set<string>();
     for (const e of g.events) {
       const id = personKey(e);
       if (!e.player || !id) continue;
-      if (seen.has(id)) continue;
+      if (seen.has(id) || !keep(g, e)) continue;
       seen.add(id);
       const teamName = e.eventTeam?.teamName || (e.player.teamNumber === 2 ? g.awayTeam.name : g.homeTeam.name);
+      const plays = subjectPlays(g, id).length;
       const p = byId.get(id);
-      if (p) p.games += 1;
-      else byId.set(id, { personId: id, name: playerName(e), number: e.player.pno ? String(e.player.pno) : null, teamName, games: 1 });
+      if (p) {
+        p.games += 1;
+        p.plays += plays;
+      } else {
+        byId.set(id, { personId: id, name: playerName(e), number: e.player.pno ? String(e.player.pno) : null, teamName, games: 1, plays });
+      }
     }
   }
-  return [...byId.values()].sort((a, b) => b.games - a.games || a.name.localeCompare(b.name));
+  return [...byId.values()].sort((a, b) => b.games - a.games || b.plays - a.plays || a.name.localeCompare(b.name));
+}
+
+/**
+ * Which team in these games is the account's own: the one in the most of them. A tie (one game, say) can't tell, so
+ * it goes to `preferred` (the space's "Your team", by its name in the games) when that is one of the tied, else null.
+ */
+export function ownTeamGuess(games: readonly Pick<GameWithEvents, "homeTeam" | "awayTeam">[], preferred?: string | null): string | null {
+  const teams = teamsInGames(games);
+  if (teams.length === 0) return null;
+  const top = teams.filter((t) => t.games === teams[0].games);
+  if (top.length === 1) return top[0].name;
+  return preferred && top.some((t) => t.name === preferred) ? preferred : null;
 }
 
 export interface MyGame {
@@ -128,13 +152,12 @@ export function myGames(games: GameWithEvents[], personId: string): MyGame[] {
   return subjectGames(games, { kind: "player", personKey: personId });
 }
 
-/** The team's players in these games (by the side it played on in each), the most games first, then by name. */
+/** The team's players in these games (by the side it played on in each), the most games first, then the most plays. */
 export function teamPlayers(games: GameWithEvents[], teamName: string): GamePlayer[] {
-  const theirs = games.flatMap((g) => {
+  return collectPlayers(games, (g, e) => {
     const side = teamSide(g, teamName);
-    return side === null ? [] : [{ ...g, events: g.events.filter((e) => e.player?.teamNumber === side) }];
-  });
-  return playersInGames(theirs).map((p) => ({ ...p, teamName }));
+    return side !== null && e.player?.teamNumber === side;
+  }).map((p) => ({ ...p, teamName }));
 }
 
 /** The teams in these games, the most games first, then by name. */

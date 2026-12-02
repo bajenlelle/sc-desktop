@@ -10,7 +10,7 @@
  * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
  * A coach's highlights (step 10) run in the helpers' made-up club (addSecondSpace), whose reads of its games are
  * answered with the account's own (the club has none on staging).
- * Screenshots: highlights-<browser>-club, -team-recap, -potg, -new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects, -sound.
+ * Screenshots: highlights-<browser>-who, -who-cards, -club, -plays-of, -team-recap, -potg, -new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects, -sound.
  */
 import type { Page } from "@playwright/test";
 import { addSecondSpace, expect, OTHER_SPACE, selectRows, shot, switchSpace, test, waitForQuiet } from "../helpers";
@@ -109,10 +109,10 @@ async function answerNative(page: Page) {
 
 /** Everything the pages read that this spec answers: who the account is, the videos, framing, the projects. */
 async function setUp(page: Page, opts: { framing: boolean }) {
-  let savedPlayer = false;
+  let savedPlayer: { person_id: string } | null = null;
   await page.route("**/rest/v1/my_players*", async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: "null" });
-    savedPlayer = true;
+    savedPlayer = route.request().postDataJSON() as { person_id: string };
     return route.fulfill({ status: 201, contentType: "application/json", body: "[]" });
   });
   // The games' own videos aren't on this computer: answer their Range probes as present.
@@ -140,14 +140,92 @@ async function setUp(page: Page, opts: { framing: boolean }) {
 
   await expect(page.getByRole("heading", { level: 1, name: "Highlights" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Who are you?" })).toBeVisible({ timeout: 30_000 });
-  // The player with the most games is first.
-  await page.locator("section").filter({ has: page.getByRole("heading") }).getByRole("button").first().click();
-  await expect.poll(() => savedPlayer, { message: "picking a player saves it", timeout: 15_000 }).toBe(true);
+  // The account's team (the one in most of its games) comes first as cards, the other teams folded. The test
+  // account's games are each against another team, so it can't be told there: then everyone is listed by team.
+  const first = page.getByRole("option").first();
+  await expect(first).toBeVisible();
+  if (await page.getByRole("heading", { name: "Your team" }).isVisible()) {
+    await expect(page.getByRole("button", { name: /^Other teams/ })).toHaveAttribute("aria-expanded", "false");
+  }
+  await expect(first).toContainText(/\d+ games? · (\d+ plays?|no plays)/);
+  const key = await first.getAttribute("data-person-key");
+  const number = await first.getAttribute("data-number");
+  expect(number, "the first player has a number to type").toBeTruthy();
+  // Picked by keyboard: the number typed lands the ring on them, with the count of matches, and Return picks.
+  const search = page.getByRole("combobox", { name: "Name or number" });
+  await expect(search).toBeFocused();
+  await search.pressSequentially(`#${number}`);
+  await expect(page.getByText(/^\d+ match(es)?$/)).toBeVisible();
+  await expect(page.getByRole("option", { selected: true })).toHaveAttribute("data-person-key", key!);
+  await shot(page, `highlights-${test.info().project.name}-who`);
+  await search.press("Enter");
+  await expect.poll(() => savedPlayer?.person_id, { message: "picking a player saves them", timeout: 15_000 }).toBe(key);
   await expect(page.getByRole("heading", { name: "Make your first highlight" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Create highlight" })).toBeVisible({ timeout: 15_000 });
   return { store, framed: () => framed, keptRows, keptSaves };
 }
 
 const tiles = (page: Page) => page.locator("[data-clip-id]");
+
+test("highlights: Who are you? puts your team first as cards, folds the others, and the arrow keys pick", async ({ page, browserName }) => {
+  let savedPlayer: { person_id: string } | null = null;
+  await page.route("**/rest/v1/my_players*", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+    savedPlayer = route.request().postDataJSON() as { person_id: string };
+    return route.fulfill({ status: 201, contentType: "application/json", body: "[]" });
+  });
+  await projectStore(page);
+  await page.goto("/highlights");
+  const players = page.getByRole("listbox", { name: "Players" });
+  await expect(players.getByRole("option").first()).toBeVisible({ timeout: 30_000 });
+
+  // The test account's games are each against another team, so they can't tell which is its own. The space's
+  // "Your team" settles it: answered here as the first team listed.
+  const team = (await players.getByRole("heading").first().textContent())!.trim();
+  const [own] = await selectRows<{ id: string }>(page, "organizations", "id", { is_personal: "true" } as never);
+  await page.route("**/rest/v1/space_team_choices*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify([{
+        org_id: own.id, unlisted_team: null, updated_at: new Date().toISOString(),
+        league_teams: { id: "00000000-0000-4000-8000-0000000000aa", name: team, club_name: null, club_key: null, gender: null, league_id: "0", league_name: "Test league", season_id: "0", logo_url: null },
+      }]),
+    }));
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Your team" })).toBeVisible({ timeout: 30_000 });
+  const others = page.getByRole("button", { name: /^Other teams/ });
+  await expect(others).toHaveAttribute("aria-expanded", "false");
+  const cards = page.getByRole("group", { name: /Your team/ }).getByRole("option");
+  expect(await cards.count()).toBeGreaterThan(1);
+  await expect(cards.first()).toContainText(/\d+ games? · (\d+ plays?|no plays)/);
+  await page.waitForTimeout(300);
+  await shot(page, `highlights-${browserName}-who-cards`);
+
+  // The other teams open as rows; a search reaches into them, and a miss says so.
+  await others.click();
+  await expect(others).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByRole("group", { name: /Other teams/ }).getByRole("option").first()).toBeVisible();
+  await others.click();
+  const search = page.getByRole("combobox", { name: "Name or number" });
+  await search.fill("zzzz");
+  await expect(page.getByText("No one matches “zzzz”")).toBeVisible();
+  await search.fill("");
+
+  // Down puts the ring on the first card, Right moves it along the row and Left back; Return picks.
+  const firstKey = await cards.first().getAttribute("data-person-key");
+  const secondKey = await cards.nth(1).getAttribute("data-person-key");
+  await search.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("option", { selected: true })).toHaveAttribute("data-person-key", firstKey!);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("option", { selected: true })).toHaveAttribute("data-person-key", secondKey!);
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("option", { selected: true })).toHaveAttribute("data-person-key", firstKey!);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => savedPlayer?.person_id, { message: "Return saves the player under the ring", timeout: 15_000 }).toBe(firstKey);
+  await expect(page.getByRole("button", { name: "Create highlight" })).toBeVisible({ timeout: 15_000 });
+});
 
 test("highlights: a new game recap, its plays framed and saved, sent to the phone", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
@@ -207,7 +285,7 @@ test("highlights: a new game recap, its plays framed and saved, sent to the phon
   await answerNative(page);
   await page.getByRole("button", { name: "New highlight" }).click();
   const dialog2 = page.getByRole("dialog", { name: "New highlight" });
-  await dialog2.locator("section").filter({ has: page.getByRole("heading") }).getByRole("button").first().click();
+  await dialog2.getByRole("option").first().click();
   await dialog2.getByRole("button", { name: "Create highlight" }).click();
   await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
   await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
@@ -319,11 +397,48 @@ test("highlights: the editor selects, trims, reframes by dragging the picture, d
   await page.keyboard.press("o");
   await shot(page, name("cutting"));
   await cut.getByRole("button", { name: "Add clip" }).click();
-  await expect(cut).toHaveCount(0);
+  // Still cutting: the bar says it's in, the new clip is selected and glows on the timeline, and the list has it.
+  await expect(cut).toContainText("Added");
   await expect(tiles(page)).toHaveCount(n + 2);
+  const added = page.locator('[data-clip-id][data-selected="true"]');
+  await expect(added).toHaveCount(1);
+  await expect(added.getByLabel("Cut by you")).toBeVisible();
+  await expect(added.locator("[data-glow]")).toHaveCount(1);
+  await expect(page.locator("[data-cut-id]")).toHaveCount(1);
   await expect.poll(() => stored().items.filter((i) => i.trimmed && i.crop.mode === "centre").length, { message: "the cut clip is saved", timeout: 10_000 }).toBeGreaterThan(0);
   const cutClip = stored().items.find((i) => i.trimmed && i.crop.mode === "centre")!;
   expect(cutClip.out - cutClip.in).toBeCloseTo(3, 1);
+  // What's in the video already is marked on the game's scrubber.
+  await expect(page.locator("[data-used]").first()).toBeVisible();
+  await shot(page, name("cut-added"));
+
+  // A second cut right away goes after the first; Done leaves the game.
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("i");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("o");
+  await cut.getByRole("button", { name: "Add clip" }).click();
+  await expect(tiles(page)).toHaveCount(n + 3);
+  await expect(page.locator("[data-cut-id]")).toHaveCount(2);
+  const order = await tiles(page).evaluateAll((els) => els.map((e) => e.getAttribute("data-clip-id")));
+  const firstCut = cutClip.id;
+  const secondCut = (await page.locator('[data-clip-id][data-selected="true"]').getAttribute("data-clip-id"))!;
+  expect(order.indexOf(secondCut), "the second cut follows the first").toBe(order.indexOf(firstCut) + 1);
+  await cut.getByRole("button", { name: "Done" }).click();
+  await expect(cut).toHaveCount(0);
+
+  // A cut in the list selects its clip; the inspector's Video link and an empty part of the timeline go back to the video.
+  await page.locator(`[data-cut-id="${firstCut}"]`).click();
+  await expect(page.locator(`[data-clip-id="${firstCut}"]`)).toHaveAttribute("data-selected", "true");
+  await page.getByRole("button", { name: "Video", exact: true }).click();
+  await expect(page.getByLabel("Video", { exact: true })).toContainText("Your video");
+  await page.locator(`[data-cut-id="${firstCut}"]`).click();
+  const track = (await page.locator("[data-track]").boundingBox())!;
+  const last = (await tiles(page).last().boundingBox())!;
+  await page.mouse.click(Math.min(track.x + track.width - 4, last.x + last.width + 60), track.y + track.height / 2);
+  await expect(page.locator('[data-clip-id][data-selected="true"]')).toHaveCount(0);
+  await expect(page.getByLabel("Video", { exact: true })).toContainText("Your video");
   expect(framed(), "nothing was sent to be framed").toBe(0);
 });
 
@@ -412,6 +527,27 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   await expect.poll(() => item().replay?.rate, { timeout: 10_000 }).toBe(0.5);
   await expect(first.locator('[data-effect="replay"]')).toHaveCount(1);
 
+  // The replay on the timeline: its start dragged earlier makes it longer, its body dragged slides it (same length),
+  // and ⌘Z takes the slide back.
+  const drag = async (sel: string, dx: number) => {
+    const b = (await first.locator(sel).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 8 });
+    await page.mouse.up();
+  };
+  const r0 = item().replay!;
+  await drag('[data-replay-edge="start"]', -40);
+  await expect.poll(() => item().replay!.from, { message: "the replay starts earlier", timeout: 10_000 }).toBeLessThan(r0.from - 0.05);
+  expect(item().replay!.to).toBeCloseTo(r0.to, 3);
+  const r1 = item().replay!;
+  await drag('[data-effect="replay"] > span', -30);
+  await expect.poll(() => item().replay!.to, { message: "the replay slid earlier", timeout: 10_000 }).toBeLessThan(r1.to - 0.05);
+  expect(item().replay!.to - item().replay!.from).toBeCloseTo(r1.to - r1.from, 2);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(() => item().replay!.to, { timeout: 10_000 }).toBeCloseTo(r1.to, 3);
+  expect(item().replay!.from).toBeGreaterThanOrEqual(item().in);
+
   // Freeze a frame and put a spotlight on it with the drawing tools, on the whole picture.
   await page.getByRole("button", { name: "Freeze and draw" }).click();
   const stage = page.locator('[data-stage-format="16:9"]');
@@ -470,13 +606,67 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   expect(replay.pieces?.every((x) => x.speed === 0.5)).toBe(true);
 });
 
+test("highlights: a zoom on the player, its point put on the picture, moved on the timeline and sent to the export", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Zoom = { id: string; from: number; to: number; scale: number; x: number; y: number };
+  type Item = { id: string; in: number; out: number; zooms?: Zoom[] };
+  const stored = () => ([...store.rows.values()][0]?.content as unknown as { items: Item[] }).items;
+  const first = tiles(page).first();
+  const id = (await first.getAttribute("data-clip-id"))!;
+  const zooms = () => stored().find((i) => i.id === id)?.zooms ?? [];
+  await first.getByRole("button").first().click();
+
+  // Z: a zoom at the playhead, selected, with its frame over the picture.
+  await page.keyboard.press("z");
+  await expect.poll(() => zooms().length, { message: "the zoom is saved", timeout: 10_000 }).toBe(1);
+  await expect(first.locator('[data-effect="zoom"]')).toHaveCount(1);
+  const point = page.locator("[data-zoom-point]");
+  await expect(point).toBeVisible();
+
+  // Pressed on the right of the picture: the point goes there.
+  const box = (await point.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.8, box.y + box.height * 0.6);
+  await expect.poll(() => zooms()[0]?.x ?? 0, { timeout: 10_000 }).toBeGreaterThan(0.7);
+  expect(zooms()[0].y).toBeCloseTo(0.6, 1);
+  await page.getByRole("radio", { name: "2×" }).click();
+  await expect.poll(() => zooms()[0]?.scale, { timeout: 10_000 }).toBe(2);
+  await shot(page, name("zoom-point"));
+
+  // Dragged later on the clip: same length, another moment.
+  const z0 = zooms()[0];
+  const zb = (await first.locator('[data-effect="zoom"]').boundingBox())!;
+  await page.mouse.move(zb.x + zb.width / 2, zb.y + zb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(zb.x + zb.width / 2 + 30, zb.y + zb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => zooms()[0]?.from ?? 0, { message: "the zoom moved later", timeout: 10_000 }).toBeGreaterThan(z0.from + 0.1);
+  expect(zooms()[0].to - zooms()[0].from).toBeCloseTo(z0.to - z0.from, 2);
+
+  // Esc lets the zoom go (the picture zooms again); the export gets it from the clip's start.
+  await page.keyboard.press("Escape");
+  await expect(point).toHaveCount(0);
+  await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
+  await page.getByRole("button", { name: "Send to phone" }).click();
+  const exports = () => page.evaluate(() => (window as unknown as { __exports?: Array<Record<string, unknown>> }).__exports ?? []);
+  await expect.poll(async () => (await exports()).length, { message: "the render starts", timeout: 15_000 }).toBe(1);
+  const asked = (await exports())[0] as { segments: Array<{ kind: string; start?: number; zooms?: Array<Omit<Zoom, "id">> }> };
+  const item = stored().find((i) => i.id === id)!;
+  const seg = asked.segments.find((sg) => sg.kind === "clip" && Math.abs((sg.start ?? -1) - item.in) < 0.01)!;
+  const z = zooms()[0];
+  expect(seg.zooms).toEqual([{ from: Math.round((z.from - item.in) * 1000) / 1000, to: Math.round((z.to - item.in) * 1000) / 1000, scale: 2, x: z.x, y: z.y }]);
+});
+
 test("highlights: a song under the video, the game's sound lowered under it and a clip muted", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
   const { store } = await setUp(page, { framing: false });
   await page.getByRole("button", { name: "Create highlight" }).click();
   await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
   await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
-  type Doc = { music: { path: string; duckGame: boolean } | null; items: Array<{ id: string; muted?: boolean }> };
+  type Doc = { music: { path: string; duckGame: boolean; at?: number; until?: number; offset: number } | null; items: Array<{ id: string; muted?: boolean }> };
   const doc = () => [...store.rows.values()][0]?.content as unknown as Doc;
 
   // Nothing selected: the whole video's sound, and a song of their own.
@@ -494,17 +684,40 @@ test("highlights: a song under the video, the game's sound lowered under it and 
   await page.waitForTimeout(300);
   await shot(page, name("sound"));
 
+  // The song on the timeline: its start cut later (the song keeps its place in time), its end cut earlier, then a
+  // click on it shows its own settings.
+  const song = page.locator('[data-lane="music"]');
+  const dragOn = async (sel: string, dx: number) => {
+    const b = (await page.locator(sel).boundingBox())!;
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2 + dx, b.y + b.height / 2, { steps: 8 });
+    await page.mouse.up();
+  };
+  await dragOn('[data-music-edge="start"]', 60);
+  await expect.poll(() => doc().music?.at ?? 0, { message: "the song starts later", timeout: 10_000 }).toBeGreaterThan(0.5);
+  expect(doc().music?.offset, "the cut-off part of the song is what goes").toBeCloseTo(doc().music!.at!, 2);
+  await dragOn('[data-music-edge="end"]', -50);
+  await expect.poll(() => doc().music?.until ?? null, { message: "the song stops before the end", timeout: 10_000 }).not.toBeNull();
+  const placed = doc().music!;
+  await song.click();
+  await expect(page.getByLabel("Song", { exact: true })).toContainText("probe-song.mp3");
+  await page.waitForTimeout(300);
+  await shot(page, name("song"));
+  await page.getByRole("button", { name: "Video", exact: true }).click();
+
   await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
   await page.getByRole("button", { name: "Send to phone" }).click();
   const exports = () => page.evaluate(() => (window as unknown as { __exports?: Array<Record<string, unknown>> }).__exports ?? []);
   await expect.poll(async () => (await exports()).length, { message: "the render starts", timeout: 15_000 }).toBe(1);
   const asked = (await exports())[0] as { music?: Record<string, number | string>; segments: Array<{ kind: string; volume?: number }> };
-  expect(asked.music).toMatchObject({ path: "/tmp/probe-song.mp3", startSeconds: 0, volume: 0.8, fadeInSeconds: 0.5, fadeOutSeconds: 1.5 });
-  expect(Number(asked.music?.playSeconds)).toBeGreaterThan(2);
+  expect(asked.music).toMatchObject({ path: "/tmp/probe-song.mp3", startSeconds: placed.offset, delaySeconds: placed.at, volume: 0.8, fadeInSeconds: 0.5, fadeOutSeconds: 1.5 });
+  expect(Number(asked.music?.playSeconds)).toBeCloseTo(placed.until! - placed.at!, 2);
   const clips = asked.segments.filter((s) => s.kind === "clip");
   expect(clips[0].volume, "the muted clip").toBe(0);
-  // The others: the game's sound lowered under the song.
-  for (const c of clips.slice(1)) expect(c.volume).toBe(0.35);
+  // The others: the game's sound lowered where the song plays over them, at its own level elsewhere.
+  for (const c of clips.slice(1)) expect([0.35, 1]).toContain(c.volume);
+  expect(clips.slice(1).some((c) => c.volume === 0.35)).toBe(true);
 });
 
 test("highlights: a recruiting tape opens on an intro card, takes a text card, renders wide and switches shape", async ({ page, browserName }) => {
@@ -611,9 +824,10 @@ test("highlights: framing a clip over the whole picture: click to place, Start, 
   await page.keyboard.press("Meta+z");
   await expect.poll(() => item().crop.keyframes?.length ?? 0, { timeout: 10_000 }).toBe(2);
 
-  // Done: back to the 9:16 video.
-  await page.getByRole("button", { name: "Done", exact: true }).click();
+  // Enter is Done: back to the 9:16 video, the points kept.
+  await page.keyboard.press("Enter");
   await expect(overlay).toHaveCount(0);
+  expect(item().crop.keyframes?.length).toBe(2);
   await expect(page.locator('[data-stage-format="9:16"]')).toBeVisible();
   expect(framed(), "nothing was sent to be framed").toBe(0);
 });
@@ -669,15 +883,22 @@ test("highlights: a coach in a club makes a team recap ending on the result, and
   await page.getByRole("button", { name: "Highlights", exact: true }).click();
   await page.getByRole("button", { name: "New highlight" }).click();
   const dialog = page.getByRole("dialog", { name: "New highlight" });
+  // "Plays of" opens a searchable list, the whole team first.
   await dialog.getByRole("button", { name: "Plays of" }).click();
-  await page.getByRole("menuitemradio").nth(1).click();
+  const playsOf = page.getByRole("listbox", { name: "Plays of" });
+  await expect(playsOf.getByRole("option").first()).toHaveText(/The whole team/);
+  await expect(page.getByRole("combobox", { name: "Name or number" })).toBeFocused();
+  await page.waitForTimeout(300); // the popover settles in
+  await shot(page, name("plays-of"));
+  await playsOf.getByRole("option").nth(1).click();
+  await expect(playsOf).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: /^Player of the game/ })).toBeVisible();
   await dialog.getByRole("button", { name: /^Player of the game/ }).click();
   const create = dialog.getByRole("button", { name: "Create highlight" });
   if (await create.isDisabled()) {
     // This player has no game with a play to suggest: try the next one.
     await dialog.getByRole("button", { name: "Plays of" }).click();
-    await page.getByRole("menuitemradio").nth(2).click();
+    await page.getByRole("listbox", { name: "Plays of" }).getByRole("option").nth(2).click();
   }
   await create.click();
   await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });

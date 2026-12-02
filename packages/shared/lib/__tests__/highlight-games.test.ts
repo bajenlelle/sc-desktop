@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
-import { bestGameId, candidateWindow, myGames, playersInGames } from "../highlight-games";
+import { bestGameId, candidateWindow, myGames, ownTeamGuess, playersInGames, subjectPlays, teamPlayers } from "../highlight-games";
 import { highlightCandidates } from "../highlight-picks";
 
 let nextId = 1;
@@ -31,6 +31,63 @@ describe("playersInGames", () => {
     ]);
     expect(players.map((p) => [p.name, p.number, p.games])).toEqual([["Berg", "78", 2], ["Davids", "8", 1], ["Elliot", "3", 1]]);
     expect(players[0].teamName).toBe("Fryshuset");
+  });
+
+  it("counts each player's plays a highlight can show, across their games", () => {
+    const a = game("a", "2026-10-21", [
+      play(1, "steal", PLAYER), play(4, "2pt", PLAYER, { subType: "dunk" }), // one play: steal + dunk
+      play(10, "3pt", PLAYER), play(20, "rebound", PLAYER), play(30, "assist", PLAYER),
+      play(40, "foul", PLAYER), play(50, "2pt", PLAYER, { isSuccessful: 0 }),
+      play(60, "2pt", OPP),
+    ]);
+    const b = game("b", "2026-11-01", [play(1, "block", PLAYER), play(2, "2pt", ELLIOT)]);
+    const players = playersInGames([a, b]);
+    const by = (name: string) => players.find((p) => p.name === name)!;
+    expect(by("Berg").plays).toBe(5);
+    expect(by("Berg").plays).toBe(subjectPlays(a, "78001").length + subjectPlays(b, "78001").length);
+    expect(by("Davids").plays).toBe(1);
+    expect(by("Elliot").plays).toBe(1);
+  });
+
+  it("puts more plays first among players with as many games", () => {
+    const players = playersInGames([
+      game("a", "2026-10-21", [play(1, "2pt", ELLIOT), play(2, "2pt", OPP), play(3, "3pt", OPP)]),
+    ]);
+    expect(players.map((p) => p.name)).toEqual(["Davids", "Elliot"]);
+  });
+
+  it("keeps Genius and Profixio players with the same id apart", () => {
+    const px = play(2, "2pt", [78001, 4, "Lind", 1]);
+    px.player = { ...px.player!, source: "profixio" };
+    const players = playersInGames([game("a", "2026-10-21", [play(1, "2pt", PLAYER), px])]);
+    expect(players.map((p) => [p.personId, p.name, p.plays])).toEqual([["78001", "Berg", 1], ["px:78001", "Lind", 1]]);
+  });
+});
+
+describe("teamPlayers", () => {
+  it("lists one team's players with their plays, read from the whole game", () => {
+    const g = game("a", "2026-10-21", [play(1, "2pt", PLAYER), play(2, "3pt", PLAYER), play(3, "2pt", OPP)]);
+    const players = teamPlayers([g], "Fryshuset");
+    expect(players.map((p) => [p.name, p.teamName, p.games, p.plays])).toEqual([["Berg", "Fryshuset", 1, 2]]);
+  });
+});
+
+describe("ownTeamGuess", () => {
+  const vs = (id: string, home: string, away: string) => ({ id, homeTeam: { name: home, color: "" }, awayTeam: { name: away, color: "" } });
+
+  it("is the team in the most games", () => {
+    expect(ownTeamGuess([vs("a", "Fryshuset", "Eskilstuna Basket"), vs("b", "Södertälje", "Fryshuset")])).toBe("Fryshuset");
+  });
+
+  it("can't tell from a tie, unless the space's own team is one of the tied", () => {
+    const one = [vs("a", "Fryshuset", "Eskilstuna Basket")];
+    expect(ownTeamGuess(one)).toBeNull();
+    expect(ownTeamGuess(one, "Eskilstuna Basket")).toBe("Eskilstuna Basket");
+    expect(ownTeamGuess(one, "Södertälje")).toBeNull();
+  });
+
+  it("is null without games", () => {
+    expect(ownTeamGuess([])).toBeNull();
   });
 });
 
