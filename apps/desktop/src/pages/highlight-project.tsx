@@ -970,6 +970,10 @@ export function HighlightProjectPage() {
               onFraming={openFraming}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
               onTrim={(id, ends) => p.edit("Trim clip", (d) => trimClip(d, id, ends))}
+              onReplay={(id, [from, to]) => {
+                const r = clipById.get(id)?.replay;
+                if (r) p.edit("Change the replay", (d) => setReplay(d, id, { ...r, from, to }));
+              }}
               onSplit={split}
             />
           )}

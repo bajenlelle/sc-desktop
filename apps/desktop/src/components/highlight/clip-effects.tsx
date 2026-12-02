@@ -112,11 +112,11 @@ export function EffectsSection({
         <Button variant="outline" size="xs" onClick={addSlow}><Plus />Slow motion</Button>
         <Button variant="outline" size="xs" onClick={() => onDraw(null)}><Plus />Freeze and draw</Button>
       </div>
-      <label className="flex items-center justify-between gap-2 text-sm">
+      <label className="flex items-center justify-between gap-2 text-sm" data-inspector-replay>
         Slow-mo replay
         <Switch checked={!!clip.replay} onCheckedChange={(on) => onReplay(on ? { from: 0, to: 0, rate: 0.5 } : null)} aria-label="Slow-mo replay" />
       </label>
-      {clip.replay && <p className="-mt-1 text-xs text-muted-foreground">The play again, slowed, right after the clip</p>}
+      {clip.replay && <p className="-mt-1 text-xs text-muted-foreground">The play again, slowed, right after the clip. Drag it on the timeline to pick the moment.</p>}
       {clip.replay && (
         <div className="flex items-center justify-between gap-2 text-sm">
           <SegmentedControl aria-label="Replay speed" value={String(clip.replay.rate)} onValueChange={(v) => onReplay({ ...clip.replay!, rate: Number(v) as SlowRate })} options={RATES} />

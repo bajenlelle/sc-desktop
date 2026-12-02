@@ -34,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useFilmstrip } from "@/lib/highlight-filmstrips";
+import { useBlockDrag } from "@/components/highlight/use-block-drag";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import type { SequencePlayer } from "@/lib/sequence-player";
 import { cn } from "@/lib/utils";
@@ -75,6 +76,7 @@ export function Timeline({
   onFraming,
   onReorder,
   onTrim,
+  onReplay,
   onSplit,
 }: {
   /** The clips and cards in order. */
@@ -104,6 +106,8 @@ export function Timeline({
   onFraming?: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onTrim: (id: string, ends: { in?: number; out?: number }) => void;
+  /** A clip's replay moved or trimmed to another stretch of it (source seconds). */
+  onReplay?: (id: string, range: [number, number]) => void;
   onSplit: () => void;
 }) {
   const reduced = useReducedMotionSafe();
@@ -393,6 +397,20 @@ export function Timeline({
                         },
                       });
                     }}
+                    onReplayClick={() => {
+                      if (dragging.current) return;
+                      onSelect(id);
+                      if (replayRange) player.seek(replayRange[0]);
+                      requestAnimationFrame(() => document.querySelector("[data-inspector-replay]")?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" }));
+                    }}
+                    onReplayPeek={(t) => {
+                      const file = matchById.get(clip.source.matchId)?.videoUrl;
+                      if (file) player.peek(id, file, t);
+                    }}
+                    onReplay={(r) => {
+                      onReplay?.(id, r);
+                      if (replayRange) player.seek(replayRange[0]);
+                    }}
                     onTrimMove={(t) => {
                       setTrim(t);
                       const file = matchById.get(clip.source.matchId)?.videoUrl;
@@ -461,6 +479,9 @@ function TimelineClip({
   onDoubleClick,
   onTrimMove,
   onTrimEnd,
+  onReplayClick,
+  onReplayPeek,
+  onReplay,
 }: {
   clip: HighlightClipItem;
   /** How long its slowed replay plays after it; 0 without one. */
@@ -488,6 +509,10 @@ function TimelineClip({
   onTrimMove: (t: Trim) => void;
   onTrimEnd: (t: Trim | null) => void;
   onFraming?: () => void;
+  onReplayClick: () => void;
+  /** The frame at this source second, in the preview, while the replay's stretch is dragged. */
+  onReplayPeek: (t: number) => void;
+  onReplay: (range: [number, number]) => void;
 }) {
   const controls = useDragControls();
   const file = match?.videoUrl && !missing ? match.videoUrl : null;
@@ -505,7 +530,18 @@ function TimelineClip({
   const w = Math.max(6, cut.duration * pps);
   // Dragging the start keeps the end where it is: the block grows or shrinks to the left.
   const shift = trim?.edge === "in" ? (cut.duration - was) * pps : 0;
-  const replayW = replaySeconds * pps;
+  // The replay's stretch: its ends trim it, its body slides it along the clip (same length); 1:1 on screen at its speed.
+  const rate = clip.replay?.rate ?? 0.5;
+  const replay = useBlockDrag({
+    range: clip.replay ? [clip.replay.from, clip.replay.to] : [clip.in, clip.in],
+    pxPerSecond: pps / rate,
+    bounds: { min: clip.in, max: clip.out, minLength: 0.5 },
+    snapTargets: () => (clip.source.anchorAt !== null ? [clip.source.anchorAt] : []),
+    onLive: (l) => onReplayPeek(l.mode === "end" ? l.range[1] - 0.04 : l.range[0]),
+    onCommit: (r) => onReplay(r),
+    onClick: () => onReplayClick(),
+  });
+  const replayW = replay.live ? ((replay.shown[1] - replay.shown[0]) / rate) * pps : replaySeconds * pps;
   const kfs = clipKeyframes(clip);
   const name = play ? subjectPlayName(play) : (cutAt ?? "Your cut");
   const byHand = !play && !clip.source.playKey;
@@ -653,12 +689,43 @@ function TimelineClip({
       </div>
       {replayW > 0 && (
         <div
-          className="flex shrink-0 items-center justify-center overflow-hidden rounded-r-md border-l border-dashed border-white/40 bg-fill-3 text-[10px] font-medium text-muted-foreground"
+          role="button"
+          tabIndex={-1}
+          aria-label={`Slow-mo replay, ${formatLength(replay.shown[1] - replay.shown[0])} of the play`}
+          {...replay.handlers("move")}
+          className={cn(
+            "group/replay relative flex shrink-0 cursor-grab touch-none items-center justify-center overflow-hidden rounded-r-md border-l border-dashed border-white/40 bg-fill-3 text-[10px] font-medium text-muted-foreground active:cursor-grabbing",
+            replay.live && "ring-2 ring-primary/60",
+          )}
           style={{ width: replayW, height: TRACK_H }}
           data-effect="replay"
-          title="Slow-mo replay"
+          title="Slow-mo replay: drag to pick the moment, drag an end to make it longer or shorter"
         >
-          {replayW > 44 ? `Replay ${clip.replay?.rate === 0.25 ? "¼×" : "½×"}` : "↺"}
+          <span className="pointer-events-none truncate px-1">
+            {replayW > 44 ? `Replay ${rate === 0.25 ? "¼×" : "½×"}` : "↺"}
+            {replay.live && replayW > 90 ? <span className="nums"> · {formatLength(replay.shown[1] - replay.shown[0])}</span> : null}
+          </span>
+          {replay.live?.snappedAt != null && (
+            <span className={cn("pointer-events-none absolute inset-y-0 w-0.5 bg-primary", replay.live.snappedAt === replay.shown[0] ? "left-0" : "right-0")} data-snap-guide />
+          )}
+          {(["start", "end"] as const).map((edge) => (
+            <div
+              key={edge}
+              role="slider"
+              aria-label={edge === "start" ? "Start of the replay" : "End of the replay"}
+              aria-valuenow={edge === "start" ? replay.shown[0] : replay.shown[1]}
+              tabIndex={-1}
+              {...replay.handlers(edge)}
+              className={cn(
+                "absolute top-0 z-10 flex h-full w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/replay:opacity-100",
+                edge === "start" ? "left-0" : "right-0",
+                replay.live?.mode === edge && "opacity-100",
+              )}
+              data-replay-edge={edge}
+            >
+              <span className="h-7 w-1 rounded-full bg-white shadow ring-1 ring-black/20" />
+            </div>
+          ))}
         </div>
       )}
     </Reorder.Item>

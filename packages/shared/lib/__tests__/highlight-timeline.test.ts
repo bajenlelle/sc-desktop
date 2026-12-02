@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sequenceItems, type HighlightClipItem, type HighlightProjectDoc } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 import {
+  dragBlock,
+  snapBlock,
   MAX_PPS,
   MIN_PPS,
   fitScale,
@@ -109,5 +111,27 @@ describe("splitClip", () => {
     expect(splitClip(d, "a", 100.1, "x")).toBe(d);
     expect(splitClip(d, "a", 105.9, "x")).toBe(d);
     expect(splitClip(d, "nope", 103, "x")).toBe(d);
+  });
+});
+
+describe("blocks attached to the track", () => {
+  const bounds = { min: 10, max: 20, minLength: 0.5 };
+  it("moves a block whole, its length kept, stopped at the bounds", () => {
+    expect(dragBlock([12, 14], "move", 3, bounds)).toEqual([15, 17]);
+    expect(dragBlock([12, 14], "move", 30, bounds)).toEqual([18, 20]);
+    expect(dragBlock([12, 14], "move", -30, bounds)).toEqual([10, 12]);
+  });
+  it("trims one end, never past the bound or closer than the shortest length to the other end", () => {
+    expect(dragBlock([12, 14], "start", -1, bounds)).toEqual([11, 14]);
+    expect(dragBlock([12, 14], "start", 5, bounds)).toEqual([13.5, 14]);
+    expect(dragBlock([12, 14], "start", -5, bounds)).toEqual([10, 14]);
+    expect(dragBlock([12, 14], "end", 9, bounds)).toEqual([12, 20]);
+    expect(dragBlock([12, 14], "end", -9, bounds)).toEqual([12, 12.5]);
+  });
+  it("snaps the moving end, or the nearer end of a block moved whole", () => {
+    expect(snapBlock([12.1, 14], "start", [12], 0.2)).toEqual({ range: [12, 14], at: 12 });
+    expect(snapBlock([12, 14.15], "end", [14, 16], 0.2)).toEqual({ range: [12, 14], at: 14 });
+    expect(snapBlock([12.3, 14.05], "move", [12, 14], 0.4)).toEqual({ range: [12.25, 14], at: 14 });
+    expect(snapBlock([12.5, 14.5], "move", [20], 0.4)).toEqual({ range: [12.5, 14.5], at: null });
   });
 });
