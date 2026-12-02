@@ -35,7 +35,7 @@ export function Section({ title, children }: { title: string; children: ReactNod
 }
 
 /** A field that saves when it's left or on Return, not on every key. */
-function CommitInput({ value, placeholder, label, onCommit }: { value: string; placeholder?: string; label: string; onCommit: (value: string) => void }) {
+export function CommitInput({ value, placeholder, label, maxLength = 60, onCommit }: { value: string; placeholder?: string; label: string; maxLength?: number; onCommit: (value: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const commit = () => {
@@ -46,7 +46,7 @@ function CommitInput({ value, placeholder, label, onCommit }: { value: string; p
       value={draft}
       placeholder={placeholder}
       aria-label={label}
-      maxLength={60}
+      maxLength={maxLength}
       className="h-7 text-sm"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}

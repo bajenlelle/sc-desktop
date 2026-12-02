@@ -26,6 +26,7 @@ import {
   customClip,
   duplicateItem,
   fillToTarget,
+  introCard,
   playKeysInProject,
   projectSeconds,
   defaultReplay,
@@ -34,14 +35,19 @@ import {
   reorderItems,
   setClipSound,
   setClipTexts,
+  setCard,
+  setCardSeconds,
   setCrop,
+  setFormat,
   setGameVolume,
   setMusic,
   setHideAuto,
   setReplay,
   setSlows,
+  textCard,
   trimClip,
   upsertDrawing,
+  type HighlightCardItem,
   type HighlightClipItem,
 } from "@scoutable/shared/lib/highlight-project";
 import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
@@ -54,11 +60,11 @@ import { DrawOverlay } from "@/components/editor/draw-overlay";
 import { useDrawSession } from "@/components/editor/use-draw-session";
 import { EffectsSection, TextSection } from "@/components/highlight/clip-effects";
 import { ClipSoundSection, VideoSoundSection } from "@/components/highlight/sound-controls";
-import { ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
+import { CardInspector, ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
 import { MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
 import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
-import { Timeline } from "@/components/highlight/timeline";
+import { cardName, Timeline } from "@/components/highlight/timeline";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
 import { Page } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
@@ -142,7 +148,6 @@ export function HighlightProjectPage() {
   );
   const images = usePlanImages(plan);
   const textImages = usePlanTexts(plan);
-  const texts = useMemo(() => new Map((plan?.segments ?? []).flatMap((s) => (s.kind === "text" ? [[s.itemId, s.text] as const] : []))), [plan]);
   // Rebuilt only when what plays changes: a new pan or label doesn't stop the preview.
   const itemsKey = JSON.stringify(plan ? planSequenceItems(plan) : []);
   const projectSequence = useMemo(() => buildSequence(JSON.parse(itemsKey)), [itemsKey]);
@@ -168,9 +173,13 @@ export function HighlightProjectPage() {
 
   const [selected, setSelected] = useState<string | null>(null);
   const selectedClip = selected ? clipById.get(selected) : undefined;
+  const selectedCard = useMemo(
+    () => (selected ? doc?.items.find((i): i is HighlightCardItem => i.kind === "card" && i.id === selected) : undefined),
+    [doc, selected],
+  );
   useEffect(() => {
-    if (selected && !clipById.has(selected)) setSelected(null);
-  }, [selected, clipById]);
+    if (selected && !doc?.items.some((i) => i.id === selected)) setSelected(null);
+  }, [selected, doc]);
   const [fullFrame, setFullFrame] = useState(false);
 
   const [renaming, setRenaming] = useState(false);
@@ -257,11 +266,36 @@ export function HighlightProjectPage() {
   const duplicate = useCallback(
     (id: string) => {
       const copy = newId();
-      p.edit("Duplicate clip", (d) => duplicateItem(d, id, copy));
+      p.edit(clipById.has(id) ? "Duplicate clip" : "Duplicate card", (d) => duplicateItem(d, id, copy));
       setSelected(copy);
+    },
+    [p, clipById],
+  );
+
+  const removeCard = useCallback(
+    (card: HighlightCardItem) => {
+      p.edit(`Remove ${cardName(card)}`, (d) => removeItem(d, card.id));
     },
     [p],
   );
+
+  /** A card put in: an intro first, a text card after the item at the playhead. */
+  const addCard = (kind: "intro" | "text") => {
+    if (!doc) return;
+    if (kind === "intro") {
+      if (doc.subject.kind !== "player") return;
+      const card = introCard(doc.subject, newId());
+      p.edit("Add intro card", (d) => addClip(d, card, 0));
+      setSelected(card.id);
+    } else {
+      const card = textCard(newId());
+      const at = locate(projectSequence, player.time());
+      const under = at ? doc.items.findIndex((i) => i.id === clipIdOf(at.span.itemId)) : -1;
+      p.edit("Add text card", (d) => addClip(d, card, under >= 0 ? under + 1 : 0));
+      setSelected(card.id);
+    }
+    trackEvent("highlight_card_added", { kind });
+  };
 
   const startCutting = async (gameId: string) => {
     const match = matchById.get(gameId);
@@ -432,11 +466,12 @@ export function HighlightProjectPage() {
       }
       case "ArrowUp":
       case "ArrowDown": {
-        if (cutting || clips.length === 0) return;
+        const all = doc?.items ?? [];
+        if (cutting || all.length === 0) return;
         e.preventDefault();
-        const at = selected ? clips.findIndex((c) => c.id === selected) : -1;
-        const next = e.key === "ArrowUp" ? Math.max(0, at - 1) : Math.min(clips.length - 1, at + 1);
-        select(clips[next].id);
+        const at = selected ? all.findIndex((c) => c.id === selected) : -1;
+        const next = e.key === "ArrowUp" ? Math.max(0, at - 1) : Math.min(all.length - 1, at + 1);
+        select(all[next].id);
         return;
       }
       case "i":
@@ -452,6 +487,9 @@ export function HighlightProjectPage() {
         if (selectedClip && !cutting) {
           e.preventDefault();
           remove(selectedClip);
+        } else if (selectedCard && !cutting) {
+          e.preventDefault();
+          removeCard(selectedCard);
         }
         return;
       case "Escape":
@@ -558,9 +596,34 @@ export function HighlightProjectPage() {
 
   const inspector = () => {
     if (!doc) return null;
-    if (!selectedClip) {
+    if (selectedCard) {
       return (
-        <VideoInspector doc={doc} seconds={seconds} clips={clips.length} onFill={fill} canFill={canFill}>
+        <CardInspector
+          item={selectedCard}
+          onCard={(card) => p.edit("Change card", (d) => setCard(d, selectedCard.id, card))}
+          onSeconds={(s) => p.edit("Card length", (d) => setCardSeconds(d, selectedCard.id, s))}
+          onDuplicate={() => duplicate(selectedCard.id)}
+          onRemove={() => removeCard(selectedCard)}
+        />
+      );
+    }
+    if (!selectedClip) {
+      const hasIntro = doc.items.some((i) => i.kind === "card" && i.card.type === "intro");
+      return (
+        <VideoInspector
+          doc={doc}
+          seconds={seconds}
+          clips={clips.length}
+          onFill={fill}
+          canFill={canFill}
+          onFormat={(f) => {
+            setFullFrame(false);
+            p.edit(f === "16:9" ? "Make it wide" : "Make it vertical", (d) => setFormat(d, f));
+            trackEvent("highlight_format_changed", { format: f });
+          }}
+          onAddIntro={doc.subject.kind === "player" && !hasIntro ? () => addCard("intro") : null}
+          onAddText={() => addCard("text")}
+        >
           <VideoSoundSection
             gameVolume={doc.audio.gameVolume}
             music={doc.music}
@@ -668,7 +731,6 @@ export function HighlightProjectPage() {
             keyframesOf={keyframesOf}
             bridgeStill={bridgeStill}
             images={cutting ? NO_IMAGES : images}
-            texts={texts}
             textImages={cutting ? NO_TEXTS : textImages}
             holdShapes={cutting ? null : holdShapes}
             drawOverlay={
@@ -715,15 +777,15 @@ export function HighlightProjectPage() {
         </main>
         <aside className="min-h-0 overflow-y-auto border-l border-separator">{inspector()}</aside>
         <div className="col-span-3 border-t border-separator">
-          {clips.length === 0 ? (
+          {doc.items.length === 0 ? (
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">No clips in the video. Add plays from the list on the left.</p>
           ) : (
             <Timeline
-              clips={clips}
+              items={doc.items}
               sequence={projectSequence}
               player={player}
               selected={selected}
-              playing={!cutting && snapshot.spanKind !== "card" && snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
+              playing={!cutting && snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
               vertical={vertical}
               matchById={matchById}
               missingVideo={g.missingVideo}

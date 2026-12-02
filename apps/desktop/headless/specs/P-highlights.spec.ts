@@ -470,3 +470,65 @@ test("highlights: a song under the video, the game's sound lowered under it and 
   // The others: the game's sound lowered under the song.
   for (const c of clips.slice(1)) expect(c.volume).toBe(0.35);
 });
+
+test("highlights: a recruiting tape opens on an intro card, takes a text card, renders wide and switches shape", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: /Recruiting tape/ }).click();
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Item = { id: string; kind: string; seconds?: number; card?: { type: string; text?: string; fields?: Record<string, string> } };
+  type Doc = { format: string; items: Item[] };
+  const doc = () => [...store.rows.values()][0]?.content as unknown as Doc;
+  expect(doc().format).toBe("16:9");
+  await expect(page.locator('[data-stage-format="16:9"]')).toBeVisible();
+
+  // The intro card comes first, with the player's name and number; the rest is theirs to fill in.
+  const intro = page.locator('[data-card-type="intro"]');
+  await expect(intro).toHaveCount(1);
+  expect(doc().items[0]).toMatchObject({ kind: "card", card: { type: "intro" } });
+  expect(doc().items[0].card?.fields?.name).toBeTruthy();
+  await intro.getByRole("button").click();
+  const position = page.getByRole("textbox", { name: "Position" });
+  await position.fill("Guard");
+  await position.press("Enter");
+  await expect.poll(() => doc().items[0].card?.fields?.position, { timeout: 10_000 }).toBe("Guard");
+  await page.getByRole("button", { name: "Increase card length" }).click();
+  await expect.poll(() => doc().items[0].seconds, { timeout: 10_000 }).toBe(4.5);
+  await expect(page.locator('[data-preview-card]')).toBeVisible({ timeout: 10_000 });
+  await shot(page, name("recruiting-intro"));
+
+  // A card of their own words goes in after the clip at the playhead.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Text card" }).click();
+  await expect(page.locator('[data-card-type="text"]')).toHaveCount(1);
+  const words = page.getByRole("textbox", { name: "Card text" });
+  await words.fill("Defense");
+  await words.press("Enter");
+  await expect.poll(() => doc().items.find((i) => i.card?.type === "text")?.card?.text, { timeout: 10_000 }).toBe("Defense");
+
+  // Rendered wide: the intro card is the first frame, painted at the app's 1280×720.
+  await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
+  await page.getByRole("button", { name: "Send to phone" }).click();
+  const exports = () => page.evaluate(() => (window as unknown as { __exports?: Array<Record<string, unknown>> }).__exports ?? []);
+  await expect.poll(async () => (await exports()).length, { message: "the render starts", timeout: 15_000 }).toBe(1);
+  const asked = (await exports())[0] as { vertical: boolean; segments: Array<{ kind: string; png_base64?: string; duration_seconds?: number; crop_keyframes?: unknown[] }> };
+  expect(asked.vertical).toBe(false);
+  expect(asked.segments[0]).toMatchObject({ kind: "image", duration_seconds: 4.5 });
+  const png = Buffer.from(asked.segments[0].png_base64!, "base64");
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)], "the card's size").toEqual([1280, 720]);
+  expect(asked.segments.filter((s) => s.kind === "image")).toHaveLength(3); // intro, text card, end card
+  const dialog = page.getByRole("dialog", { name: "Send to your phone" });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  // Vertical and back: each clip's window is kept, nothing is framed while it's wide.
+  await page.keyboard.press("Escape");
+  await page.getByRole("radio", { name: "Vertical 9:16" }).click();
+  await expect.poll(() => doc().format, { timeout: 10_000 }).toBe("9:16");
+  await expect(page.locator('[data-stage-format="9:16"]')).toBeVisible();
+  await page.keyboard.press("Meta+z");
+  await expect.poll(() => doc().format, { timeout: 10_000 }).toBe("16:9");
+  expect(framed(), "no framing calls").toBe(0);
+});

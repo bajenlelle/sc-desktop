@@ -14,7 +14,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
-import { clipKeyframes, clipLevel, type ClipText, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
+import { clipKeyframes, clipLevel, type ClipText, type HighlightCard, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
 import type { SequenceItem } from "./highlight-sequence";
 
@@ -44,7 +44,8 @@ export type PlannedSegment =
       /** Its sound, 0..1: the game's level, the clip's own, lowered under a song when asked. */
       volume: number;
     }
-  | { kind: "text"; itemId: string; text: string; seconds: number }
+  /** A card of the video (intro, text): painted as a full frame for its seconds. */
+  | { kind: "card"; itemId: string; card: HighlightCard; seconds: number }
   | { kind: "end"; line: string; seconds: number };
 
 export interface PlannedText {
@@ -130,6 +131,9 @@ export const KIND_OVERLAYS: Record<HighlightPreset, { hook: boolean; labels: boo
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
+/** The cards the video has painters for; an image or a stats card is left out until it has one. */
+export const PAINTED_CARDS: ReadonlySet<HighlightCard["type"]> = new Set(["intro", "text", "potg"]);
+
 export function resolveProject(
   doc: HighlightProjectDoc,
   ctx: {
@@ -147,9 +151,8 @@ export function resolveProject(
   let seconds = 0;
   for (const item of doc.items) {
     if (item.kind === "card") {
-      // Cards other than text are drawn by painters that come with them; a text card renders through the export's own.
-      if (item.card.type === "text" && item.seconds > 0) {
-        segments.push({ kind: "text", itemId: item.id, text: item.card.text, seconds: item.seconds });
+      if (item.seconds > 0 && PAINTED_CARDS.has(item.card.type)) {
+        segments.push({ kind: "card", itemId: item.id, card: item.card, seconds: item.seconds });
         seconds += item.seconds;
       }
       continue;
@@ -233,6 +236,6 @@ export const END_CARD_ID = "end-card";
 export function planSequenceItems(plan: HighlightPlan): SequenceItem[] {
   return plan.segments.map((s): SequenceItem => {
     if (s.kind === "clip") return { kind: "clip", id: s.itemId, file: s.videoPath, in: s.start, out: s.end, slows: s.slows, drawings: s.drawings };
-    return { kind: "card", id: s.kind === "text" ? s.itemId : END_CARD_ID, seconds: s.seconds };
+    return { kind: "card", id: s.kind === "card" ? s.itemId : END_CARD_ID, seconds: s.seconds };
   });
 }

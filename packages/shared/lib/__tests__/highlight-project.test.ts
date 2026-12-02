@@ -16,7 +16,12 @@ import {
   rebaseProject,
   removeItem,
   retryFraming,
+  setCard,
+  setCardSeconds,
   setCrop,
+  setFormat,
+  textCard,
+  CARD_MAX_SECONDS,
   type HighlightClipItem,
   type HighlightProjectDoc,
   type ProjectGameInput,
@@ -83,6 +88,13 @@ describe("createProject", () => {
     const doc = createProject({ preset: "single_play", subject: SUBJECT, games: [g], framing: true, newId: ids() });
     expect(doc.items).toHaveLength(1);
     expect(doc.targetSeconds).toBeLessThanOrEqual(15);
+  });
+
+  it("opens a recruiting tape on an intro card with the player's name, number and team, in 16:9", () => {
+    const doc = createProject({ preset: "recruiting", subject: SUBJECT, games: [g], framing: false, newId: ids() });
+    expect(doc.format).toBe("16:9");
+    expect(doc.items[0]).toMatchObject({ kind: "card", seconds: 4, card: { type: "intro", fields: { name: "Probe Player", number: "7", team: "Home" } } });
+    expect(doc.items.slice(1).every((i) => i.kind === "clip")).toBe(true);
   });
 
   it("leaves out plays a game without sync can't place", () => {
@@ -222,5 +234,30 @@ describe("size and length", () => {
     expect(projectBytes(doc)).toBe(new TextEncoder().encode(JSON.stringify(doc)).length);
     const clips = doc.items as HighlightClipItem[];
     expect(projectSeconds(doc)).toBeCloseTo(clips.reduce((s, c) => s + (c.out - c.in), 0), 3);
+  });
+});
+
+describe("cards and format", () => {
+  const g = game("m1", [ev(60, "2pt"), ev(120, "3pt")]);
+  const base = () => createProject({ preset: "game_recap", subject: SUBJECT, games: [g], framing: false, newId: ids() });
+
+  it("changes a card's words and keeps its length between 1 and the most", () => {
+    let doc = addClip(base(), textCard("t1", "Season 2026"), 0);
+    expect(projectSeconds(doc)).toBeCloseTo(projectSeconds(base()) + 3, 3);
+    doc = setCard(doc, "t1", { type: "text", text: "Fall 2026" });
+    expect(doc.items[0]).toMatchObject({ card: { text: "Fall 2026" } });
+    expect(setCardSeconds(doc, "t1", 99).items[0]).toMatchObject({ seconds: CARD_MAX_SECONDS });
+    expect(setCardSeconds(doc, "t1", 0).items[0]).toMatchObject({ seconds: 1 });
+    // No change is the same document (no step of the history).
+    expect(setCard(doc, "t1", { type: "text", text: "Fall 2026" })).toBe(doc);
+    expect(setCardSeconds(doc, "c-none", 5)).toBe(doc);
+  });
+
+  it("switches the shape and keeps each clip's window", () => {
+    const doc = base();
+    const wide = setFormat(doc, "16:9");
+    expect(wide.format).toBe("16:9");
+    expect(wide.items).toBe(doc.items);
+    expect(setFormat(wide, "16:9")).toBe(wide);
   });
 });

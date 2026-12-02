@@ -1,13 +1,25 @@
 /**
  * The inspector beside the preview: what can be changed on the selected clip (its ends, its framing, a copy,
- * taking it out), or, with nothing selected, on the whole video (its length against the kind's aim).
+ * taking it out), on the selected card (its words, how long it shows), or, with nothing selected, on the whole video
+ * (its shape, its length against the kind's aim, cards to add).
  */
 import type { ReactNode } from "react";
-import { AlertTriangle, Copy, Maximize2, Minus, Plus, RotateCcw, Trash2 } from "lucide-react";
-import type { HighlightClipItem, HighlightProjectDoc } from "@scoutable/shared/lib/highlight-project";
+import { AlertTriangle, Copy, IdCard, Maximize2, Minus, Plus, RotateCcw, Trash2, Type } from "lucide-react";
+import {
+  CARD_MAX_SECONDS,
+  CARD_MIN_SECONDS,
+  type HighlightCard,
+  type HighlightCardItem,
+  type HighlightClipItem,
+  type HighlightFormat,
+  type HighlightProjectDoc,
+} from "@scoutable/shared/lib/highlight-project";
+import { CommitInput } from "@/components/highlight/clip-effects";
 import { formatLength } from "@/components/highlight/highlight-parts";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Stepper } from "@/components/ui/stepper";
 
 const NUDGE = 0.5;
 
@@ -120,13 +132,85 @@ export function ClipInspector({
   );
 }
 
-export function VideoInspector({ doc, seconds, clips, onFill, canFill, children }: {
+type IntroFields = Extract<HighlightCard, { type: "intro" }>["fields"];
+const INTRO_FIELDS: { key: Exclude<keyof IntroFields, "photoKey">; label: string; placeholder: string }[] = [
+  { key: "name", label: "Name", placeholder: "Your name" },
+  { key: "number", label: "Number", placeholder: "7" },
+  { key: "position", label: "Position", placeholder: "Guard" },
+  { key: "height", label: "Height", placeholder: "185 cm" },
+  { key: "year", label: "Class of", placeholder: "2028" },
+  { key: "team", label: "Team", placeholder: "Your team" },
+  { key: "contact", label: "Contact", placeholder: "Email or phone" },
+];
+const seconds1 = (s: number) => `${(Math.round(s * 10) / 10).toFixed(1)} s`;
+
+export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove }: {
+  item: HighlightCardItem;
+  onCard: (card: HighlightCard) => void;
+  onSeconds: (seconds: number) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const card = item.card;
+  return (
+    <div className="flex flex-col" aria-label="Card">
+      <div className="px-3 pt-3 pb-2">
+        <p className="truncate text-sm font-medium">{card.type === "intro" ? "Intro card" : card.type === "text" ? "Text card" : "Card"}</p>
+        <p className="truncate text-xs text-muted-foreground">{card.type === "intro" ? "Who you are, before the first clip" : "A full frame of your own words"}</p>
+      </div>
+      {card.type === "intro" && (
+        <Section title="On the card">
+          {INTRO_FIELDS.map((f) => (
+            <label key={f.key} className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{f.label}</span>
+              <CommitInput
+                label={f.label}
+                value={card.fields[f.key] ?? ""}
+                placeholder={f.placeholder}
+                onCommit={(v) => onCard({ type: "intro", fields: { ...card.fields, [f.key]: v.trim() || undefined, name: f.key === "name" ? v.trim() : card.fields.name } })}
+              />
+            </label>
+          ))}
+          <p className="text-xs text-muted-foreground">Coaches look for name, number, position, height, class and how to reach you.</p>
+        </Section>
+      )}
+      {card.type === "text" && (
+        <Section title="Text">
+          <CommitInput label="Card text" value={card.text} placeholder="Defense" maxLength={80} onCommit={(v) => onCard({ type: "text", text: v })} />
+        </Section>
+      )}
+      <Section title="Length">
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span>Shows for</span>
+          <Stepper label="card length" value={item.seconds} step={0.5} min={CARD_MIN_SECONDS} max={CARD_MAX_SECONDS} format={seconds1} onChange={onSeconds} />
+        </div>
+      </Section>
+      <Section title="Card">
+        <div className="flex flex-wrap gap-1.5">
+          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>⌘D</Kbd></Button>
+          <Button variant="outline" size="xs" onClick={onRemove} className="text-destructive hover:text-destructive"><Trash2 />Remove</Button>
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+const FORMATS: { value: HighlightFormat; label: string }[] = [
+  { value: "9:16", label: "Vertical 9:16" },
+  { value: "16:9", label: "Wide 16:9" },
+];
+
+export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddText, children }: {
   doc: HighlightProjectDoc;
   seconds: number;
   clips: number;
   onFill: () => void;
   /** There are suggestions left to add. */
   canFill: boolean;
+  onFormat: (format: HighlightFormat) => void;
+  /** Null when the video has an intro card already, or its subject is a team. */
+  onAddIntro: (() => void) | null;
+  onAddText: () => void;
   /** Sound and music, before the tips. */
   children?: ReactNode;
 }) {
@@ -137,6 +221,10 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, children 
         <p className="text-sm font-medium">Your video</p>
         <p className="text-xs text-muted-foreground nums">{clips === 1 ? "1 clip" : `${clips} clips`} · {doc.format}</p>
       </div>
+      <Section title="Shape">
+        <SegmentedControl aria-label="Shape" value={doc.format} onValueChange={(v) => onFormat(v as HighlightFormat)} options={FORMATS} />
+        <p className="text-xs text-muted-foreground">{doc.format === "9:16" ? "For Reels, TikTok and Shorts. The picture follows you." : "The whole court, for coaches and recruiting."}</p>
+      </Section>
       <Section title="Length">
         <p className="text-sm nums">{formatLength(seconds)} <span className="text-muted-foreground">of about {formatLength(doc.targetSeconds)}</span></p>
         <div className="h-1 overflow-hidden rounded-full bg-fill-3">
@@ -147,6 +235,13 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, children 
             <Plus />Add your next best plays
           </Button>
         )}
+      </Section>
+      <Section title="Cards">
+        <div className="flex flex-wrap gap-1.5">
+          {onAddIntro && <Button variant="outline" size="xs" onClick={onAddIntro}><IdCard />Intro card</Button>}
+          <Button variant="outline" size="xs" onClick={onAddText}><Type />Text card</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">A text card goes in after the clip at the playhead.</p>
       </Section>
       {children}
       <Section title="Tips">
