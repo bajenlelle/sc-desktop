@@ -35,6 +35,7 @@ export function FramingLane({ editor }: { editor: FramingEditor }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const headRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<{ from: number; t: number; x: number; moved: boolean } | null>(null);
+  const draggedRef = useRef(false);
 
   // The playhead, every display frame.
   useEffect(() => {
@@ -110,10 +111,19 @@ export function FramingLane({ editor }: { editor: FramingEditor }) {
                   onPointerUp={() => {
                     const d = drag;
                     setDrag(null);
+                    if (d?.moved) draggedRef.current = true;
                     if (d?.moved && Math.abs(d.t - d.from) > 0.01) editor.move(d.from, d.t);
                     else if (d) clock.seek(d.from);
                   }}
                   onPointerCancel={() => setDrag(null)}
+                  // Keyboard and assistive activation (no pointer) select it too; a click that ended a drag doesn't.
+                  onClick={() => {
+                    if (draggedRef.current) {
+                      draggedRef.current = false;
+                      return;
+                    }
+                    if (!editor.recording) editor.select(k.t);
+                  }}
                 />
               </ContextMenuTrigger>
               <ContextMenuContent>

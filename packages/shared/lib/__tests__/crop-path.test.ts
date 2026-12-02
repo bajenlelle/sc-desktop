@@ -253,6 +253,13 @@ describe("recordPass", () => {
     expect(two).toContainEqual(kf(20, 0.6));
   });
 
+  it("keeps a jumpy hand to a few points, none closer than the minimum gap", () => {
+    // A hand that jumps (as a quick drag does): steps every few frames.
+    const out = recordPass([], pass(12, 14, () => true, (t) => 0.3 + 0.1 * Math.floor((t - 12) * 4) + (Math.random() - 0.5) * 0.01), clip);
+    for (let i = 1; i < out.length; i++) expect(out[i].t - out[i - 1].t).toBeGreaterThanOrEqual(0.12 - 1e-9);
+    expect(out.length).toBeLessThanOrEqual(17);
+  });
+
   it("does nothing when nothing was held", () => {
     const old = [kf(10, 0.3), kf(20, 0.6)];
     expect(recordPass(old, pass(10, 20, () => false, () => 0.9), clip)).toEqual(old);

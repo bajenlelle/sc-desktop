@@ -519,6 +519,8 @@ export function PlaylistsPage() {
   }, [resumeExport, exportAllowed]);
   // Vertical-crop editor: overlay visible + "export view" dim toggle.
   const [cropMode, setCropMode] = useState(false);
+  const cropModeRef = useRef(cropMode);
+  cropModeRef.current = cropMode;
   const [cropDimmed, setCropDimmed] = useState(false);
   // Trim: the playing clip's ends on handles over the player (ClipTrimmer).
   // Nothing plays or advances on its own meanwhile (trimActiveRef).
@@ -2116,7 +2118,8 @@ export function PlaylistsPage() {
     persistentVideo,
     { drawings: effectDrawings, slows: effectSlows },
     playbackSpeed,
-    !!activeClipKey && !draw.session && !activeTextCard && !trim,
+    // Off while framing: the window is set on the clip's own time, and recording sets its own speed.
+    !!activeClipKey && !draw.session && !activeTextCard && !trim && !cropMode,
   );
 
   function clipDrawingsOf(target: { playlistId: string; matchId: string; eventId: number }): ClipDrawing[] | undefined {
@@ -2517,8 +2520,8 @@ export function PlaylistsPage() {
       if (video.currentTime < end) return;
       // Guard: if we're >60s past clipEnd the video is at a stale position (seek in progress)
       if (video.currentTime > end + 60) return;
-      // The coach is writing this clip's note, drawing on it or slowing it: wait here; play goes on to the next clip.
-      if (noteFocusRef.current || drawModeRef.current || slowEditRef.current) {
+      // The coach is writing this clip's note, drawing on it, slowing it or framing it: wait here; play goes on to the next clip.
+      if (noteFocusRef.current || drawModeRef.current || slowEditRef.current || cropModeRef.current) {
         video.pause();
         return;
       }
