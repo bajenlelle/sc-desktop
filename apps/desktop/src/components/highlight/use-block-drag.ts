@@ -14,6 +14,8 @@ import { dragBlock, snapBlock, type BlockMode } from "@scoutable/shared/lib/high
 const CLICK_PX = 3;
 const SNAP_PX = 8;
 
+type Bounds = { min: number; max: number; minLength: number };
+
 export interface BlockDragLive {
   mode: BlockMode;
   range: [number, number];
@@ -32,7 +34,8 @@ export function useBlockDrag({
 }: {
   range: [number, number];
   pxPerSecond: number;
-  bounds: { min: number; max: number; minLength: number };
+  /** How far it may go: the same for every drag, or by what is dragged (a song's start can't go before its file). */
+  bounds: Bounds | ((mode: BlockMode) => Bounds);
   snapTargets?: () => number[];
   onLive?: (live: BlockDragLive) => void;
   onCommit: (range: [number, number], mode: BlockMode) => void;
@@ -54,10 +57,11 @@ export function useBlockDrag({
     const dx = e.clientX - g.x;
     if (!g.moved && Math.abs(dx) < CLICK_PX) return;
     g.moved = true;
-    const dragged = dragBlock(g.base, g.mode, dx / Math.max(1e-6, pxPerSecond), bounds);
+    const b = typeof bounds === "function" ? bounds(g.mode) : bounds;
+    const dragged = dragBlock(g.base, g.mode, dx / Math.max(1e-6, pxPerSecond), b);
     const snapped = snapTargets ? snapBlock(dragged, g.mode, snapTargets(), SNAP_PX / pxPerSecond) : { range: dragged, at: null };
     // A snap may not take it past its bounds.
-    const ok = snapped.range[0] >= bounds.min - 1e-6 && snapped.range[1] <= bounds.max + 1e-6 && snapped.range[1] - snapped.range[0] >= bounds.minLength - 1e-6;
+    const ok = snapped.range[0] >= b.min - 1e-6 && snapped.range[1] <= b.max + 1e-6 && snapped.range[1] - snapped.range[0] >= b.minLength - 1e-6;
     const next: BlockDragLive = { mode: g.mode, range: ok ? snapped.range : dragged, snappedAt: ok ? snapped.at : null };
     g.last = next;
     setLive(next);

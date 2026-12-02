@@ -19,12 +19,12 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animate, motion, Reorder, useDragControls } from "framer-motion";
-import { Minus, Music, Plus, Scissors } from "lucide-react";
+import { Minus, Plus, Scissors } from "lucide-react";
 import { cxAt } from "@scoutable/shared/lib/crop-path";
 import { segmentTimeline } from "@scoutable/shared/lib/clip-timeline";
 import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/highlight-export-plan";
 import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
-import { clipKeyframes, cutClock, type HighlightCardItem, type HighlightClipItem, type HighlightItem } from "@scoutable/shared/lib/highlight-project";
+import { clipKeyframes, cutClock, type HighlightMusic, type HighlightCardItem, type HighlightClipItem, type HighlightItem } from "@scoutable/shared/lib/highlight-project";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
 import { clampPps, fitScale, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
 import type { StoredMatch } from "@scoutable/shared/types/match";
@@ -35,6 +35,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useFilmstrip } from "@/lib/highlight-filmstrips";
 import { useBlockDrag } from "@/components/highlight/use-block-drag";
+import { MUSIC_H, MusicBlock } from "@/components/highlight/music-block";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import type { SequencePlayer } from "@/lib/sequence-player";
 import { cn } from "@/lib/utils";
@@ -70,6 +71,11 @@ export function Timeline({
   sourceDuration,
   inactive = false,
   music = null,
+  videoSeconds = 0,
+  musicSelected = false,
+  onSelectMusic,
+  onMusicPlace,
+  onMusicFades,
   reveal = null,
   onSelect,
   onDeselect,
@@ -95,8 +101,14 @@ export function Timeline({
   sourceDuration: (matchId: string) => number | undefined;
   /** The preview shows something else (a game being cut from): no playhead, nothing to press. */
   inactive?: boolean;
-  /** The song under the video: a row of its own under the clips. */
-  music?: { name: string; seconds: number } | null;
+  /** The song: a row of its own under the clips, where it plays in the video. */
+  music?: HighlightMusic | null;
+  /** How long the video is, seconds (the song's room). */
+  videoSeconds?: number;
+  musicSelected?: boolean;
+  onSelectMusic?: () => void;
+  onMusicPlace?: (next: { at: number; until: number; offset: number }, label: string) => void;
+  onMusicFades?: (fades: { fadeIn: number; fadeOut: number }) => void;
   /** Bring this item into view and make it glow a moment (a clip just cut from a game); `n` counts each time. */
   reveal?: { id: string; n: number } | null;
   onSelect: (id: string) => void;
@@ -432,20 +444,22 @@ export function Timeline({
               </div>
             )}
           </div>
-          {music && (
-            <div className="mt-1 flex items-center" style={{ paddingLeft: PAD, height: LANE_H }}>
-              <div
-                className="flex h-full items-center gap-1 overflow-hidden rounded bg-violet-500/15 px-1.5 text-[10px] font-medium text-violet-700 dark:text-violet-300"
-                style={{ width: Math.max(24, music.seconds * pps) }}
-                data-lane="music"
-                title={music.name}
-              >
-                <Music className="size-3 shrink-0" />
-                <span className="truncate">{music.name}</span>
-              </div>
+          {music && videoSeconds > 0 && (
+            <div className="mt-1" onPointerDown={(e) => e.target === e.currentTarget && onDeselect?.()}>
+              <MusicBlock
+                music={music}
+                total={videoSeconds}
+                pps={pps}
+                pad={PAD}
+                selected={musicSelected}
+                snapTargets={() => [0, videoSeconds, ...[...sequence.itemRange.values()].map(([start]) => start)]}
+                onSelect={() => onSelectMusic?.()}
+                onPlace={(next, label) => onMusicPlace?.(next, label)}
+                onFades={(f) => onMusicFades?.(f)}
+              />
             </div>
           )}
-          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH + (music ? LANE_H + 4 : 0) }} aria-hidden>
+          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH + (music ? MUSIC_H + 4 : 0) }} aria-hidden>
             <div className="absolute -left-[5px] top-0 size-2.5 rounded-full bg-destructive" />
             <div className="absolute left-0 top-0 h-full w-px -translate-x-1/2 bg-destructive" />
           </div>

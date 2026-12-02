@@ -150,7 +150,7 @@ jobs:
           # filters and a song's decoders in every build that ships; the local dev ffmpeg is a different build.
           for bin in src-tauri/binaries/ffmpeg-aarch64-apple-darwin src-tauri/binaries/ffmpeg-x86_64-apple-darwin; do
             FILTERS=$("$bin" -hide_banner -filters 2>/dev/null || true)
-            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat; do
+            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat adelay; do
               echo "$FILTERS" | grep -Eq "^ [.A-Z|]+ ${f} " || { echo "ERROR: $bin has no ${f} filter"; exit 1; }
             done
             DECODERS=$("$bin" -hide_banner -decoders 2>/dev/null || true)

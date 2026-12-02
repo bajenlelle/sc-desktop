@@ -585,6 +585,9 @@ struct MusicTrack {
     volume: f64,
     fade_in_seconds: f64,
     fade_out_seconds: f64,
+    /// Where in the video the song starts, seconds; 0 (from the first frame) when not sent.
+    #[serde(default)]
+    delay_seconds: f64,
 }
 
 const MUSIC_EXTENSIONS: [&str; 4] = ["mp3", "m4a", "aac", "wav"];
@@ -599,7 +602,7 @@ fn check_music(m: &MusicTrack) -> Result<(), String> {
     if !ext_ok || !p.is_file() {
         return Err("The music must be an MP3, M4A, AAC or WAV file on this computer.".into());
     }
-    let nums = [m.start_seconds, m.play_seconds, m.volume, m.fade_in_seconds, m.fade_out_seconds];
+    let nums = [m.start_seconds, m.play_seconds, m.volume, m.fade_in_seconds, m.fade_out_seconds, m.delay_seconds];
     if nums.iter().any(|v| !v.is_finite() || *v < 0.0) || m.play_seconds <= 0.0 || m.volume > 1.0 {
         return Err("The music's settings are out of range.".into());
     }
@@ -684,6 +687,10 @@ fn concat_args_full(
         if m.fade_out_seconds > 0.0 {
             let d = m.fade_out_seconds.min(p);
             song.push_str(&format!(",afade=t=out:st={:.3}:d={d:.3}", (p - d).max(0.0)));
+        }
+        // A song put later in the video starts after that much silence.
+        if m.delay_seconds > 0.0 {
+            song.push_str(&format!(",adelay=delays={}:all=1", (m.delay_seconds * 1000.0).round() as u64));
         }
         // A song shorter than the video ends in silence; amix keeps the video's length (duration=first).
         song.push_str(",apad[mu];[ga]aresample=44100,aformat=channel_layouts=stereo[gs];[gs][mu]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[outa]");
@@ -2445,7 +2452,24 @@ mod tests {
     }
 
     fn song() -> MusicTrack {
-        MusicTrack { path: "/m/song.mp3".into(), start_seconds: 12.5, play_seconds: 30.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 2.0 }
+        MusicTrack { path: "/m/song.mp3".into(), start_seconds: 12.5, play_seconds: 30.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 2.0, delay_seconds: 0.0 }
+    }
+
+    #[test]
+    fn concat_pass_starts_a_song_later_in_the_video() {
+        let inputs = ["/tmp/a.mp4".to_string()];
+        let later = MusicTrack { delay_seconds: 7.25, play_seconds: 10.0, ..song() };
+        let graph = arg_after(&concat_args_with(&inputs, None, true, "25", "/out.mp4", Some(&later)), "-filter_complex").to_string();
+        assert!(
+            graph.contains("afade=t=in:st=0:d=1.000,afade=t=out:st=8.000:d=2.000,adelay=delays=7250:all=1,apad[mu]"),
+            "{graph}"
+        );
+        // An older build's track (no delay sent) reads as from the start.
+        let old: MusicTrack = serde_json::from_str(
+            r#"{"path":"/m/s.mp3","startSeconds":0,"playSeconds":5,"volume":1,"fadeInSeconds":0,"fadeOutSeconds":0}"#,
+        )
+        .unwrap();
+        assert_eq!(old.delay_seconds, 0.0);
     }
 
     #[test]
@@ -2780,7 +2804,7 @@ mod tests {
         assert!(volume_db(&ffmpeg, &p("q.mp4"), 0.3, 1.2) < volume_db(&ffmpeg, &p("a.mp4"), 0.3, 1.2) - 15.0, "a tenth of the level is about 20 dB down");
         assert!(volume_db(&ffmpeg, &p("m.mp4"), 0.2, 1.5) < -60.0, "the soundless source is silent, not missing");
 
-        let music = MusicTrack { path: p("song.m4a"), start_seconds: 1.0, play_seconds: 6.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 1.0 };
+        let music = MusicTrack { path: p("song.m4a"), start_seconds: 1.0, play_seconds: 6.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 1.0, delay_seconds: 0.0 };
         run_ffmpeg_blocking(&ffmpeg, &concat_args_with(&[p("a.mp4"), p("m.mp4"), p("q.mp4")], None, false, "25", &p("out.mp4"), Some(&music)));
         let ms = probe_blocking(&ffmpeg, &dir.join("out.mp4")).duration_ms as f64;
         assert!((ms - 6000.0).abs() <= 80.0, "the song keeps the video's length, got {ms} ms");
@@ -2789,6 +2813,12 @@ mod tests {
         run_ffmpeg_blocking(&ffmpeg, &concat_args_with(&[p("m.mp4"), p("m.mp4"), p("m.mp4")], None, false, "25", &p("only.mp4"), Some(&music)));
         assert!(volume_db(&ffmpeg, &p("only.mp4"), 0.0, 0.1) < volume_db(&ffmpeg, &p("only.mp4"), 2.5, 1.0) - 10.0, "it fades in");
         assert!(volume_db(&ffmpeg, &p("only.mp4"), 5.9, 0.1) < volume_db(&ffmpeg, &p("only.mp4"), 2.5, 1.0) - 10.0, "and out");
+        // Put 2 s into the video and cut to 3 s: silence before it, the song from 2 s, silence again after 5 s.
+        let later = MusicTrack { play_seconds: 3.0, delay_seconds: 2.0, fade_in_seconds: 0.0, fade_out_seconds: 0.0, ..music };
+        run_ffmpeg_blocking(&ffmpeg, &concat_args_with(&[p("m.mp4"), p("m.mp4"), p("m.mp4")], None, false, "25", &p("later.mp4"), Some(&later)));
+        assert!(volume_db(&ffmpeg, &p("later.mp4"), 0.2, 1.5) < -60.0, "nothing before the song starts");
+        assert!(volume_db(&ffmpeg, &p("later.mp4"), 2.3, 2.4) > -40.0, "the song from 2 s");
+        assert!(volume_db(&ffmpeg, &p("later.mp4"), 5.2, 0.6) < -60.0, "nothing after it's cut");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -14,7 +14,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
-import { clipKeyframes, clipLevel, type ClipGraphic, type ClipText, type HighlightCard, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
+import { clipKeyframes, clipLevel, musicRange, type ClipGraphic, type ClipText, type HighlightCard, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
 import type { SequenceItem } from "./highlight-sequence";
 
@@ -96,13 +96,15 @@ function plannedTexts(item: HighlightClipItem, pieces: readonly TimelinePiece[])
     .filter((x) => x.srcTo > x.srcFrom);
 }
 
-/** A song under the whole video. */
+/** A song under the video. */
 export interface PlannedMusic {
   path: string;
-  /** Where in the song the video starts, seconds. */
+  /** Where in the song it starts playing, seconds. */
   startSeconds: number;
-  /** The video's length: the song plays this long. */
+  /** How long it plays, seconds. */
   playSeconds: number;
+  /** Where in the video it starts, seconds; 0 from the first frame. */
+  delaySeconds: number;
   volume: number;
   fadeInSeconds: number;
   fadeOutSeconds: number;
@@ -155,6 +157,8 @@ export function resolveProject(
   const segments: PlannedSegment[] = [];
   let missing = 0;
   let hooked = false;
+  // Each clip segment, where it is in the video: the song lowers the game only under it.
+  const placed: { index: number; item: HighlightClipItem; from: number; to: number }[] = [];
   let seconds = 0;
   for (const item of doc.items) {
     if (item.kind === "card") {
@@ -204,6 +208,7 @@ export function resolveProject(
       texts: plannedTexts(item, timeline.pieces),
       volume: clipLevel(doc, item),
     });
+    placed.push({ index: segments.length - 1, item, from: seconds, to: seconds + timeline.duration });
     seconds += timeline.duration;
     // The key moment again, slowed, right after the clip.
     if (item.replay && item.replay.to > item.replay.from) {
@@ -224,7 +229,9 @@ export function resolveProject(
         replayOf: item.id,
         volume: clipLevel(doc, item),
       });
-      seconds += segmentTimeline([], slowed, r.from, r.to).duration;
+      const long = segmentTimeline([], slowed, r.from, r.to).duration;
+      placed.push({ index: segments.length - 1, item, from: seconds, to: seconds + long });
+      seconds += long;
     }
   }
   if (segments.some((s) => s.kind === "clip")) {
@@ -233,10 +240,20 @@ export function resolveProject(
   }
   const total = r3(seconds);
   const m = doc.music;
-  const music: PlannedMusic | null =
-    m && total > 0
-      ? { path: m.path, startSeconds: m.offset, playSeconds: total, volume: m.volume, fadeInSeconds: Math.min(m.fadeIn, total), fadeOutSeconds: Math.min(m.fadeOut, total) }
-      : null;
+  let music: PlannedMusic | null = null;
+  if (m && total > 0) {
+    const [at, until] = musicRange(m, total);
+    const play = r3(until - at);
+    music = { path: m.path, startSeconds: m.offset, playSeconds: play, delaySeconds: at, volume: m.volume, fadeInSeconds: Math.min(m.fadeIn, play), fadeOutSeconds: Math.min(m.fadeOut, play) };
+    // The game's sound is lowered only where the song plays: under a clip whose middle it covers.
+    if (m.duckGame) {
+      for (const pc of placed) {
+        const mid = (pc.from + pc.to) / 2;
+        const seg = segments[pc.index];
+        if (seg.kind === "clip" && (mid < at || mid > until)) segments[pc.index] = { ...seg, volume: clipLevel(doc, pc.item, false) };
+      }
+    }
+  }
   return { format: doc.format, hardCuts: doc.transitions === "cut", music, segments, missing, seconds: total };
 }
 

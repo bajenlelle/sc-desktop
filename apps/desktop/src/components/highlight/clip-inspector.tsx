@@ -35,7 +35,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** The selected item's title, under a way back to the whole video's settings. */
-function ItemHeader({ title, subtitle, onBack }: { title: string; subtitle: string | null; onBack?: () => void }) {
+export function ItemHeader({ title, subtitle, onBack }: { title: string; subtitle: string | null; onBack?: () => void }) {
   return (
     <div className="px-3 pt-2 pb-2">
       {onBack && (

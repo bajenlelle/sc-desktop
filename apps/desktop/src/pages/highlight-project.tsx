@@ -45,6 +45,7 @@ import {
   setFormat,
   setGameVolume,
   setMusic,
+  setMusicRange,
   setGraphic,
   setLabels,
   setReplay,
@@ -69,7 +70,7 @@ import { DrawBar } from "@/components/editor/draw-bar";
 import { DrawOverlay } from "@/components/editor/draw-overlay";
 import { useDrawSession } from "@/components/editor/use-draw-session";
 import { EffectsSection, TextSection } from "@/components/highlight/clip-effects";
-import { ClipSoundSection, VideoSoundSection } from "@/components/highlight/sound-controls";
+import { ClipSoundSection, MusicInspector, VideoSoundSection } from "@/components/highlight/sound-controls";
 import { CardInspector, ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
 import { formatLength, MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
@@ -112,6 +113,8 @@ const FRAME = 1 / 25;
 const newId = () => crypto.randomUUID();
 const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 const NO_TEXTS: ReadonlyMap<string, never[]> = new Map();
+/** What `selected` holds when the song is selected on the timeline. */
+const MUSIC_ID = "music";
 
 /** Cutting a stretch of one game by hand: the whole game in the preview, with the marks set so far. */
 interface Cutting {
@@ -209,8 +212,9 @@ export function HighlightProjectPage() {
     () => (selected ? doc?.items.find((i): i is HighlightCardItem => i.kind === "card" && i.id === selected) : undefined),
     [doc, selected],
   );
+  const musicSelected = selected === MUSIC_ID && !!doc?.music;
   useEffect(() => {
-    if (selected && !doc?.items.some((i) => i.id === selected)) setSelected(null);
+    if (selected && !(selected === MUSIC_ID ? doc?.music : doc?.items.some((i) => i.id === selected))) setSelected(null);
   }, [selected, doc]);
   const [fullFrame, setFullFrame] = useState(false);
 
@@ -298,13 +302,12 @@ export function HighlightProjectPage() {
     onExit: closeFraming,
     active: !!framingSequence,
   });
-  /** Frame a clip over the whole picture, at the second on screen when it's in that clip. */
+  /** Frame a clip over the whole picture, from its first frame: framing starts with where the window begins. */
   const openFraming = useCallback(
     (id: string) => {
       const clip = clipById.get(id);
       if (!clip || !matchById.get(clip.source.matchId)?.videoUrl) return;
-      const t = player.getSnapshot().itemId && clipIdOf(player.getSnapshot().itemId!) === id ? player.pictureTime() : null;
-      framingAt.current = t !== null && t >= clip.in && t <= clip.out ? t : clip.in;
+      framingAt.current = clip.in;
       player.pause();
       setCutting(null);
       setSelected(id);
@@ -610,7 +613,10 @@ export function HighlightProjectPage() {
         return;
       case "Backspace":
       case "Delete":
-        if (selectedClip && !cutting) {
+        if (musicSelected && !cutting) {
+          e.preventDefault();
+          p.edit("Remove music", (d) => setMusic(d, null));
+        } else if (selectedClip && !cutting) {
           e.preventDefault();
           remove(selectedClip);
         } else if (selectedCard && !cutting) {
@@ -726,6 +732,9 @@ export function HighlightProjectPage() {
 
   const inspector = () => {
     if (!doc) return null;
+    if (musicSelected && doc.music) {
+      return <MusicInspector music={doc.music} onMusic={(m, label) => p.edit(label, (d) => setMusic(d, m))} onBack={() => setSelected(null)} />;
+    }
     if (selectedCard) {
       return (
         <CardInspector
@@ -963,7 +972,12 @@ export function HighlightProjectPage() {
               framing={framing.framing}
               sourceDuration={(id) => durations.get(id)}
               inactive={aside}
-              music={doc.music ? { name: doc.music.name, seconds: plan?.seconds ?? 0 } : null}
+              music={doc.music}
+              videoSeconds={plan?.seconds ?? 0}
+              musicSelected={musicSelected}
+              onSelectMusic={() => setSelected(MUSIC_ID)}
+              onMusicPlace={(next, label) => p.edit(label, (d) => setMusicRange(d, plan?.seconds ?? 0, next))}
+              onMusicFades={(f) => doc.music && p.edit("Song fades", (d) => (d.music ? setMusic(d, { ...d.music, ...f }) : d))}
               reveal={reveal}
               onSelect={setSelected}
               onDeselect={() => setSelected(null)}

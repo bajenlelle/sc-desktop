@@ -8,6 +8,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Music, X } from "lucide-react";
 import type { HighlightClipItem, HighlightMusic } from "@scoutable/shared/lib/highlight-project";
 import { Section } from "@/components/highlight/clip-effects";
+import { ItemHeader } from "@/components/highlight/clip-inspector";
 import { Button } from "@/components/ui/button";
 import { Stepper } from "@/components/ui/stepper";
 import { Switch } from "@/components/ui/switch";
@@ -96,37 +97,8 @@ export function VideoSoundSection({
     <Section title="Sound">
       <LevelSlider label="Game" value={gameVolume} onCommit={onGameVolume} />
       {music ? (
-        <div className="flex flex-col gap-2 rounded-md bg-fill-1 p-2" aria-label="Music">
-          <div className="flex items-center gap-1.5 text-sm">
-            <Music className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1 truncate" title={music.name}>{music.name}</span>
-            <Button variant="ghost" size="icon-xs" aria-label="Remove music" onClick={() => onMusic(null, "Remove music")}><X /></Button>
-          </div>
-          <LevelSlider label="Music" value={music.volume} onCommit={(volume) => onMusic({ ...music, volume }, "Music level")} />
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-muted-foreground">Start the song at</span>
-            <Stepper
-              label="song start"
-              value={music.offset}
-              step={1}
-              min={0}
-              max={music.durationMs > 0 ? Math.max(0, music.durationMs / 1000 - 1) : 600}
-              format={clock}
-              onChange={(offset) => onMusic({ ...music, offset }, "Song start")}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-muted-foreground">Fade in</span>
-            <Stepper label="fade in" value={music.fadeIn} step={0.5} min={0} max={5} format={seconds} onChange={(fadeIn) => onMusic({ ...music, fadeIn }, "Fade in")} />
-          </div>
-          <div className="flex items-center justify-between gap-2 text-sm">
-            <span className="text-muted-foreground">Fade out</span>
-            <Stepper label="fade out" value={music.fadeOut} step={0.5} min={0} max={5} format={seconds} onChange={(fadeOut) => onMusic({ ...music, fadeOut }, "Fade out")} />
-          </div>
-          <label className="flex items-center justify-between gap-2 text-sm">
-            Lower the game sound
-            <Switch checked={music.duckGame} onCheckedChange={(duckGame) => onMusic({ ...music, duckGame }, duckGame ? "Lower the game sound" : "Full game sound")} aria-label="Lower the game sound" />
-          </label>
+        <div className="rounded-md bg-fill-1 p-2">
+          <MusicControls music={music} onMusic={onMusic} />
         </div>
       ) : (
         <Button variant="outline" size="xs" className="self-start" onClick={() => void pick()}>
@@ -136,5 +108,56 @@ export function VideoSoundSection({
       )}
       <p className="text-xs text-muted-foreground">Instagram and TikTok may mute a video with music you don't have the rights to. Their own sounds are cleared to use.</p>
     </Section>
+  );
+}
+
+/** The song's own settings: its level, where in it the video's stretch starts, its fades, the game lowered under it. */
+export function MusicControls({ music, onMusic }: { music: HighlightMusic; onMusic: (music: HighlightMusic | null, label: string) => void }) {
+  return (
+    <div className="flex flex-col gap-2" aria-label="Music">
+      <div className="flex items-center gap-1.5 text-sm">
+        <Music className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate" title={music.name}>{music.name}</span>
+        <Button variant="ghost" size="icon-xs" aria-label="Remove music" onClick={() => onMusic(null, "Remove music")}><X /></Button>
+      </div>
+      <LevelSlider label="Music" value={music.volume} onCommit={(volume) => onMusic({ ...music, volume }, "Music level")} />
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">Start the song at</span>
+        <Stepper
+          label="song start"
+          value={music.offset}
+          step={1}
+          min={0}
+          max={music.durationMs > 0 ? Math.max(0, music.durationMs / 1000 - 1) : 600}
+          format={clock}
+          onChange={(offset) => onMusic({ ...music, offset }, "Song start")}
+        />
+      </div>
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">Fade in</span>
+        <Stepper label="fade in" value={music.fadeIn} step={0.5} min={0} max={5} format={seconds} onChange={(fadeIn) => onMusic({ ...music, fadeIn }, "Fade in")} />
+      </div>
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">Fade out</span>
+        <Stepper label="fade out" value={music.fadeOut} step={0.5} min={0} max={5} format={seconds} onChange={(fadeOut) => onMusic({ ...music, fadeOut }, "Fade out")} />
+      </div>
+      <label className="flex items-center justify-between gap-2 text-sm">
+        Lower the game sound
+        <Switch checked={music.duckGame} onCheckedChange={(duckGame) => onMusic({ ...music, duckGame }, duckGame ? "Lower the game sound" : "Full game sound")} aria-label="Lower the game sound" />
+      </label>
+    </div>
+  );
+}
+
+/** The song selected on the timeline: its settings, under a way back to the whole video's. */
+export function MusicInspector({ music, onMusic, onBack }: { music: HighlightMusic; onMusic: (music: HighlightMusic | null, label: string) => void; onBack: () => void }) {
+  return (
+    <div className="flex flex-col" aria-label="Song">
+      <ItemHeader title="Music" subtitle="Your song under the video" onBack={onBack} />
+      <Section title="Song">
+        <MusicControls music={music} onMusic={onMusic} />
+        <p className="text-xs text-muted-foreground">On the timeline: drag the song to move it, drag an end to cut it, and Option-drag to pick the part that plays.</p>
+      </Section>
+    </div>
   );
 }

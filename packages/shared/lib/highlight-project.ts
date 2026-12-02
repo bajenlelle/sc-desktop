@@ -129,7 +129,12 @@ export interface HighlightMusic {
   path: string;
   name: string;
   durationMs: number;
+  /** Where in the song it starts playing, seconds of the song. */
   offset: number;
+  /** Where in the video the song starts, seconds of the video; from the start when not set. */
+  at?: number;
+  /** Where in the video it stops; at the video's end when not set (it follows the video as clips come and go). */
+  until?: number;
   volume: number;
   fadeIn: number;
   fadeOut: number;
@@ -387,10 +392,13 @@ export function setGraphic(doc: HighlightProjectDoc, id: string, graphic: ClipGr
 
 export const DUCKED_GAME = 0.35;
 
-/** A clip's sound in the video: muted, or the game's level times its own, lowered under a song when asked. */
-export function clipLevel(doc: Pick<HighlightProjectDoc, "audio" | "music">, clip: Pick<HighlightClipItem, "volume" | "muted">): number {
+/**
+ * A clip's sound in the video: muted, or the game's level times its own, lowered when asked while the song plays
+ * over it (`underSong`: the plan knows where the clip is; anywhere else, assume the song is there).
+ */
+export function clipLevel(doc: Pick<HighlightProjectDoc, "audio" | "music">, clip: Pick<HighlightClipItem, "volume" | "muted">, underSong = true): number {
   if (clip.muted) return 0;
-  const level = doc.audio.gameVolume * (clip.volume ?? 1) * (doc.music?.duckGame ? DUCKED_GAME : 1);
+  const level = doc.audio.gameVolume * (clip.volume ?? 1) * (doc.music?.duckGame && underSong ? DUCKED_GAME : 1);
   return Math.round(Math.min(1, Math.max(0, level)) * 1000) / 1000;
 }
 
@@ -409,6 +417,35 @@ export function setClipSound(doc: HighlightProjectDoc, id: string, sound: { volu
 
 export function setMusic(doc: HighlightProjectDoc, music: HighlightMusic | null): HighlightProjectDoc {
   return { ...doc, music };
+}
+
+/** The shortest stretch a song can be cut to, seconds. */
+export const MIN_MUSIC_SECONDS = 1;
+
+/** Where the song plays in a video `total` seconds long: from `at` to `until`, both inside the video. */
+export function musicRange(music: Pick<HighlightMusic, "at" | "until" | "offset" | "durationMs">, total: number): [number, number] {
+  const at = Math.min(Math.max(0, total - MIN_MUSIC_SECONDS), Math.max(0, music.at ?? 0));
+  const songLeft = music.durationMs > 0 ? music.durationMs / 1000 - music.offset : Number.POSITIVE_INFINITY;
+  const until = Math.min(total, music.until ?? total, at + songLeft);
+  return [r3(at), r3(Math.max(Math.min(total, at + MIN_MUSIC_SECONDS), until))];
+}
+
+/**
+ * The song placed again: moved in the video (`at`), cut at either end, or slid under its stretch (`offset`). An end
+ * at the video's own end stays unset, so the song keeps running to the end as the video changes length.
+ */
+export function setMusicRange(doc: HighlightProjectDoc, total: number, next: { at: number; until: number; offset: number }): HighlightProjectDoc {
+  const m = doc.music;
+  if (!m) return doc;
+  const offset = r3(Math.max(0, next.offset));
+  const at = r3(Math.max(0, next.at));
+  const toEnd = next.until >= total - 0.01;
+  const music: HighlightMusic = { ...m, offset, at };
+  if (toEnd) delete music.until;
+  else music.until = r3(next.until);
+  if (at === 0) delete music.at;
+  const same = music.offset === m.offset && (music.at ?? 0) === (m.at ?? 0) && music.until === m.until;
+  return same ? doc : { ...doc, music };
 }
 
 // ── cards ──
