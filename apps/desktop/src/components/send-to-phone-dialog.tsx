@@ -76,8 +76,11 @@ export function SendToPhoneDialog({
   isSelection: boolean;
   /** Render 9:16 instead of 16:9. Always renders fresh — stored links point at 16:9 masters. */
   vertical?: boolean;
-  /** A player's highlight video: hard cuts, and the watermark follows the player's plan. */
-  highlight?: { watermark: boolean };
+  /**
+   * A player's highlight video: hard cuts, and the watermark follows the player's plan. `savedRender` names a file
+   * of exactly this video saved this session (by its content key), which is uploaded instead of rendered again.
+   */
+  highlight?: { watermark: boolean; savedRender?: (contentKey: string) => string | undefined };
 }) {
   const noun = highlight ? "video" : "playlist";
   const [stage, setStage] = useState<SendToPhoneStage | null>(null);
@@ -110,16 +113,18 @@ export function SendToPhoneDialog({
     setReusedFrom(null);
     setRenderProgress(null);
     const kept = keptRef.current;
+    const prerendered = highlight?.savedRender?.(shareContentKey(kept, preRoll, postRoll, vertical, highlight));
     sendHighlightToPhone(pl, kept, preRoll, postRoll, setStage, vertical, setRenderProgress, controller.signal,
-      highlight ? { hardCuts: true, watermark: highlight.watermark } : undefined)
+      highlight ? { hardCuts: true, watermark: highlight.watermark, ...(prerendered ? { prerendered } : {}) } : undefined)
       .then((url) => {
         if (controller.signal.aborted || !current()) return;
         setShareUrl(url);
         trackEvent("highlight_sent_to_phone", {
           playlist_id: pl.id,
-          clip_count: kept.filter((s) => s.kind === "clip").length,
+          clip_count: kept.filter((s) => s.kind === "clip" || s.kind === "range").length,
           stats_cards: kept.filter((s) => s.kind === "text" && s.card).length,
           reused: false,
+          ...(prerendered ? { saved_render: true } : {}),
           is_selection: isSelection,
           ...(vertical ? { aspect: "9:16" } : {}),
           ...(highlight ? { kind: "player_highlight", watermark: highlight.watermark } : {}),
@@ -146,7 +151,7 @@ export function SendToPhoneDialog({
       // video covers, surface what it can't. Zero coverage = wrong file.
       const { kept, skipped, note } = await dropClipsOutsideVideos(segments, preRoll, postRoll);
       if (cancelled) return;
-      if (!kept.some((s) => s.kind === "clip")) {
+      if (!kept.some((s) => s.kind === "clip" || s.kind === "range")) {
         setError(
           "None of these clips fall inside the linked video: it may be the wrong file, " +
             "or its tip-off may be off. Open the game to relink its video or set the tip-off again.",

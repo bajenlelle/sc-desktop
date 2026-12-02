@@ -77,10 +77,17 @@ async function answerNative(page: Page) {
     const original = internals.invoke.bind(internals);
     internals.invoke = (cmd, args, o) => {
       if (cmd === "probe_video") return Promise.resolve({ durationMs: 7_200_000, width: 1920, height: 1080, fps: 25 });
+      if (cmd === "plugin:dialog|save") return Promise.resolve("/tmp/Probe highlight.mp4");
       if (cmd === "export_playlist") {
-        // Record what the render was asked for, and keep it running: the dialog's working state is what's checked.
+        // Record what the render was asked for. A render for the phone (into the temp dir) keeps running: the
+        // dialog's working state is what's checked. A save finishes at once.
         (window as unknown as { __exports: unknown[] }).__exports = [...((window as unknown as { __exports?: unknown[] }).__exports ?? []), args];
-        return new Promise(() => {});
+        return String(args?.outputPath ?? "").includes("sc_highlight_") ? new Promise(() => {}) : Promise.resolve(null);
+      }
+      if (cmd === "read_file") {
+        // What an upload read; nothing is uploaded.
+        (window as unknown as { __reads: unknown[] }).__reads = [...((window as unknown as { __reads?: unknown[] }).__reads ?? []), args?.path];
+        return Promise.reject(`read_file: no such file ${String(args?.path)}`);
       }
       if (cmd === "grab_frames") {
         const req = (args?.req ?? {}) as { at?: { kind: string; times?: number[] } };
@@ -151,9 +158,24 @@ test("highlights: a new game recap, its plays framed and saved, sent to the phon
   const asked = await exports();
   expect(asked[0]).toMatchObject({ vertical: true, watermark: true, hardCuts: true });
   const segs = asked[0].segments as Array<Record<string, unknown>>;
+  expect(segs[0], "each clip is cut at its own seconds, with its pan").toMatchObject({ kind: "clip" });
+  expect((segs[0].crop_keyframes as unknown[]).length, "the framing's pan").toBeGreaterThan(1);
   expect(segs.at(-1), "the video ends on the end card").toMatchObject({ kind: "image" });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
+
+  // Create video saves it; sending it to the phone then uploads that file instead of rendering again.
+  await page.route("**/functions/v1/presign-upload", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ url: "https://upload.invalid/x", key: "x", publicUrl: "https://media.invalid/x" }) }));
+  await page.getByRole("button", { name: "Create video" }).click();
+  const made = page.getByRole("dialog", { name: "Your highlight is ready" });
+  await expect(made).toBeVisible({ timeout: 15_000 });
+  expect((await exports()).length, "saved with one render").toBe(2);
+  await made.getByRole("button", { name: "Send to phone" }).click();
+  const reads = () => page.evaluate(() => (window as unknown as { __reads?: string[] }).__reads ?? []);
+  await expect.poll(reads, { message: "the saved file is what's uploaded", timeout: 15_000 }).toContain("/tmp/Probe highlight.mp4");
+  expect((await exports()).length, "no second render").toBe(2);
+  await page.keyboard.press("Escape");
 });
 
 test("highlights: a highlight is saved as it's edited, comes back, undoes and is deleted", async ({ page, browserName }) => {

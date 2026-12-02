@@ -45,7 +45,7 @@ import { VideoPlayer } from "@/components/video-player";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import type { ExportSegment } from "@/lib/export";
-import { buildHighlightSegments, createHighlightVideo, type HighlightClipInput } from "@/lib/highlight-create";
+import { planSegments, projectPlan, savedRender, saveHighlightVideo } from "@/lib/highlight-export";
 import { createHighlightProject, deleteHighlightProject } from "@/lib/highlight-projects-db";
 import { useHighlightStill } from "@/lib/highlight-stills";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
@@ -108,27 +108,22 @@ export function HighlightProjectPage() {
   );
   const seconds = doc ? projectSeconds(doc) : 0;
 
-  // The clips the video is made from: each with its play, its game and its pan. A clip waiting for framing is centred.
-  const inputs: HighlightClipInput[] = useMemo(
-    () =>
-      clips.flatMap((c) => {
-        const candidate = c.source.playKey ? candidateByKey.get(c.source.playKey) : undefined;
-        const match = matchById.get(c.source.matchId);
-        if (!candidate || !match?.videoUrl || !match.syncPoint || g.missingVideo.has(match.id)) return [];
-        return [{ candidate, match, window: { start: c.in, end: c.out }, keyframes: clipKeyframes(c) }];
-      }),
-    [clips, candidateByKey, matchById, g.missingVideo],
-  );
+  // The video as it would render now: the clips whose game video is here, with their pans and graphics.
   const lines = useMemo(() => new Map(subjectGames.map((sg) => [sg.id, sg.line])), [subjectGames]);
-  const player = doc?.subject.kind === "player" ? { name: doc.subject.name, number: doc.subject.number } : { name: "", number: null };
-  const canCreate = inputs.length > 0 && !making;
-  const blockedBy = inputs.length === 0 ? (clips.length === 0 ? "Add plays to the video first" : "The games' videos aren't on this computer") : undefined;
+  const plan = useMemo(
+    () => (doc ? projectPlan(doc, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }) : null),
+    [doc, matchById, g.missingVideo, candidateByKey, lines],
+  );
+  const renderable = plan?.segments.filter((s) => s.kind === "clip").length ?? 0;
+  const vertical = doc?.format !== "16:9";
+  const canCreate = renderable > 0 && !making;
+  const blockedBy = renderable === 0 ? (clips.length === 0 ? "Add plays to the video first" : "The games' videos aren't on this computer") : undefined;
   const watermarkOn = () => highlightWatermark(activeOrgPlan, getExportWatermarkDisabled());
 
   const sendToPhone = async () => {
-    if (!canCreate) return;
+    if (!canCreate || !plan) return;
     try {
-      const { segments } = await buildHighlightSegments({ clips: inputs, lines, player });
+      const segments = await planSegments(plan);
       setSending({ name: p.title, segments, watermark: watermarkOn() });
     } catch (e) {
       Sentry.captureException(e, { tags: { feature: "highlights", step: "send" } });
@@ -137,18 +132,19 @@ export function HighlightProjectPage() {
   };
 
   const create = async () => {
-    if (!canCreate) return;
+    if (!canCreate || !plan) return;
     const watermark = watermarkOn();
     const stop = new AbortController();
     stopRef.current = stop;
     setMaking({ progress: null, saving: false });
     try {
-      const { path, clips: count, seconds: length } = await createHighlightVideo({
-        clips: inputs,
-        lines,
-        player,
+      const segments = await planSegments(plan);
+      const path = await saveHighlightVideo({
+        segments,
         title: p.title,
         watermark,
+        vertical,
+        hardCuts: plan.hardCuts,
         opts: {
           signal: stop.signal,
           onPathChosen: () => setMaking({ progress: null, saving: true }),
@@ -156,7 +152,7 @@ export function HighlightProjectPage() {
         },
       });
       if (path) {
-        trackEvent("highlight_rendered", { clips: count, seconds: Math.round(length), watermark });
+        trackEvent("highlight_rendered", { clips: renderable, seconds: Math.round(plan.seconds), watermark, preset: doc?.preset });
         setMade(path);
       }
     } catch (e) {
@@ -356,8 +352,8 @@ export function HighlightProjectPage() {
         preRoll={0}
         postRoll={0}
         isSelection={false}
-        vertical
-        highlight={sending ? { watermark: sending.watermark } : undefined}
+        vertical={vertical}
+        highlight={sending ? { watermark: sending.watermark, savedRender } : undefined}
       />
       {editingClip && editingMatch?.videoUrl && (
         <CropDialog

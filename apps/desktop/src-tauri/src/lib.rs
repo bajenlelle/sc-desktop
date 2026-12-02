@@ -861,7 +861,9 @@ async fn export_playlist(
     if !result.success {
         return Err(result.stderr);
     }
-    std::fs::rename(&partial, &target).map_err(|e| format!("Couldn't save the video: {e}"))
+    std::fs::rename(&partial, &target).map_err(|e| format!("Couldn't save the video: {e}"))?;
+    app.state::<ExportedFiles>().remember(&target);
+    Ok(())
 }
 
 #[tauri::command]
@@ -900,11 +902,12 @@ async fn export_clip_for_ship(
 #[tauri::command]
 async fn extract_poster_frame(
     app: tauri::AppHandle,
+    exported: tauri::State<'_, ExportedFiles>,
     video_path: String,
     output_path: String,
 ) -> Result<(), String> {
     use tauri_plugin_shell::ShellExt;
-    let video = resolve_within(&video_path, &std::env::temp_dir())
+    let video = resolve_readable(&video_path, &std::env::temp_dir(), &exported.snapshot())
         .map_err(|e| format!("extract_poster_frame: {e}"))?;
     // The output file doesn't exist yet, so canonicalize its parent instead.
     let out = std::path::Path::new(&output_path);
@@ -1164,6 +1167,42 @@ fn resolve_within(path: &str, dir: &std::path::Path) -> Result<std::path::PathBu
     }
 }
 
+/// The files this session's own exports wrote (`export_playlist`): Send to phone may upload a highlight the user
+/// has just saved instead of rendering the same video again. Nothing else outside the temp dir can be read.
+#[derive(Default)]
+struct ExportedFiles(std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>);
+
+impl ExportedFiles {
+    fn remember(&self, path: &std::path::Path) {
+        if let Ok(p) = path.canonicalize() {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(p);
+        }
+    }
+
+    fn snapshot(&self) -> std::collections::HashSet<std::path::PathBuf> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
+
+/// A file inside `dir`, or one of `exported` (canonical paths).
+fn resolve_readable(
+    path: &str,
+    dir: &std::path::Path,
+    exported: &std::collections::HashSet<std::path::PathBuf>,
+) -> Result<std::path::PathBuf, String> {
+    match resolve_within(path, dir) {
+        Ok(p) => Ok(p),
+        Err(e) => {
+            let p = std::path::Path::new(path).canonicalize().map_err(|_| e.clone())?;
+            if exported.contains(&p) {
+                Ok(p)
+            } else {
+                Err(e)
+            }
+        }
+    }
+}
+
 #[tauri::command]
 async fn delete_file(path: String) -> Result<(), String> {
     let p = resolve_within(&path, &std::env::temp_dir())
@@ -1175,12 +1214,13 @@ async fn delete_file(path: String) -> Result<(), String> {
 /// fetch() against stream:// caps at CHUNK_SIZE per response and its
 /// headers aren't reliably readable cross-origin, which once caused
 /// silently truncated uploads. std::fs::read returns everything or errors.
-/// Confined to the temp dir: every caller uploads files this app just
-/// wrote there (clip-and-ship, highlight shares); library video files go
-/// through stream:// instead.
+/// Confined to the temp dir, where every caller's files were written
+/// (clip-and-ship, highlight shares), and to the videos this session's own
+/// exports saved (ExportedFiles: a highlight sent to the phone right after
+/// it was saved); library video files go through stream:// instead.
 #[tauri::command]
-async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
-    let p = resolve_within(&path, &std::env::temp_dir())
+async fn read_file(exported: tauri::State<'_, ExportedFiles>, path: String) -> Result<tauri::ipc::Response, String> {
+    let p = resolve_readable(&path, &std::env::temp_dir(), &exported.snapshot())
         .map_err(|e| format!("read_file: {e}"))?;
     let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
     Ok(tauri::ipc::Response::new(bytes))
@@ -1378,6 +1418,7 @@ pub fn run() {
             });
         })
         .manage(Arc::new(ExportJobs::default()))
+        .manage(ExportedFiles::default())
         .invoke_handler(tauri::generate_handler![
             export_playlist,
             cancel_export,
@@ -1599,6 +1640,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sandbox")).unwrap();
         dir
+    }
+
+    #[test]
+    fn resolve_readable_takes_a_file_this_session_exported_and_nothing_else_outside() {
+        let base = scratch("readable");
+        let sandbox = base.join("sandbox");
+        let saved = base.join("My highlight.mp4");
+        let other = base.join("other.mp4");
+        std::fs::write(&saved, b"x").unwrap();
+        std::fs::write(&other, b"x").unwrap();
+        let inside = sandbox.join("tmp.mp4");
+        std::fs::write(&inside, b"x").unwrap();
+        let exported: std::collections::HashSet<_> = [saved.canonicalize().unwrap()].into_iter().collect();
+        assert!(resolve_readable(saved.to_str().unwrap(), &sandbox, &exported).is_ok());
+        assert!(resolve_readable(inside.to_str().unwrap(), &sandbox, &exported).is_ok());
+        assert!(resolve_readable(other.to_str().unwrap(), &sandbox, &exported).is_err());
+        assert!(resolve_readable(base.join("missing.mp4").to_str().unwrap(), &sandbox, &exported).is_err());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
