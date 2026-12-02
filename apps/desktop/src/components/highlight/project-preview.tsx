@@ -122,6 +122,7 @@ export function ProjectPreview({
   onFullFrame,
   keyframesOf,
   zoomsOf,
+  zoomPeek,
   stageOverlay,
   bridgeStill,
   images,
@@ -145,6 +146,8 @@ export function ProjectPreview({
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
   /** The zooms of the clip with this id, as the export applies them. */
   zoomsOf?: (itemId: string) => ZoomSection[] | undefined;
+  /** How far a zoom is taken back to the whole picture while it's aimed, 0–1. */
+  zoomPeek?: { current: number };
   /** Over the picture, taking presses: where a selected zoom goes. */
   stageOverlay?: ReactNode;
   bridgeStill: string | null;
@@ -178,6 +181,7 @@ export function ProjectPreview({
         format={stageFormat}
         keyframesOf={keyframesOf}
         zoomsOf={fullFrame ? undefined : zoomsOf}
+        zoomPeek={zoomPeek}
         bridgeStill={bridgeStill}
         onReframe={stageFormat === "9:16" ? onReframe : undefined}
         onPress={fullFrame ? undefined : () => player.toggle()}

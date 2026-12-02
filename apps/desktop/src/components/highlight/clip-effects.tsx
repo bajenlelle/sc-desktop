@@ -122,7 +122,7 @@ export function EffectsSection({
             onValueChange={(v) => onZoom?.(z.id, { ...z, scale: Number(v) })}
             options={ZOOM_SCALES.map((k) => ({ value: String(k), label: `${k}×` }))}
           />
-          {selectedZoom === z.id && <p className="text-xs text-muted-foreground">Drag the frame on the picture to the player.</p>}
+          {selectedZoom === z.id && <p className="text-xs text-muted-foreground">Press and drag on the picture to aim it at the player.</p>}
         </div>
       ))}
       {slows.map((s) => (

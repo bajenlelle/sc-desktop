@@ -676,12 +676,16 @@ test("highlights: the Effects lane adds slow motion and a zoom where it's presse
 
   // Hover a third of the way in: a + there adds slow motion at that moment.
   const lb = (await lane.boundingBox())!;
-  const addAt = async (fx: number, choice: string) => {
-    await page.mouse.move(lb.x + lb.width * fx, lb.y + lb.height / 2);
-    await page.locator("[data-effects-add]").click();
+  const add = page.locator("[data-effects-add]");
+  const addAtX = async (x: number, choice: string) => {
+    await page.mouse.move(x - 6, lb.y + lb.height / 2);
+    await page.mouse.move(x, lb.y + lb.height / 2, { steps: 3 });
+    // The + shows once the pointer rests on clear lane.
+    await expect(add).toBeVisible();
+    await add.click();
     await page.getByRole("menuitem", { name: choice }).click();
   };
-  await addAt(0.3, "Slow motion here");
+  await addAtX(lb.x + lb.width * 0.3, "Slow motion here");
   await expect.poll(() => item().slows?.length ?? 0, { message: "the slow motion is saved", timeout: 10_000 }).toBe(1);
   const sl = item().slows![0];
   expect(sl.t - item().in).toBeGreaterThan((item().out - item().in) * 0.15);
@@ -697,8 +701,15 @@ test("highlights: the Effects lane adds slow motion and a zoom where it's presse
   await expect.poll(() => item().slows?.[0]?.length ?? 0, { message: "the slow motion is longer", timeout: 10_000 }).toBeGreaterThan(sl.length + 0.1);
   expect(item().slows![0].t).toBeCloseTo(sl.t, 2);
 
+  // No + on a block or close to one: an end can always be reached for.
+  const sbNow = (await lane.locator('[data-effect="slow"]').boundingBox())!;
+  await page.mouse.move(sbNow.x + sbNow.width / 2, sbNow.y + sbNow.height / 2);
+  await page.mouse.move(sbNow.x + sbNow.width + 8, sbNow.y + sbNow.height / 2, { steps: 3 });
+  await page.waitForTimeout(300);
+  await expect(add).toHaveCount(0);
   // A zoom after it, then dragged over it: the two stack on rows of their own.
-  await addAt(0.95, "Zoom here");
+  const laneNow = (await lane.boundingBox())!;
+  await addAtX(Math.min(laneNow.x + laneNow.width - 14, sbNow.x + sbNow.width + 40), "Zoom here");
   await expect.poll(() => item().zooms?.length ?? 0, { message: "the zoom is saved", timeout: 10_000 }).toBe(1);
   await expect(page.locator("[data-zoom-point]")).toBeVisible();
   await page.keyboard.press("Escape");
