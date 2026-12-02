@@ -165,10 +165,15 @@ struct ZoomKf {
 /// The same in and out as highlight-zoom.ts: a smoothstep over ZOOM_EASE (half the zoom when it's shorter).
 const ZOOM_EASE: f64 = 0.35;
 
-/// The filters that zoom a `w`×`h` picture: every frame scaled by the zoom at its time (smoothstep in and out), then
-/// cut back to `w`×`h` with the point as near the middle as the picture allows. None without a zoom (the argv stays
-/// as it always was).
-fn build_zoom_filter(zooms: &[ZoomKf], w: u32, h: u32) -> Option<String> {
+/// The filter that zooms a `w`×`h` picture: on each frame inside a zoom, the part of the picture the zoom fills
+/// (its point as near the middle as the picture allows, highlight-zoom.ts's zoomOffset) stretched to the whole
+/// frame by `perspective`, to a fraction of a pixel, the frame's size unchanged; off outside the zooms. None without a
+/// zoom (the argv stays as it always was).
+///
+/// Not `scale=…:eval=frame` + `crop`: crop reads its input's width once, when the zoom is still 1×, so it never moves
+/// its window off the top-left corner (measured, export_zoom_lands_where_the_preview_shows_it). `perspective` has no
+/// `t`: its clock is the frame count over the export's rate, exact after the segment's `fps`.
+fn build_zoom_filter(zooms: &[ZoomKf], w: u32, h: u32, rate: &str) -> Option<String> {
     let mut zs: Vec<ZoomKf> = zooms
         .iter()
         .copied()
@@ -179,24 +184,34 @@ fn build_zoom_filter(zooms: &[ZoomKf], w: u32, h: u32) -> Option<String> {
     }
     zs.sort_by(|a, b| a.from.total_cmp(&b.from));
     zs.truncate(16);
+    let t = format!("(in/({rate}))");
     // Innermost: no zoom (1×, the middle).
     let mut z_expr = "1".to_string();
     let mut x_expr = "0.5".to_string();
     let mut y_expr = "0.5".to_string();
     for z in zs.iter().rev() {
         let d = ZOOM_EASE.min((z.to - z.from) / 2.0).max(0.001);
-        let ein = format!("clip((t-{:.3})/{d:.3}\\,0\\,1)", z.from);
-        let eout = format!("clip(({:.3}-t)/{d:.3}\\,0\\,1)", z.to);
+        let ein = format!("clip(({t}-{:.3})/{d:.3}\\,0\\,1)", z.from);
+        let eout = format!("clip(({:.3}-{t})/{d:.3}\\,0\\,1)", z.to);
         let k = format!("min({ein}*{ein}*(3-2*{ein})\\,{eout}*{eout}*(3-2*{eout}))");
-        let within = format!("between(t\\,{:.3}\\,{:.3})", z.from, z.to);
+        let within = format!("between({t}\\,{:.3}\\,{:.3})", z.from, z.to);
         z_expr = format!("if({within}\\,1+{:.4}*{k}\\,{z_expr})", z.scale.min(3.0) - 1.0);
         x_expr = format!("if({within}\\,{:.4}\\,{x_expr})", z.x.clamp(0.0, 1.0));
         y_expr = format!("if({within}\\,{:.4}\\,{y_expr})", z.y.clamp(0.0, 1.0));
     }
-    let (hw, hh) = (w / 2, h / 2);
+    // ld(0) is the zoom, kept by st() for the rest of each corner's expression.
+    let z0 = format!("st(0\\,{z_expr})*0");
+    let left = format!("{z0}+{w}*clip({x_expr}*ld(0)-0.5\\,0\\,ld(0)-1)/ld(0)");
+    let right = format!("{left}+{w}/ld(0)");
+    let top = format!("{z0}+{h}*clip({y_expr}*ld(0)-0.5\\,0\\,ld(0)-1)/ld(0)");
+    let bottom = format!("{top}+{h}/ld(0)");
+    let enable = zs
+        .iter()
+        .map(|z| format!("between(t\\,{:.3}\\,{:.3})", z.from, z.to))
+        .collect::<Vec<_>>()
+        .join("+");
     Some(format!(
-        "scale=w=2*trunc({w}*({z_expr})/2):h=2*trunc({h}*({z_expr})/2):eval=frame:flags=bicubic,\
-         crop={w}:{h}:x=clip({x_expr}*iw-{hw}\\,0\\,iw-{w}):y=clip({y_expr}*ih-{hh}\\,0\\,ih-{h}),setsar=1"
+        "perspective=x0={left}:y0={top}:x1={right}:y1={top}:x2={left}:y2={bottom}:x3={right}:y3={bottom}:interpolation=cubic:eval=frame:enable={enable}"
     ))
 }
 
@@ -471,7 +486,7 @@ fn clip_segment_args_zoomed(
         LANDSCAPE_FRAME.to_string()
     };
     let (fw, fh) = if vertical { (1080, 1920) } else { (1280, 720) };
-    let geometry = match build_zoom_filter(zooms, fw, fh) {
+    let geometry = match build_zoom_filter(zooms, fw, fh, rate) {
         Some(zoom) => format!("{base_geometry},{zoom}"),
         None => base_geometry,
     };
@@ -2531,18 +2546,17 @@ mod tests {
     }
 
     #[test]
-    fn a_zoom_scales_each_frame_and_cuts_back_around_its_point() {
-        assert_eq!(build_zoom_filter(&[], 1080, 1920), None);
+    fn a_zoom_stretches_its_part_of_the_picture_over_the_frame() {
+        assert_eq!(build_zoom_filter(&[], 1080, 1920, "25"), None);
         // A zoom that isn't one (no larger, or no length) is left out.
-        assert_eq!(build_zoom_filter(&[ZoomKf { from: 1.0, to: 1.0, scale: 2.0, x: 0.5, y: 0.5 }], 1080, 1920), None);
-        let f = build_zoom_filter(&[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }], 1080, 1920).unwrap();
-        assert!(f.starts_with("scale=w=2*trunc(1080*(if(between(t\\,1.000\\,2.500)\\,1+0.5000*min("), "{f}");
-        assert!(f.contains("clip((t-1.000)/0.350\\,0\\,1)"), "{f}");
-        assert!(f.contains(":eval=frame:flags=bicubic,crop=1080:1920:x=clip(if(between(t\\,1.000\\,2.500)\\,0.7000\\,0.5)*iw-540\\,0\\,iw-1080)"), "{f}");
-        assert!(f.ends_with(",setsar=1"), "{f}");
+        assert_eq!(build_zoom_filter(&[ZoomKf { from: 1.0, to: 1.0, scale: 2.0, x: 0.5, y: 0.5 }], 1080, 1920, "25"), None);
+        let f = build_zoom_filter(&[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }], 1080, 1920, "30000/1001").unwrap();
+        assert!(f.starts_with("perspective=x0=st(0\\,if(between((in/(30000/1001))\\,1.000\\,2.500)\\,1+0.5000*min("), "{f}");
+        assert!(f.contains("+1080*clip(if(between((in/(30000/1001))\\,1.000\\,2.500)\\,0.7000\\,0.5)*ld(0)-0.5\\,0\\,ld(0)-1)/ld(0)"), "{f}");
+        assert!(f.ends_with(":interpolation=cubic:eval=frame:enable=between(t\\,1.000\\,2.500)"), "{f}");
         // In the clip's graph it follows the 9:16 crop and scale; without zooms the graph is as it always was.
         let zoomed = clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }]);
-        assert!(arg_after(&zoomed, "-vf").contains("scale=1080:1920:flags=lanczos,setsar=1,scale=w=2*trunc(1080*"));
+        assert!(arg_after(&zoomed, "-vf").contains("scale=1080:1920:flags=lanczos,setsar=1,perspective=x0="));
         assert_eq!(
             clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[]),
             clip_segment_args_full("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default())
@@ -2917,6 +2931,65 @@ mod tests {
         assert!(volume_db(&ffmpeg, &p("later.mp4"), 0.2, 1.5) < -60.0, "nothing before the song starts");
         assert!(volume_db(&ffmpeg, &p("later.mp4"), 2.3, 2.4) > -40.0, "the song from 2 s");
         assert!(volume_db(&ffmpeg, &p("later.mp4"), 5.2, 0.6) < -60.0, "nothing after it's cut");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// End to end with the bundled ffmpeg: which point of the source lands where in a 9:16 export with a pan, a zoom
+    /// and slow motion, against the preview's own maths (preview-stage.tsx: crop-path.ts's window, then
+    /// highlight-zoom.ts's zoomOffset). The source's colours say where each pixel came from (red = x, green = y).
+    /// Run with `cargo test -- --ignored zoom_lands`.
+    #[test]
+    #[ignore = "needs the untracked ffmpeg sidecar in src-tauri/binaries"]
+    fn export_zoom_lands_where_the_preview_shows_it() {
+        let ffmpeg = sidecar_ffmpeg().expect("bundled ffmpeg missing in src-tauri/binaries");
+        let dir = scratch("export_zoom_lands");
+        let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        run_ffmpeg_blocking(&ffmpeg, &[
+            "-y", "-f", "lavfi", "-i", "nullsrc=s=1280x720:r=25:d=6,geq=r='X*255/W':g='Y*255/H':b=128",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:d=6", "-map", "0:v", "-map", "1:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-pix_fmt", "yuv444p", "-t", "6", &p("src.mp4"),
+        ].map(String::from));
+        let cx = 0.3;
+        let kfs = [CropKf { t: 0.0, cx }];
+        let zoom = ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.7, y: 0.25 };
+        // Slow motion over 3.5–4.5 s at ½×: the zoom is done by then; a second zoom inside it checks the clock there.
+        let slow_zoom = ZoomKf { from: 3.6, to: 4.4, scale: 1.5, x: 0.2, y: 0.8 };
+        let pieces = [
+            ClipPiece { from_seconds: 0.0, to_seconds: 3.5, speed: 1.0, hold_seconds: 0.0 },
+            ClipPiece { from_seconds: 3.5, to_seconds: 4.5, speed: 0.5, hold_seconds: 0.0 },
+            ClipPiece { from_seconds: 4.5, to_seconds: 6.0, speed: 1.0, hold_seconds: 0.0 },
+        ];
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&p("src.mp4"), 0.0, 6.0, Some(&kfs), &[], &pieces, true, "25", &p("out.mp4"), false, SegmentAudio::default(), &[zoom, slow_zoom]));
+        // The source point at output fraction (u, v), rendered second `at`.
+        let probe = |at: f64, u: f64, v: f64| -> (f64, f64) {
+            let x = (u * 1080.0).round() as i64;
+            let y = (v * 1920.0).round() as i64;
+            let out = run_ffmpeg_blocking(&ffmpeg, &[
+                "-ss", &format!("{at:.3}"), "-i", &p("out.mp4"), "-frames:v", "1",
+                "-vf", &format!("crop=8:8:{}:{},scale=1:1", (x - 4).max(0), (y - 4).max(0)), "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            ].map(String::from));
+            (out.stdout[0] as f64 / 255.0, out.stdout[1] as f64 / 255.0)
+        };
+        // The preview's maths: the 9:16 window over the 16:9 frame, then the zoom over the window.
+        let window_w = (720.0 * 9.0 / 16.0) / 1280.0; // fraction of the source's width
+        let window_l = (cx - window_w / 2.0).clamp(0.0, 1.0 - window_w);
+        let expect = |z: f64, fx: f64, fy: f64, u: f64, v: f64| -> (f64, f64) {
+            let ox = (fx * z - 0.5).clamp(0.0, z - 1.0);
+            let oy = (fy * z - 0.5).clamp(0.0, z - 1.0);
+            let (wu, wv) = ((ox + u) / z, (oy + v) / z); // where in the window
+            (window_l + wu * window_w, wv)
+        };
+        let close = |got: (f64, f64), want: (f64, f64), what: &str| {
+            assert!((got.0 - want.0).abs() < 0.02 && (got.1 - want.1).abs() < 0.02, "{what}: got {got:?}, the preview shows {want:?}");
+        };
+        for (u, v) in [(0.5, 0.5), (0.2, 0.3), (0.8, 0.7)] {
+            close(probe(0.5, u, v), expect(1.0, 0.5, 0.5, u, v), "before the zoom");
+            close(probe(2.0, u, v), expect(2.0, 0.7, 0.25, u, v), "fully zoomed");
+            // Rendered 4.5 s is source 4.0 s (slowed from 3.5): inside the second zoom, fully in.
+            close(probe(4.5, u, v), expect(1.5, 0.2, 0.8, u, v), "zoomed inside slow motion");
+            // Rendered 6.2 s is source 5.7 s: no zoom.
+            close(probe(6.2, u, v), expect(1.0, 0.5, 0.5, u, v), "after both");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

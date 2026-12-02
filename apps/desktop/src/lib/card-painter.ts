@@ -251,6 +251,7 @@ export function paintClipDrawing(
   aspect: CardAspect,
   cropCx?: number,
   canvas = document.createElement("canvas"),
+  zoom?: DrawingZoom,
 ): HTMLCanvasElement {
   const frame = CARD_SIZE[aspect];
   canvas.width = frame.width;
@@ -263,6 +264,11 @@ export function paintClipDrawing(
     s.kind === "arrow" ? { ...s, from: place(s.from), to: place(s.to) } : { ...s, at: place(s.at) },
   );
   const m = drawingMetrics(frame);
+  // A highlight zoomed in where the frame is held: the drawing enlarged around the same point as the picture
+  // (highlight-zoom.ts), as the preview's transform enlarges both together. The dimming still covers the whole frame.
+  const zoomed = () => {
+    if (zoom && zoom.z !== 1) ctx.setTransform(zoom.z, 0, 0, zoom.z, -zoom.ox * frame.width, -zoom.oy * frame.height);
+  };
 
   // The dimming, then each spotlight's soft hole cut out of it: overlapping holes stay holes.
   const spots = placed.filter((s): s is Extract<DrawingShape, { kind: "spotlight" }> => s.kind === "spotlight");
@@ -270,6 +276,7 @@ export function paintClipDrawing(
     ctx.fillStyle = SPOTLIGHT_DIM;
     ctx.fillRect(0, 0, frame.width, frame.height);
     ctx.globalCompositeOperation = "destination-out";
+    zoomed();
     for (const s of spots) {
       const e = spotlightEllipse(s, frame);
       ctx.save();
@@ -287,8 +294,10 @@ export function paintClipDrawing(
     }
     ctx.globalCompositeOperation = "source-over";
   }
+  zoomed();
   for (const s of placed) if (s.kind === "arrow") paintArrow(ctx, s, frame, m);
   for (const s of placed) if (s.kind === "text") paintLabel(ctx, s, frame, m);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   return canvas;
 }
 
@@ -324,9 +333,16 @@ export async function clipCaptionPngBase64(text: string, aspect: CardAspect): Pr
 }
 
 /** A drawing as a PNG for the exporter (base64, the export's own size, transparent elsewhere). */
-export async function clipDrawingPngBase64(shapes: DrawingShape[], aspect: CardAspect, cropCx?: number): Promise<string> {
+/** A zoom where a drawing's frame is held: how much larger, and the visible part's top-left as a fraction of the frame. */
+export interface DrawingZoom {
+  z: number;
+  ox: number;
+  oy: number;
+}
+
+export async function clipDrawingPngBase64(shapes: DrawingShape[], aspect: CardAspect, cropCx?: number, zoom?: DrawingZoom): Promise<string> {
   await loadCardFonts();
-  return blobToBase64(await canvasToBlob(paintClipDrawing(shapes, aspect, cropCx)));
+  return blobToBase64(await canvasToBlob(paintClipDrawing(shapes, aspect, cropCx, undefined, zoom)));
 }
 
 /** The card as an object URL for an <img>; revoke it when it's replaced. */
