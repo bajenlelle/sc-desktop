@@ -62,6 +62,16 @@ export function clampCx(cx: number, cropWFrac: number): number {
 }
 
 /**
+ * How far to move the whole frame sideways so the 9:16 window fills a
+ * viewport: the frame is `frameW` px wide, the viewport `viewportW`, and the
+ * window's centre (clamped inside the frame, as the export clamps it) lands
+ * on the viewport's centre. The same picture the export's crop cuts out.
+ */
+export function cropTranslateX(cx: number, cropWFrac: number, frameW: number, viewportW: number): number {
+  return viewportW / 2 - clampCx(cx, cropWFrac) * frameW;
+}
+
+/**
  * Convert absolute-time keyframes to a segment-relative list for export:
  * t' = t - clipStart, keyframes outside [clipStart, clipEnd] collapse onto
  * the boundary (preserving the interpolated value there), sorted, deduped
