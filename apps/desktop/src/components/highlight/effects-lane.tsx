@@ -37,7 +37,10 @@ export interface EffectsLaneActions {
   onSlows: (clipId: string, slows: SlowSection[]) => void;
   onSlowClick: (clipId: string, slowId: string) => void;
   onFreezeMove: (clipId: string, drawing: ClipDrawing) => void;
+  /** A held frame selected (one click). */
   onFreezeOpen: (clipId: string, drawing: ClipDrawing) => void;
+  /** A held frame's drawing opened (a double-click). */
+  onFreezeEdit: (clipId: string, drawing: ClipDrawing) => void;
   onZoom: (clipId: string, zoom: ZoomSection) => void;
   onZoomSelect: (clipId: string, zoomId: string) => void;
   /** A new effect at source second `t`. */
@@ -58,7 +61,7 @@ export function EffectsLane({
   pps,
   xOf,
   windows,
-  zoomSelected,
+  selectedEffect,
   actions,
 }: {
   clip: HighlightClipItem;
@@ -71,7 +74,8 @@ export function EffectsLane({
   xOf: (t: number) => number;
   /** Each held frame's stretch on the block, rendered seconds. */
   windows: { drawing: ClipDrawing; from: number; to: number }[];
-  zoomSelected: string | null;
+  /** The effect selected on its own, by id. */
+  selectedEffect: string | null;
   actions: EffectsLaneActions;
 }) {
   const placed = laneRows(clipLaneSpans(clip), rows);
@@ -140,13 +144,13 @@ export function EffectsLane({
       data-effects-lane={clip.id}
     >
       {(clip.slows ?? []).map((s) => (
-        <SlowBlock key={s.id} slow={s} clip={clip} pps={pps} xOf={xOf} tOf={tOf} top={top(s.id)} actions={actions} />
+        <SlowBlock key={s.id} slow={s} clip={clip} pps={pps} xOf={xOf} tOf={tOf} top={top(s.id)} selected={selectedEffect === s.id} actions={actions} />
       ))}
       {windows.map((wd) => (
-        <FreezeBlock key={wd.drawing.id} drawing={wd.drawing} clip={clip} pps={pps} xOf={xOf} tOf={tOf} left={wd.from * pps} width={(wd.to - wd.from) * pps} top={top(wd.drawing.id)} actions={actions} />
+        <FreezeBlock key={wd.drawing.id} drawing={wd.drawing} clip={clip} pps={pps} xOf={xOf} tOf={tOf} left={wd.from * pps} width={(wd.to - wd.from) * pps} top={top(wd.drawing.id)} selected={selectedEffect === wd.drawing.id} actions={actions} />
       ))}
       {(clip.zooms ?? []).map((z) => (
-        <ZoomBlock key={z.id} zoom={z} clip={clip} pps={pps} xOf={xOf} tOf={tOf} top={top(z.id)} selected={zoomSelected === z.id} actions={actions} />
+        <ZoomBlock key={z.id} zoom={z} clip={clip} pps={pps} xOf={xOf} tOf={tOf} top={top(z.id)} selected={selectedEffect === z.id} actions={actions} />
       ))}
       <AnimatePresence>
       {plusAt !== null && (
@@ -196,6 +200,8 @@ const TONES = {
   slow: "border-amber-500/55 bg-amber-400/20 text-amber-800 hover:bg-amber-400/30 dark:text-amber-200",
   freeze: "border-sky-500/55 bg-sky-400/20 text-sky-800 hover:bg-sky-400/30 dark:text-sky-200",
   zoom: "border-indigo-500/55 bg-indigo-400/20 text-indigo-800 hover:bg-indigo-400/30 dark:text-indigo-200",
+  slowOn: "border-amber-500 bg-amber-500 text-white shadow-sm",
+  freezeOn: "border-sky-500 bg-sky-500 text-white shadow-sm",
   zoomOn: "border-indigo-500 bg-indigo-500 text-white shadow-sm",
 } as const;
 
@@ -228,7 +234,7 @@ function Edges({ handlers, mode, selected, label }: {
   );
 }
 
-function SlowBlock({ slow, clip, pps, xOf, tOf, top, actions }: { slow: SlowSection; clip: HighlightClipItem; pps: number; xOf: (t: number) => number; tOf: (x: number) => number; top: number; actions: EffectsLaneActions }) {
+function SlowBlock({ slow, clip, pps, xOf, tOf, top, selected, actions }: { slow: SlowSection; clip: HighlightClipItem; pps: number; xOf: (t: number) => number; tOf: (x: number) => number; top: number; selected: boolean; actions: EffectsLaneActions }) {
   const slows = clip.slows ?? [];
   const room = slowRoom(slows, slow, clip.in, clip.out);
   const drag = useBlockDrag({
@@ -255,19 +261,20 @@ function SlowBlock({ slow, clip, pps, xOf, tOf, top, actions }: { slow: SlowSect
       tabIndex={-1}
       aria-label={`Slow motion ${label}, ${formatLength(b - a)}`}
       {...drag.handlers("move")}
-      className={cn(BLOCK, TONES.slow)}
+      aria-pressed={selected}
+      className={cn(BLOCK, selected ? TONES.slowOn : TONES.slow)}
       style={{ left, width: w, top, height: EFFECT_ROW_H }}
       data-effect="slow"
       title="Slow motion: drag to move it, drag an end to change its length"
     >
       {w > 34 && <Snail className="pointer-events-none size-3 shrink-0" />}
       <span className="pointer-events-none truncate">{w > 70 ? `Slow ${label}` : label}</span>
-      <Edges handlers={drag.handlers} mode={drag.live?.mode} selected={false} label="slow motion" />
+      <Edges handlers={drag.handlers} mode={drag.live?.mode} selected={selected} label="slow motion" />
     </div>
   );
 }
 
-function FreezeBlock({ drawing, clip, pps, xOf, tOf, left, width, top, actions }: { drawing: ClipDrawing; clip: HighlightClipItem; pps: number; xOf: (t: number) => number; tOf: (x: number) => number; left: number; width: number; top: number; actions: EffectsLaneActions }) {
+function FreezeBlock({ drawing, clip, pps, xOf, tOf, left, width, top, selected, actions }: { drawing: ClipDrawing; clip: HighlightClipItem; pps: number; xOf: (t: number) => number; tOf: (x: number) => number; left: number; width: number; top: number; selected: boolean; actions: EffectsLaneActions }) {
   const drag = useBlockDrag({
     range: [drawing.t, drawing.t],
     pxPerSecond: pps,
@@ -287,10 +294,12 @@ function FreezeBlock({ drawing, clip, pps, xOf, tOf, left, width, top, actions }
       tabIndex={-1}
       aria-label={`Freeze frame, ${formatLength(drawing.hold)}`}
       {...drag.handlers("move")}
-      className={cn(BLOCK, TONES.freeze)}
+      aria-pressed={selected}
+      onDoubleClick={() => actions.onFreezeEdit(clip.id, drawing)}
+      className={cn(BLOCK, selected ? TONES.freezeOn : TONES.freeze)}
       style={{ left: x, width: Math.max(14, width), top, height: EFFECT_ROW_H }}
       data-effect="freeze"
-      title="Freeze frame: drag to move it, click to change the drawing"
+      title="Freeze frame: drag to move it, double-click to change the drawing"
     >
       <Pause className="pointer-events-none size-3 shrink-0" />
       {width > 58 && <span className="pointer-events-none truncate">Freeze</span>}

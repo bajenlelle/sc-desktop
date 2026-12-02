@@ -7,10 +7,10 @@
  * history, not one per letter.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { Pencil, Plus, X, ZoomIn } from "lucide-react";
+import { ChevronRight, Pause as PauseIcon, Plus, Snail, X, ZoomIn } from "lucide-react";
 import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { clampSlowLength, slowAtPlayhead, SLOW_STEP, type SlowRate, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
-import type { ClipGraphic, ClipText, HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
+import type { ClipGraphic, ClipText, EffectKind, HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
 import type { HighlightOverlay } from "@scoutable/shared/lib/highlight-render";
 import { ZOOM_SCALES, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import { Kbd } from "@/components/ui/kbd";
@@ -71,79 +71,58 @@ export function EffectsSection({
   onSlows,
   onReplay,
   onDraw,
-  onRemoveDrawing,
-  selectedZoom = null,
   onAddZoom,
-  onZoom,
-  onSelectZoom,
+  onSelectEffect,
 }: {
   clip: HighlightClipItem;
   /** The source second under the playhead, when it's inside this clip. */
   playheadAt: () => number | null;
   onSlows: (slows: SlowSection[]) => void;
   onReplay: (replay: HighlightClipItem["replay"] | null) => void;
-  /** Freeze a frame and draw on it: an existing drawing to change, or a new one at the playhead. */
+  /** Freeze a frame and draw on it: a new one at the playhead. */
   onDraw: (drawing: ClipDrawing | null) => void;
-  onRemoveDrawing: (id: string) => void;
-  /** The zoom being changed (its point shows over the picture). */
-  selectedZoom?: string | null;
   /** A zoom at the playhead. */
   onAddZoom?: () => void;
-  /** A zoom changed, or taken out with null. */
-  onZoom?: (id: string, zoom: ZoomSection | null) => void;
-  onSelectZoom?: (id: string | null) => void;
+  /** One effect opened on its own (its inspector, its block selected on the timeline). */
+  onSelectEffect: (kind: EffectKind, id: string) => void;
 }) {
   const slows = clip.slows ?? [];
-  const drawings = clip.drawings ?? [];
   const addSlow = () => {
     const at = playheadAt() ?? Math.max(clip.in, (clip.source.anchorAt ?? clip.in) - 1.5);
     const hit = slowAtPlayhead(slows, at, clip.in, clip.out, newId);
-    if (hit?.created) onSlows([...slows, hit.open]);
+    if (hit?.created) {
+      onSlows([...slows, hit.open]);
+      onSelectEffect("slow", hit.open.id);
+    }
   };
-  const change = (s: SlowSection, patch: Partial<SlowSection>) => onSlows(slows.map((x) => (x.id === s.id ? { ...x, ...patch } : x)));
-  const zooms = clip.zooms ?? [];
+  // Every effect on the clip, in the order they happen.
+  const effects: { kind: EffectKind; id: string; t: number; name: string; detail: string; Icon: typeof ZoomIn }[] = [
+    ...(clip.zooms ?? []).map((z) => ({ kind: "zoom" as const, id: z.id, t: z.from, name: `Zoom ${z.scale}×`, detail: `${seconds(z.to - z.from)} from ${seconds(z.from - clip.in)}`, Icon: ZoomIn })),
+    ...slows.map((x) => ({ kind: "slow" as const, id: x.id, t: x.t, name: `Slow ${x.rate === 0.5 ? "½×" : "¼×"}`, detail: `${seconds(x.length)} from ${seconds(x.t - clip.in)}`, Icon: Snail })),
+    ...(clip.drawings ?? []).map((d) => ({ kind: "freeze" as const, id: d.id, t: d.t, name: "Freeze frame", detail: `${seconds(d.hold)} at ${seconds(d.t - clip.in)}`, Icon: PauseIcon })),
+  ].sort((a, b) => a.t - b.t);
   return (
     <Section title="Effects">
-      {zooms.map((z) => (
-        <div
-          key={z.id}
-          className={cn("flex flex-col gap-1.5 rounded-md bg-fill-1 p-2 text-sm", selectedZoom === z.id && "ring-2 ring-primary/60")}
-          aria-label="Zoom"
-          data-inspector-zoom={z.id}
-          onClick={() => onSelectZoom?.(z.id)}
-        >
-          <div className="flex items-center gap-1">
-            <span className="min-w-0 flex-1 truncate">Zoom at {seconds(z.from - clip.in)} for {seconds(z.to - z.from)}</span>
-            <Button variant="ghost" size="icon-xs" aria-label="Remove zoom" onClick={(e) => { e.stopPropagation(); onZoom?.(z.id, null); }}><X /></Button>
-          </div>
-          <SegmentedControl
-            aria-label="How close"
-            value={String(z.scale)}
-            onValueChange={(v) => onZoom?.(z.id, { ...z, scale: Number(v) })}
-            options={ZOOM_SCALES.map((k) => ({ value: String(k), label: `${k}×` }))}
-          />
-          {selectedZoom === z.id && <p className="text-xs text-muted-foreground">Press and drag on the picture to aim it at the player.</p>}
-        </div>
-      ))}
-      {slows.map((s) => (
-        <div key={s.id} className="flex flex-col gap-1.5 rounded-md bg-fill-1 p-2 text-sm" aria-label="Slow motion" data-inspector-slow={s.id}>
-          <div className="flex items-center gap-1">
-            <span className="min-w-0 flex-1 truncate">Slow motion from {seconds(s.t - clip.in)}</span>
-            <Button variant="ghost" size="icon-xs" aria-label="Remove slow motion" onClick={() => onSlows(slows.filter((x) => x.id !== s.id))}><X /></Button>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <SegmentedControl aria-label="Speed" value={String(s.rate)} onValueChange={(v) => change(s, { rate: Number(v) as SlowRate })} options={RATES} />
-            <Stepper label="length" value={s.length} step={SLOW_STEP} min={0.5} format={seconds} onChange={(n) => change(s, { length: clampSlowLength(slows, s, n, clip.in, clip.out) })} />
-          </div>
-        </div>
-      ))}
-      {drawings.map((d: ClipDrawing) => (
-        <div key={d.id} className="flex items-center gap-2 text-sm" aria-label="Freeze frame">
-          <span className="min-w-0 flex-1 truncate">Freeze at {seconds(d.t - clip.in)} for {seconds(d.hold)}</span>
-          <Button variant="ghost" size="icon-xs" aria-label="Edit drawing" onClick={() => onDraw(d)}><Pencil /></Button>
-          <Button variant="ghost" size="icon-xs" aria-label="Remove freeze frame" onClick={() => onRemoveDrawing(d.id)}><X /></Button>
-        </div>
-      ))}
+      {effects.length > 0 && (
+        <ul className="-mx-1 flex flex-col">
+          {effects.map((fx) => (
+            <li key={fx.id}>
+              <button
+                type="button"
+                onClick={() => onSelectEffect(fx.kind, fx.id)}
+                aria-label={`Open ${fx.name.toLowerCase()}, ${fx.detail}`}
+                className="group flex h-8 w-full items-center gap-2 rounded-md px-1.5 text-left text-sm outline-none transition-colors duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection"
+                data-inspector-effect={fx.id}
+              >
+                <fx.Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{fx.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground nums">{fx.detail}</span>
+                <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60 group-hover:text-muted-foreground" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex flex-wrap gap-1.5">
         <Button variant="outline" size="xs" onClick={addSlow}><Plus />Slow motion</Button>
         <Button variant="outline" size="xs" onClick={() => onDraw(null)}><Plus />Freeze and draw</Button>

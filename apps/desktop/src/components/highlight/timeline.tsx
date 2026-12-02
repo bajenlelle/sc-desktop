@@ -10,8 +10,9 @@
  *   and the edge snaps to the playhead and to the play's own moment.
  * - Click a block to select it with the playhead where it was clicked; double-click to zoom to it.
  * - The ruler and the empty track scrub. ⌘ or pinch zooms around the pointer; Fit shows the whole video.
- * - In 9:16 a Follow lane under each clip says how its window moves (following the player, set by hand, centred),
- *   with a dot where the window was set by hand. It belongs to its clip and moves with it.
+ * - In 9:16 a badge on each clip says how its window moves (following the player, framed by hand, centred), with a
+ *   mark along its foot where the window was set by hand; a click on it opens the framing.
+ * - An Effects lane under each clip holds its slow motion, held frames and zooms (effects-lane.tsx).
  * - Cards (an intro, a card of text) are blocks on the same track: moved like a clip, selected to change their words
  *   and length in the inspector.
  *
@@ -43,8 +44,7 @@ import { cn } from "@/lib/utils";
 
 const TRACK_H = 72;
 const RULER_H = 20;
-/** The Follow lane under each clip in 9:16: how its window moves. */
-const LANE_H = 18;
+
 const LANE_GAP = 4;
 const PAD = 12;
 /** Footage shown beyond a clip's edges while one moves, seconds. */
@@ -84,7 +84,7 @@ export function Timeline({
   onReorder,
   onTrim,
   onReplay,
-  zoomSelected = null,
+  effectSelected = null,
   effects,
   onSplit,
 }: {
@@ -117,14 +117,14 @@ export function Timeline({
   onSelect: (id: string) => void;
   /** The empty track was clicked: nothing selected, the whole video's settings. */
   onDeselect?: () => void;
-  /** Open a clip's framing (its Follow lane was clicked). */
+  /** Open a clip's framing (its framing badge was clicked). */
   onFraming?: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onTrim: (id: string, ends: { in?: number; out?: number }) => void;
   /** A clip's replay moved or trimmed to another stretch of it (source seconds). */
   onReplay?: (id: string, range: [number, number]) => void;
-  /** The zoom selected (its clip's id and its own), when one is. */
-  zoomSelected?: { clipId: string; zoomId: string } | null;
+  /** The effect selected on its own (a zoom, a slow motion, a held frame), by id. */
+  effectSelected?: string | null;
   /** What the Effects lane under each clip does. */
   effects?: EffectsLaneActions;
   onSplit: () => void;
@@ -296,12 +296,10 @@ export function Timeline({
   // The rows, top to bottom: the clips, their effects, how their window moves (9:16), then the song.
   const effectsH = effects ? effectsLaneHeight(effectRows) : 0;
   const effectsY = TRACK_H + LANE_GAP;
-  const followY = effectsY + (effects ? effectsH + LANE_GAP : 0);
-  const trackH = (vertical ? followY + LANE_H : effects ? effectsY + effectsH : TRACK_H);
+  const trackH = effects ? effectsY + effectsH : TRACK_H;
   const rows: { key: string; label: string; icon: React.ReactNode; top: number; height: number }[] = [
     { key: "clips", label: "Clips and cards", icon: <Film />, top: RULER_H, height: TRACK_H },
     ...(effects ? [{ key: "effects", label: "Effects: slow motion, freeze frames, zooms", icon: <Sparkles />, top: RULER_H + effectsY, height: effectsH }] : []),
-    ...(vertical ? [{ key: "follow", label: "How the 9:16 window follows the player", icon: <Crosshair />, top: RULER_H + followY, height: LANE_H }] : []),
     ...(music ? [{ key: "music", label: "Music", icon: <Music />, top: RULER_H + trackH + LANE_GAP, height: MUSIC_H }] : []),
   ];
   // A line that follows the pointer over the timeline: where a click would put the playhead.
@@ -492,7 +490,7 @@ export function Timeline({
                       const file = matchById.get(clip.source.matchId)?.videoUrl;
                       if (file) player.peek(id, file, t);
                     }}
-                    zoomSelected={zoomSelected?.clipId === id ? zoomSelected.zoomId : null}
+                    effectSelected={effectSelected}
                     effects={effects}
                     effectRows={effectRows}
                     onReplay={(r) => {
@@ -576,7 +574,7 @@ function TimelineClip({
   onReplayClick,
   onReplayPeek,
   onReplay,
-  zoomSelected,
+  effectSelected,
   effects,
   effectRows,
 }: {
@@ -610,7 +608,7 @@ function TimelineClip({
   /** The frame at this source second, in the preview, while the replay's stretch is dragged. */
   onReplayPeek: (t: number) => void;
   onReplay: (range: [number, number]) => void;
-  zoomSelected: string | null;
+  effectSelected: string | null;
   effects?: EffectsLaneActions;
   effectRows: number;
 }) {
@@ -735,7 +733,7 @@ function TimelineClip({
             <span className="ml-1 shrink-0 font-normal text-white/70 nums">{formatLength(b - a)}</span>
           </span>
           {hasText && <span className="pointer-events-none absolute top-1.5 right-3 z-[2] rounded-md bg-black/45 px-1.5 text-[11px] leading-[18px] font-semibold text-white backdrop-blur-sm" title="Has text">T</span>}
-          {framing && <span className="pointer-events-none absolute bottom-1.5 left-2 z-[2] rounded-md bg-black/45 px-1.5 text-[10px] leading-4 text-white backdrop-blur-sm">Framing…</span>}
+          {vertical && <FollowBadge clip={clip} framing={framing} xOf={xOf} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
           {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
           {glow !== null && (
             <motion.span
@@ -774,10 +772,9 @@ function TimelineClip({
         </div>
         {effects && (
           <div style={{ marginTop: LANE_GAP }}>
-            <EffectsLane clip={clip} width={w} rows={effectRows} pps={pps} xOf={xOf} windows={cut.windows} zoomSelected={zoomSelected} actions={effects} />
+            <EffectsLane clip={clip} width={w} rows={effectRows} pps={pps} xOf={xOf} windows={cut.windows} selectedEffect={effectSelected} actions={effects} />
           </div>
         )}
-        {vertical && <FollowLane clip={clip} framing={framing} xOf={xOf} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
       </div>
       {replayW > 0 && (
         <div
@@ -894,44 +891,62 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
   );
 }
 
-/** How the clip's window moves, in a word, and a dot where it was set by hand. */
-function FollowLane({ clip, framing, xOf, onClick }: {
+/**
+ * How the clip's 9:16 window moves, as a badge on the clip (not a row of its own: it's mostly "Centred" and rarely
+ * changes). Amber when it wants a look; the points set by hand as small marks along the clip's foot. A click opens
+ * the framing.
+ */
+function FollowBadge({ clip, framing, xOf, onClick }: {
   clip: HighlightClipItem;
   framing: boolean;
   xOf: (t: number) => number;
   onClick: () => void;
 }) {
   const crop = clip.crop;
-  const [label, tone] = framing
-    ? ["Following…", "text-muted-foreground"]
+  const check = crop.mode === "auto" && (crop.check || crop.shotMissing);
+  const label = framing
+    ? "Following…"
     : crop.mode === "auto"
-      ? crop.check || crop.shotMissing
-        ? ["Check", "bg-warning/15 text-warning ring-1 ring-inset ring-warning/40"]
-        : ["Follows", "text-primary"]
+      ? check
+        ? "Check framing"
+        : "Follows"
       : crop.mode === "manual"
-        ? ["Set by you", "text-foreground/80"]
+        ? "Framed by you"
         : crop.mode === "pending"
-          ? ["Waiting", "text-muted-foreground"]
-          : ["Centred", "text-muted-foreground/80"];
+          ? "Waiting"
+          : "Centred";
   return (
-    <button
-      type="button"
-      tabIndex={-1}
-      onClick={onClick}
-      aria-label={`Window: ${label}`}
-      title="Edit framing"
-      className={cn("group/follow relative shrink-0 overflow-hidden rounded-md text-left text-[10.5px] font-medium leading-[18px] transition-colors duration-100 hover:bg-fill-2", tone)}
-      style={{ height: LANE_H, marginTop: LANE_GAP }}
-      data-follow={crop.mode}
-    >
-      <span className="relative z-10 px-2">{label}</span>
+    <>
+      <button
+        type="button"
+        tabIndex={-1}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClick();
+        }}
+        aria-label={`Framing: ${label}. Edit framing`}
+        title="Edit framing"
+        className={cn(
+          "absolute bottom-1.5 left-2 z-[2] flex max-w-[calc(100%-16px)] items-center gap-1 rounded-md px-1.5 text-[10.5px] leading-[18px] font-medium backdrop-blur-sm transition-colors duration-100",
+          check ? "bg-amber-400/90 text-black hover:bg-amber-300" : "bg-black/45 text-white/90 hover:bg-black/65",
+        )}
+        data-follow={crop.mode}
+      >
+        <Crosshair className="size-3 shrink-0" />
+        <span className="truncate">{label}</span>
+      </button>
       {crop.mode === "manual" &&
         crop.keyframes
           .filter((k) => k.t >= clip.in && k.t <= clip.out)
           .map((k) => (
-            <span key={k.t} className="absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1.5px] bg-foreground/55" style={{ left: xOf(k.t) }} />
+            <span
+              key={k.t}
+              className="pointer-events-none absolute bottom-0.5 z-[2] size-[6px] -translate-x-1/2 rotate-45 rounded-[1px] bg-white shadow ring-1 ring-black/30"
+              style={{ left: xOf(k.t) }}
+              data-follow-point
+            />
           ))}
-    </button>
+    </>
   );
 }
-

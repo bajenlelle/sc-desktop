@@ -56,6 +56,16 @@ const BRIDGE_TIMEOUT_MS = 6000;
 /** No frame reported for this long while the video plays: ask for frames again, and go by the video's clock meanwhile. */
 const FRAMES_SILENT_MS = 300;
 
+/**
+ * A video's speed set only when it changes. Every assignment is a rate change in AVFoundation, and a rate change
+ * while the video is still seeking can deadlock WebKit's media process (2026-12-02: the editor froze when playing
+ * from a spot just scrubbed to), so none is sent for nothing.
+ */
+function setRate(v: HTMLVideoElement, rate: number) {
+  if (v.defaultPlaybackRate !== rate) v.defaultPlaybackRate = rate;
+  if (v.playbackRate !== rate) v.playbackRate = rate;
+}
+
 export class SequencePlayer {
   measures: Measure[] = [];
 
@@ -109,7 +119,7 @@ export class SequencePlayer {
         if (i !== this.active || !this.wantPlaying) return;
         // A frame callback asked for before the source loaded is never called (WebKit): ask again.
         this.watch();
-        if (this.mode === "bridge") void v.play().catch(() => {});
+        if (this.mode === "bridge") this.playWhenSeeked(v);
       });
     });
     this.show();
@@ -132,8 +142,7 @@ export class SequencePlayer {
     const v = this.videos[this.active];
     const own = v.playbackRate / this.rateScale;
     this.rateScale = k;
-    v.defaultPlaybackRate = own * k;
-    v.playbackRate = own * k;
+    setRate(v, own * k);
   }
 
   /** Seconds into the whole. */
@@ -299,6 +308,24 @@ export class SequencePlayer {
     this.vfcOn = null;
   }
 
+  /**
+   * Starts a video at `rate` once it has stopped seeking: its speed and its play() are rate changes, and sent while
+   * a seek is still running they can deadlock WebKit's media process (setRate). Not at all if playing was given up
+   * meanwhile, or another video is showing.
+   */
+  private playWhenSeeked(el: HTMLVideoElement, rate?: number) {
+    const go = () => {
+      if (!this.wantPlaying || this.videos[this.active] !== el) return;
+      if (rate !== undefined) setRate(el, rate);
+      void el.play().catch(() => {});
+    };
+    if (!el.seeking) {
+      go();
+      return;
+    }
+    el.addEventListener("seeked", go, { once: true });
+  }
+
   private enter(index: number, offset: number, advancing: boolean) {
     const prev = advancing ? this.seq.spans[index - 1] : undefined;
     const span = this.seq.spans[index];
@@ -331,8 +358,7 @@ export class SequencePlayer {
     const target = span.srcFrom + offset * span.rate;
     if (advancing && this.mode === "play" && offset === 0 && isSeamless(prev, span)) {
       // Straight on in the same file: only the rate may change.
-      v.defaultPlaybackRate = span.rate * this.rateScale;
-      v.playbackRate = span.rate * this.rateScale;
+      setRate(v, span.rate * this.rateScale);
       if (prev?.itemId !== span.itemId) this.measures.push({ kind: "cut", how: "seamless", itemId: span.itemId, ms: 0, firstFrameOffsetMs: null });
       this.emit();
       return;
@@ -356,13 +382,13 @@ export class SequencePlayer {
     this.prepared[this.active] = null;
 
     const el = this.videos[this.active];
-    el.defaultPlaybackRate = span.rate * this.rateScale;
-    el.playbackRate = span.rate * this.rateScale;
     this.mode = "bridge";
     this.bridge = { target, file: span.file, since: now, how };
     this.lastFrame = null;
     this.watch();
-    if (this.pendingSeek[this.active] === null) void el.play().catch(() => {});
+    // A new file isn't loaded yet (nothing to seek, no rate to race): its speed now, its play() once it's in place.
+    if (this.pendingSeek[this.active] !== null) setRate(el, span.rate * this.rateScale);
+    else this.playWhenSeeked(el, span.rate * this.rateScale);
     if (this.videos.length > 1) this.prepareNextCut(index);
     this.emit();
   }

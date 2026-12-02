@@ -8,6 +8,7 @@ import { playClock } from "@scoutable/shared/lib/events";
 import type { SubjectPlay, SubjectPlayKind } from "@scoutable/shared/lib/highlight-games";
 import { formatLength, playName } from "@/components/highlight/highlight-parts";
 import { Button } from "@/components/ui/button";
+import { PlayRowCells, playRowClass, REVEAL, RowTip } from "@/components/plays/play-row";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -41,10 +42,16 @@ export function subjectPlayName(p: SubjectPlay): string {
   return sub.startsWith("off") ? "Offensive rebound" : "Rebound";
 }
 
-function scoreAfter(p: SubjectPlay): string | null {
+/** The score after the play, the side that scored in bold: what every play row in the app shows. */
+function scoreAfter(p: SubjectPlay): { home: number; away: number; scored: 1 | 2 } | null {
   const e = p.anchor;
-  return e.scoreHome != null && e.scoreAway != null ? `${e.scoreHome}–${e.scoreAway}` : null;
+  if (e.scoreHome == null || e.scoreAway == null) return null;
+  return { home: e.scoreHome, away: e.scoreAway, scored: e.player?.teamNumber === 2 ? 2 : 1 };
 }
+
+/** A row action, as the app's play rows draw theirs. */
+const rowAction =
+  "flex size-6 shrink-0 items-center justify-center rounded-md outline-none transition-[background-color,transform,opacity,color] duration-100 hover:bg-fill-2 active:scale-90 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-selection [&_svg]:size-3.5";
 
 export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, withPlayer = false }: {
   games: PlaysPanelGame[];
@@ -106,16 +113,14 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, 
                       type="button"
                       onClick={() => onShowCut(c.id)}
                       aria-label={`Show your cut${c.at ? ` at ${c.at}` : ""}`}
-                      className="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection"
+                      className={cn(playRowClass({ selected: false }), "rounded-md")}
                       data-cut-id={c.id}
                     >
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1 truncate text-sm text-foreground"><Scissors className="size-3 shrink-0 text-muted-foreground" />Your cut</span>
-                        <span className="block text-xs text-muted-foreground nums">{c.at ? `${c.at} · ` : ""}{formatLength(c.seconds)}</span>
-                      </span>
-                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full text-primary">
-                        <Check className="size-4" />
-                      </span>
+                      <span className="flex w-3 shrink-0 justify-center"><Scissors className="size-3 text-muted-foreground" /></span>
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground nums">{c.at ?? ""}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium">Your cut</span>
+                      <span className="shrink-0 text-muted-foreground nums">{formatLength(c.seconds)}</span>
+                      <span className={cn(rowAction, "text-muted-foreground")}><Check /></span>
                     </button>
                   </li>
                 ))}
@@ -127,27 +132,49 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, 
               <ul className="flex flex-col">
                 {g.plays.map((p) => {
                   const added = inProject.has(p.key);
-                  const score = scoreAfter(p);
+                  const name = subjectPlayName(p);
                   return (
                     <li key={p.key}>
-                      <button
-                        type="button"
-                        disabled={!g.usable}
-                        onClick={() => (added ? onShow(p) : onAdd(p))}
-                        aria-label={`${added ? "Show" : "Add"} ${subjectPlayName(p)}, ${playClock(p.anchor)}`}
-                        className="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-50"
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        aria-disabled={!g.usable}
+                        onClick={() => g.usable && (added ? onShow(p) : onAdd(p))}
+                        onKeyDown={(e) => {
+                          if ((e.key === "Enter" || e.key === " ") && g.usable) {
+                            e.preventDefault();
+                            if (added) onShow(p);
+                            else onAdd(p);
+                          }
+                        }}
+                        aria-label={`${added ? "Show" : "Add"} ${name}, ${playClock(p.anchor)}`}
+                        className={cn(playRowClass({ selected: false }), "rounded-md", !g.usable && "pointer-events-none")}
+                        data-play-key={p.key}
                       >
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm text-foreground">
-                            {withPlayer && p.anchor.player ? <span className="text-muted-foreground">{p.anchor.player.pno ? `#${p.anchor.player.pno} ` : ""}{p.anchor.player.familyName} · </span> : null}
-                            {subjectPlayName(p)}
-                          </span>
-                          <span className="block text-xs text-muted-foreground nums">{playClock(p.anchor)}{score ? ` · ${score}` : ""}</span>
-                        </span>
-                        <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full", added ? "text-primary" : "text-muted-foreground group-hover:bg-fill-2 group-hover:text-foreground")}>
-                          {added ? <Check className="size-4" /> : <Plus className="size-4" />}
-                        </span>
-                      </button>
+                        <PlayRowCells
+                          event={p.anchor}
+                          clock="with-period"
+                          now={false}
+                          strong={added}
+                          team={null}
+                          labels={[]}
+                          score={scoreAfter(p)}
+                          what={name}
+                          showWho={withPlayer}
+                          dim={!g.usable}
+                          actions={
+                            added ? (
+                              <RowTip label="In the video. Show it">
+                                <span className={cn(rowAction, "text-primary")} aria-hidden><Check className="stroke-[2.5]" /></span>
+                              </RowTip>
+                            ) : (
+                              <RowTip label="Add to the video">
+                                <span className={cn(rowAction, REVEAL, "text-muted-foreground hover:text-foreground")} aria-hidden><Plus /></span>
+                              </RowTip>
+                            )
+                          }
+                        />
+                      </div>
                     </li>
                   );
                 })}
