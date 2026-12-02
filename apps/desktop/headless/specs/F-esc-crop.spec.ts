@@ -125,6 +125,10 @@ test("Esc leaves the vertical crop and only that", { tag: "@alone" }, async ({ p
     await page.mouse.move(box.x + box.width * (0.3 + i * 0.02), box.y + box.height * 0.5);
     await page.waitForTimeout(60);
   }
+  // Still held: the stretch being written shows on the lane, with the points it is making.
+  await expect(page.locator("[data-framing-written]")).toHaveCount(1);
+  await expect.poll(() => page.locator("[data-framing-point]").count(), { message: "the pass's points show while recording" }).toBeGreaterThan(2);
+  await shot(page, name("recording"));
   await page.mouse.up();
   await page.keyboard.press("r");
   await expect(overlay).not.toHaveAttribute("data-recording", "true");

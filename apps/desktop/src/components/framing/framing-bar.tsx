@@ -12,7 +12,7 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
-import type { FramingEditor, RecordRate } from "./use-framing-editor";
+import type { FramingEditor, LivePass, RecordRate } from "./use-framing-editor";
 
 const RATES: { value: string; label: string; title: string }[] = [
   { value: "0.25", label: "¼×", title: "Record at quarter speed" },
@@ -36,6 +36,28 @@ export function FramingLane({ editor }: { editor: FramingEditor }) {
   const headRef = useRef<HTMLDivElement | null>(null);
   const [drag, setDrag] = useState<{ from: number; t: number; x: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
+  // While recording: the pass so far (use-framing-editor's livePass), drawn when it changes; only this lane renders.
+  const [pass, setPass] = useState<LivePass | null>(null);
+  useEffect(() => {
+    if (!editor.recording) {
+      setPass(null);
+      return;
+    }
+    let raf = 0;
+    let seen = -1;
+    const tick = () => {
+      const p = editor.livePass.current;
+      if (p && p.version !== seen) {
+        seen = p.version;
+        setPass(p.stretches.length ? p : null);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [editor.recording, editor.livePass]);
+  const writtenAt = (t: number) => !!pass?.stretches.some(([a, b]) => t >= a - 0.16 && t <= b + 0.16);
+  const points = pass ? pass.keyframes : editor.keyframes;
 
   // The playhead, every display frame.
   useEffect(() => {
@@ -75,8 +97,17 @@ export function FramingLane({ editor }: { editor: FramingEditor }) {
           clock.seek(timeAt(e.clientX));
         }}
       >
-
-        {editor.keyframes.map((k) => {
+        {/* The stretches the pass is writing, as they grow. */}
+        {pass?.stretches.map(([a, b]) => (
+          <span
+            key={a}
+            aria-hidden
+            data-framing-written
+            className="pointer-events-none absolute inset-y-1 rounded-sm bg-red-500/30"
+            style={{ left: `${((a - clip.start) / span) * 100}%`, width: `${(Math.max(0.02, b - a) / span) * 100}%` }}
+          />
+        ))}
+        {points.map((k) => {
           const dragging = drag?.from === k.t;
           const t = dragging ? drag.t : k.t;
           const selected = editor.selected !== null && Math.abs(editor.selected - k.t) < 0.0005;
@@ -90,7 +121,7 @@ export function FramingLane({ editor }: { editor: FramingEditor }) {
                   data-framing-point={k.t}
                   className={cn(
                     "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] shadow ring-1 ring-black/30 transition-transform duration-100 hover:scale-125",
-                    selected ? "scale-125 bg-primary" : "bg-foreground/75",
+                    pass && writtenAt(k.t) ? "bg-red-500" : selected ? "scale-125 bg-primary" : "bg-foreground/75",
                     dragging && "scale-125 cursor-grabbing",
                   )}
                   style={{ left: `${((t - clip.start) / span) * 100}%` }}
