@@ -17,7 +17,7 @@ import { placeAt, thinPoints, type CropKeyframe } from "@scoutable/shared/lib/cr
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
-import { clipIdOf, planSequenceItems, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
+import { clipIdOf, planSequenceItems, renderedTimeOf, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { nearestPlay, subjectGames, subjectPlays, type SubjectPlay, type Who } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
@@ -64,6 +64,8 @@ import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence"
 import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
 import { newZoom, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import { ZoomPoint } from "@/components/highlight/zoom-point";
+import type { EffectsLaneActions } from "@/components/highlight/effects-lane";
+import { segmentTimeline, slowAtPlayhead } from "@scoutable/shared/lib/clip-timeline";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { FramingBar } from "@/components/framing/framing-bar";
 import { FramingOverlay } from "@/components/framing/framing-overlay";
@@ -473,6 +475,24 @@ export function HighlightProjectPage() {
   const changeZoom = (clipId: string, z: ZoomSection | null, zoomId = z?.id ?? "") =>
     p.edit(z ? "Change the zoom" : "Remove zoom", (d) => setZoom(d, clipId, zoomId, z));
 
+  /** The playhead onto source second `t` of a clip, slowed stretches and held frames counted. */
+  const seekSource = (clip: HighlightClipItem, t: number) => {
+    const range = projectSequence.itemRange.get(clip.id);
+    if (!range) return;
+    const pieces = segmentTimeline(clip.drawings ?? [], clip.slows ?? [], clip.in, clip.out).pieces;
+    player.seek(range[0] + renderedTimeOf(pieces, clip.in, clip.out, Math.min(clip.out, Math.max(clip.in, t))));
+  };
+  /** A zoom selected: its clip too, the playhead on its moment and its point over the picture. */
+  const selectZoom = (clipId: string, zoomId: string) => {
+    const clip = clipById.get(clipId);
+    const z = clip?.zooms?.find((x) => x.id === zoomId);
+    setSelected(clipId);
+    setZoomSel({ clipId, zoomId });
+    player.pause();
+    if (clip && z) seekSource(clip, (z.from + z.to) / 2);
+    requestAnimationFrame(() => document.querySelector(`[data-inspector-zoom="${zoomId}"]`)?.scrollIntoView({ block: "nearest" }));
+  };
+
   /** The source second under the playhead, when the playhead is in this clip. */
   const playheadIn = useCallback(
     (clip: HighlightClipItem) => {
@@ -486,9 +506,9 @@ export function HighlightProjectPage() {
   // Freezing a frame and drawing on it, with the playlist editor's own tools, on the whole picture.
   const draw = useDrawSession();
   const [drawingClip, setDrawingClip] = useState<{ clipId: string; existing: boolean } | null>(null);
-  const startDraw = (clip: HighlightClipItem, existing: ClipDrawing | null) => {
+  const startDraw = (clip: HighlightClipItem, existing: ClipDrawing | null, at?: number) => {
     player.pause();
-    const t = existing?.t ?? playheadIn(clip) ?? Math.min(clip.out - 0.2, Math.max(clip.in + 0.2, (clip.source.anchorAt ?? clip.in) - 0.6));
+    const t = existing?.t ?? at ?? playheadIn(clip) ?? Math.min(clip.out - 0.2, Math.max(clip.in + 0.2, (clip.source.anchorAt ?? clip.in) - 0.6));
     const file = matchById.get(clip.source.matchId)?.videoUrl;
     if (file) player.peek(clip.id, file, t);
     setSelected(clip.id);
@@ -767,6 +787,46 @@ export function HighlightProjectPage() {
   // What of the game being cut from is in the video already: marked on its scrubber.
   const cutUsed = useMemo(() => (doc && cutting ? usedStretches(doc, cutting.matchId) : undefined), [doc, cutting]);
 
+  // The Effects lane under each clip on the timeline.
+  const laneActions: EffectsLaneActions = {
+    onSlows: (clipId, slows) => p.edit("Slow motion", (d) => setSlows(d, clipId, slows)),
+    onSlowClick: (clipId, slowId) => {
+      const clip = clipById.get(clipId);
+      const sl = clip?.slows?.find((x) => x.id === slowId);
+      setSelected(clipId);
+      setZoomSel(null);
+      if (clip && sl) seekSource(clip, sl.t);
+      requestAnimationFrame(() => document.querySelector(`[data-inspector-slow="${slowId}"]`)?.scrollIntoView({ block: "nearest" }));
+    },
+    onFreezeMove: (clipId, drawing) => p.edit("Move freeze frame", (d) => upsertDrawing(d, clipId, drawing)),
+    onFreezeOpen: (clipId, drawing) => {
+      const clip = clipById.get(clipId);
+      if (clip) startDraw(clip, drawing);
+    },
+    onZoom: (clipId, z) => changeZoom(clipId, z),
+    onZoomSelect: selectZoom,
+    onAdd: (clipId, kind, t) => {
+      const clip = clipById.get(clipId);
+      if (!clip) return;
+      if (kind === "freeze") {
+        startDraw(clip, null, t);
+        return;
+      }
+      if (kind === "zoom") {
+        const z = newZoom(clip.zooms, t, { start: clip.in, end: clip.out }, newId());
+        if (!z) return;
+        p.edit("Zoom in", (d) => setZoom(d, clipId, z.id, z));
+        trackEvent("highlight_zoom_added");
+        selectZoom(clipId, z.id);
+        return;
+      }
+      const hit = slowAtPlayhead(clip.slows ?? [], t, clip.in, clip.out, newId);
+      if (hit?.created) p.edit("Slow motion", (d) => setSlows(d, clipId, [...(clip.slows ?? []), hit.open]));
+      setSelected(clipId);
+      if (hit) seekSource(clip, hit.open.t);
+    },
+  };
+
   const inspector = () => {
     if (!doc) return null;
     if (musicSelected && doc.music) {
@@ -1035,18 +1095,7 @@ export function HighlightProjectPage() {
               onMusicFades={(f) => doc.music && p.edit("Song fades", (d) => (d.music ? setMusic(d, { ...d.music, ...f }) : d))}
               reveal={reveal}
               zoomSelected={selectedZoom ? zoomSel : null}
-              onSelectZoom={(clipId, zoomId) => {
-                setSelected(clipId);
-                setZoomSel({ clipId, zoomId });
-                player.pause();
-                const z = clipById.get(clipId)?.zooms?.find((x) => x.id === zoomId);
-                const range = projectSequence.itemRange.get(clipId);
-                const clip = clipById.get(clipId);
-                // Onto the zoom's moment, so its point is put on what's there.
-                if (z && range && clip) player.seek(range[0] + Math.max(0, (z.from + z.to) / 2 - clip.in));
-                requestAnimationFrame(() => document.querySelector(`[data-inspector-zoom="${zoomId}"]`)?.scrollIntoView({ block: "nearest" }));
-              }}
-              onZoom={(clipId, z) => changeZoom(clipId, z)}
+              effects={laneActions}
               onSelect={(id) => {
                 setSelected(id);
                 setZoomSel(null);

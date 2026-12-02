@@ -3,6 +3,7 @@ import { sequenceItems, type HighlightClipItem, type HighlightProjectDoc } from 
 import { buildSequence } from "../highlight-sequence";
 import {
   dragBlock,
+  laneRows,
   snapBlock,
   MAX_PPS,
   MIN_PPS,
@@ -133,5 +134,21 @@ describe("blocks attached to the track", () => {
     expect(snapBlock([12, 14.15], "end", [14, 16], 0.2)).toEqual({ range: [12, 14], at: 14 });
     expect(snapBlock([12.3, 14.05], "move", [12, 14], 0.4)).toEqual({ range: [12.25, 14], at: 14 });
     expect(snapBlock([12.5, 14.5], "move", [20], 0.4)).toEqual({ range: [12.5, 14.5], at: null });
+  });
+});
+
+describe("the Effects lane's rows", () => {
+  it("keeps effects apart on one row and stacks those that share a moment", () => {
+    const rows = laneRows([
+      { id: "slow", from: 10, to: 12 },
+      { id: "zoom", from: 11, to: 13 },
+      { id: "freeze", from: 14, to: 14.1 },
+      { id: "late", from: 12.5, to: 13.5 },
+    ]);
+    expect(rows.get("slow")).toBe(0);
+    expect(rows.get("zoom")).toBe(1);
+    expect(rows.get("late")).toBe(0);
+    expect(rows.get("freeze")).toBe(0);
+    expect(Math.max(...laneRows([{ id: "a", from: 0, to: 5 }, { id: "b", from: 1, to: 4 }, { id: "c", from: 2, to: 3 }, { id: "d", from: 2, to: 3 }], 3).values())).toBe(2);
   });
 });

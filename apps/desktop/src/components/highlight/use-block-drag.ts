@@ -28,6 +28,7 @@ export function useBlockDrag({
   pxPerSecond,
   bounds,
   snapTargets,
+  deltaOf,
   onLive,
   onCommit,
   onClick,
@@ -37,6 +38,11 @@ export function useBlockDrag({
   /** How far it may go: the same for every drag, or by what is dragged (a song's start can't go before its file). */
   bounds: Bounds | ((mode: BlockMode) => Bounds);
   snapTargets?: () => number[];
+  /**
+   * How many of the block's seconds a drag of `dx` pixels is, when the screen isn't even (a clip with slowed
+   * stretches): from where the dragged end (the start, moving it whole) was. Even at `pxPerSecond` otherwise.
+   */
+  deltaOf?: (mode: BlockMode, base: [number, number], dx: number) => number;
   onLive?: (live: BlockDragLive) => void;
   onCommit: (range: [number, number], mode: BlockMode) => void;
   onClick?: (e: React.PointerEvent) => void;
@@ -58,7 +64,8 @@ export function useBlockDrag({
     if (!g.moved && Math.abs(dx) < CLICK_PX) return;
     g.moved = true;
     const b = typeof bounds === "function" ? bounds(g.mode) : bounds;
-    const dragged = dragBlock(g.base, g.mode, dx / Math.max(1e-6, pxPerSecond), b);
+    const delta = deltaOf ? deltaOf(g.mode, g.base, dx) : dx / Math.max(1e-6, pxPerSecond);
+    const dragged = dragBlock(g.base, g.mode, delta, b);
     const snapped = snapTargets ? snapBlock(dragged, g.mode, snapTargets(), SNAP_PX / pxPerSecond) : { range: dragged, at: null };
     // A snap may not take it past its bounds.
     const ok = snapped.range[0] >= b.min - 1e-6 && snapped.range[1] <= b.max + 1e-6 && snapped.range[1] - snapped.range[0] >= b.minLength - 1e-6;

@@ -660,6 +660,62 @@ test("highlights: a zoom on the player, its point put on the picture, moved on t
   expect(seg.zooms).toEqual([{ from: Math.round((z.from - item.in) * 1000) / 1000, to: Math.round((z.to - item.in) * 1000) / 1000, scale: 2, x: z.x, y: z.y }]);
 });
 
+test("highlights: the Effects lane adds slow motion and a zoom where it's pressed, and stretches them by their ends", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Item = { id: string; in: number; out: number; slows?: Array<{ id: string; t: number; length: number }>; zooms?: Array<{ id: string; from: number; to: number }> };
+  const stored = () => ([...store.rows.values()][0]?.content as unknown as { items: Item[] }).items;
+  const first = tiles(page).first();
+  const id = (await first.getAttribute("data-clip-id"))!;
+  const item = () => stored().find((i) => i.id === id)!;
+  const lane = page.locator(`[data-effects-lane="${id}"]`);
+  await expect(lane).toBeVisible();
+
+  // Hover a third of the way in: a + there adds slow motion at that moment.
+  const lb = (await lane.boundingBox())!;
+  const addAt = async (fx: number, choice: string) => {
+    await page.mouse.move(lb.x + lb.width * fx, lb.y + lb.height / 2);
+    await page.locator("[data-effects-add]").click();
+    await page.getByRole("menuitem", { name: choice }).click();
+  };
+  await addAt(0.3, "Slow motion here");
+  await expect.poll(() => item().slows?.length ?? 0, { message: "the slow motion is saved", timeout: 10_000 }).toBe(1);
+  const sl = item().slows![0];
+  expect(sl.t - item().in).toBeGreaterThan((item().out - item().in) * 0.15);
+  await expect(lane.locator('[data-effect="slow"]')).toHaveCount(1);
+
+  // Its end dragged later makes it longer.
+  const end = lane.locator('[data-effect="slow"] [data-effect-edge="end"]');
+  const eb = (await end.boundingBox())!;
+  await page.mouse.move(eb.x + eb.width / 2, eb.y + eb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(eb.x + eb.width / 2 + 40, eb.y + eb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => item().slows?.[0]?.length ?? 0, { message: "the slow motion is longer", timeout: 10_000 }).toBeGreaterThan(sl.length + 0.1);
+  expect(item().slows![0].t).toBeCloseTo(sl.t, 2);
+
+  // A zoom after it, then dragged over it: the two stack on rows of their own.
+  await addAt(0.95, "Zoom here");
+  await expect.poll(() => item().zooms?.length ?? 0, { message: "the zoom is saved", timeout: 10_000 }).toBe(1);
+  await expect(page.locator("[data-zoom-point]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  const slowBox = (await lane.locator('[data-effect="slow"]').boundingBox())!;
+  const zoomBox = (await lane.locator('[data-effect="zoom"]').boundingBox())!;
+  await page.mouse.move(zoomBox.x + zoomBox.width / 2, zoomBox.y + zoomBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(slowBox.x + slowBox.width / 2, zoomBox.y + zoomBox.height / 2, { steps: 10 });
+  await page.mouse.up();
+  const rowGap = async () => (await lane.locator('[data-effect="zoom"]').boundingBox())!.y - (await lane.locator('[data-effect="slow"]').boundingBox())!.y;
+  await expect.poll(rowGap, { message: "the zoom moves to a row of its own", timeout: 10_000 }).toBeGreaterThan(8);
+  await page.waitForTimeout(300);
+  await shot(page, name("effects-lane"));
+  // Nothing is drawn over the clip's own picture any more.
+  await expect(first.locator('[role="button"][aria-pressed] [data-effect]')).toHaveCount(0);
+});
+
 test("highlights: a song under the video, the game's sound lowered under it and a clip muted", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
   const { store } = await setUp(page, { framing: false });

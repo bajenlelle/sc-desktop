@@ -26,7 +26,7 @@ import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/hig
 import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import { clipKeyframes, cutClock, type HighlightMusic, type HighlightCardItem, type HighlightClipItem, type HighlightItem } from "@scoutable/shared/lib/highlight-project";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
-import { clampPps, fitScale, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
+import { clampPps, clipLaneSpans, laneRows, fitScale, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { formatLength } from "@/components/highlight/highlight-parts";
 import { subjectPlayName } from "@/components/highlight/plays-panel";
@@ -36,7 +36,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useFilmstrip } from "@/lib/highlight-filmstrips";
 import { useBlockDrag } from "@/components/highlight/use-block-drag";
 import { MUSIC_H, MusicBlock } from "@/components/highlight/music-block";
-import { freeRoom, MIN_ZOOM_SECONDS, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
+import { EffectsLane, effectsLaneHeight, type EffectsLaneActions } from "@/components/highlight/effects-lane";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import type { SequencePlayer } from "@/lib/sequence-player";
 import { cn } from "@/lib/utils";
@@ -85,8 +85,7 @@ export function Timeline({
   onTrim,
   onReplay,
   zoomSelected = null,
-  onSelectZoom,
-  onZoom,
+  effects,
   onSplit,
 }: {
   /** The clips and cards in order. */
@@ -126,9 +125,8 @@ export function Timeline({
   onReplay?: (id: string, range: [number, number]) => void;
   /** The zoom selected (its clip's id and its own), when one is. */
   zoomSelected?: { clipId: string; zoomId: string } | null;
-  onSelectZoom?: (clipId: string, zoomId: string) => void;
-  /** A zoom moved or trimmed (source seconds). */
-  onZoom?: (clipId: string, zoom: ZoomSection) => void;
+  /** What the Effects lane under each clip does. */
+  effects?: EffectsLaneActions;
   onSplit: () => void;
 }) {
   const reduced = useReducedMotionSafe();
@@ -290,7 +288,13 @@ export function Timeline({
   };
 
   const ticks = useMemo(() => rulerTicks(pps, duration), [pps, duration]);
-  const trackH = vertical ? TRACK_H + LANE_GAP + LANE_H : TRACK_H;
+  // Every clip's Effects lane has as many rows as the busiest one needs, so the lanes line up.
+  const effectRows = Math.max(
+    1,
+    ...items.map((i) => (i.kind === "clip" ? Math.max(0, ...laneRows(clipLaneSpans(i)).values()) + 1 : 1)),
+  );
+  const laneH = effects ? effectsLaneHeight(effectRows) + 4 : 0;
+  const trackH = TRACK_H + laneH + (vertical ? LANE_GAP + LANE_H : 0);
   const width = PAD * 2 + duration * pps + 80;
   const endRange = sequence.itemRange.get(END_CARD_ID);
   const endCard = endRange ? ([END_CARD_ID, endRange] as const) : null;
@@ -429,11 +433,8 @@ export function Timeline({
                       if (file) player.peek(id, file, t);
                     }}
                     zoomSelected={zoomSelected?.clipId === id ? zoomSelected.zoomId : null}
-                    onSelectZoom={(zid) => {
-                      if (dragging.current) return;
-                      onSelectZoom?.(id, zid);
-                    }}
-                    onZoom={(z) => onZoom?.(id, z)}
+                    effects={effects}
+                    effectRows={effectRows}
                     onReplay={(r) => {
                       onReplay?.(id, r);
                       if (replayRange) player.seek(replayRange[0]);
@@ -512,8 +513,8 @@ function TimelineClip({
   onReplayPeek,
   onReplay,
   zoomSelected,
-  onSelectZoom,
-  onZoom,
+  effects,
+  effectRows,
 }: {
   clip: HighlightClipItem;
   /** How long its slowed replay plays after it; 0 without one. */
@@ -546,8 +547,8 @@ function TimelineClip({
   onReplayPeek: (t: number) => void;
   onReplay: (range: [number, number]) => void;
   zoomSelected: string | null;
-  onSelectZoom: (zoomId: string) => void;
-  onZoom: (zoom: ZoomSection) => void;
+  effects?: EffectsLaneActions;
+  effectRows: number;
 }) {
   const controls = useDragControls();
   const file = match?.videoUrl && !missing ? match.videoUrl : null;
@@ -657,39 +658,6 @@ function TimelineClip({
               />
             );
           })}
-          {/* Slowed stretches and held frames, where they are in the clip. */}
-          {slows.map((sl) => (
-            <span
-              key={sl.id}
-              className="pointer-events-none absolute bottom-0 flex h-4 items-center overflow-hidden bg-amber-400/80 px-1 text-[10px] font-semibold text-black"
-              style={{ left: xOf(sl.t), width: Math.max(2, xOf(sl.t + sl.length) - xOf(sl.t)) }}
-              data-effect="slow"
-            >
-              {sl.rate === 0.5 ? "½×" : "¼×"}
-            </span>
-          ))}
-          {(clip.zooms ?? []).map((z) => (
-            <ZoomBlock
-              key={z.id}
-              zoom={z}
-              clip={clip}
-              pps={pps}
-              xOf={xOf}
-              selected={zoomSelected === z.id}
-              onSelect={() => onSelectZoom(z.id)}
-              onChange={onZoom}
-            />
-          ))}
-          {cut.windows.map((wd) => (
-            <span
-              key={wd.drawing.id}
-              className="pointer-events-none absolute bottom-0 flex h-4 items-center overflow-hidden bg-sky-400/85 px-1 text-[10px] font-semibold text-black"
-              style={{ left: wd.from * pps, width: Math.max(2, (wd.to - wd.from) * pps) }}
-              data-effect="freeze"
-            >
-              Freeze
-            </span>
-          ))}
           <div className={cn("pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset", replayW > 0 && "rounded-r-none", selected ? "ring-transparent" : "ring-black/10 dark:ring-white/10")} />
           <span className="pointer-events-none absolute top-1 left-1.5 max-w-[calc(100%-12px)] truncate rounded bg-black/55 px-1 text-[10px] leading-4 font-medium text-white">
             {byHand && <Scissors className="mr-0.5 inline size-2.5 align-[-1px]" aria-label="Cut by you" />}
@@ -732,6 +700,7 @@ function TimelineClip({
             </div>
           ))}
         </div>
+        {effects && <EffectsLane clip={clip} width={w} rows={effectRows} pps={pps} xOf={xOf} windows={cut.windows} zoomSelected={zoomSelected} actions={effects} />}
         {vertical && <FollowLane clip={clip} framing={framing} xOf={xOf} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
       </div>
       {replayW > 0 && (
@@ -890,56 +859,3 @@ function FollowLane({ clip, framing, xOf, onClick }: {
   );
 }
 
-/** A zoom on its clip's block: drag it to another moment, drag an end to make it longer or shorter, click to change it. */
-function ZoomBlock({ zoom, clip, pps, xOf, selected, onSelect, onChange }: {
-  zoom: ZoomSection;
-  clip: HighlightClipItem;
-  pps: number;
-  xOf: (t: number) => number;
-  selected: boolean;
-  onSelect: () => void;
-  onChange: (zoom: ZoomSection) => void;
-}) {
-  const room = freeRoom(clip.zooms ?? [], (zoom.from + zoom.to) / 2, { start: clip.in, end: clip.out }, zoom.id) ?? [clip.in, clip.out];
-  const drag = useBlockDrag({
-    range: [zoom.from, zoom.to],
-    pxPerSecond: pps,
-    bounds: { min: room[0], max: room[1], minLength: MIN_ZOOM_SECONDS },
-    onCommit: ([from, to]) => onChange({ ...zoom, from, to }),
-    onClick: () => onSelect(),
-  });
-  const [a, b] = drag.shown;
-  const left = xOf(a);
-  const w = Math.max(6, xOf(b) - left);
-  return (
-    <div
-      role="button"
-      tabIndex={-1}
-      aria-label={`Zoom ${zoom.scale}×, ${formatLength(b - a)}`}
-      aria-pressed={selected}
-      title="Zoom: drag to move it, drag an end to change its length"
-      {...drag.handlers("move")}
-      className={cn(
-        "group/zoom absolute bottom-[18px] z-[5] flex h-4 cursor-grab touch-none items-center overflow-hidden rounded-sm bg-indigo-400/85 px-1 text-[10px] font-semibold text-black active:cursor-grabbing",
-        selected && "ring-2 ring-white",
-      )}
-      style={{ left, width: w }}
-      data-effect="zoom"
-      data-zoom-id={zoom.id}
-    >
-      <span className="pointer-events-none truncate">{w > 40 ? `Zoom ${zoom.scale}×` : "⊕"}</span>
-      {(["start", "end"] as const).map((edge) => (
-        <span
-          key={edge}
-          role="slider"
-          aria-label={edge === "start" ? "Start of the zoom" : "End of the zoom"}
-          aria-valuenow={edge === "start" ? a : b}
-          tabIndex={-1}
-          {...drag.handlers(edge)}
-          className={cn("absolute inset-y-0 w-1.5 cursor-ew-resize touch-none bg-black/25 opacity-0 group-hover/zoom:opacity-100", edge === "start" ? "left-0" : "right-0", selected && "opacity-100")}
-          data-zoom-edge={edge}
-        />
-      ))}
-    </div>
-  );
-}
