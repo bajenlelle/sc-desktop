@@ -8,7 +8,8 @@ import { createClient } from "@/lib/supabase/client";
 import { exportPlaylistToPath, type ExportProgress, type ExportSegment } from "@/lib/export";
 import { uploadToR2 } from "@/lib/r2-upload";
 import { createHighlightShare } from "@/lib/highlight-shares-db";
-import { highlightContentKey, highlightShareKeys } from "@scoutable/shared/lib/highlight-shares-db";
+import { cyrb53, highlightContentKey, highlightShareKeys } from "@scoutable/shared/lib/highlight-shares-db";
+import type { PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 
 const APP_URL = "https://app.scoutable.se";
 
@@ -21,10 +22,12 @@ export function shareContentKey(
   preRoll: number,
   postRoll: number,
   vertical: boolean,
-  highlight?: { watermark: boolean },
+  highlight?: { watermark: boolean; music?: PlannedMusic | null },
 ): string {
   const key = highlightContentKey(segments, preRoll, postRoll, vertical ? "9:16" : "16:9");
-  return highlight && !highlight.watermark ? `${key}|nw` : key;
+  // A song under the video makes it another video.
+  const withMusic = highlight?.music ? `${key}|m:${cyrb53(JSON.stringify(highlight.music))}` : key;
+  return highlight && !highlight.watermark ? `${withMusic}|nw` : withMusic;
 }
 
 export type SendToPhoneStage = "rendering" | "uploading" | "saving";
@@ -45,7 +48,7 @@ export async function sendHighlightToPhone(
    * rule (a player who paid can turn it off). Everything else sent to a phone is always watermarked.
    * `prerendered` is the same video, already saved this session: it's uploaded as it is instead of rendered again.
    */
-  highlight?: { hardCuts: boolean; watermark: boolean; prerendered?: string },
+  highlight?: { hardCuts: boolean; watermark: boolean; prerendered?: string; music?: PlannedMusic | null },
 ): Promise<string> {
   const stopIfCancelled = () => {
     if (signal?.aborted) throw new DOMException("Send to phone cancelled", "AbortError");
@@ -72,6 +75,7 @@ export async function sendHighlightToPhone(
         onProgress: onExportProgress,
         signal,
         ...(highlight?.hardCuts ? { hardCuts: true } : {}),
+        ...(highlight?.music ? { music: highlight.music } : {}),
       });
     }
     stopIfCancelled();

@@ -120,13 +120,15 @@ export function ClipInspector({
   );
 }
 
-export function VideoInspector({ doc, seconds, clips, onFill, canFill }: {
+export function VideoInspector({ doc, seconds, clips, onFill, canFill, children }: {
   doc: HighlightProjectDoc;
   seconds: number;
   clips: number;
   onFill: () => void;
   /** There are suggestions left to add. */
   canFill: boolean;
+  /** Sound and music, before the tips. */
+  children?: ReactNode;
 }) {
   const short = seconds < doc.targetSeconds - 2;
   return (
@@ -146,6 +148,7 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill }: {
           </Button>
         )}
       </Section>
+      {children}
       <Section title="Tips">
         <p className="text-xs text-muted-foreground">Select a clip to change it. <Kbd>Space</Kbd> plays, <Kbd>⌘Z</Kbd> undoes.</p>
       </Section>

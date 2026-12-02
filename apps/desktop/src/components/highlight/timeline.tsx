@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animate, Reorder, useDragControls } from "framer-motion";
-import { Minus, Plus, Scissors } from "lucide-react";
+import { Minus, Music, Plus, Scissors } from "lucide-react";
 import { cxAt } from "@scoutable/shared/lib/crop-path";
 import { segmentTimeline } from "@scoutable/shared/lib/clip-timeline";
 import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/highlight-export-plan";
@@ -66,6 +66,7 @@ export function Timeline({
   framing,
   sourceDuration,
   inactive = false,
+  music = null,
   onSelect,
   onReorder,
   onTrim,
@@ -86,6 +87,8 @@ export function Timeline({
   sourceDuration: (matchId: string) => number | undefined;
   /** The preview shows something else (a game being cut from): no playhead, nothing to press. */
   inactive?: boolean;
+  /** The song under the video: a row of its own under the clips. */
+  music?: { name: string; seconds: number } | null;
   onSelect: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onTrim: (id: string, ends: { in?: number; out?: number }) => void;
@@ -344,7 +347,20 @@ export function Timeline({
               </div>
             )}
           </div>
-          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH }} aria-hidden>
+          {music && (
+            <div className="mt-1 flex items-center" style={{ paddingLeft: PAD, height: LANE_H }}>
+              <div
+                className="flex h-full items-center gap-1 overflow-hidden rounded bg-violet-500/15 px-1.5 text-[10px] font-medium text-violet-700 dark:text-violet-300"
+                style={{ width: Math.max(24, music.seconds * pps) }}
+                data-lane="music"
+                title={music.name}
+              >
+                <Music className="size-3 shrink-0" />
+                <span className="truncate">{music.name}</span>
+              </div>
+            </div>
+          )}
+          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH + (music ? LANE_H + 4 : 0) }} aria-hidden>
             <div className="absolute -left-[5px] top-0 size-2.5 rounded-full bg-destructive" />
             <div className="absolute left-0 top-0 h-full w-px -translate-x-1/2 bg-destructive" />
           </div>

@@ -353,6 +353,33 @@ export function setHideAuto(doc: HighlightProjectDoc, id: string, hide: boolean)
   return mapClip(doc, id, (c) => (!!c.hideAuto === hide ? c : { ...c, hideAuto: hide }));
 }
 
+/** How much of the game's sound is left under a song when the user lowers it. */
+export const DUCKED_GAME = 0.35;
+
+/** A clip's sound in the video: muted, or the game's level times its own, lowered under a song when asked. */
+export function clipLevel(doc: Pick<HighlightProjectDoc, "audio" | "music">, clip: Pick<HighlightClipItem, "volume" | "muted">): number {
+  if (clip.muted) return 0;
+  const level = doc.audio.gameVolume * (clip.volume ?? 1) * (doc.music?.duckGame ? DUCKED_GAME : 1);
+  return Math.round(Math.min(1, Math.max(0, level)) * 1000) / 1000;
+}
+
+export function setGameVolume(doc: HighlightProjectDoc, volume: number): HighlightProjectDoc {
+  const v = Math.round(Math.min(1, Math.max(0, volume)) * 100) / 100;
+  return v === doc.audio.gameVolume ? doc : { ...doc, audio: { ...doc.audio, gameVolume: v } };
+}
+
+export function setClipSound(doc: HighlightProjectDoc, id: string, sound: { volume?: number; muted?: boolean }): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => ({
+    ...c,
+    ...(sound.volume !== undefined ? { volume: Math.round(Math.min(1, Math.max(0, sound.volume)) * 100) / 100 } : {}),
+    ...(sound.muted !== undefined ? { muted: sound.muted } : {}),
+  }));
+}
+
+export function setMusic(doc: HighlightProjectDoc, music: HighlightMusic | null): HighlightProjectDoc {
+  return { ...doc, music };
+}
+
 /** A copy of the item right after it. */
 export function duplicateItem(doc: HighlightProjectDoc, id: string, newId: string): HighlightProjectDoc {
   const at = doc.items.findIndex((i) => i.id === id);

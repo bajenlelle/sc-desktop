@@ -39,6 +39,9 @@ enum ExportSegment {
         /// Empty when the clip plays straight through.
         #[serde(default)]
         pieces: Vec<ClipPiece>,
+        /// The clip's sound, 0..=1 (0 is silent); as recorded when left out.
+        #[serde(default)]
+        volume: Option<f64>,
     },
     Text {
         text: String,
@@ -311,6 +314,7 @@ fn clip_segment_args(
 }
 
 /// clip_segment_args, with the 0.25 s fades in and out (`fades`) or hard cuts (a player highlight cuts on the action).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn clip_segment_args_with(
     video_path: &str,
@@ -324,7 +328,56 @@ fn clip_segment_args_with(
     out: &str,
     fades: bool,
 ) -> Vec<String> {
+    clip_segment_args_full(video_path, start, end, crop_keyframes, overlays, pieces, vertical, rate, out, fades, SegmentAudio::default())
+}
+
+/// A clip's sound: its level, and whether the source has none (it then gets silence, as a card does, so the
+/// final pass still finds a sound stream in every segment).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct SegmentAudio {
+    volume: Option<f64>,
+    silent: bool,
+}
+
+impl SegmentAudio {
+    /// `,volume=…` for a level other than as recorded; empty otherwise (the argv stays as it always was).
+    fn volume_filter(&self) -> String {
+        match self.volume {
+            Some(v) if v.is_finite() && (v - 1.0).abs() > 1e-6 => format!(",volume={:.3}", v.clamp(0.0, 1.0)),
+            _ => String::new(),
+        }
+    }
+}
+
+/// clip_segment_args_with, with the clip's sound level and a silent track for a source without sound.
+#[allow(clippy::too_many_arguments)]
+fn clip_segment_args_full(
+    video_path: &str,
+    start: f64,
+    end: f64,
+    crop_keyframes: Option<&[CropKf]>,
+    overlays: &[OverlayInput<'_>],
+    pieces: &[ClipPiece],
+    vertical: bool,
+    rate: &str,
+    out: &str,
+    fades: bool,
+    audio: SegmentAudio,
+) -> Vec<String> {
     let with_fades = fades;
+    let vol = audio.volume_filter();
+    // The silent track is the input after the overlays, as long as the stretch of the source.
+    let silence_input = overlays.len() + 1;
+    let silence = |args: &mut Vec<String>| {
+        if audio.silent {
+            args.extend([
+                "-f".into(), "lavfi".into(),
+                "-t".into(), format!("{:.3}", (end - start).max(0.001)),
+                "-i".into(), "anullsrc=channel_layout=stereo:sample_rate=44100".into(),
+            ]);
+        }
+    };
+    let audio_in = if audio.silent { format!("{silence_input}:a:0") } else { "0:a:0".to_string() };
     let duration = if pieces.is_empty() { (end - start).max(0.001) } else { pieces_output_duration(pieces).max(0.001) };
     let fade_out_start = (duration - 0.25).max(0.0);
     let geometry = if vertical {
@@ -353,6 +406,11 @@ fn clip_segment_args_with(
         "-i".into(), video_path.to_string(),
     ];
     if overlays.is_empty() && pieces.is_empty() {
+        silence(&mut args);
+        if audio.silent {
+            // Two inputs: name the picture and the silence.
+            args.extend(["-map".into(), "0:v:0".into(), "-map".into(), audio_in.clone()]);
+        }
         // fps= right after the timestamp reset: clips from sources with other rates
         // (a second game, a phone recording) join the export's rate too.
         args.extend(["-vf".into(), format!("setpts=PTS-STARTPTS,fps={rate},{geometry},{fades}")]);
@@ -362,13 +420,14 @@ fn clip_segment_args_with(
         for ov in overlays {
             args.extend(["-i".into(), ov.png.to_string()]);
         }
+        silence(&mut args);
         // `t` counts from the segment's start: input-side -ss zeroes the
         // timestamps and setpts pins the first frame to 0, as the crop
         // keyframes already rely on.
         let mut graph = if pieces.is_empty() {
             format!("[0:v]setpts=PTS-STARTPTS,fps={rate},{geometry}[v0]")
         } else {
-            pieces_graph(pieces, &geometry, rate)
+            pieces_graph_with(pieces, &geometry, rate, &audio_in, &vol)
         };
         for (k, ov) in overlays.iter().enumerate() {
             graph.push_str(&format!(
@@ -384,13 +443,13 @@ fn clip_segment_args_with(
             "-filter_complex".into(), graph,
             // A -map switches automatic stream selection off: name the audio too.
             "-map".into(), "[outv]".into(),
-            "-map".into(), if pieces.is_empty() { "0:a:0".into() } else { "[outa]".into() },
+            "-map".into(), if pieces.is_empty() { audio_in.clone() } else { "[outa]".into() },
         ]);
     }
     if pieces.is_empty() {
         // With pieces the sound comes out of the graph, and a stream from a
         // complex graph can't take -af as well.
-        args.extend(["-af".into(), "asetpts=PTS-STARTPTS".into()]);
+        args.extend(["-af".into(), format!("asetpts=PTS-STARTPTS{vol}")]);
     }
     args.extend([
         "-c:v".into(), "libx264".into(),
@@ -418,7 +477,13 @@ fn clip_segment_args_with(
 /// rate, and held by cloning its last frame; the sound gets the same cuts,
 /// atempo for slow motion (0.5 at most per filter) and silence for a hold.
 /// concat lines each piece's picture up with its sound.
+#[cfg(test)]
 fn pieces_graph(pieces: &[ClipPiece], geometry: &str, rate: &str) -> String {
+    pieces_graph_with(pieces, geometry, rate, "0:a:0", "")
+}
+
+/// pieces_graph with the sound from `audio_in` (a source's own, or silence) at a level (`vol`, `,volume=…` or empty).
+fn pieces_graph_with(pieces: &[ClipPiece], geometry: &str, rate: &str, audio_in: &str, vol: &str) -> String {
     let n = pieces.len();
     let labels = |prefix: &str| (0..n).map(|k| format!("[{prefix}{k}]")).collect::<String>();
     let range = |k: usize, p: &ClipPiece| -> Option<String> {
@@ -441,7 +506,7 @@ fn pieces_graph(pieces: &[ClipPiece], geometry: &str, rate: &str) -> String {
         };
         graph.push_str(&format!(";[s{k}]{trim}setpts=PTS-STARTPTS{slow}{hold}[p{k}]"));
     }
-    graph.push_str(&format!(";[0:a:0]asetpts=PTS-STARTPTS,asplit={n}{}", labels("a")));
+    graph.push_str(&format!(";[{audio_in}]asetpts=PTS-STARTPTS{vol},asplit={n}{}", labels("a")));
     for (k, p) in pieces.iter().enumerate() {
         let trim = range(k, p).map(|r| format!("atrim={r},")).unwrap_or_default();
         let tempo = match factor(p) {
@@ -493,12 +558,58 @@ fn text_card_args_with(png: &str, duration_seconds: f64, rate: &str, out: &str, 
 /// ffmpeg argv for the final pass: concat filter over every segment (it
 /// normalises timestamps and avoids A/V drift from input-side seeking), plus
 /// the optional watermark overlay.
+#[cfg(test)]
 fn concat_args(
     inputs: &[String],
     watermark_png: Option<&str>,
     vertical: bool,
     rate: &str,
     out: &str,
+) -> Vec<String> {
+    concat_args_with(inputs, watermark_png, vertical, rate, out, None)
+}
+
+/// A song under the whole video: played from `start_seconds` into the file for `play_seconds` (the video's
+/// length), at `volume`, faded in and out. The game's sound stays under it at its own level (the app lowers it
+/// beforehand when asked).
+#[derive(serde::Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct MusicTrack {
+    path: String,
+    start_seconds: f64,
+    play_seconds: f64,
+    volume: f64,
+    fade_in_seconds: f64,
+    fade_out_seconds: f64,
+}
+
+const MUSIC_EXTENSIONS: [&str; 4] = ["mp3", "m4a", "aac", "wav"];
+
+/// The song's file, a regular file with a sound extension, and its numbers in range.
+fn check_music(m: &MusicTrack) -> Result<(), String> {
+    let p = std::path::Path::new(&m.path);
+    let ext_ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| MUSIC_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
+    if !ext_ok || !p.is_file() {
+        return Err("The music must be an MP3, M4A, AAC or WAV file on this computer.".into());
+    }
+    let nums = [m.start_seconds, m.play_seconds, m.volume, m.fade_in_seconds, m.fade_out_seconds];
+    if nums.iter().any(|v| !v.is_finite() || *v < 0.0) || m.play_seconds <= 0.0 || m.volume > 1.0 {
+        return Err("The music's settings are out of range.".into());
+    }
+    Ok(())
+}
+
+/// concat_args, with a song mixed under the joined sound.
+fn concat_args_with(
+    inputs: &[String],
+    watermark_png: Option<&str>,
+    vertical: bool,
+    rate: &str,
+    out: &str,
+    music: Option<&MusicTrack>,
 ) -> Vec<String> {
     let n = inputs.len();
     let mut args: Vec<String> = vec!["-y".to_string()];
@@ -510,6 +621,13 @@ fn concat_args(
         args.push("-i".to_string());
         args.push(wm.to_string());
     }
+    // The song is the last input, read from where it starts.
+    let music_input = n + usize::from(watermark_png.is_some());
+    if let Some(m) = music {
+        args.extend(["-ss".to_string(), format!("{:.3}", m.start_seconds), "-i".to_string(), m.path.clone()]);
+    }
+    // With a song, the joined sound is mixed with it before it's the output's.
+    let joined = if music.is_some() { "[ga]" } else { "[outa]" };
     let mut filter = String::new();
     for i in 0..n {
         filter.push_str(&format!("[{i}:v:0][{i}:a:0]"));
@@ -519,10 +637,27 @@ fn concat_args(
         // bottom ~35% and the right edge, where the 16:9 position would hide.
         let overlay_pos = if vertical { "(W-w)/2:H-h-700" } else { "W-w-24:H-h-48" };
         filter.push_str(&format!(
-            "concat=n={n}:v=1:a=1[cv][outa];[cv][{n}:v]overlay={overlay_pos}[outv]"
+            "concat=n={n}:v=1:a=1[cv]{joined};[cv][{n}:v]overlay={overlay_pos}[outv]"
         ));
     } else {
-        filter.push_str(&format!("concat=n={n}:v=1:a=1[outv][outa]"));
+        filter.push_str(&format!("concat=n={n}:v=1:a=1[outv]{joined}"));
+    }
+    if let Some(m) = music {
+        let p = m.play_seconds;
+        let mut song = format!(
+            ";[{music_input}:a:0]atrim=duration={p:.3},asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,volume={:.3}",
+            m.volume.clamp(0.0, 1.0)
+        );
+        if m.fade_in_seconds > 0.0 {
+            song.push_str(&format!(",afade=t=in:st=0:d={:.3}", m.fade_in_seconds.min(p)));
+        }
+        if m.fade_out_seconds > 0.0 {
+            let d = m.fade_out_seconds.min(p);
+            song.push_str(&format!(",afade=t=out:st={:.3}:d={d:.3}", (p - d).max(0.0)));
+        }
+        // A song shorter than the video ends in silence; amix keeps the video's length (duration=first).
+        song.push_str(",apad[mu];[ga]aresample=44100,aformat=channel_layouts=stereo[gs];[gs][mu]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[outa]");
+        filter.push_str(&song);
     }
     args.extend([
         "-filter_complex".to_string(), filter,
@@ -649,6 +784,7 @@ fn resume_exports(jobs: tauri::State<'_, Arc<ExportJobs>>) {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // a Tauri command: its arguments are the webview's named fields
 async fn export_playlist(
     app: tauri::AppHandle,
     segments: Vec<ExportSegment>,
@@ -657,9 +793,13 @@ async fn export_playlist(
     vertical: Option<bool>,
     progress_id: Option<String>,
     hard_cuts: Option<bool>,
+    music: Option<MusicTrack>,
 ) -> Result<(), String> {
     use tauri::Manager;
     let fades = !hard_cuts.unwrap_or(false);
+    if let Some(m) = &music {
+        check_music(m)?;
+    }
 
     if segments.is_empty() {
         return Err("No segments to export".into());
@@ -692,6 +832,7 @@ async fn export_playlist(
     // it returns (finished, failed part-way, or stopped), or when the app quits.
     let mut temp = TempFiles::new(job);
     let mut segment_files: Vec<std::path::PathBuf> = Vec::new();
+    let mut has_audio: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
 
     emit_export_progress(&app, &progress_id, "clips", 0, segments.len());
 
@@ -703,8 +844,17 @@ async fn export_playlist(
         let temp_path = temp.track(std::env::temp_dir().join(format!("sc_seg_{}_{}.mp4", timestamp, i)));
 
         let status = match segment {
-            ExportSegment::Clip { video_path, start, end, crop_keyframes, overlays, pieces } => {
+            ExportSegment::Clip { video_path, start, end, crop_keyframes, overlays, pieces, volume } => {
                 validate_pieces(pieces, end - start, i + 1)?;
+                // A source without a sound stream gets silence; each file is asked once.
+                let silent = match has_audio.get(video_path) {
+                    Some(h) => !*h,
+                    None => {
+                        let h = video_frames::probe_has_audio(&app, video_path).await;
+                        has_audio.insert(video_path.clone(), h);
+                        !h
+                    }
+                };
                 // Each overlay's PNG goes to disk first, so a bad one fails
                 // with its own message before ffmpeg runs.
                 let mut overlay_files: Vec<(std::path::PathBuf, f64, f64)> = Vec::with_capacity(overlays.len());
@@ -723,7 +873,7 @@ async fn export_playlist(
                     .iter()
                     .map(|(path, from, to)| OverlayInput { png: path.to_str().unwrap(), from: *from, to: *to })
                     .collect();
-                let args = clip_segment_args_with(
+                let args = clip_segment_args_full(
                     video_path,
                     *start,
                     *end,
@@ -734,6 +884,7 @@ async fn export_playlist(
                     &rate,
                     temp_path.to_str().unwrap(),
                     fades,
+                    SegmentAudio { volume: *volume, silent },
                 );
 
                 let result = run_ffmpeg(&app, &args, job).await;
@@ -850,12 +1001,13 @@ async fn export_playlist(
     // file (ffmpeg -y would truncate an existing one at once).
     let target = std::path::PathBuf::from(&output_path);
     let partial = temp.track(partial_output_path(&target));
-    let concat_args = concat_args(
+    let concat_args = concat_args_with(
         &inputs,
         with_watermark.then(|| watermark_png.to_str().unwrap()),
         vertical,
         &rate,
         partial.to_str().ok_or("Output path is not valid UTF-8")?,
+        music.as_ref(),
     );
     let result = run_ffmpeg(&app, &concat_args, job).await?;
     if !result.success {
@@ -1504,6 +1656,14 @@ fn mime_for_path(path: &str) -> &'static str {
         "video/x-matroska"
     } else if lower.ends_with(".webm") {
         "video/webm"
+    } else if lower.ends_with(".mp3") {
+        "audio/mpeg"
+    } else if lower.ends_with(".m4a") {
+        "audio/mp4"
+    } else if lower.ends_with(".aac") {
+        "audio/aac"
+    } else if lower.ends_with(".wav") {
+        "audio/wav"
     } else {
         "application/octet-stream"
     }
@@ -2205,6 +2365,107 @@ mod tests {
     }
 
     #[test]
+    fn clip_segment_volume_scales_the_sound() {
+        let quiet = SegmentAudio { volume: Some(0.35), silent: false };
+        let args = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, quiet);
+        assert_eq!(arg_after(&args, "-af"), "asetpts=PTS-STARTPTS,volume=0.350");
+        // Full sound sends the argv it always did.
+        let full = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(1.0), silent: false });
+        assert_eq!(full, clip_segment_args("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4"));
+        let muted = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(0.0), silent: false });
+        assert_eq!(arg_after(&muted, "-af"), "asetpts=PTS-STARTPTS,volume=0.000");
+    }
+
+    #[test]
+    fn clip_segment_with_pieces_scales_before_the_split() {
+        let args = clip_segment_args_full(
+            "/v/game.mp4", 10.0, 14.0, None, &[],
+            &[piece(0.0, 2.0, 1.0, 0.0), piece(2.0, 4.0, 0.5, 0.0)],
+            false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(0.5), silent: false },
+        );
+        assert!(arg_after(&args, "-filter_complex").contains(";[0:a:0]asetpts=PTS-STARTPTS,volume=0.500,asplit=2[a0][a1];"));
+    }
+
+    #[test]
+    fn clip_segment_without_sound_maps_a_silent_track() {
+        let silent = SegmentAudio { volume: None, silent: true };
+        // Plain: the silence is input 1, as long as the stretch, and both streams are named.
+        let plain = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, silent);
+        let joined = plain.join(" ");
+        assert!(joined.contains("-i /v/game.mp4 -f lavfi -t 4.000 -i anullsrc=channel_layout=stereo:sample_rate=44100 -map 0:v:0 -map 1:a:0 -vf "), "{joined}");
+        // With overlays: the silence comes after them, and is what's mapped.
+        let over = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[overlay("/tmp/o.png", 0.0, 4.0)], &[], false, "25", "/tmp/seg.mp4", true, silent);
+        let joined = over.join(" ");
+        assert!(joined.contains("-i /tmp/o.png -f lavfi -t 4.000 -i anullsrc"), "{joined}");
+        assert!(joined.contains("-map [outv] -map 2:a:0"), "{joined}");
+        // With pieces: the graph's sound is the silence.
+        let pieced = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[piece(0.0, 4.0, 0.5, 0.0)], false, "25", "/tmp/seg.mp4", true, silent);
+        assert!(arg_after(&pieced, "-filter_complex").contains(";[1:a:0]asetpts=PTS-STARTPTS,asplit=1[a0];"));
+    }
+
+    #[test]
+    fn clip_segment_deserializes_volume_and_defaults_to_none() {
+        let json = r#"[{"kind":"clip","video_path":"/v/g.mp4","start":1.0,"end":4.0,"volume":0.25},
+            {"kind":"clip","video_path":"/v/g.mp4","start":1.0,"end":4.0}]"#;
+        let segments: Vec<ExportSegment> = serde_json::from_str(json).unwrap();
+        assert!(matches!(&segments[0], ExportSegment::Clip { volume: Some(v), .. } if *v == 0.25));
+        assert!(matches!(&segments[1], ExportSegment::Clip { volume: None, .. }));
+    }
+
+    fn song() -> MusicTrack {
+        MusicTrack { path: "/m/song.mp3".into(), start_seconds: 12.5, play_seconds: 30.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 2.0 }
+    }
+
+    #[test]
+    fn concat_pass_mixes_music_after_the_join() {
+        let inputs = ["/tmp/a.mp4".to_string(), "/tmp/b.mp4".to_string()];
+        let args = concat_args_with(&inputs, None, true, "25", "/out.mp4", Some(&song()));
+        let joined = args.join(" ");
+        assert!(joined.contains("-i /tmp/b.mp4 -ss 12.500 -i /m/song.mp3 -filter_complex "), "{joined}");
+        assert_eq!(
+            arg_after(&args, "-filter_complex"),
+            "[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[outv][ga];\
+             [2:a:0]atrim=duration=30.000,asetpts=PTS-STARTPTS,aresample=44100,aformat=channel_layouts=stereo,volume=0.800,\
+             afade=t=in:st=0:d=1.000,afade=t=out:st=28.000:d=2.000,apad[mu];\
+             [ga]aresample=44100,aformat=channel_layouts=stereo[gs];\
+             [gs][mu]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[outa]"
+        );
+        // Without a song the pass is as it always was.
+        assert_eq!(concat_args_with(&inputs, None, true, "25", "/out.mp4", None), concat_args(&inputs, None, true, "25", "/out.mp4"));
+    }
+
+    #[test]
+    fn concat_pass_keeps_the_watermark_input_index_with_music() {
+        let inputs = ["/tmp/a.mp4".to_string()];
+        let args = concat_args_with(&inputs, Some("/tmp/wm.png"), true, "25", "/out.mp4", Some(&song()));
+        let graph = arg_after(&args, "-filter_complex");
+        assert!(graph.starts_with("[0:v:0][0:a:0]concat=n=1:v=1:a=1[cv][ga];[cv][1:v]overlay=(W-w)/2:H-h-700[outv];[2:a:0]atrim"), "{graph}");
+    }
+
+    #[test]
+    fn music_path_must_be_a_sound_file() {
+        let dir = std::env::temp_dir().join("sc_music_check");
+        let _ = std::fs::create_dir_all(&dir);
+        let ok = dir.join("song.MP3");
+        std::fs::write(&ok, b"x").unwrap();
+        assert!(check_music(&MusicTrack { path: ok.to_str().unwrap().into(), ..song() }).is_ok());
+        let bad = dir.join("song.txt");
+        std::fs::write(&bad, b"x").unwrap();
+        assert!(check_music(&MusicTrack { path: bad.to_str().unwrap().into(), ..song() }).is_err());
+        assert!(check_music(&MusicTrack { path: dir.join("missing.mp3").to_str().unwrap().into(), ..song() }).is_err());
+        assert!(check_music(&MusicTrack { path: ok.to_str().unwrap().into(), volume: 2.0, ..song() }).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mime_for_path_maps_sound_extensions() {
+        assert_eq!(mime_for_path("/m/a.mp3"), "audio/mpeg");
+        assert_eq!(mime_for_path("/m/a.M4A"), "audio/mp4");
+        assert_eq!(mime_for_path("/m/a.aac"), "audio/aac");
+        assert_eq!(mime_for_path("/m/a.wav"), "audio/wav");
+    }
+
+    #[test]
     fn concat_pass_forces_a_constant_output_rate() {
         let inputs = ["/tmp/a.mp4".to_string(), "/tmp/b.mp4".to_string()];
         for watermark in [None, Some("/tmp/wm.png")] {
@@ -2428,6 +2689,44 @@ mod tests {
         let err = String::from_utf8_lossy(&out.stderr);
         let tail = err.rsplit("frame=").next().unwrap().trim_start();
         tail.split(|c: char| !c.is_ascii_digit()).next().unwrap().parse().unwrap()
+    }
+
+    /// End to end with the bundled ffmpeg: a source without sound gets silence, a clip's level is lowered, and a
+    /// song mixed under the joined video fades in and keeps the video's length.
+    #[test]
+    #[ignore = "needs the untracked ffmpeg sidecar in src-tauri/binaries"]
+    fn export_with_music_quiet_clips_and_a_silent_source() {
+        let ffmpeg = sidecar_ffmpeg().expect("bundled ffmpeg missing in src-tauri/binaries");
+        let dir = scratch("export_music_e2e");
+        let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        ramp_source(&ffmpeg, &p("src.mp4"));
+        // A recording without a sound stream.
+        run_ffmpeg_blocking(&ffmpeg, &[
+            "-y", "-f", "lavfi", "-i", "color=c=gray:s=1280x720:r=25", "-t", "4",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", &p("mute.mp4"),
+        ].map(String::from));
+        assert!(!probe_blocking(&ffmpeg, &dir.join("mute.mp4")).has_audio);
+        assert!(probe_blocking(&ffmpeg, &dir.join("src.mp4")).has_audio);
+        // A song: a lower tone, 10 s.
+        run_ffmpeg_blocking(&ffmpeg, &["-y", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=44100", "-t", "10", &p("song.m4a")].map(String::from));
+
+        let loud = SegmentAudio::default();
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("src.mp4"), 1.0, 3.0, None, &[], &[], false, "25", &p("a.mp4"), false, loud));
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("src.mp4"), 1.0, 3.0, None, &[], &[], false, "25", &p("q.mp4"), false, SegmentAudio { volume: Some(0.1), silent: false }));
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("mute.mp4"), 0.0, 2.0, None, &[], &[], false, "25", &p("m.mp4"), false, SegmentAudio { volume: None, silent: true }));
+        assert!(volume_db(&ffmpeg, &p("q.mp4"), 0.3, 1.2) < volume_db(&ffmpeg, &p("a.mp4"), 0.3, 1.2) - 15.0, "a tenth of the level is about 20 dB down");
+        assert!(volume_db(&ffmpeg, &p("m.mp4"), 0.2, 1.5) < -60.0, "the soundless source is silent, not missing");
+
+        let music = MusicTrack { path: p("song.m4a"), start_seconds: 1.0, play_seconds: 6.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 1.0 };
+        run_ffmpeg_blocking(&ffmpeg, &concat_args_with(&[p("a.mp4"), p("m.mp4"), p("q.mp4")], None, false, "25", &p("out.mp4"), Some(&music)));
+        let ms = probe_blocking(&ffmpeg, &dir.join("out.mp4")).duration_ms as f64;
+        assert!((ms - 6000.0).abs() <= 80.0, "the song keeps the video's length, got {ms} ms");
+        assert!(volume_db(&ffmpeg, &p("out.mp4"), 2.5, 1.0) > -40.0, "the song plays under the soundless clip");
+        // Under silent clips the song is the only sound: it rises over its first second.
+        run_ffmpeg_blocking(&ffmpeg, &concat_args_with(&[p("m.mp4"), p("m.mp4"), p("m.mp4")], None, false, "25", &p("only.mp4"), Some(&music)));
+        assert!(volume_db(&ffmpeg, &p("only.mp4"), 0.0, 0.1) < volume_db(&ffmpeg, &p("only.mp4"), 2.5, 1.0) - 10.0, "it fades in");
+        assert!(volume_db(&ffmpeg, &p("only.mp4"), 5.9, 0.1) < volume_db(&ffmpeg, &p("only.mp4"), 2.5, 1.0) - 10.0, "and out");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

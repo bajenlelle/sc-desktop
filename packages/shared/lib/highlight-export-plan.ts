@@ -14,7 +14,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
-import { clipKeyframes, type ClipText, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
+import { clipKeyframes, clipLevel, type ClipText, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
 import type { SequenceItem } from "./highlight-sequence";
 
@@ -41,6 +41,8 @@ export type PlannedSegment =
       texts: PlannedText[];
       /** The clip this is a slowed replay of; the replay's own id is `${of}~replay`. */
       replayOf?: string;
+      /** Its sound, 0..1: the game's level, the clip's own, lowered under a song when asked. */
+      volume: number;
     }
   | { kind: "text"; itemId: string; text: string; seconds: number }
   | { kind: "end"; line: string; seconds: number };
@@ -93,9 +95,22 @@ function plannedTexts(item: HighlightClipItem, pieces: readonly TimelinePiece[])
     .filter((x) => x.srcTo > x.srcFrom);
 }
 
+/** A song under the whole video. */
+export interface PlannedMusic {
+  path: string;
+  /** Where in the song the video starts, seconds. */
+  startSeconds: number;
+  /** The video's length: the song plays this long. */
+  playSeconds: number;
+  volume: number;
+  fadeInSeconds: number;
+  fadeOutSeconds: number;
+}
+
 export interface HighlightPlan {
   format: HighlightFormat;
   hardCuts: boolean;
+  music: PlannedMusic | null;
   segments: PlannedSegment[];
   /** Clips left out because their game's video isn't on this computer (or the game is gone). */
   missing: number;
@@ -173,6 +188,7 @@ export function resolveProject(
       slows,
       overlay,
       texts: plannedTexts(item, timeline.pieces),
+      volume: clipLevel(doc, item),
     });
     seconds += timeline.duration;
     // The key moment again, slowed, right after the clip.
@@ -192,6 +208,7 @@ export function resolveProject(
         overlay: null,
         texts: [],
         replayOf: item.id,
+        volume: clipLevel(doc, item),
       });
       seconds += segmentTimeline([], slowed, r.from, r.to).duration;
     }
@@ -200,7 +217,13 @@ export function resolveProject(
     segments.push({ kind: "end", line: ctx.endCard.line, seconds: ctx.endCard.seconds });
     seconds += ctx.endCard.seconds;
   }
-  return { format: doc.format, hardCuts: doc.transitions === "cut", segments, missing, seconds: r3(seconds) };
+  const total = r3(seconds);
+  const m = doc.music;
+  const music: PlannedMusic | null =
+    m && total > 0
+      ? { path: m.path, startSeconds: m.offset, playSeconds: total, volume: m.volume, fadeInSeconds: Math.min(m.fadeIn, total), fadeOutSeconds: Math.min(m.fadeOut, total) }
+      : null;
+  return { format: doc.format, hardCuts: doc.transitions === "cut", music, segments, missing, seconds: total };
 }
 
 /** The id the end card has in the preview's sequence. */

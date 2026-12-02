@@ -24,6 +24,8 @@ pub struct VideoProbe {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    /// The file has a sound stream: an export of a file without one gets silence instead.
+    pub has_audio: bool,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -102,7 +104,8 @@ pub fn parse_ffmpeg_probe(stderr: &str) -> Option<VideoProbe> {
             }
         }
     }
-    Some(VideoProbe { duration_ms, width, height, fps })
+    let has_audio = stderr.lines().any(|l| l.contains("Stream #") && l.contains("Audio:"));
+    Some(VideoProbe { duration_ms, width, height, fps, has_audio })
 }
 
 /// Split a concatenated MJPEG stream on SOI markers (FF D8 FF). A trailing partial image is kept as-is.
@@ -250,6 +253,15 @@ pub(crate) async fn probe_fps(app: &tauri::AppHandle, path: &str) -> Option<f64>
         .await
         .ok()?;
     parse_ffmpeg_probe(&stderr).map(|p| p.fps).filter(|fps| *fps > 0.0)
+}
+
+/// Whether an export source has a sound stream; true when ffmpeg can't tell, so the export
+/// stays as it was for a file it couldn't read.
+pub(crate) async fn probe_has_audio(app: &tauri::AppHandle, path: &str) -> bool {
+    match run_ffmpeg(app, &["-hide_banner".into(), "-i".into(), path.to_string()]).await {
+        Ok((_, stderr, _)) => parse_ffmpeg_probe(&stderr).map(|p| p.has_audio).unwrap_or(true),
+        Err(_) => true,
+    }
 }
 
 /// The hard cuts ffmpeg's scene score finds in a stretch of a video: where a
@@ -418,11 +430,11 @@ mod tests {
     fn parses_duration_size_and_fps() {
         assert_eq!(
             parse_ffmpeg_probe(STDERR_50FPS),
-            Some(VideoProbe { duration_ms: 9_301_210, width: 1920, height: 1080, fps: 50.0 })
+            Some(VideoProbe { duration_ms: 9_301_210, width: 1920, height: 1080, fps: 50.0, has_audio: true })
         );
         assert_eq!(
             parse_ffmpeg_probe(STDERR_30FPS),
-            Some(VideoProbe { duration_ms: 7_112_460, width: 640, height: 360, fps: 30.0 })
+            Some(VideoProbe { duration_ms: 7_112_460, width: 640, height: 360, fps: 30.0, has_audio: false })
         );
         let p = parse_ffmpeg_probe(STDERR_FRACTIONAL).unwrap();
         assert_eq!((p.width, p.height, p.duration_ms), (1280, 720, 20_020));

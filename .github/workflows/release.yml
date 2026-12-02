@@ -146,6 +146,18 @@ jobs:
             echo "ERROR: non-system dylib deps in arm64 ffmpeg: $BAD"
             exit 1
           fi
+          # The highlight editor's sound (src-tauri/src/lib.rs concat_args_with, clip_segment_args_full) needs these
+          # filters and a song's decoders in every build that ships; the local dev ffmpeg is a different build.
+          for bin in src-tauri/binaries/ffmpeg-aarch64-apple-darwin src-tauri/binaries/ffmpeg-x86_64-apple-darwin; do
+            FILTERS=$("$bin" -hide_banner -filters 2>/dev/null || true)
+            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat; do
+              echo "$FILTERS" | grep -Eq "^ [.A-Z|]+ ${f} " || { echo "ERROR: $bin has no ${f} filter"; exit 1; }
+            done
+            DECODERS=$("$bin" -hide_banner -decoders 2>/dev/null || true)
+            for d in mp3 aac pcm_s16le; do
+              echo "$DECODERS" | grep -Eq "^ [.A-Z]+ ${d}[ (]" || { echo "ERROR: $bin can't decode ${d}"; exit 1; }
+            done
+          done
 
       - name: Download Windows FFmpeg
         if: matrix.platform == 'windows-latest'

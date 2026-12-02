@@ -17,7 +17,7 @@ import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
-import { clipIdOf, planSequenceItems } from "@scoutable/shared/lib/highlight-export-plan";
+import { clipIdOf, planSequenceItems, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { myGames, nearestPlay, subjectPlays, type SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
@@ -32,8 +32,11 @@ import {
   removeDrawing,
   removeItem,
   reorderItems,
+  setClipSound,
   setClipTexts,
   setCrop,
+  setGameVolume,
+  setMusic,
   setHideAuto,
   setReplay,
   setSlows,
@@ -50,6 +53,7 @@ import { DrawBar } from "@/components/editor/draw-bar";
 import { DrawOverlay } from "@/components/editor/draw-overlay";
 import { useDrawSession } from "@/components/editor/use-draw-session";
 import { EffectsSection, TextSection } from "@/components/highlight/clip-effects";
+import { ClipSoundSection, VideoSoundSection } from "@/components/highlight/sound-controls";
 import { ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
 import { MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
@@ -78,6 +82,7 @@ import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
 import { forgetHighlightProject, useHighlightProject } from "@/lib/use-highlight-project";
 import { usePlanImages, usePlanTexts } from "@/lib/use-plan-images";
+import { usePreviewSound } from "@/lib/use-preview-sound";
 import { useProjectFraming } from "@/lib/use-project-framing";
 import { useSequencePlayer } from "@/lib/use-sequence-player";
 import { probeVideo } from "@/lib/video-frames";
@@ -152,6 +157,7 @@ export function HighlightProjectPage() {
   const sequence = cutSequence ?? projectSequence;
   const { player, videos, snapshot } = useSequencePlayer(sequence);
   const stillOf = useBridgeStills(projectSequence, !cutting);
+  usePreviewSound(player, snapshot, plan, !cutting);
   const bridgeStill = snapshot.bridge && !cutting ? stillOf(snapshot.bridge.file, snapshot.bridge.at) : null;
 
   // Into a game to cut from it: at the chosen second, once its sequence is the player's.
@@ -170,7 +176,7 @@ export function HighlightProjectPage() {
   const [renaming, setRenaming] = useState(false);
   const [making, setMaking] = useState<{ progress: ExportProgress | null; saving: boolean } | null>(null);
   const [made, setMade] = useState<string | null>(null);
-  const [sending, setSending] = useState<{ name: string; segments: ExportSegment[]; watermark: boolean } | null>(null);
+  const [sending, setSending] = useState<{ name: string; segments: ExportSegment[]; watermark: boolean; music: PlannedMusic | null } | null>(null);
   const stopRef = useRef<AbortController | null>(null);
 
   // A drag of the picture moves the window here first; it's one step of the history when it's let go.
@@ -467,7 +473,7 @@ export function HighlightProjectPage() {
     player.pause();
     try {
       const segments = await planSegments(plan);
-      setSending({ name: p.title, segments, watermark });
+      setSending({ name: p.title, segments, watermark, music: plan.music });
     } catch (e) {
       Sentry.captureException(e, { tags: { feature: "highlights", step: "send" } });
       toast.error("Couldn't send the video", { description: e instanceof Error ? e.message : String(e) });
@@ -488,6 +494,7 @@ export function HighlightProjectPage() {
         watermark,
         vertical,
         hardCuts: plan.hardCuts,
+        music: plan.music,
         opts: {
           signal: stop.signal,
           onPathChosen: () => setMaking({ progress: null, saving: true }),
@@ -551,7 +558,21 @@ export function HighlightProjectPage() {
 
   const inspector = () => {
     if (!doc) return null;
-    if (!selectedClip) return <VideoInspector doc={doc} seconds={seconds} clips={clips.length} onFill={fill} canFill={canFill} />;
+    if (!selectedClip) {
+      return (
+        <VideoInspector doc={doc} seconds={seconds} clips={clips.length} onFill={fill} canFill={canFill}>
+          <VideoSoundSection
+            gameVolume={doc.audio.gameVolume}
+            music={doc.music}
+            onGameVolume={(v) => p.edit("Game sound", (d) => setGameVolume(d, v))}
+            onMusic={(m, label) => {
+              p.edit(label, (d) => setMusic(d, m));
+              if (m && !doc.music) trackEvent("highlight_music_added");
+            }}
+          />
+        </VideoInspector>
+      );
+    }
     const pl = selectedClip.source.playKey ? playByKey.get(selectedClip.source.playKey) : undefined;
     const match = matchById.get(selectedClip.source.matchId);
     const gameTitle = match ? `${match.homeTeam.name} – ${match.awayTeam.name}` : null;
@@ -590,6 +611,7 @@ export function HighlightProjectPage() {
           onHideAuto={(hide) => p.edit(hide ? "Hide the label" : "Show the label", (d) => setHideAuto(d, selectedClip.id, hide))}
           onTexts={(texts) => p.edit("Change text", (d) => setClipTexts(d, selectedClip.id, texts))}
         />
+        <ClipSoundSection clip={selectedClip} onSound={(sound) => p.edit("Clip sound", (d) => setClipSound(d, selectedClip.id, sound))} />
       </ClipInspector>
     );
   };
@@ -709,6 +731,7 @@ export function HighlightProjectPage() {
               framing={framing.framing}
               sourceDuration={(id) => durations.get(id)}
               inactive={!!cutting}
+              music={doc.music ? { name: doc.music.name, seconds: plan?.seconds ?? 0 } : null}
               onSelect={setSelected}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
               onTrim={(id, ends) => p.edit("Trim clip", (d) => trimClip(d, id, ends))}
@@ -800,7 +823,7 @@ export function HighlightProjectPage() {
         postRoll={0}
         isSelection={false}
         vertical={vertical}
-        highlight={sending ? { watermark: sending.watermark, savedRender } : undefined}
+        highlight={sending ? { watermark: sending.watermark, savedRender, music: sending.music } : undefined}
       />
       {renaming && <RenameDialog title={p.title} onClose={() => setRenaming(false)} onSave={(t) => { setRenaming(false); void p.rename(t); }} />}
     </Page>

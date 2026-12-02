@@ -8,7 +8,7 @@
  *   - stills and video probes are answered in the page (grab_frames and probe_video).
  * Framing is off in headless runs (playwright.config.ts). The first test turns it on and answers the
  * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
- * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects.
+ * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects, -sound.
  */
 import type { Page } from "@playwright/test";
 import { expect, shot, test, waitForQuiet } from "../helpers";
@@ -78,6 +78,9 @@ async function answerNative(page: Page) {
     internals.invoke = (cmd, args, o) => {
       if (cmd === "probe_video") return Promise.resolve({ durationMs: 7_200_000, width: 1920, height: 1080, fps: 25 });
       if (cmd === "plugin:dialog|save") return Promise.resolve("/tmp/Probe highlight.mp4");
+      // A song picked for the music.
+      const filters = ((args?.options ?? {}) as { filters?: Array<{ name: string }> }).filters;
+      if (cmd === "plugin:dialog|open" && filters?.[0]?.name === "Music") return Promise.resolve("/tmp/probe-song.mp3");
       if (cmd === "export_playlist") {
         // Record what the render was asked for. A render for the phone (into the temp dir) keeps running: the
         // dialog's working state is what's checked. A save finishes at once.
@@ -429,4 +432,41 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   const r = item().replay!;
   expect(replay).toMatchObject({ kind: "clip", start: r.from, end: r.to });
   expect(replay.pieces?.every((x) => x.speed === 0.5)).toBe(true);
+});
+
+test("highlights: a song under the video, the game's sound lowered under it and a clip muted", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Doc = { music: { path: string; duckGame: boolean } | null; items: Array<{ id: string; muted?: boolean }> };
+  const doc = () => [...store.rows.values()][0]?.content as unknown as Doc;
+
+  // Nothing selected: the whole video's sound, and a song of their own.
+  await page.getByRole("button", { name: "Add music…" }).click();
+  await expect.poll(() => doc().music?.path, { message: "the song is saved", timeout: 10_000 }).toBe("/tmp/probe-song.mp3");
+  expect(doc().music?.duckGame).toBe(true);
+  await expect(page.locator('[data-lane="music"]')).toContainText("probe-song.mp3");
+
+  // The first clip without the game's sound.
+  const first = tiles(page).first();
+  const id = (await first.getAttribute("data-clip-id"))!;
+  await first.getByRole("button").first().click();
+  await page.getByRole("switch", { name: "Game sound on this clip" }).click();
+  await expect.poll(() => doc().items.find((i) => i.id === id)?.muted, { timeout: 10_000 }).toBe(true);
+  await page.waitForTimeout(300);
+  await shot(page, name("sound"));
+
+  await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
+  await page.getByRole("button", { name: "Send to phone" }).click();
+  const exports = () => page.evaluate(() => (window as unknown as { __exports?: Array<Record<string, unknown>> }).__exports ?? []);
+  await expect.poll(async () => (await exports()).length, { message: "the render starts", timeout: 15_000 }).toBe(1);
+  const asked = (await exports())[0] as { music?: Record<string, number | string>; segments: Array<{ kind: string; volume?: number }> };
+  expect(asked.music).toMatchObject({ path: "/tmp/probe-song.mp3", startSeconds: 0, volume: 0.8, fadeInSeconds: 0.5, fadeOutSeconds: 1.5 });
+  expect(Number(asked.music?.playSeconds)).toBeGreaterThan(2);
+  const clips = asked.segments.filter((s) => s.kind === "clip");
+  expect(clips[0].volume, "the muted clip").toBe(0);
+  // The others: the game's sound lowered under the song.
+  for (const c of clips.slice(1)) expect(c.volume).toBe(0.35);
 });
