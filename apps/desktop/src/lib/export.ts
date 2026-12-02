@@ -9,7 +9,7 @@ import { isLocalPath } from "@/lib/stream";
 import { probeVideoDuration, probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { cxAt, toSegmentKeyframes, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
-import { segmentZooms, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
+import { segmentZooms, zoomAt, zoomOffset, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { segmentTimeline, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
@@ -352,7 +352,10 @@ async function buildRustSegments(
       try {
         // The crop window where the drawing's frame is: cxAt reads absolute keyframes.
         const cx = vertical ? cxAt(seg.cropKeyframes, w.drawing.t) : undefined;
-        pngs.push(await clipDrawingPngBase64(w.drawing.shapes, aspect, cx));
+        // A highlight's zoom where the frame is held enlarges the drawing with the picture.
+        const zf = seg.kind === 'range' ? zoomAt(seg.zooms, w.drawing.t) : null;
+        const zoom = zf && zf.z !== 1 ? { z: zf.z, ...zoomOffset(zf.z, zf.x, zf.y) } : undefined;
+        pngs.push(await clipDrawingPngBase64(w.drawing.shapes, aspect, cx, zoom));
       } catch (e) {
         console.warn("Drawing failed", e);
         throw new Error("Couldn't draw the clip drawings. Try the export again.");
