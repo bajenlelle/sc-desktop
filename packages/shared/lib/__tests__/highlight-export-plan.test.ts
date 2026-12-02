@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
-import { END_CARD_ID, planSequenceItems, resolveProject, type PlanGame } from "../highlight-export-plan";
-import { createProject, sequenceItems, setCrop, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
+import { clipIdOf, END_CARD_ID, planSequenceItems, renderedTimeOf, replayId, resolveProject, type PlanGame } from "../highlight-export-plan";
+import { createProject, defaultReplay, sequenceItems, setClipTexts, setCrop, setHideAuto, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
@@ -98,5 +98,44 @@ describe("resolveProject", () => {
     const clips = plan.segments.filter((s) => s.kind === "clip");
     expect(clips[0]).toMatchObject({ itemId: "custom", overlay: null });
     expect(clips[1]).toMatchObject({ overlay: { kind: "hook" } });
+  });
+});
+
+describe("effects and text in the plan", () => {
+  it("puts a slowed replay of the key moment right after its clip", () => {
+    const base = project("game_recap");
+    const first = base.items[0] as HighlightClipItem;
+    const doc = setReplay(base, first.id, defaultReplay(first));
+    const plan = resolveProject(doc, ctx());
+    const [a, b] = plan.segments;
+    expect(b).toMatchObject({ kind: "clip", itemId: replayId(first.id), replayOf: first.id, overlay: null });
+    expect(b.kind === "clip" && b.end - b.start).toBeCloseTo(2, 6);
+    expect(a.kind === "clip" && a.itemId).toBe(first.id);
+    // A 2 s moment at half speed plays for 4 s, and the preview is as long.
+    expect(plan.seconds).toBeCloseTo(resolveProject(base, ctx()).seconds + 4, 3);
+    expect(buildSequence(planSequenceItems(plan)).duration).toBeCloseTo(plan.seconds, 3);
+    expect(clipIdOf(replayId(first.id))).toBe(first.id);
+  });
+
+  it("takes the user's words for the hook and the label, or leaves them off", () => {
+    const base = project("game_recap");
+    const [h, l] = base.items as HighlightClipItem[];
+    let doc = setClipTexts(base, h.id, [{ id: "x", role: "hook", text: "Career high", sub: "#7 Probe", pos: "top" }]);
+    doc = setClipTexts(doc, l.id, [{ id: "y", role: "label", text: "Logo three", pos: "top" }]);
+    const clips = resolveProject(doc, ctx()).segments.filter((s) => s.kind === "clip");
+    expect(clips[0]).toMatchObject({ overlay: { kind: "hook", line: "Career high", who: "#7 Probe" } });
+    expect(clips[1]).toMatchObject({ overlay: { kind: "label", play: "Logo three" } });
+    const off = resolveProject(setHideAuto(doc, h.id, true), ctx()).segments[0];
+    expect(off).toMatchObject({ overlay: null });
+  });
+
+  it("times free text in source seconds for the preview and rendered seconds for the export", () => {
+    const base = project("game_recap");
+    const c = base.items[0] as HighlightClipItem;
+    let doc = setSlows(base, c.id, [{ id: "s", t: c.in, length: 2, rate: 0.5 }]);
+    doc = setClipTexts(doc, c.id, [{ id: "t", role: "text", text: "Watch #7", from: c.in + 3, pos: "lower" }]);
+    const seg = resolveProject(doc, ctx()).segments[0];
+    expect(seg.kind === "clip" && seg.texts).toEqual([{ id: "t", text: "Watch #7", pos: "lower", srcFrom: c.in + 3, srcTo: c.out, from: 5, to: expect.any(Number) }]);
+    expect(renderedTimeOf([], 10, 20, 15)).toBe(5);
   });
 });

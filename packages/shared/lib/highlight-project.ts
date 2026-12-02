@@ -93,6 +93,8 @@ export interface HighlightClipItem {
   drawings?: ClipDrawing[];
   replay?: { from: number; to: number; rate: SlowRate };
   texts?: ClipText[];
+  /** The kind's own hook or label left off this clip. */
+  hideAuto?: boolean;
   /** 0..1, 1 when left out. */
   volume?: number;
   muted?: boolean;
@@ -299,6 +301,56 @@ export function trimClip(doc: HighlightProjectDoc, id: string, ends: { in?: numb
     end = r3(Math.max(end, start + MIN_CLIP_SECONDS));
     return start === c.in && end === c.out ? c : { ...c, in: start, out: end, trimmed: true };
   });
+}
+
+/** A clip's frame held for a drawing, put in or replaced (by id). */
+export function upsertDrawing(doc: HighlightProjectDoc, id: string, drawing: ClipDrawing): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => {
+    const rest = (c.drawings ?? []).filter((d) => d.id !== drawing.id);
+    return { ...c, drawings: [...rest, drawing].sort((a, b) => a.t - b.t) };
+  });
+}
+
+export function removeDrawing(doc: HighlightProjectDoc, id: string, drawingId: string): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => {
+    const drawings = (c.drawings ?? []).filter((d) => d.id !== drawingId);
+    return drawings.length === (c.drawings ?? []).length ? c : { ...c, drawings };
+  });
+}
+
+export function setSlows(doc: HighlightProjectDoc, id: string, slows: SlowSection[]): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => ({ ...c, slows: [...slows].sort((a, b) => a.t - b.t) }));
+}
+
+/** A replay's length when it's added, seconds of the game. */
+export const REPLAY_DEFAULT_SECONDS = 2;
+
+/** The moment a replay shows by default: the two seconds up to just after the play, inside the clip. */
+export function defaultReplay(clip: HighlightClipItem): { from: number; to: number; rate: SlowRate } {
+  const len = Math.min(REPLAY_DEFAULT_SECONDS, clip.out - clip.in);
+  const end = Math.min(clip.out, Math.max(clip.in + len, (clip.source.anchorAt ?? clip.out) + 0.3));
+  return { from: r3(end - len), to: r3(end), rate: 0.5 };
+}
+
+export function setReplay(doc: HighlightProjectDoc, id: string, replay: HighlightClipItem["replay"] | null): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => {
+    if (!replay) {
+      if (!c.replay) return c;
+      const { replay: _gone, ...rest } = c;
+      return rest;
+    }
+    const from = r3(Math.max(c.in, Math.min(replay.from, c.out - 0.5)));
+    const to = r3(Math.min(c.out, Math.max(replay.to, from + 0.5)));
+    return { ...c, replay: { from, to, rate: replay.rate } };
+  });
+}
+
+export function setClipTexts(doc: HighlightProjectDoc, id: string, texts: ClipText[]): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => ({ ...c, texts }));
+}
+
+export function setHideAuto(doc: HighlightProjectDoc, id: string, hide: boolean): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => (!!c.hideAuto === hide ? c : { ...c, hideAuto: hide }));
 }
 
 /** A copy of the item right after it. */

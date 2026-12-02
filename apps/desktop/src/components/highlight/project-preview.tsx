@@ -8,15 +8,18 @@
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
+import type { DrawingShape } from "@scoutable/shared/lib/clip-drawing";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { END_CARD_ID } from "@scoutable/shared/lib/highlight-export-plan";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
 import { CropOverlay } from "@/components/crop-editor";
 import { PreviewStage, type StageFormat } from "@/components/highlight/preview-stage";
 import { Wordmark } from "@/components/logo";
+import { DrawingLayer } from "@/components/player/drawing-layer";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { SequencePlayer, SequenceSnapshot } from "@/lib/sequence-player";
+import type { TimedImage } from "@/lib/use-plan-images";
 import { cn } from "@/lib/utils";
 
 export const clockText = (t: number) => {
@@ -109,6 +112,9 @@ export function ProjectPreview({
   bridgeStill,
   images,
   texts,
+  textImages,
+  holdShapes,
+  drawOverlay,
   watermark,
   onReframe,
   onCommitKeyframe,
@@ -130,6 +136,12 @@ export function ProjectPreview({
   images: ReadonlyMap<string, string>;
   /** Text cards by id. */
   texts: ReadonlyMap<string, string>;
+  /** The user's text on each clip, shown between its source seconds. */
+  textImages: ReadonlyMap<string, TimedImage[]>;
+  /** The drawing over the frame being held, if one is. */
+  holdShapes: DrawingShape[] | null;
+  /** In full frame: draw on the frame instead of moving the window. */
+  drawOverlay?: ReactNode;
   watermark: boolean;
   onReframe?: (phase: "start" | "move" | "end", cx: number) => void;
   /** Full frame: the window dragged to `cx` at source second `t`. */
@@ -158,6 +170,7 @@ export function ProjectPreview({
         bridgeStill={bridgeStill}
         onReframe={stageFormat === "9:16" ? onReframe : undefined}
         onPress={fullFrame ? undefined : () => player.toggle()}
+        frameOverlay={holdShapes && !drawOverlay ? <DrawingLayer key={snapshot.holdDrawingId ?? "hold"} shapes={holdShapes} /> : null}
         className="flex-1"
       >
         {card && id === END_CARD_ID && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full bg-black object-contain" />}
@@ -165,6 +178,7 @@ export function ProjectPreview({
           <div className="absolute inset-0 flex items-center justify-center bg-neutral-950 p-6 text-center text-lg font-semibold text-white">{id ? texts.get(id) : ""}</div>
         )}
         {!card && !fullFrame && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full object-fill" data-preview-overlay />}
+        {!card && !fullFrame && id && textImages.get(id) && <TimedImages player={player} images={textImages.get(id)!} />}
         {stageFormat === "9:16" && !card && (
           <>
             <div className="absolute inset-x-0 top-[14%] border-t border-dashed border-white/25" />
@@ -176,7 +190,8 @@ export function ProjectPreview({
             <Wordmark className="h-auto w-full" />
           </div>
         )}
-        {fullFrame && !card && onCommitKeyframe && (
+        {fullFrame && !card && drawOverlay && <div className="pointer-events-auto absolute inset-0">{drawOverlay}</div>}
+        {fullFrame && !card && !drawOverlay && onCommitKeyframe && (
           <div className="pointer-events-auto absolute inset-0">
             <CropOverlay videoRef={videoRef} keyframes={itemKfs ?? []} dimmed={false} onCommit={onCommitKeyframe} />
           </div>
@@ -201,6 +216,33 @@ export function ProjectPreview({
       </div>
       {below}
     </div>
+  );
+}
+
+/** Images shown only while the picture is between their seconds, checked every display frame. */
+function TimedImages({ player, images }: { player: SequencePlayer; images: TimedImage[] }) {
+  const refs = useRef<(HTMLImageElement | null)[]>([]);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const t = player.pictureTime();
+      images.forEach((im, i) => {
+        const el = refs.current[i];
+        if (!el) return;
+        const on = t !== null && t >= im.srcFrom - 0.02 && t <= im.srcTo + 0.02;
+        if (el.style.opacity !== (on ? "1" : "0")) el.style.opacity = on ? "1" : "0";
+      });
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [player, images]);
+  return (
+    <>
+      {images.map((im, i) => (
+        <img key={`${im.url.length}-${i}`} ref={(el) => { refs.current[i] = el; }} src={im.url} alt="" draggable={false} className="absolute inset-0 size-full object-fill" style={{ opacity: 0 }} data-preview-text />
+      ))}
+    </>
   );
 }
 

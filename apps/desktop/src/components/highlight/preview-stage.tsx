@@ -35,6 +35,7 @@ export function PreviewStage({
   bridgeStill,
   onReframe,
   onPress,
+  frameOverlay,
   children,
   className,
 }: {
@@ -50,6 +51,8 @@ export function PreviewStage({
   onReframe?: (phase: "start" | "move" | "end", cx: number) => void;
   /** A press on the picture that wasn't a drag. */
   onPress?: () => void;
+  /** Drawn over the game frame, moving with it: a drawing on a held frame. */
+  frameOverlay?: ReactNode;
   /** Drawn over the stage, stage-sized: a card, text, guides. */
   children?: ReactNode;
   className?: string;
@@ -168,6 +171,7 @@ export function PreviewStage({
           {/* The videos are put here by hand (they outlive this component's renders); React owns nothing inside. */}
           <div ref={hostRef} className="absolute inset-0" />
           {snapshot.bridge && bridgeStill && <img src={bridgeStill} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
+          {frameOverlay}
         </div>
         {children && <div className="pointer-events-none absolute inset-0 [&_.pointer-events-auto]:pointer-events-auto">{children}</div>}
       </div>

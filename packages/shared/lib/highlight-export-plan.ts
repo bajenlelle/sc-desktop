@@ -11,10 +11,10 @@
  * both cut each clip with clip-timeline.ts. Pure: the desktop paints and renders it (lib/highlight-export.ts).
  */
 import type { ClipDrawing } from "./clip-drawing";
-import { segmentTimeline, type SlowSection } from "./clip-timeline";
+import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
-import { clipKeyframes, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
+import { clipKeyframes, type ClipText, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
 import type { SequenceItem } from "./highlight-sequence";
 
@@ -37,9 +37,61 @@ export type PlannedSegment =
       drawings: ClipDrawing[];
       slows: SlowSection[];
       overlay: HighlightOverlay | null;
+      /** Text the user put on the clip: its source seconds (the preview) and its seconds of the rendered clip (the export). */
+      texts: PlannedText[];
+      /** The clip this is a slowed replay of; the replay's own id is `${of}~replay`. */
+      replayOf?: string;
     }
   | { kind: "text"; itemId: string; text: string; seconds: number }
   | { kind: "end"; line: string; seconds: number };
+
+export interface PlannedText {
+  id: string;
+  text: string;
+  pos: ClipText["pos"];
+  /** Source seconds it shows between. */
+  srcFrom: number;
+  srcTo: number;
+  /** Seconds of the rendered clip it shows between. */
+  from: number;
+  to: number;
+}
+
+/** The id a clip's replay has in the plan and the preview. */
+export const replayId = (clipId: string) => `${clipId}~replay`;
+/** The clip a plan or sequence id belongs to: a replay's is its clip's. */
+export const clipIdOf = (id: string) => (id.endsWith("~replay") ? id.slice(0, -"~replay".length) : id);
+
+/** Where source second `t` falls in a clip rendered from these pieces (segmentTimeline). */
+export function renderedTimeOf(pieces: readonly TimelinePiece[], start: number, end: number, t: number): number {
+  const at = Math.min(Math.max(t, start), end) - start;
+  if (pieces.length === 0) return Math.round(at * 1000) / 1000;
+  let out = 0;
+  for (const p of pieces) {
+    if (at <= p.to) return Math.round((out + (Math.max(at, p.from) - p.from) / p.speed) * 1000) / 1000;
+    out += (p.to - p.from) / p.speed + p.hold;
+  }
+  return Math.round(out * 1000) / 1000;
+}
+
+function plannedTexts(item: HighlightClipItem, pieces: readonly TimelinePiece[]): PlannedText[] {
+  return (item.texts ?? [])
+    .filter((x) => x.role === "text" && x.text.trim())
+    .map((x) => {
+      const srcFrom = Math.max(item.in, x.from ?? item.in);
+      const srcTo = Math.min(item.out, x.to ?? item.out);
+      return {
+        id: x.id,
+        text: x.text.trim(),
+        pos: x.pos,
+        srcFrom,
+        srcTo,
+        from: renderedTimeOf(pieces, item.in, item.out, srcFrom),
+        to: renderedTimeOf(pieces, item.in, item.out, srcTo),
+      };
+    })
+    .filter((x) => x.srcTo > x.srcFrom);
+}
 
 export interface HighlightPlan {
   format: HighlightFormat;
@@ -100,8 +152,15 @@ export function resolveProject(
       else if (rules.labels) overlay = labelOverlay(candidate);
       hooked = true;
     }
+    // The user's own words for the hook or the label, or neither on this clip.
+    if (overlay && item.hideAuto) overlay = null;
+    const own = (item.texts ?? []).find((x) => (overlay?.kind === "hook" ? x.role === "hook" : x.role === "label"));
+    if (overlay && own?.text.trim()) {
+      overlay = overlay.kind === "hook" ? { ...overlay, line: own.text.trim(), who: own.sub?.trim() || overlay.who } : { ...overlay, play: own.text.trim() };
+    }
     const drawings = item.drawings ?? [];
     const slows = item.slows ?? [];
+    const timeline = segmentTimeline(drawings, slows, item.in, item.out);
     segments.push({
       kind: "clip",
       itemId: item.id,
@@ -113,8 +172,29 @@ export function resolveProject(
       drawings,
       slows,
       overlay,
+      texts: plannedTexts(item, timeline.pieces),
     });
-    seconds += segmentTimeline(drawings, slows, item.in, item.out).duration;
+    seconds += timeline.duration;
+    // The key moment again, slowed, right after the clip.
+    if (item.replay && item.replay.to > item.replay.from) {
+      const r = item.replay;
+      const slowed = [{ id: "replay", t: r.from, length: r.to - r.from, rate: r.rate }];
+      segments.push({
+        kind: "clip",
+        itemId: replayId(item.id),
+        matchId: item.source.matchId,
+        videoPath: game.videoPath,
+        start: r.from,
+        end: r.to,
+        cropKeyframes: vertical ? clipKeyframes(item) : [],
+        drawings: [],
+        slows: slowed,
+        overlay: null,
+        texts: [],
+        replayOf: item.id,
+      });
+      seconds += segmentTimeline([], slowed, r.from, r.to).duration;
+    }
   }
   if (segments.some((s) => s.kind === "clip")) {
     segments.push({ kind: "end", line: ctx.endCard.line, seconds: ctx.endCard.seconds });
