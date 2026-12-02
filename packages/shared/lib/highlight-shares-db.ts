@@ -62,6 +62,7 @@ export type HighlightContentSegment =
       matchId: string;
       start: number;
       end: number;
+      volume?: number;
       cropKeyframes?: { t: number; cx: number }[];
       drawings?: ClipDrawing[];
       slowMotion?: SlowSection[];
@@ -137,7 +138,8 @@ export function highlightContentKey(
     if (s.kind === "range") {
       const window = { start: s.start, end: s.end };
       const overlays = overlayKey(s.overlays);
-      return `r|${s.matchId}|${s.start.toFixed(3)}|${s.end.toFixed(3)}|${panKey(s.cropKeyframes)}${effectsKey(s.drawings, s.slowMotion, window)}${overlays ? `|o:${overlays}` : ""}`;
+      const level = s.volume !== undefined && s.volume !== 1 ? `|v${s.volume.toFixed(3)}` : "";
+      return `r|${s.matchId}|${s.start.toFixed(3)}|${s.end.toFixed(3)}|${panKey(s.cropKeyframes)}${effectsKey(s.drawings, s.slowMotion, window)}${overlays ? `|o:${overlays}` : ""}${level}`;
     }
     const videoTime = s.syncPoint ? computeVideoTime(s.event, s.syncPoint) : null;
     const note = s.note?.trim();

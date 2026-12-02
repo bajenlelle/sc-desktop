@@ -7,7 +7,7 @@
  * the upload read it (ExportedFiles in src-tauri/src/lib.rs).
  */
 import type { HighlightCandidate } from "@scoutable/shared/lib/highlight-picks";
-import { resolveProject, type HighlightPlan, type PlanGame } from "@scoutable/shared/lib/highlight-export-plan";
+import { resolveProject, type HighlightPlan, type PlannedMusic, type PlanGame } from "@scoutable/shared/lib/highlight-export-plan";
 import type { HighlightProjectDoc } from "@scoutable/shared/lib/highlight-project";
 import { finalScore, HIGHLIGHT_END_CARD_SECONDS } from "@scoutable/shared/lib/highlight-render";
 import type { StoredMatch } from "@scoutable/shared/types/match";
@@ -74,6 +74,7 @@ export async function planSegments(plan: HighlightPlan): Promise<ExportSegment[]
         matchId: s.matchId,
         start: s.start,
         end: s.end,
+        volume: s.volume,
         cropKeyframes: s.cropKeyframes,
         drawings: s.drawings,
         slowMotion: s.slows,
@@ -98,11 +99,12 @@ export async function saveHighlightVideo(args: {
   watermark: boolean;
   vertical: boolean;
   hardCuts: boolean;
+  music: PlannedMusic | null;
   opts?: Pick<ExportOptions, "onProgress" | "signal" | "onPathChosen">;
 }): Promise<string | null> {
   // What renders is what's inside the videos: the key must be of that, the key Send to phone computes too.
   const { kept } = await dropClipsOutsideVideos(args.segments, 0, 0);
-  const path = await exportPlaylist(kept, 0, 0, args.title, args.watermark, args.vertical, { ...args.opts, hardCuts: args.hardCuts });
-  if (path) saved.set(shareContentKey(kept, 0, 0, args.vertical, { watermark: args.watermark }), path);
+  const path = await exportPlaylist(kept, 0, 0, args.title, args.watermark, args.vertical, { ...args.opts, hardCuts: args.hardCuts, music: args.music });
+  if (path) saved.set(shareContentKey(kept, 0, 0, args.vertical, { watermark: args.watermark, music: args.music }), path);
   return path;
 }

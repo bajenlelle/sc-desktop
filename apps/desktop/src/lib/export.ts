@@ -1,3 +1,4 @@
+import type { PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -29,6 +30,8 @@ export interface ExportOptions {
   onPathChosen?: () => void;
   /** No 0.25 s fades between segments: a player highlight cuts on the action. */
   hardCuts?: boolean;
+  /** A song mixed under the whole video (a highlight's music). */
+  music?: PlannedMusic | null;
 }
 
 /** What an export that was stopped rejects with; see isExportCancelled. */
@@ -49,7 +52,7 @@ async function invokeExportPlaylist(
   vertical: boolean,
   opts?: ExportOptions,
 ): Promise<void> {
-  const { onProgress, signal, hardCuts } = opts ?? {};
+  const { onProgress, signal, hardCuts, music } = opts ?? {};
   if (signal?.aborted) throw exportStopped();
   const progressId = crypto.randomUUID();
   const unlisten = onProgress
@@ -62,7 +65,15 @@ async function invokeExportPlaylist(
   const stop = () => void invoke<boolean>("cancel_export", { id: progressId }).catch(() => {});
   signal?.addEventListener("abort", stop, { once: true });
   try {
-    await invoke<void>("export_playlist", { segments: rustSegments, outputPath, watermark, vertical, progressId, ...(hardCuts ? { hardCuts: true } : {}) });
+    await invoke<void>("export_playlist", {
+      segments: rustSegments,
+      outputPath,
+      watermark,
+      vertical,
+      progressId,
+      ...(hardCuts ? { hardCuts: true } : {}),
+      ...(music ? { music } : {}),
+    });
   } catch (e) {
     throw isExportCancelled(e) ? exportStopped() : e;
   } finally {
@@ -94,6 +105,8 @@ export type ExportSegment =
    */
   | {
       kind: 'range'; videoPath: string; matchId: string; start: number; end: number;
+      /** Its sound, 0..1; as recorded when left out. */
+      volume?: number;
       cropKeyframes?: CropKeyframe[];
       drawings?: ClipDrawing[];
       slowMotion?: SlowSection[];
@@ -127,6 +140,7 @@ type RustSegment =
       crop_keyframes?: CropKeyframe[];
       overlays?: RustOverlay[];
       pieces?: RustPiece[];
+      volume?: number;
     }
   | { kind: 'text'; text: string; duration_seconds: number }
   | { kind: 'image'; png_base64: string; duration_seconds: number };
@@ -363,6 +377,8 @@ async function buildRustSegments(
         })),
       ];
       const overlays = list.length > 0 ? { overlays: list } : {};
+      // A stretch's own level; a playlist clip (and a stretch at full sound) sends what it always did.
+      const level = seg.kind === 'range' && seg.volume !== undefined && seg.volume !== 1 ? { volume: seg.volume } : {};
       // A clip without drawings or slow motion sends exactly what it always did.
       const pieces =
         timeline.pieces.length > 0
@@ -379,9 +395,10 @@ async function buildRustSegments(
           crop_keyframes: toSegmentKeyframes(seg.cropKeyframes, start, end),
           ...overlays,
           ...pieces,
+          ...level,
         };
       }
-      return { kind: 'clip', video_path: seg.videoPath, start, end, ...overlays, ...pieces };
+      return { kind: 'clip', video_path: seg.videoPath, start, end, ...overlays, ...pieces, ...level };
     })
     .filter((s): s is RustSegment => s !== null);
 

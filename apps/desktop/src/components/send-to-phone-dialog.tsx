@@ -1,3 +1,4 @@
+import type { PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import QRCode from "react-qr-code";
@@ -80,7 +81,7 @@ export function SendToPhoneDialog({
    * A player's highlight video: hard cuts, and the watermark follows the player's plan. `savedRender` names a file
    * of exactly this video saved this session (by its content key), which is uploaded instead of rendered again.
    */
-  highlight?: { watermark: boolean; savedRender?: (contentKey: string) => string | undefined };
+  highlight?: { watermark: boolean; savedRender?: (contentKey: string) => string | undefined; music?: PlannedMusic | null };
 }) {
   const noun = highlight ? "video" : "playlist";
   const [stage, setStage] = useState<SendToPhoneStage | null>(null);
@@ -115,7 +116,7 @@ export function SendToPhoneDialog({
     const kept = keptRef.current;
     const prerendered = highlight?.savedRender?.(shareContentKey(kept, preRoll, postRoll, vertical, highlight));
     sendHighlightToPhone(pl, kept, preRoll, postRoll, setStage, vertical, setRenderProgress, controller.signal,
-      highlight ? { hardCuts: true, watermark: highlight.watermark, ...(prerendered ? { prerendered } : {}) } : undefined)
+      highlight ? { hardCuts: true, watermark: highlight.watermark, music: highlight.music ?? null, ...(prerendered ? { prerendered } : {}) } : undefined)
       .then((url) => {
         if (controller.signal.aborted || !current()) return;
         setShareUrl(url);

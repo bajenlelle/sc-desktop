@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
 import { clipIdOf, END_CARD_ID, planSequenceItems, renderedTimeOf, replayId, resolveProject, type PlanGame } from "../highlight-export-plan";
-import { createProject, defaultReplay, sequenceItems, setClipTexts, setCrop, setHideAuto, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
+import { clipLevel, createProject, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
@@ -137,5 +137,28 @@ describe("effects and text in the plan", () => {
     const seg = resolveProject(doc, ctx()).segments[0];
     expect(seg.kind === "clip" && seg.texts).toEqual([{ id: "t", text: "Watch #7", pos: "lower", srcFrom: c.in + 3, srcTo: c.out, from: 5, to: expect.any(Number) }]);
     expect(renderedTimeOf([], 10, 20, 15)).toBe(5);
+  });
+});
+
+describe("sound in the plan", () => {
+  it("gives each clip the game's level times its own, nothing when muted, lowered under a song when asked", () => {
+    const base = project("game_recap");
+    const [a, b] = base.items as HighlightClipItem[];
+    let doc = setGameVolume(base, 0.8);
+    doc = setClipSound(doc, a.id, { volume: 0.5 });
+    doc = setClipSound(doc, b.id, { muted: true });
+    let clips = resolveProject(doc, ctx()).segments.filter((s) => s.kind === "clip");
+    expect(clips.map((c) => c.kind === "clip" && c.volume).slice(0, 3)).toEqual([0.4, 0, 0.8]);
+    doc = setMusic(doc, { path: "/m/song.mp3", name: "song.mp3", durationMs: 120_000, offset: 15, volume: 0.7, fadeIn: 1, fadeOut: 2, duckGame: true });
+    const plan = resolveProject(doc, ctx());
+    clips = plan.segments.filter((s) => s.kind === "clip");
+    expect(clips[2]).toMatchObject({ volume: 0.28 });
+    expect(plan.music).toEqual({ path: "/m/song.mp3", startSeconds: 15, playSeconds: plan.seconds, volume: 0.7, fadeInSeconds: 1, fadeOutSeconds: 2 });
+    expect(clipLevel(doc, { muted: true })).toBe(0);
+  });
+
+  it("has no song without a clip to put it under", () => {
+    const doc = setMusic(project("game_recap"), { path: "/m/s.mp3", name: "s", durationMs: 1000, offset: 0, volume: 1, fadeIn: 0, fadeOut: 0, duckGame: false });
+    expect(resolveProject(doc, ctx(new Map([["m1", { ...game, videoPath: null }]]))).music).toBeNull();
   });
 });
