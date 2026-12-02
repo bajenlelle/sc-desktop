@@ -60,6 +60,7 @@ export function ClipInspector({
   onFrameAgain,
   onDuplicate,
   onRemove,
+  children,
 }: {
   clip: HighlightClipItem;
   title: string;
@@ -75,6 +76,8 @@ export function ClipInspector({
   onFrameAgain: () => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  /** Effects and text, between framing and the clip's own actions. */
+  children?: ReactNode;
 }) {
   const auto = clip.crop.mode === "auto" ? clip.crop : null;
   return (
@@ -106,6 +109,7 @@ export function ClipInspector({
           </div>
         </Section>
       )}
+      {children}
       <Section title="Clip">
         <div className="flex flex-wrap gap-1.5">
           <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>⌘D</Kbd></Button>

@@ -5,13 +5,44 @@
  */
 import { useEffect, useState } from "react";
 import type { HighlightPlan } from "@scoutable/shared/lib/highlight-export-plan";
-import { highlightEndCardPng, highlightOverlayPng } from "@/lib/highlight-painter";
+import { highlightEndCardPng, highlightOverlayPng, highlightTextPng } from "@/lib/highlight-painter";
 
 const painted = new Map<string, Promise<string | null>>();
 
 function paint(key: string, draw: () => Promise<string>): Promise<string | null> {
   if (!painted.has(key)) painted.set(key, draw().then((b64) => `data:image/png;base64,${b64}`).catch(() => null));
   return painted.get(key)!;
+}
+
+/** A clip's own text as an image, and the source seconds it shows between. */
+export interface TimedImage {
+  url: string;
+  srcFrom: number;
+  srcTo: number;
+}
+
+/** The images of the user's texts, by clip id. */
+export function usePlanTexts(plan: HighlightPlan | null): ReadonlyMap<string, TimedImage[]> {
+  const [texts, setTexts] = useState<ReadonlyMap<string, TimedImage[]>>(new Map());
+  useEffect(() => {
+    if (!plan) return;
+    let cancelled = false;
+    const jobs = plan.segments.flatMap((s) =>
+      s.kind === "clip"
+        ? s.texts.map((t) => paint(`text|${t.pos}|${t.text}`, () => highlightTextPng(t.text, t.pos)).then((url) => ({ itemId: s.itemId, url, srcFrom: t.srcFrom, srcTo: t.srcTo })))
+        : [],
+    );
+    void Promise.all(jobs).then((done) => {
+      if (cancelled) return;
+      const out = new Map<string, TimedImage[]>();
+      for (const d of done) if (d.url) out.set(d.itemId, [...(out.get(d.itemId) ?? []), { url: d.url, srcFrom: d.srcFrom, srcTo: d.srcTo }]);
+      setTexts(out);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [plan]);
+  return texts;
 }
 
 /** Image URLs by item id (a clip's overlay) and "end-card". */

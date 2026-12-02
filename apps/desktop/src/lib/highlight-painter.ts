@@ -121,6 +121,29 @@ export async function highlightOverlayPng(o: HighlightOverlay): Promise<string> 
   return blobToBase64(await canvasToBlob(c));
 }
 
+/** Where a text sits on the 9:16 frame: under the top band the platforms cover, the middle, or low but clear of the watermark (y 1184) and the platforms' bottom band. */
+const TEXT_Y: Record<"top" | "middle" | "lower", number> = { top: 520, middle: 900, lower: 1060 };
+
+/** A line of the user's own text over a clip: bold, on a dark pill, centred (transparent elsewhere). */
+export async function highlightTextPng(text: string, pos: "top" | "middle" | "lower"): Promise<string> {
+  await loadCardFonts();
+  const [c, ctx] = canvas();
+  const px = fit(ctx, text, 700, 56, 900);
+  const w = ctx.measureText(text).width;
+  const padX = px * 0.6;
+  const h = px * 1.6;
+  const y = TEXT_Y[pos];
+  ctx.fillStyle = "rgba(5,8,11,0.72)";
+  ctx.beginPath();
+  ctx.roundRect((W - w) / 2 - padX, y - h / 2, w + padX * 2, h, h * 0.3);
+  ctx.fill();
+  ctx.fillStyle = INK;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, W / 2, y + px * 0.04);
+  return blobToBase64(await canvasToBlob(c));
+}
+
 /** The wordmark in the brand colours, as an image (the app's own SVG, components/logo.tsx). */
 function wordmarkImage(): Promise<HTMLImageElement> {
   const svg = renderToStaticMarkup(createElement(Wordmark, {}))

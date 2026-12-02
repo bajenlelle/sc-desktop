@@ -13,7 +13,7 @@ import { finalScore, HIGHLIGHT_END_CARD_SECONDS } from "@scoutable/shared/lib/hi
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { dropClipsOutsideVideos, exportPlaylist, type ExportOptions, type ExportSegment } from "@/lib/export";
 import { shareContentKey } from "@/lib/highlight-share";
-import { highlightEndCardPng, highlightOverlayPng } from "@/lib/highlight-painter";
+import { highlightEndCardPng, highlightOverlayPng, highlightTextPng } from "@/lib/highlight-painter";
 
 /** The end card's line, read with the wordmark under it. */
 export const END_CARD_LINE = "Clipped automatically with";
@@ -65,6 +65,9 @@ export async function planSegments(plan: HighlightPlan): Promise<ExportSegment[]
       if (s.kind === "end") return { kind: "image", pngBase64: await paint(`end|${s.line}`, () => highlightEndCardPng(s.line)), durationSeconds: s.seconds };
       const overlay = s.overlay;
       const png = overlay ? await paint(JSON.stringify(overlay), () => highlightOverlayPng(overlay)) : null;
+      const texts = await Promise.all(
+        s.texts.map(async (t) => ({ pngBase64: await paint(`text|${t.pos}|${t.text}`, () => highlightTextPng(t.text, t.pos)), from: t.from, to: t.to })),
+      );
       return {
         kind: "range",
         videoPath: s.videoPath,
@@ -74,7 +77,7 @@ export async function planSegments(plan: HighlightPlan): Promise<ExportSegment[]
         cropKeyframes: s.cropKeyframes,
         drawings: s.drawings,
         slowMotion: s.slows,
-        overlays: png ? [{ pngBase64: png }] : [],
+        overlays: [...(png ? [{ pngBase64: png }] : []), ...texts],
       };
     }),
   );

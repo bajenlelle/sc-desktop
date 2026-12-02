@@ -8,7 +8,7 @@
  *   - stills and video probes are answered in the page (grab_frames and probe_video).
  * Framing is off in headless runs (playwright.config.ts). The first test turns it on and answers the
  * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
- * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting, -timeline.
+ * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects.
  */
 import type { Page } from "@playwright/test";
 import { expect, shot, test, waitForQuiet } from "../helpers";
@@ -367,4 +367,66 @@ test("highlights: the timeline trims a clip by its end and splits it at the play
   // ⌘Z puts it back in one piece.
   await page.keyboard.press("Meta+z");
   await expect(tiles(page)).toHaveCount(n);
+});
+
+test("highlights: slow motion, a frame held with a spotlight, a slowed replay and text reach the video", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Item = { id: string; in: number; out: number; slows?: unknown[]; drawings?: Array<{ shapes: unknown[] }>; replay?: { from: number; to: number; rate: number }; texts?: Array<{ role: string; text: string }>; hideAuto?: boolean };
+  const stored = () => ([...store.rows.values()][0]?.content as unknown as { items: Item[] }).items;
+  const first = tiles(page).first();
+  const id = (await first.getAttribute("data-clip-id"))!;
+  const item = () => stored().find((i) => i.id === id)!;
+  await first.getByRole("button").first().click();
+
+  await page.getByRole("button", { name: "Slow motion" }).click();
+  await expect.poll(() => item().slows?.length ?? 0, { timeout: 10_000 }).toBe(1);
+  await expect(first.locator('[data-effect="slow"]')).toHaveCount(1);
+
+  await page.getByRole("switch", { name: "Slow-mo replay" }).click();
+  await expect.poll(() => item().replay?.rate, { timeout: 10_000 }).toBe(0.5);
+  await expect(first.locator('[data-effect="replay"]')).toHaveCount(1);
+
+  // Freeze a frame and put a spotlight on it with the drawing tools, on the whole picture.
+  await page.getByRole("button", { name: "Freeze and draw" }).click();
+  const stage = page.locator('[data-stage-format="16:9"]');
+  await expect(stage).toBeVisible();
+  const box = (await stage.boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.5);
+  await shot(page, name("drawing"));
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect.poll(() => item().drawings?.[0]?.shapes.length ?? 0, { message: "the drawing is saved", timeout: 10_000 }).toBe(1);
+  await expect(page.locator('[data-stage-format="9:16"]')).toBeVisible();
+  await expect(first.locator('[data-effect="freeze"]')).toHaveCount(1);
+
+  // Text of their own, and the hook in their own words.
+  await page.getByRole("button", { name: "Add text" }).click();
+  const text = page.getByRole("textbox", { name: "Text", exact: true });
+  await text.fill("Watch #7");
+  await text.press("Enter");
+  await expect.poll(() => item().texts?.find((x) => x.role === "text")?.text, { timeout: 10_000 }).toBe("Watch #7");
+  const big = page.getByRole("textbox", { name: "Big line" });
+  await big.fill("Career night");
+  await big.press("Enter");
+  await expect.poll(() => item().texts?.find((x) => x.role === "hook")?.text, { timeout: 10_000 }).toBe("Career night");
+  await page.waitForTimeout(500);
+  await shot(page, name("effects"));
+
+  // Send to phone renders it all: the clip in pieces (slowed, held) with its graphics, then its replay at half speed.
+  await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
+  await page.getByRole("button", { name: "Send to phone" }).click();
+  const exports = () => page.evaluate(() => (window as unknown as { __exports?: Array<Record<string, unknown>> }).__exports ?? []);
+  await expect.poll(async () => (await exports()).length, { message: "the render starts", timeout: 15_000 }).toBe(1);
+  const segs = (await exports())[0].segments as Array<{ kind: string; start: number; end: number; pieces?: Array<{ speed: number; hold_seconds: number }>; overlays?: unknown[] }>;
+  const [clip, replay] = segs;
+  expect(clip.pieces?.some((x) => x.speed === 0.5), "slowed").toBe(true);
+  expect(clip.pieces?.some((x) => x.hold_seconds > 0), "held").toBe(true);
+  // The hook, the drawing and the user's text.
+  expect(clip.overlays?.length).toBe(3);
+  const r = item().replay!;
+  expect(replay).toMatchObject({ kind: "clip", start: r.from, end: r.to });
+  expect(replay.pieces?.every((x) => x.speed === 0.5)).toBe(true);
 });

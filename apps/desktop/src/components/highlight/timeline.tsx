@@ -19,6 +19,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { animate, Reorder, useDragControls } from "framer-motion";
 import { Minus, Plus, Scissors } from "lucide-react";
 import { cxAt } from "@scoutable/shared/lib/crop-path";
+import { segmentTimeline } from "@scoutable/shared/lib/clip-timeline";
+import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/highlight-export-plan";
 import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import { clipKeyframes, type HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
@@ -223,7 +225,8 @@ export function Timeline({
   const ticks = useMemo(() => rulerTicks(pps, duration), [pps, duration]);
   const trackH = vertical ? TRACK_H + LANE_GAP + LANE_H : TRACK_H;
   const width = PAD * 2 + duration * pps + 80;
-  const endCard = [...sequence.itemRange.entries()].find(([id]) => !byId.has(id));
+  const endRange = sequence.itemRange.get(END_CARD_ID);
+  const endCard = endRange ? ([END_CARD_ID, endRange] as const) : null;
   const playheadSource = () => {
     const snap = player.getSnapshot();
     return snap.itemId ? player.pictureTime() : null;
@@ -272,11 +275,12 @@ export function Timeline({
                 const range = sequence.itemRange.get(id);
                 if (!clip) return [];
                 const seconds = range ? range[1] - range[0] : clip.out - clip.in;
+                const replayRange = sequence.itemRange.get(replayId(id));
                 return [
                   <TimelineClip
                     key={id}
                     clip={clip}
-                    seconds={seconds}
+                    replaySeconds={replayRange ? replayRange[1] - replayRange[0] : 0}
                     pps={pps}
                     reduced={reduced}
                     selected={selected === id}
@@ -352,7 +356,7 @@ export function Timeline({
 
 function TimelineClip({
   clip,
-  seconds,
+  replaySeconds,
   pps,
   reduced,
   selected,
@@ -373,8 +377,8 @@ function TimelineClip({
   onTrimEnd,
 }: {
   clip: HighlightClipItem;
-  /** How long it plays in the video. */
-  seconds: number;
+  /** How long its slowed replay plays after it; 0 without one. */
+  replaySeconds: number;
   pps: number;
   reduced: boolean;
   selected: boolean;
@@ -397,16 +401,23 @@ function TimelineClip({
   const controls = useDragControls();
   const file = match?.videoUrl && !missing ? match.videoUrl : null;
   const strip = useFilmstrip(file, clip.in - BEYOND, clip.out + BEYOND);
-  // The clip as it is now, the edge being dragged included.
+  // The clip as it is now, the edge being dragged included, cut as the export cuts it: slowed stretches and held
+  // frames take their own room.
   const a = trim?.edge === "in" ? trim.value : clip.in;
   const b = trim?.edge === "out" ? trim.value : clip.out;
-  // Played length scales with the edit (a slowed clip keeps its stretch).
-  const stretch = clip.out > clip.in ? seconds / (clip.out - clip.in) : 1;
-  const w = Math.max(6, (b - a) * stretch * pps);
+  const drawings = clip.drawings ?? [];
+  const slows = clip.slows ?? [];
+  const cut = useMemo(() => segmentTimeline(drawings, slows, a, b), [drawings, slows, a, b]);
+  const was = useMemo(() => segmentTimeline(drawings, slows, clip.in, clip.out).duration, [drawings, slows, clip.in, clip.out]);
+  /** Where source second `t` is on the block, px; the footage beyond the clip at its own pace. */
+  const xOf = (t: number) => (t < a ? (t - a) * pps : t > b ? (cut.duration + t - b) * pps : renderedTimeOf(cut.pieces, a, b, t) * pps);
+  const w = Math.max(6, cut.duration * pps);
   // Dragging the start keeps the end where it is: the block grows or shrinks to the left.
-  const shift = trim?.edge === "in" ? (clip.in - a) * stretch * pps : 0;
+  const shift = trim?.edge === "in" ? (cut.duration - was) * pps : 0;
+  const replayW = replaySeconds * pps;
   const kfs = clipKeyframes(clip);
   const name = play ? subjectPlayName(play) : "Clip";
+  const hasText = (clip.texts ?? []).some((x) => x.role === "text" && x.text.trim());
   const grab = useRef<{ pointerId: number; x: number; value: number; edge: "in" | "out" } | null>(null);
 
   const edgeDown = (edge: "in" | "out") => (e: React.PointerEvent) => {
@@ -419,8 +430,8 @@ function TimelineClip({
     const g = grab.current;
     if (!g || g.pointerId !== e.pointerId) return;
     const limits = trimLimits(clip, g.edge, sourceDuration);
-    const raw = g.value + (e.clientX - g.x) / (pps * stretch);
-    const snapped = snapTo(raw, snapTargets(), SNAP_PX / (pps * stretch));
+    const raw = g.value + (e.clientX - g.x) / pps;
+    const snapped = snapTo(raw, snapTargets(), SNAP_PX / pps);
     onTrimMove({ id: clip.id, edge: g.edge, value: Math.round(Math.min(limits.max, Math.max(limits.min, snapped)) * 1000) / 1000 });
   };
   const edgeUp = (e: React.PointerEvent) => {
@@ -440,88 +451,121 @@ function TimelineClip({
       whileDrag={{ scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={cn("relative flex h-full shrink-0 flex-col px-px", trim && "z-10")}
-      style={{ width: w + 2, marginLeft: -shift }}
+      className={cn("relative flex h-full shrink-0 px-px", trim && "z-10")}
+      style={{ width: w + replayW + 2, marginLeft: -shift }}
       data-clip-id={clip.id}
       data-crop={clip.crop.mode}
       data-selected={selected || undefined}
     >
-      <div
-        role="button"
-        tabIndex={-1}
-        aria-label={play ? `${name}, ${formatLength(clip.out - clip.in)}` : name}
-        aria-pressed={selected}
-        onPointerDown={(e) => {
-          if (e.button === 0) controls.start(e);
-        }}
-        onClick={(e) => {
-          const rect = e.currentTarget.getBoundingClientRect();
-          onClick((e.clientX - rect.left) / pps);
-        }}
-        onDoubleClick={onDoubleClick}
-        style={{ height: TRACK_H }}
-        className={cn(
-          "group/clip relative shrink-0 cursor-grab touch-none rounded-md bg-fill-2 active:cursor-grabbing",
-          trim ? "overflow-visible" : "overflow-hidden",
-          selected && "ring-2 ring-primary",
-        )}
-      >
-        {strip.map((f) => {
-          const left = (f.t - a) * stretch * pps;
-          const outside = f.t + 1 <= a || f.t >= b;
-          if (!trim && outside) return null;
-          return (
-            <img
-              key={f.t}
-              src={f.url}
-              alt=""
-              draggable={false}
-              className={cn("pointer-events-none absolute top-0 h-full object-cover", outside && "opacity-30 grayscale")}
-              style={{ left, width: Math.max(1, stretch * pps) + 0.5, objectPosition: vertical ? `${cxAt(kfs, f.t + 0.5) * 100}% 50%` : "50% 50%" }}
-            />
-          );
-        })}
-        <div className={cn("pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset", selected ? "ring-transparent" : "ring-black/10 dark:ring-white/10")} />
-        <span className="pointer-events-none absolute top-1 left-1.5 max-w-[calc(100%-12px)] truncate rounded bg-black/55 px-1 text-[10px] leading-4 font-medium text-white">
-          {name}
-          <span className="font-normal text-white/70 nums"> {formatLength(b - a)}</span>
-        </span>
-        {framing && <span className="pointer-events-none absolute bottom-1 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">Framing…</span>}
-        {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
-        {(["in", "out"] as const).map((edge) => (
-          <div
-            key={edge}
-            role="slider"
-            aria-label={edge === "in" ? `Start of ${name}` : `End of ${name}`}
-            aria-valuenow={edge === "in" ? a : b}
-            tabIndex={-1}
-            onPointerDown={edgeDown(edge)}
-            onPointerMove={edgeMove}
-            onPointerUp={edgeUp}
-            onPointerCancel={edgeUp}
-            onClick={(e) => e.stopPropagation()}
-            className={cn(
-              "absolute top-0 z-10 flex h-full w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/clip:opacity-100",
-              edge === "in" ? "left-0" : "right-0",
-              (selected || trim?.edge === edge) && "opacity-100",
-            )}
-          >
-            <span className="h-7 w-1 rounded-full bg-white shadow ring-1 ring-black/20" />
-          </div>
-        ))}
+      <div className="flex shrink-0 flex-col" style={{ width: w }}>
+        <div
+          role="button"
+          tabIndex={-1}
+          aria-label={play ? `${name}, ${formatLength(clip.out - clip.in)}` : name}
+          aria-pressed={selected}
+          onPointerDown={(e) => {
+            if (e.button === 0) controls.start(e);
+          }}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            onClick((e.clientX - rect.left) / pps);
+          }}
+          onDoubleClick={onDoubleClick}
+          style={{ height: TRACK_H }}
+          className={cn(
+            "group/clip relative shrink-0 cursor-grab touch-none rounded-md bg-fill-2 active:cursor-grabbing",
+            replayW > 0 && "rounded-r-none",
+            trim ? "overflow-visible" : "overflow-hidden",
+            selected && "ring-2 ring-primary",
+          )}
+        >
+          {strip.map((f) => {
+            const outside = f.t + 1 <= a || f.t >= b;
+            if (!trim && outside) return null;
+            const left = xOf(f.t);
+            return (
+              <img
+                key={f.t}
+                src={f.url}
+                alt=""
+                draggable={false}
+                className={cn("pointer-events-none absolute top-0 h-full object-cover", outside && "opacity-30 grayscale")}
+                style={{ left, width: Math.max(1, xOf(f.t + 1) - left) + 0.5, objectPosition: vertical ? `${cxAt(kfs, f.t + 0.5) * 100}% 50%` : "50% 50%" }}
+              />
+            );
+          })}
+          {/* Slowed stretches and held frames, where they are in the clip. */}
+          {slows.map((sl) => (
+            <span
+              key={sl.id}
+              className="pointer-events-none absolute bottom-0 flex h-4 items-center overflow-hidden bg-amber-400/80 px-1 text-[10px] font-semibold text-black"
+              style={{ left: xOf(sl.t), width: Math.max(2, xOf(sl.t + sl.length) - xOf(sl.t)) }}
+              data-effect="slow"
+            >
+              {sl.rate === 0.5 ? "½×" : "¼×"}
+            </span>
+          ))}
+          {cut.windows.map((wd) => (
+            <span
+              key={wd.drawing.id}
+              className="pointer-events-none absolute bottom-0 flex h-4 items-center overflow-hidden bg-sky-400/85 px-1 text-[10px] font-semibold text-black"
+              style={{ left: wd.from * pps, width: Math.max(2, (wd.to - wd.from) * pps) }}
+              data-effect="freeze"
+            >
+              Freeze
+            </span>
+          ))}
+          <div className={cn("pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset", replayW > 0 && "rounded-r-none", selected ? "ring-transparent" : "ring-black/10 dark:ring-white/10")} />
+          <span className="pointer-events-none absolute top-1 left-1.5 max-w-[calc(100%-12px)] truncate rounded bg-black/55 px-1 text-[10px] leading-4 font-medium text-white">
+            {name}
+            <span className="font-normal text-white/70 nums"> {formatLength(b - a)}</span>
+          </span>
+          {hasText && <span className="pointer-events-none absolute top-1 right-3 rounded bg-black/55 px-1 text-[10px] leading-4 font-semibold text-white" title="Has text">T</span>}
+          {framing && <span className="pointer-events-none absolute bottom-5 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">Framing…</span>}
+          {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
+          {(["in", "out"] as const).map((edge) => (
+            <div
+              key={edge}
+              role="slider"
+              aria-label={edge === "in" ? `Start of ${name}` : `End of ${name}`}
+              aria-valuenow={edge === "in" ? a : b}
+              tabIndex={-1}
+              onPointerDown={edgeDown(edge)}
+              onPointerMove={edgeMove}
+              onPointerUp={edgeUp}
+              onPointerCancel={edgeUp}
+              onClick={(e) => e.stopPropagation()}
+              className={cn(
+                "absolute top-0 z-10 flex h-full w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/clip:opacity-100",
+                edge === "in" ? "left-0" : "right-0",
+                (selected || trim?.edge === edge) && "opacity-100",
+              )}
+            >
+              <span className="h-7 w-1 rounded-full bg-white shadow ring-1 ring-black/20" />
+            </div>
+          ))}
+        </div>
+        {vertical && <FollowLane clip={clip} framing={framing} xOf={xOf} onClick={() => onClick(0)} />}
       </div>
-      {vertical && <FollowLane clip={clip} framing={framing} from={a} stretch={stretch} pps={pps} onClick={() => onClick(0)} />}
+      {replayW > 0 && (
+        <div
+          className="flex shrink-0 items-center justify-center overflow-hidden rounded-r-md border-l border-dashed border-white/40 bg-fill-3 text-[10px] font-medium text-muted-foreground"
+          style={{ width: replayW, height: TRACK_H }}
+          data-effect="replay"
+          title="Slow-mo replay"
+        >
+          {replayW > 44 ? `Replay ${clip.replay?.rate === 0.25 ? "¼×" : "½×"}` : "↺"}
+        </div>
+      )}
     </Reorder.Item>
   );
 }
 
 /** How the clip's window moves, in a word, and a dot where it was set by hand. */
-function FollowLane({ clip, framing, from, stretch, pps, onClick }: {
+function FollowLane({ clip, framing, xOf, onClick }: {
   clip: HighlightClipItem;
   framing: boolean;
-  from: number;
-  stretch: number;
-  pps: number;
+  xOf: (t: number) => number;
   onClick: () => void;
 }) {
   const crop = clip.crop;
@@ -549,9 +593,9 @@ function FollowLane({ clip, framing, from, stretch, pps, onClick }: {
       <span className="relative z-10 px-1.5">{label}</span>
       {crop.mode === "manual" &&
         crop.keyframes
-          .filter((k) => k.t >= from && k.t <= clip.out)
+          .filter((k) => k.t >= clip.in && k.t <= clip.out)
           .map((k) => (
-            <span key={k.t} className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/60" style={{ left: (k.t - from) * stretch * pps }} />
+            <span key={k.t} className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/60" style={{ left: xOf(k.t) }} />
           ))}
     </button>
   );

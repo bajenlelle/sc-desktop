@@ -16,7 +16,8 @@ import { MoreHorizontal, Redo2, Smartphone, Sparkles, Undo2 } from "lucide-react
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
-import { planSequenceItems } from "@scoutable/shared/lib/highlight-export-plan";
+import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
+import { clipIdOf, planSequenceItems } from "@scoutable/shared/lib/highlight-export-plan";
 import { myGames, nearestPlay, subjectPlays, type SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
@@ -27,10 +28,17 @@ import {
   fillToTarget,
   playKeysInProject,
   projectSeconds,
+  defaultReplay,
+  removeDrawing,
   removeItem,
   reorderItems,
+  setClipTexts,
   setCrop,
+  setHideAuto,
+  setReplay,
+  setSlows,
   trimClip,
+  upsertDrawing,
   type HighlightClipItem,
 } from "@scoutable/shared/lib/highlight-project";
 import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
@@ -38,6 +46,10 @@ import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { upsertKeyframe } from "@/components/crop-editor";
 import { EmptyState } from "@/components/empty-state";
+import { DrawBar } from "@/components/editor/draw-bar";
+import { DrawOverlay } from "@/components/editor/draw-overlay";
+import { useDrawSession } from "@/components/editor/use-draw-session";
+import { EffectsSection, TextSection } from "@/components/highlight/clip-effects";
 import { ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
 import { MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
@@ -65,7 +77,7 @@ import { Sentry } from "@/lib/sentry";
 import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
 import { forgetHighlightProject, useHighlightProject } from "@/lib/use-highlight-project";
-import { usePlanImages } from "@/lib/use-plan-images";
+import { usePlanImages, usePlanTexts } from "@/lib/use-plan-images";
 import { useProjectFraming } from "@/lib/use-project-framing";
 import { useSequencePlayer } from "@/lib/use-sequence-player";
 import { probeVideo } from "@/lib/video-frames";
@@ -77,6 +89,7 @@ const IS_MACOS = navigator.userAgent.includes("Mac");
 const FRAME = 1 / 25;
 const newId = () => crypto.randomUUID();
 const NO_IMAGES: ReadonlyMap<string, string> = new Map();
+const NO_TEXTS: ReadonlyMap<string, never[]> = new Map();
 
 /** Cutting a stretch of one game by hand: the whole game in the preview, with the marks set so far. */
 interface Cutting {
@@ -123,6 +136,7 @@ export function HighlightProjectPage() {
     [doc, matchById, g.missingVideo, candidateByKey, lines],
   );
   const images = usePlanImages(plan);
+  const textImages = usePlanTexts(plan);
   const texts = useMemo(() => new Map((plan?.segments ?? []).flatMap((s) => (s.kind === "text" ? [[s.itemId, s.text] as const] : []))), [plan]);
   // Rebuilt only when what plays changes: a new pan or label doesn't stop the preview.
   const itemsKey = JSON.stringify(plan ? planSequenceItems(plan) : []);
@@ -162,7 +176,8 @@ export function HighlightProjectPage() {
   // A drag of the picture moves the window here first; it's one step of the history when it's let go.
   const live = useRef<{ itemId: string; t: number; base: CropKeyframe[]; kfs: CropKeyframe[] } | null>(null);
   const keyframesOf = useCallback(
-    (id: string) => {
+    (seqId: string) => {
+      const id = clipIdOf(seqId);
       if (live.current?.itemId === id) return live.current.kfs;
       const clip = clipById.get(id);
       return clip ? clipKeyframes(clip) : undefined;
@@ -175,7 +190,7 @@ export function HighlightProjectPage() {
         player.pause();
         const id = player.getSnapshot().itemId;
         const t = player.pictureTime();
-        const clip = id ? clipById.get(id) : undefined;
+        const clip = id ? clipById.get(clipIdOf(id)) : undefined;
         live.current = clip && t !== null ? { itemId: clip.id, t, base: clipKeyframes(clip), kfs: upsertKeyframe(clipKeyframes(clip), t, cx) } : null;
         if (clip) setSelected(clip.id);
         return;
@@ -195,7 +210,7 @@ export function HighlightProjectPage() {
   const commitKeyframe = useCallback(
     (t: number, cx: number) => {
       const id = player.getSnapshot().itemId;
-      const clip = id ? clipById.get(id) : undefined;
+      const clip = id ? clipById.get(clipIdOf(id)) : undefined;
       if (!clip) return;
       p.edit("Move the window", (d) => setCrop(d, clip.id, { mode: "manual", keyframes: upsertKeyframe(clipKeyframes(clip), t, cx) }));
       trackEvent("highlight_crop_adjusted", { how: "full_frame" });
@@ -270,6 +285,59 @@ export function HighlightProjectPage() {
     setCutting(null);
     setSelected(clip.id);
   };
+
+  /** The source second under the playhead, when the playhead is in this clip. */
+  const playheadIn = useCallback(
+    (clip: HighlightClipItem) => {
+      const snap = player.getSnapshot();
+      const t = player.pictureTime();
+      return snap.itemId === clip.id && t !== null && t >= clip.in && t <= clip.out ? t : null;
+    },
+    [player],
+  );
+
+  // Freezing a frame and drawing on it, with the playlist editor's own tools, on the whole picture.
+  const draw = useDrawSession();
+  const [drawingClip, setDrawingClip] = useState<{ clipId: string; existing: boolean } | null>(null);
+  const startDraw = (clip: HighlightClipItem, existing: ClipDrawing | null) => {
+    player.pause();
+    const t = existing?.t ?? playheadIn(clip) ?? Math.min(clip.out - 0.2, Math.max(clip.in + 0.2, (clip.source.anchorAt ?? clip.in) - 0.6));
+    const file = matchById.get(clip.source.matchId)?.videoUrl;
+    if (file) player.peek(clip.id, file, t);
+    setSelected(clip.id);
+    setFullFrame(true);
+    draw.start(clip.id, existing ?? { id: newId(), t, hold: Math.max(HOLD_MIN, 2), shapes: [] });
+    setDrawingClip({ clipId: clip.id, existing: !!existing });
+  };
+  const finishDraw = (opts: { remove?: boolean } = {}) => {
+    const d = draw.end();
+    const at = drawingClip;
+    setDrawingClip(null);
+    setFullFrame(false);
+    if (!d || !at) return;
+    if (opts.remove || d.shapes.length === 0) {
+      if (at.existing) p.edit("Remove freeze frame", (doc) => removeDrawing(doc, at.clipId, d.id));
+    } else {
+      p.edit(at.existing ? "Change drawing" : "Freeze and draw", (doc) => upsertDrawing(doc, at.clipId, d));
+      trackEvent("highlight_drawing_saved", { shapes: d.shapes.length });
+    }
+    const range = projectSequence.itemRange.get(at.clipId);
+    if (range) player.seek(range[0]);
+  };
+
+  // The kind's own hook or label on the selected clip, as it would show with nothing of the user's.
+  const autoOverlay = useMemo(() => {
+    if (!doc || !selected) return null;
+    const plain = setClipTexts(setHideAuto(doc, selected, false), selected, (clipById.get(selected)?.texts ?? []).filter((x) => x.role === "text"));
+    const seg = projectPlan(plain, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }).segments.find((x) => x.kind === "clip" && x.itemId === selected);
+    return seg?.kind === "clip" ? seg.overlay : null;
+  }, [doc, selected, clipById, matchById, g.missingVideo, candidateByKey, lines]);
+
+  const holdShapes = useMemo(() => {
+    const id = snapshot.holdDrawingId;
+    if (!id || !snapshot.itemId) return null;
+    return clipById.get(clipIdOf(snapshot.itemId))?.drawings?.find((d) => d.id === id)?.shapes ?? null;
+  }, [snapshot.holdDrawingId, snapshot.itemId, clipById]);
 
   const fill = () => {
     const all = [...candidateByKey.values()];
@@ -381,7 +449,8 @@ export function HighlightProjectPage() {
         }
         return;
       case "Escape":
-        if (cutting) setCutting(null);
+        if (drawingClip) finishDraw();
+        else if (cutting) setCutting(null);
         else if (fullFrame) setFullFrame(false);
         else setSelected(null);
         return;
@@ -503,7 +572,25 @@ export function HighlightProjectPage() {
         onFrameAgain={() => p.edit("Follow the player", (d) => setCrop(d, selectedClip.id, { mode: "pending" }))}
         onDuplicate={() => duplicate(selectedClip.id)}
         onRemove={() => remove(selectedClip)}
-      />
+      >
+        <EffectsSection
+          clip={selectedClip}
+          playheadAt={() => playheadIn(selectedClip)}
+          onSlows={(slows) => p.edit("Slow motion", (d) => setSlows(d, selectedClip.id, slows))}
+          onReplay={(r) =>
+            p.edit(r ? "Slow-mo replay" : "Remove replay", (d) => setReplay(d, selectedClip.id, r && r.to <= r.from ? defaultReplay(selectedClip) : r))
+          }
+          onDraw={(existing) => startDraw(selectedClip, existing)}
+          onRemoveDrawing={(id) => p.edit("Remove freeze frame", (d) => removeDrawing(d, selectedClip.id, id))}
+        />
+        <TextSection
+          clip={selectedClip}
+          auto={autoOverlay}
+          playheadAt={() => playheadIn(selectedClip)}
+          onHideAuto={(hide) => p.edit(hide ? "Hide the label" : "Show the label", (d) => setHideAuto(d, selectedClip.id, hide))}
+          onTexts={(texts) => p.edit("Change text", (d) => setClipTexts(d, selectedClip.id, texts))}
+        />
+      </ClipInspector>
     );
   };
 
@@ -560,11 +647,48 @@ export function HighlightProjectPage() {
             bridgeStill={bridgeStill}
             images={cutting ? NO_IMAGES : images}
             texts={texts}
+            textImages={cutting ? NO_TEXTS : textImages}
+            holdShapes={cutting ? null : holdShapes}
+            drawOverlay={
+              draw.session ? (
+                <DrawOverlay
+                  session={draw.session}
+                  onAdd={draw.addShape}
+                  onUpdate={draw.updateShape}
+                  onRecord={draw.pushHistory}
+                  onRemove={draw.removeShape}
+                  onSelect={draw.select}
+                  onUndo={draw.undo}
+                  onRedo={draw.redo}
+                  onTool={draw.setTool}
+                  onArrowKind={draw.setArrowKind}
+                  onDone={() => finishDraw()}
+                />
+              ) : undefined
+            }
             watermark={!cutting && watermark}
             onReframe={cutting ? undefined : onReframe}
             onCommitKeyframe={commitKeyframe}
             marks={cutting ? { from: cutting.from, to: cutting.to } : undefined}
-            below={cutBar}
+            below={
+              draw.session ? (
+                <DrawBar
+                  session={draw.session}
+                  canUndo={draw.canUndo}
+                  canRedo={draw.canRedo}
+                  onTool={draw.setTool}
+                  onArrowKind={draw.setArrowKind}
+                  onColor={draw.setColor}
+                  onHold={draw.setHold}
+                  onUndo={draw.undo}
+                  onRedo={draw.redo}
+                  onRemove={() => finishDraw({ remove: true })}
+                  onDone={() => finishDraw()}
+                />
+              ) : (
+                cutBar
+              )
+            }
           />
         </main>
         <aside className="min-h-0 overflow-y-auto border-l border-separator">{inspector()}</aside>
@@ -577,7 +701,7 @@ export function HighlightProjectPage() {
               sequence={projectSequence}
               player={player}
               selected={selected}
-              playing={!cutting && snapshot.spanKind !== "card" ? snapshot.itemId : null}
+              playing={!cutting && snapshot.spanKind !== "card" && snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
               vertical={vertical}
               matchById={matchById}
               missingVideo={g.missingVideo}
