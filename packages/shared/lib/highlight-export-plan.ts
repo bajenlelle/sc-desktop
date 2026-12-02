@@ -14,6 +14,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
+import type { ZoomSection } from "./highlight-zoom";
 import { clipKeyframes, clipLevel, musicRange, type ClipGraphic, type ClipText, type HighlightCard, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
 import type { SequenceItem } from "./highlight-sequence";
@@ -34,6 +35,8 @@ export type PlannedSegment =
       end: number;
       /** The pan; empty in 16:9, where the whole frame shows. */
       cropKeyframes: CropKeyframe[];
+      /** Its zooms, in source seconds (the export rebases them onto the segment). */
+      zooms: ZoomSection[];
       drawings: ClipDrawing[];
       slows: SlowSection[];
       overlay: HighlightOverlay | null;
@@ -202,6 +205,7 @@ export function resolveProject(
       start: item.in,
       end: item.out,
       cropKeyframes: vertical ? clipKeyframes(item) : [],
+      zooms: item.zooms ?? [],
       drawings,
       slows,
       overlay,
@@ -222,6 +226,7 @@ export function resolveProject(
         start: r.from,
         end: r.to,
         cropKeyframes: vertical ? clipKeyframes(item) : [],
+        zooms: item.zooms ?? [],
         drawings: [],
         slows: slowed,
         overlay: null,

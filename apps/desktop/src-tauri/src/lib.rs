@@ -42,6 +42,9 @@ enum ExportSegment {
         /// The clip's sound, 0..=1 (0 is silent); as recorded when left out.
         #[serde(default)]
         volume: Option<f64>,
+        /// Stretches zoomed in on a point (a highlight's zooms, highlight-zoom.ts), segment-relative times.
+        #[serde(default)]
+        zooms: Vec<ZoomKf>,
     },
     Text {
         text: String,
@@ -146,6 +149,55 @@ fn validate_pieces(pieces: &[ClipPiece], duration: f64, segment: usize) -> Resul
 struct CropKf {
     t: f64,
     cx: f64,
+}
+
+/// A stretch of a clip zoomed in on a point: segment-relative seconds, how much larger, and the point as 0..1 of
+/// the visible picture (packages/shared/lib/highlight-zoom.ts, which the preview draws with the same numbers).
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+struct ZoomKf {
+    from: f64,
+    to: f64,
+    scale: f64,
+    x: f64,
+    y: f64,
+}
+
+/// The same in and out as highlight-zoom.ts: a smoothstep over ZOOM_EASE (half the zoom when it's shorter).
+const ZOOM_EASE: f64 = 0.35;
+
+/// The filters that zoom a `w`×`h` picture: every frame scaled by the zoom at its time (smoothstep in and out), then
+/// cut back to `w`×`h` with the point as near the middle as the picture allows. None without a zoom (the argv stays
+/// as it always was).
+fn build_zoom_filter(zooms: &[ZoomKf], w: u32, h: u32) -> Option<String> {
+    let mut zs: Vec<ZoomKf> = zooms
+        .iter()
+        .copied()
+        .filter(|z| z.from.is_finite() && z.to.is_finite() && z.to > z.from && z.scale.is_finite() && z.scale > 1.0)
+        .collect();
+    if zs.is_empty() {
+        return None;
+    }
+    zs.sort_by(|a, b| a.from.total_cmp(&b.from));
+    zs.truncate(16);
+    // Innermost: no zoom (1×, the middle).
+    let mut z_expr = "1".to_string();
+    let mut x_expr = "0.5".to_string();
+    let mut y_expr = "0.5".to_string();
+    for z in zs.iter().rev() {
+        let d = ZOOM_EASE.min((z.to - z.from) / 2.0).max(0.001);
+        let ein = format!("clip((t-{:.3})/{d:.3}\\,0\\,1)", z.from);
+        let eout = format!("clip(({:.3}-t)/{d:.3}\\,0\\,1)", z.to);
+        let k = format!("min({ein}*{ein}*(3-2*{ein})\\,{eout}*{eout}*(3-2*{eout}))");
+        let within = format!("between(t\\,{:.3}\\,{:.3})", z.from, z.to);
+        z_expr = format!("if({within}\\,1+{:.4}*{k}\\,{z_expr})", z.scale.min(3.0) - 1.0);
+        x_expr = format!("if({within}\\,{:.4}\\,{x_expr})", z.x.clamp(0.0, 1.0));
+        y_expr = format!("if({within}\\,{:.4}\\,{y_expr})", z.y.clamp(0.0, 1.0));
+    }
+    let (hw, hh) = (w / 2, h / 2);
+    Some(format!(
+        "scale=w=2*trunc({w}*({z_expr})/2):h=2*trunc({h}*({z_expr})/2):eval=frame:flags=bicubic,\
+         crop={w}:{h}:x=clip({x_expr}*iw-{hw}\\,0\\,iw-{w}):y=clip({y_expr}*ih-{hh}\\,0\\,ih-{h}),setsar=1"
+    ))
 }
 
 /// Build the ffmpeg `crop` x-expression for a moving 9:16 window.
@@ -353,7 +405,7 @@ impl SegmentAudio {
     }
 }
 
-/// clip_segment_args_with, with the clip's sound level and a silent track for a source without sound.
+/// clip_segment_args_zoomed, with no zoom.
 #[allow(clippy::too_many_arguments)]
 fn clip_segment_args_full(
     video_path: &str,
@@ -367,6 +419,26 @@ fn clip_segment_args_full(
     out: &str,
     fades: bool,
     audio: SegmentAudio,
+) -> Vec<String> {
+    clip_segment_args_zoomed(video_path, start, end, crop_keyframes, overlays, pieces, vertical, rate, out, fades, audio, &[])
+}
+
+/// clip_segment_args_with, with the clip's sound level, a silent track for a source without sound, and its zooms
+/// (applied to the picture as it will be seen, after the 9:16 crop or the 16:9 frame, before slow motion stretches it).
+#[allow(clippy::too_many_arguments)]
+fn clip_segment_args_zoomed(
+    video_path: &str,
+    start: f64,
+    end: f64,
+    crop_keyframes: Option<&[CropKf]>,
+    overlays: &[OverlayInput<'_>],
+    pieces: &[ClipPiece],
+    vertical: bool,
+    rate: &str,
+    out: &str,
+    fades: bool,
+    audio: SegmentAudio,
+    zooms: &[ZoomKf],
 ) -> Vec<String> {
     let with_fades = fades;
     let vol = audio.volume_filter();
@@ -384,7 +456,7 @@ fn clip_segment_args_full(
     let audio_in = if audio.silent { format!("{silence_input}:a:0") } else { "0:a:0".to_string() };
     let duration = if pieces.is_empty() { (end - start).max(0.001) } else { pieces_output_duration(pieces).max(0.001) };
     let fade_out_start = (duration - 0.25).max(0.0);
-    let geometry = if vertical {
+    let base_geometry = if vertical {
         // Crop first (at native resolution), scale second. Window width comes
         // from expression vars (2*trunc(ih*9/32) = even-rounded ih*9/16), so no
         // probing is needed; min(iw,..) keeps narrow sources valid. x is
@@ -396,6 +468,11 @@ fn clip_segment_args_full(
         )
     } else {
         LANDSCAPE_FRAME.to_string()
+    };
+    let (fw, fh) = if vertical { (1080, 1920) } else { (1280, 720) };
+    let geometry = match build_zoom_filter(zooms, fw, fh) {
+        Some(zoom) => format!("{base_geometry},{zoom}"),
+        None => base_geometry,
     };
     let fades = if with_fades {
         format!("fade=t=in:st=0:d=0.25,fade=t=out:st={fade_out_start:.3}:d=0.25")
@@ -881,7 +958,7 @@ async fn export_playlist(
         let temp_path = temp.track(std::env::temp_dir().join(format!("sc_seg_{}_{}.mp4", timestamp, i)));
 
         let status = match segment {
-            ExportSegment::Clip { video_path, start, end, crop_keyframes, overlays, pieces, volume } => {
+            ExportSegment::Clip { video_path, start, end, crop_keyframes, overlays, pieces, volume, zooms } => {
                 validate_pieces(pieces, end - start, i + 1)?;
                 // A source without a sound stream gets silence; each file is asked once.
                 let silent = match has_audio.get(video_path) {
@@ -910,7 +987,7 @@ async fn export_playlist(
                     .iter()
                     .map(|(path, from, to)| OverlayInput { png: path.to_str().unwrap(), from: *from, to: *to })
                     .collect();
-                let args = clip_segment_args_full(
+                let args = clip_segment_args_zoomed(
                     video_path,
                     *start,
                     *end,
@@ -922,6 +999,7 @@ async fn export_playlist(
                     temp_path.to_str().unwrap(),
                     fades,
                     SegmentAudio { volume: *volume, silent },
+                    zooms,
                 );
 
                 let result = run_ffmpeg(&app, &args, job).await;
@@ -2451,6 +2529,25 @@ mod tests {
         assert!(matches!(&segments[1], ExportSegment::Clip { volume: None, .. }));
     }
 
+    #[test]
+    fn a_zoom_scales_each_frame_and_cuts_back_around_its_point() {
+        assert_eq!(build_zoom_filter(&[], 1080, 1920), None);
+        // A zoom that isn't one (no larger, or no length) is left out.
+        assert_eq!(build_zoom_filter(&[ZoomKf { from: 1.0, to: 1.0, scale: 2.0, x: 0.5, y: 0.5 }], 1080, 1920), None);
+        let f = build_zoom_filter(&[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }], 1080, 1920).unwrap();
+        assert!(f.starts_with("scale=w=2*trunc(1080*(if(between(t\\,1.000\\,2.500)\\,1+0.5000*min("), "{f}");
+        assert!(f.contains("clip((t-1.000)/0.350\\,0\\,1)"), "{f}");
+        assert!(f.contains(":eval=frame:flags=bicubic,crop=1080:1920:x=clip(if(between(t\\,1.000\\,2.500)\\,0.7000\\,0.5)*iw-540\\,0\\,iw-1080)"), "{f}");
+        assert!(f.ends_with(",setsar=1"), "{f}");
+        // In the clip's graph it follows the 9:16 crop and scale; without zooms the graph is as it always was.
+        let zoomed = clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }]);
+        assert!(arg_after(&zoomed, "-vf").contains("scale=1080:1920:flags=lanczos,setsar=1,scale=w=2*trunc(1080*"));
+        assert_eq!(
+            clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[]),
+            clip_segment_args_full("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default())
+        );
+    }
+
     fn song() -> MusicTrack {
         MusicTrack { path: "/m/song.mp3".into(), start_seconds: 12.5, play_seconds: 30.0, volume: 0.8, fade_in_seconds: 1.0, fade_out_seconds: 2.0, delay_seconds: 0.0 }
     }
@@ -2819,6 +2916,40 @@ mod tests {
         assert!(volume_db(&ffmpeg, &p("later.mp4"), 0.2, 1.5) < -60.0, "nothing before the song starts");
         assert!(volume_db(&ffmpeg, &p("later.mp4"), 2.3, 2.4) > -40.0, "the song from 2 s");
         assert!(volume_db(&ffmpeg, &p("later.mp4"), 5.2, 0.6) < -60.0, "nothing after it's cut");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// End to end with the bundled ffmpeg: a 2× zoom on the left half of a half red, half blue picture shows only red
+    /// while it's in, both halves before it. Run with `cargo test -- --ignored zoom`.
+    #[test]
+    #[ignore = "needs the untracked ffmpeg sidecar in src-tauri/binaries"]
+    fn export_with_a_zoom_enlarges_around_its_point() {
+        let ffmpeg = sidecar_ffmpeg().expect("bundled ffmpeg missing in src-tauri/binaries");
+        let dir = scratch("export_zoom_e2e");
+        let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        run_ffmpeg_blocking(&ffmpeg, &[
+            "-y", "-f", "lavfi", "-i", "color=c=red:s=640x720:r=25:d=4", "-f", "lavfi", "-i", "color=c=blue:s=640x720:r=25:d=4",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:d=4",
+            "-filter_complex", "[0:v][1:v]hstack[v]", "-map", "[v]", "-map", "2:a",
+            "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", "4", &p("halves.mp4"),
+        ].map(String::from));
+        let zoom = [ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.25, y: 0.5 }];
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&p("halves.mp4"), 0.0, 4.0, None, &[], &[], false, "25", &p("z.mp4"), false, SegmentAudio::default(), &zoom));
+        // The right edge's colour, as one averaged pixel (r, g, b), at a time.
+        let right_edge = |at: f64| -> (u8, u8, u8) {
+            let out = run_ffmpeg_blocking(&ffmpeg, &[
+                "-ss", &format!("{at:.2}"), "-i", &p("z.mp4"), "-frames:v", "1",
+                "-vf", "crop=64:ih:iw-64:0,scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+            ].map(String::from));
+            (out.stdout[0], out.stdout[1], out.stdout[2])
+        };
+        let before = right_edge(0.4);
+        let during = right_edge(2.0);
+        let after = right_edge(3.6);
+        assert!(before.2 > 180 && before.0 < 80, "blue at the right before the zoom: {before:?}");
+        assert!(during.0 > 180 && during.2 < 80, "only the red half while zoomed in on it: {during:?}");
+        assert!(after.2 > 180, "blue again after it: {after:?}");
+        assert_eq!(probe_blocking(&ffmpeg, &dir.join("z.mp4")).width, 1280);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

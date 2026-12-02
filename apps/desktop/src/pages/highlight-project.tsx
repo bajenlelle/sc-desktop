@@ -50,6 +50,7 @@ import {
   setLabels,
   setReplay,
   setSlows,
+  setZoom,
   textCard,
   trimClip,
   upsertDrawing,
@@ -61,6 +62,8 @@ import {
 } from "@scoutable/shared/lib/highlight-project";
 import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
 import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
+import { newZoom, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
+import { ZoomPoint } from "@/components/highlight/zoom-point";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { FramingBar } from "@/components/framing/framing-bar";
 import { FramingOverlay } from "@/components/framing/framing-overlay";
@@ -213,6 +216,12 @@ export function HighlightProjectPage() {
     [doc, selected],
   );
   const musicSelected = selected === MUSIC_ID && !!doc?.music;
+  // A zoom being changed: its clip is selected, and its point shows over the picture.
+  const [zoomSel, setZoomSel] = useState<{ clipId: string; zoomId: string } | null>(null);
+  const selectedZoom = zoomSel && zoomSel.clipId === selected ? (clipById.get(zoomSel.clipId)?.zooms ?? []).find((z) => z.id === zoomSel.zoomId) ?? null : null;
+  useEffect(() => {
+    if (zoomSel && !selectedZoom) setZoomSel(null);
+  }, [zoomSel, selectedZoom]);
   useEffect(() => {
     if (selected && !(selected === MUSIC_ID ? doc?.music : doc?.items.some((i) => i.id === selected))) setSelected(null);
   }, [selected, doc]);
@@ -444,6 +453,26 @@ export function HighlightProjectPage() {
     revealItem(clip.id);
   };
 
+  /** A zoom at the playhead in the clip there (or the selected one), selected so its point can be put on the player. */
+  const addZoom = () => {
+    const at = locate(projectSequence, player.time());
+    const clip = (at && clipById.get(clipIdOf(at.span.itemId))) || selectedClip;
+    if (!clip) return;
+    const t = at?.source != null && clipIdOf(at.span.itemId) === clip.id ? at.source : (clip.source.anchorAt ?? clip.in);
+    const z = newZoom(clip.zooms, Math.min(clip.out, Math.max(clip.in, t)), { start: clip.in, end: clip.out }, newId());
+    if (!z) {
+      toast("There's a zoom here already", { description: "Select it on the timeline to change it." });
+      return;
+    }
+    player.pause();
+    p.edit("Zoom in", (d) => setZoom(d, clip.id, z.id, z));
+    setSelected(clip.id);
+    setZoomSel({ clipId: clip.id, zoomId: z.id });
+    trackEvent("highlight_zoom_added");
+  };
+  const changeZoom = (clipId: string, z: ZoomSection | null, zoomId = z?.id ?? "") =>
+    p.edit(z ? "Change the zoom" : "Remove zoom", (d) => setZoom(d, clipId, zoomId, z));
+
   /** The source second under the playhead, when the playhead is in this clip. */
   const playheadIn = useCallback(
     (clip: HighlightClipItem) => {
@@ -611,9 +640,16 @@ export function HighlightProjectPage() {
       case "O":
         if (cutting) setCutting({ ...cutting, added: null, to: t, from: cutting.from !== null && cutting.from >= t ? null : cutting.from });
         return;
+      case "z":
+      case "Z":
+        if (!cutting && !framingSequence && !draw.session) addZoom();
+        return;
       case "Backspace":
       case "Delete":
-        if (musicSelected && !cutting) {
+        if (selectedZoom && zoomSel && !cutting) {
+          e.preventDefault();
+          changeZoom(zoomSel.clipId, null, zoomSel.zoomId);
+        } else if (musicSelected && !cutting) {
           e.preventDefault();
           p.edit("Remove music", (d) => setMusic(d, null));
         } else if (selectedClip && !cutting) {
@@ -625,7 +661,8 @@ export function HighlightProjectPage() {
         }
         return;
       case "Escape":
-        if (drawingClip) finishDraw();
+        if (selectedZoom) setZoomSel(null);
+        else if (drawingClip) finishDraw();
         else if (cutting) setCutting(null);
         else if (fullFrame) setFullFrame(false);
         else setSelected(null);
@@ -807,6 +844,10 @@ export function HighlightProjectPage() {
           }
           onDraw={(existing) => startDraw(selectedClip, existing)}
           onRemoveDrawing={(id) => p.edit("Remove freeze frame", (d) => removeDrawing(d, selectedClip.id, id))}
+          selectedZoom={selectedZoom?.id ?? null}
+          onAddZoom={addZoom}
+          onZoom={(id, z) => changeZoom(selectedClip.id, z, id)}
+          onSelectZoom={(id) => setZoomSel(id ? { clipId: selectedClip.id, zoomId: id } : null)}
         />
         <TextSection
           clip={selectedClip}
@@ -905,6 +946,20 @@ export function HighlightProjectPage() {
                   }
             }
             keyframesOf={keyframesOf}
+            zoomsOf={
+              aside
+                ? undefined
+                : (seqId) => {
+                    const id = clipIdOf(seqId);
+                    // The zoom being changed shows unzoomed, with its frame over the picture.
+                    return zoomSel?.clipId === id && selectedZoom ? undefined : clipById.get(id)?.zooms;
+                  }
+            }
+            stageOverlay={
+              selectedZoom && zoomSel && !aside && snapshot.itemId && clipIdOf(snapshot.itemId) === zoomSel.clipId ? (
+                <ZoomPoint key={selectedZoom.id} zoom={selectedZoom} onCommit={(pt) => changeZoom(zoomSel.clipId, { ...selectedZoom, ...pt })} />
+              ) : undefined
+            }
             bridgeStill={bridgeStill}
             images={aside ? NO_IMAGES : images}
             textImages={aside ? NO_TEXTS : textImages}
@@ -979,7 +1034,23 @@ export function HighlightProjectPage() {
               onMusicPlace={(next, label) => p.edit(label, (d) => setMusicRange(d, plan?.seconds ?? 0, next))}
               onMusicFades={(f) => doc.music && p.edit("Song fades", (d) => (d.music ? setMusic(d, { ...d.music, ...f }) : d))}
               reveal={reveal}
-              onSelect={setSelected}
+              zoomSelected={selectedZoom ? zoomSel : null}
+              onSelectZoom={(clipId, zoomId) => {
+                setSelected(clipId);
+                setZoomSel({ clipId, zoomId });
+                player.pause();
+                const z = clipById.get(clipId)?.zooms?.find((x) => x.id === zoomId);
+                const range = projectSequence.itemRange.get(clipId);
+                const clip = clipById.get(clipId);
+                // Onto the zoom's moment, so its point is put on what's there.
+                if (z && range && clip) player.seek(range[0] + Math.max(0, (z.from + z.to) / 2 - clip.in));
+                requestAnimationFrame(() => document.querySelector(`[data-inspector-zoom="${zoomId}"]`)?.scrollIntoView({ block: "nearest" }));
+              }}
+              onZoom={(clipId, z) => changeZoom(clipId, z)}
+              onSelect={(id) => {
+                setSelected(id);
+                setZoomSel(null);
+              }}
               onDeselect={() => setSelected(null)}
               onFraming={openFraming}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}

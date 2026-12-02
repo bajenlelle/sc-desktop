@@ -29,6 +29,7 @@ import { shiftKeyframes, type CropKeyframe } from "./crop-path";
 import { candidateWindow, eventWindow, type SubjectPlay, type Who } from "./highlight-games";
 import { highlightOrder, pickHighlights, type HighlightCandidate } from "./highlight-picks";
 import { buildSequence, type SequenceItem } from "./highlight-sequence";
+import { fitZoom, type ZoomSection } from "./highlight-zoom";
 import type { StatsCardSpec } from "./stats-card";
 
 export const HIGHLIGHT_PROJECT_VERSION = 1;
@@ -96,6 +97,8 @@ export interface HighlightClipItem {
   slows?: SlowSection[];
   drawings?: ClipDrawing[];
   replay?: { from: number; to: number; rate: SlowRate };
+  /** Stretches zoomed in on a point (highlight-zoom.ts), in source seconds, apart from each other. */
+  zooms?: ZoomSection[];
   texts?: ClipText[];
   /** The kind's own hook or label left off this clip (older documents; `graphic` "none" now). */
   hideAuto?: boolean;
@@ -357,6 +360,23 @@ export function defaultReplay(clip: HighlightClipItem): { from: number; to: numb
   const len = Math.min(REPLAY_DEFAULT_SECONDS, clip.out - clip.in);
   const end = Math.min(clip.out, Math.max(clip.in + len, (clip.source.anchorAt ?? clip.out) + 0.3));
   return { from: r3(end - len), to: r3(end), rate: 0.5 };
+}
+
+/** A zoom put in or changed (kept inside the clip and off its others), or taken out with `null`. */
+export function setZoom(doc: HighlightProjectDoc, clipId: string, zoomId: string, zoom: ZoomSection | null): HighlightProjectDoc {
+  return mapClip(doc, clipId, (c) => {
+    const rest = (c.zooms ?? []).filter((z) => z.id !== zoomId);
+    if (!zoom) {
+      if (rest.length === (c.zooms ?? []).length) return c;
+      if (rest.length === 0) {
+        const { zooms: _gone, ...clip } = c;
+        return clip;
+      }
+      return { ...c, zooms: rest };
+    }
+    const fitted = fitZoom(rest, { ...zoom, id: zoomId }, { start: c.in, end: c.out });
+    return { ...c, zooms: [...rest, fitted].sort((a, b) => a.from - b.from) };
+  });
 }
 
 export function setReplay(doc: HighlightProjectDoc, id: string, replay: HighlightClipItem["replay"] | null): HighlightProjectDoc {
@@ -674,6 +694,7 @@ export function shiftClip(clip: HighlightClipItem, delta: number): HighlightClip
     ...(clip.slows ? { slows: clip.slows.map((s) => ({ ...s, t: at(s.t) })) } : {}),
     ...(clip.drawings ? { drawings: clip.drawings.map((d) => ({ ...d, t: at(d.t) })) } : {}),
     ...(clip.replay ? { replay: { ...clip.replay, from: at(clip.replay.from), to: at(clip.replay.to) } } : {}),
+    ...(clip.zooms ? { zooms: clip.zooms.map((z) => ({ ...z, from: at(z.from), to: at(z.to) })) } : {}),
     ...(clip.texts ? { texts: clip.texts.map((x) => ({ ...x, ...(x.from != null ? { from: at(x.from) } : {}), ...(x.to != null ? { to: at(x.to) } : {}) })) } : {}),
   };
 }

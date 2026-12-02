@@ -7,11 +7,14 @@
  * history, not one per letter.
  */
 import { useEffect, useState, type ReactNode } from "react";
-import { Pencil, Plus, X } from "lucide-react";
+import { Pencil, Plus, X, ZoomIn } from "lucide-react";
 import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { clampSlowLength, slowAtPlayhead, SLOW_STEP, type SlowRate, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import type { ClipGraphic, ClipText, HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
 import type { HighlightOverlay } from "@scoutable/shared/lib/highlight-render";
+import { ZOOM_SCALES, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
+import { Kbd } from "@/components/ui/kbd";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PopUpButton, type PopUpOption } from "@/components/ui/pop-up-button";
@@ -69,6 +72,10 @@ export function EffectsSection({
   onReplay,
   onDraw,
   onRemoveDrawing,
+  selectedZoom = null,
+  onAddZoom,
+  onZoom,
+  onSelectZoom,
 }: {
   clip: HighlightClipItem;
   /** The source second under the playhead, when it's inside this clip. */
@@ -78,6 +85,13 @@ export function EffectsSection({
   /** Freeze a frame and draw on it: an existing drawing to change, or a new one at the playhead. */
   onDraw: (drawing: ClipDrawing | null) => void;
   onRemoveDrawing: (id: string) => void;
+  /** The zoom being changed (its point shows over the picture). */
+  selectedZoom?: string | null;
+  /** A zoom at the playhead. */
+  onAddZoom?: () => void;
+  /** A zoom changed, or taken out with null. */
+  onZoom?: (id: string, zoom: ZoomSection | null) => void;
+  onSelectZoom?: (id: string | null) => void;
 }) {
   const slows = clip.slows ?? [];
   const drawings = clip.drawings ?? [];
@@ -87,8 +101,30 @@ export function EffectsSection({
     if (hit?.created) onSlows([...slows, hit.open]);
   };
   const change = (s: SlowSection, patch: Partial<SlowSection>) => onSlows(slows.map((x) => (x.id === s.id ? { ...x, ...patch } : x)));
+  const zooms = clip.zooms ?? [];
   return (
     <Section title="Effects">
+      {zooms.map((z) => (
+        <div
+          key={z.id}
+          className={cn("flex flex-col gap-1.5 rounded-md bg-fill-1 p-2 text-sm", selectedZoom === z.id && "ring-2 ring-primary/60")}
+          aria-label="Zoom"
+          data-inspector-zoom={z.id}
+          onClick={() => onSelectZoom?.(z.id)}
+        >
+          <div className="flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate">Zoom at {seconds(z.from - clip.in)} for {seconds(z.to - z.from)}</span>
+            <Button variant="ghost" size="icon-xs" aria-label="Remove zoom" onClick={(e) => { e.stopPropagation(); onZoom?.(z.id, null); }}><X /></Button>
+          </div>
+          <SegmentedControl
+            aria-label="How close"
+            value={String(z.scale)}
+            onValueChange={(v) => onZoom?.(z.id, { ...z, scale: Number(v) })}
+            options={ZOOM_SCALES.map((k) => ({ value: String(k), label: `${k}×` }))}
+          />
+          {selectedZoom === z.id && <p className="text-xs text-muted-foreground">Drag the frame on the picture to the player.</p>}
+        </div>
+      ))}
       {slows.map((s) => (
         <div key={s.id} className="flex flex-col gap-1.5 rounded-md bg-fill-1 p-2 text-sm" aria-label="Slow motion">
           <div className="flex items-center gap-1">
@@ -111,6 +147,7 @@ export function EffectsSection({
       <div className="flex flex-wrap gap-1.5">
         <Button variant="outline" size="xs" onClick={addSlow}><Plus />Slow motion</Button>
         <Button variant="outline" size="xs" onClick={() => onDraw(null)}><Plus />Freeze and draw</Button>
+        {onAddZoom && <Button variant="outline" size="xs" onClick={onAddZoom}><ZoomIn />Zoom <Kbd>Z</Kbd></Button>}
       </div>
       <label className="flex items-center justify-between gap-2 text-sm" data-inspector-replay>
         Slow-mo replay

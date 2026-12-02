@@ -9,6 +9,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
 import type { DrawingShape } from "@scoutable/shared/lib/clip-drawing";
+import type { ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { END_CARD_ID } from "@scoutable/shared/lib/highlight-export-plan";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
@@ -120,6 +121,8 @@ export function ProjectPreview({
   fullFrame,
   onFullFrame,
   keyframesOf,
+  zoomsOf,
+  stageOverlay,
   bridgeStill,
   images,
   textImages,
@@ -140,6 +143,10 @@ export function ProjectPreview({
   fullFrame: boolean;
   onFullFrame?: (on: boolean) => void;
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
+  /** The zooms of the clip with this id, as the export applies them. */
+  zoomsOf?: (itemId: string) => ZoomSection[] | undefined;
+  /** Over the picture, taking presses: where a selected zoom goes. */
+  stageOverlay?: ReactNode;
   bridgeStill: string | null;
   /** Painted graphics by item id (a clip's overlay, a card), and the end card. */
   images: ReadonlyMap<string, string>;
@@ -170,6 +177,7 @@ export function ProjectPreview({
         snapshot={snapshot}
         format={stageFormat}
         keyframesOf={keyframesOf}
+        zoomsOf={fullFrame ? undefined : zoomsOf}
         bridgeStill={bridgeStill}
         onReframe={stageFormat === "9:16" ? onReframe : undefined}
         onPress={fullFrame ? undefined : () => player.toggle()}
@@ -193,6 +201,7 @@ export function ProjectPreview({
           </div>
         )}
         {fullFrame && !card && drawOverlay && <div className="pointer-events-auto absolute inset-0">{drawOverlay}</div>}
+        {!fullFrame && !card && stageOverlay}
       </PreviewStage>
       <div className="flex items-center gap-2 px-1">
         <Button variant="ghost" size="icon-sm" aria-label={snapshot.playing ? "Pause" : "Play"} onClick={() => player.toggle()}>

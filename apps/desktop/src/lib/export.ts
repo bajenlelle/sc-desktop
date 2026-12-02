@@ -9,6 +9,7 @@ import { isLocalPath } from "@/lib/stream";
 import { probeVideoDuration, probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { cxAt, toSegmentKeyframes, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { segmentZooms, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { segmentTimeline, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
@@ -109,6 +110,8 @@ export type ExportSegment =
       /** Its sound, 0..1; as recorded when left out. */
       volume?: number;
       cropKeyframes?: CropKeyframe[];
+      /** Stretches zoomed in on a point, in source seconds. */
+      zooms?: ZoomSection[];
       drawings?: ClipDrawing[];
       slowMotion?: SlowSection[];
       overlays?: { pngBase64: string; from?: number; to?: number }[];
@@ -143,6 +146,7 @@ type RustSegment =
       overlays?: RustOverlay[];
       pieces?: RustPiece[];
       volume?: number;
+      zooms?: Omit<ZoomSection, 'id'>[];
     }
   | { kind: 'text'; text: string; duration_seconds: number }
   | { kind: 'image'; png_base64: string; duration_seconds: number; unmarked?: boolean };
@@ -381,6 +385,9 @@ async function buildRustSegments(
       const overlays = list.length > 0 ? { overlays: list } : {};
       // A stretch's own level; a playlist clip (and a stretch at full sound) sends what it always did.
       const level = seg.kind === 'range' && seg.volume !== undefined && seg.volume !== 1 ? { volume: seg.volume } : {};
+      // A stretch's zooms, from its own start; none sends nothing (the argv stays as it was).
+      const zoomList = seg.kind === 'range' ? segmentZooms(seg.zooms, start, end) : [];
+      const zooms = zoomList.length > 0 ? { zooms: zoomList } : {};
       // A clip without drawings or slow motion sends exactly what it always did.
       const pieces =
         timeline.pieces.length > 0
@@ -398,9 +405,10 @@ async function buildRustSegments(
           ...overlays,
           ...pieces,
           ...level,
+          ...zooms,
         };
       }
-      return { kind: 'clip', video_path: seg.videoPath, start, end, ...overlays, ...pieces, ...level };
+      return { kind: 'clip', video_path: seg.videoPath, start, end, ...overlays, ...pieces, ...level, ...zooms };
     })
     .filter((s): s is RustSegment => s !== null);
 

@@ -66,6 +66,7 @@ export type AnalyticsEvent =
   | "highlight_project_deleted"
   | "highlight_undo" // direction
   | "highlight_clip_cut" // seconds
+  | "highlight_zoom_added"
   | "highlight_clip_split"
   | "highlight_drawing_saved" // shapes
   | "highlight_music_added"
