@@ -435,6 +435,23 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   await page.waitForTimeout(500);
   await shot(page, name("effects"));
 
+  // Each clip picks its own graphic: the second clip gets name and stats too, then nothing, then its label back.
+  const second = tiles(page).nth(1);
+  const secondId = (await second.getAttribute("data-clip-id"))!;
+  const graphicOf = () => (stored().find((i) => i.id === secondId) as Item & { graphic?: string }).graphic;
+  await second.getByRole("button").first().click();
+  const picker = page.getByRole("button", { name: "Graphic on the clip" });
+  await expect(picker).toContainText("Play label");
+  await picker.click();
+  await page.getByRole("menuitemradio", { name: /^Name and stats/ }).click();
+  await expect.poll(graphicOf, { timeout: 10_000 }).toBe("hook");
+  await expect(page.getByRole("textbox", { name: "Big line" })).toBeVisible();
+  await picker.click();
+  await page.getByRole("menuitemradio", { name: /^None/ }).click();
+  await expect.poll(graphicOf, { timeout: 10_000 }).toBe("none");
+  await shot(page, name("graphic"));
+  await first.getByRole("button").first().click();
+
   // Send to phone renders it all: the clip in pieces (slowed, held) with its graphics, then its replay at half speed.
   await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
   await page.getByRole("button", { name: "Send to phone" }).click();

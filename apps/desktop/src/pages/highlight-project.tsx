@@ -41,12 +41,13 @@ import {
   setFormat,
   setGameVolume,
   setMusic,
-  setHideAuto,
+  setGraphic,
   setReplay,
   setSlows,
   textCard,
   trimClip,
   upsertDrawing,
+  type ClipGraphic,
   type HighlightCardItem,
   type HighlightClipItem,
 } from "@scoutable/shared/lib/highlight-project";
@@ -365,12 +366,23 @@ export function HighlightProjectPage() {
     if (range) player.seek(range[0]);
   };
 
-  // The kind's own hook or label on the selected clip, as it would show with nothing of the user's.
-  const autoOverlay = useMemo(() => {
-    if (!doc || !selected) return null;
-    const plain = setClipTexts(setHideAuto(doc, selected, false), selected, (clipById.get(selected)?.texts ?? []).filter((x) => x.role === "text"));
-    const seg = projectPlan(plain, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }).segments.find((x) => x.kind === "clip" && x.itemId === selected);
-    return seg?.kind === "clip" ? seg.overlay : null;
+  // The selected clip's graphic: which one it has now, and how each would read with nothing of the user's words.
+  const clipGraphics = useMemo(() => {
+    if (!doc || !selected || !clipById.has(selected)) return null;
+    const ctx = { matchById, missingVideo: g.missingVideo, candidateByKey, lines };
+    const overlayOf = (d: typeof doc) => {
+      const seg = projectPlan(d, ctx).segments.find((x) => x.kind === "clip" && x.itemId === selected);
+      return seg?.kind === "clip" ? seg.overlay : null;
+    };
+    const plain = setClipTexts(doc, selected, (clipById.get(selected)?.texts ?? []).filter((x) => x.role === "text"));
+    const hook = overlayOf(setGraphic(plain, selected, "hook"));
+    const label = overlayOf(setGraphic(plain, selected, "label"));
+    const now = overlayOf(doc);
+    return {
+      graphic: (now?.kind ?? "none") as ClipGraphic,
+      hook: hook?.kind === "hook" ? hook : null,
+      label: label?.kind === "label" ? label : null,
+    };
   }, [doc, selected, clipById, matchById, g.missingVideo, candidateByKey, lines]);
 
   const holdShapes = useMemo(() => {
@@ -669,9 +681,11 @@ export function HighlightProjectPage() {
         />
         <TextSection
           clip={selectedClip}
-          auto={autoOverlay}
+          graphics={clipGraphics}
           playheadAt={() => playheadIn(selectedClip)}
-          onHideAuto={(hide) => p.edit(hide ? "Hide the label" : "Show the label", (d) => setHideAuto(d, selectedClip.id, hide))}
+          onGraphic={(gr) =>
+            p.edit(gr === "none" ? "No text on the clip" : gr === "hook" ? "Name and stats" : "Play label", (d) => setGraphic(d, selectedClip.id, gr))
+          }
           onTexts={(texts) => p.edit("Change text", (d) => setClipTexts(d, selectedClip.id, texts))}
         />
         <ClipSoundSection clip={selectedClip} onSound={(sound) => p.edit("Clip sound", (d) => setClipSound(d, selectedClip.id, sound))} />
