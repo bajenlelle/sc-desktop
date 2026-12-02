@@ -42,7 +42,14 @@ export interface EffectsLaneActions {
   onZoomSelect: (clipId: string, zoomId: string) => void;
   /** A new effect at source second `t`. */
   onAdd: (clipId: string, kind: EffectKind, t: number) => void;
+  /** The frame at source second `t` in the preview, while an effect's end (or the whole of it) is dragged. */
+  onPeek: (clipId: string, t: number) => void;
+  /** A drag is over: the playhead stays on the frame it showed last. */
+  onPeekEnd: (clipId: string, t: number) => void;
 }
+
+/** What a dragged block shows in the preview: the end being dragged, or its start when it moves whole. */
+const peekAt = (mode: "move" | "start" | "end", range: [number, number]) => (mode === "end" ? range[1] - 0.04 : range[0]);
 
 export function EffectsLane({
   clip,
@@ -143,7 +150,8 @@ export function EffectsLane({
       ))}
       <AnimatePresence>
       {plusAt !== null && (
-        <DropdownMenu open={menu !== null} onOpenChange={(open) => {
+        // Not modal: if the lane changes under it, the page is never left ignoring clicks.
+        <DropdownMenu modal={false} open={menu !== null} onOpenChange={(open) => {
           setMenu(open ? (hover ?? 0) : null);
           if (!open) hide();
         }}>
@@ -229,7 +237,9 @@ function SlowBlock({ slow, clip, pps, xOf, tOf, top, actions }: { slow: SlowSect
     bounds: { min: room.min, max: room.max, minLength: SLOW_MIN_LENGTH },
     // Its own end stretches at its speed; moved whole, it travels over the clip's footage as it is now.
     deltaOf: (mode, base, dx) => (mode === "end" ? dx / (pps / slow.rate) : unevenDelta(xOf, tOf)(mode, base, dx)),
-    onCommit: ([a, b]) => {
+    onLive: (l) => actions.onPeek(clip.id, peekAt(l.mode, l.range)),
+    onCommit: ([a, b], mode) => {
+      actions.onPeekEnd(clip.id, peekAt(mode, [a, b]));
       const moved = { ...slow, t: a };
       actions.onSlows(clip.id, slows.map((x) => (x.id === slow.id ? { ...moved, length: clampSlowLength(slows, moved, b - a, clip.in, clip.out) } : x)));
     },
@@ -263,7 +273,11 @@ function FreezeBlock({ drawing, clip, pps, xOf, tOf, left, width, top, actions }
     pxPerSecond: pps,
     bounds: { min: clip.in, max: clip.out, minLength: 0 },
     deltaOf: unevenDelta(xOf, tOf),
-    onCommit: ([t]) => actions.onFreezeMove(clip.id, { ...drawing, t }),
+    onLive: (l) => actions.onPeek(clip.id, l.range[0]),
+    onCommit: ([t]) => {
+      actions.onPeekEnd(clip.id, t);
+      actions.onFreezeMove(clip.id, { ...drawing, t });
+    },
     onClick: () => actions.onFreezeOpen(clip.id, drawing),
   });
   const x = drag.live ? left + xOf(drag.shown[0]) - xOf(drawing.t) : left;
@@ -291,7 +305,11 @@ function ZoomBlock({ zoom, clip, pps, xOf, tOf, top, selected, actions }: { zoom
     pxPerSecond: pps,
     bounds: { min: room[0], max: room[1], minLength: MIN_ZOOM_SECONDS },
     deltaOf: unevenDelta(xOf, tOf),
-    onCommit: ([from, to]) => actions.onZoom(clip.id, { ...zoom, from, to }),
+    onLive: (l) => actions.onPeek(clip.id, peekAt(l.mode, l.range)),
+    onCommit: ([from, to], mode) => {
+      actions.onZoom(clip.id, { ...zoom, from, to });
+      actions.onPeekEnd(clip.id, peekAt(mode, [from, to]));
+    },
     onClick: () => actions.onZoomSelect(clip.id, zoom.id),
   });
   const [a, b] = drag.shown;
