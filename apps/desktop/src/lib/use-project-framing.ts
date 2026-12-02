@@ -1,33 +1,62 @@
 /**
- * Frames a highlight project's clips that are waiting for it (crop "pending"), with Claude through
- * lib/highlight-framing.ts, and writes each answer into the project as the app's own change: the clip's pan, and
- * its tighter ends unless the user trimmed it. A framed clip keeps its pan in the saved project, so opening the
- * project again sends nothing.
+ * Frames a highlight project's clips that are waiting for it (crop "pending") and writes each answer into the
+ * project as the app's own change: the clip's pan, and its tighter ends unless the user trimmed it. A framed clip
+ * keeps its pan in the saved project, so opening the project again sends nothing.
  *
- * Answers are also kept by play for the session: a clip put back with Undo, or added again, takes its answer from
- * here instead of asking again. Framing never holds anything up: a clip waiting for it is shown and exported
- * centred. With framing switched off (VITE_HIGHLIGHT_FRAMING=off) every waiting clip is set centred and nothing
- * is sent.
+ * A play is framed once, whoever asks: first the framings kept for the recording are looked up by its fingerprint
+ * (highlight_framings, lib/highlight-framings-db.ts: a second computer, or a coach with the same replay, gets them
+ * without a model call); only the plays not kept are framed with Claude (lib/highlight-framing.ts), and each answer
+ * is kept for the next time. Answers are also kept by play for the session, so a clip put back with Undo takes its
+ * answer from there.
+ *
+ * Framing never holds anything up: a clip waiting for it is shown and exported centred. With framing switched off
+ * (VITE_HIGHLIGHT_FRAMING=off) kept framings still apply, nothing is sent to the model, and the rest are centred.
  */
 import { useEffect, useRef, useState } from "react";
+import { cropWidthFrac } from "@scoutable/shared/lib/crop-path";
 import type { HighlightCandidate } from "@scoutable/shared/lib/highlight-picks";
 import { applyFraming, framingFailed, setCrop, type FramingResult, type HighlightProjectDoc } from "@scoutable/shared/lib/highlight-project";
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { frameHighlightClips, type FrameJob, type FrameOutcome } from "@/lib/highlight-framing";
+import { findHighlightFramings, keptToResult, saveHighlightFraming, type KeptFraming } from "@/lib/highlight-framings-db";
 import { highlightFramingEnabled } from "@/lib/release-flags";
+import { computeVideoFingerprint, type FingerprintedVideo } from "@/lib/video-fingerprint";
 
 /** Answers by play, for the session. */
 const answers = new Map<string, FramingResult>();
 /** Why a play's framing failed, for the session: the tile says it. */
 const failures = new Map<string, string>();
+/** Each video's fingerprint, worked out once a session. */
+const fingerprints = new Map<string, Promise<FingerprintedVideo | null>>();
+/** The same, once worked out. */
+const fingerprinted = new Map<string, FingerprintedVideo | null>();
+/** The kept framings per video and player, looked up once a session: null when the lookup couldn't be made. */
+const kept = new Map<string, Map<number, KeptFraming> | null>();
+const looking = new Set<string>();
+
+const isShot = (c: HighlightCandidate) => c.anchor.type === "2pt" || c.anchor.type === "3pt";
+
+function fingerprintOf(file: string): Promise<FingerprintedVideo | null> {
+  if (!fingerprints.has(file)) {
+    fingerprints.set(
+      file,
+      computeVideoFingerprint(file)
+        .catch(() => null)
+        .then((fv) => {
+          fingerprinted.set(file, fv);
+          return fv;
+        }),
+    );
+  }
+  return fingerprints.get(file)!;
+}
 
 function result(outcome: Extract<FrameOutcome, { ok: true }>, c: HighlightCandidate): FramingResult {
-  const shot = c.anchor.type === "2pt" || c.anchor.type === "3pt";
   return {
     keyframes: outcome.clip.keyframes,
     window: outcome.clip.window,
     check: outcome.clip.check,
-    shotMissing: shot && outcome.clip.observation.releaseImage == null,
+    shotMissing: isShot(c) && outcome.clip.observation.releaseImage == null,
   };
 }
 
@@ -42,6 +71,7 @@ function failPlay(doc: HighlightProjectDoc, playKey: string): HighlightProjectDo
 
 export function useProjectFraming({
   doc,
+  personKey,
   matchById,
   candidateByKey,
   missingVideo,
@@ -49,6 +79,8 @@ export function useProjectFraming({
   system,
 }: {
   doc: HighlightProjectDoc | null;
+  /** Whose plays these are (the feed's person id): kept framings are per player. */
+  personKey: string | null;
   matchById: ReadonlyMap<string, StoredMatch>;
   candidateByKey: ReadonlyMap<string, HighlightCandidate>;
   missingVideo: ReadonlySet<string>;
@@ -58,6 +90,7 @@ export function useProjectFraming({
 }): { framing: ReadonlySet<string>; failure: (playKey: string | null) => string | null } {
   const inflight = useRef(new Set<string>());
   const [framing, setFraming] = useState<ReadonlySet<string>>(new Set());
+  const [lookedUp, setLookedUp] = useState(0);
   const abort = useRef<AbortController | null>(null);
   const systemRef = useRef(system);
   systemRef.current = system;
@@ -69,11 +102,7 @@ export function useProjectFraming({
     const pending = doc.items.flatMap((i) => (i.kind === "clip" && i.crop.mode === "pending" ? [i] : []));
     if (pending.length === 0) return;
 
-    if (!highlightFramingEnabled()) {
-      system((d) => pending.reduce((x, c) => setCrop(x, c.id, { mode: "centre", reason: "off" }), d));
-      return;
-    }
-    // Answers already here: no call.
+    // Answers already here this session: no lookup, no call.
     const known = pending.filter((c) => c.source.playKey && answers.has(c.source.playKey));
     if (known.length > 0) {
       system((d) => known.reduce((x, c) => applyToPlay(x, c.source.playKey!, answers.get(c.source.playKey!)!), d));
@@ -86,15 +115,62 @@ export function useProjectFraming({
       return;
     }
 
+    // The kept framings of each video, looked up first; clips of a video still being looked up wait for it.
+    const framable = pending.filter((c) => {
+      const match = matchById.get(c.source.matchId);
+      return !!match?.videoUrl && !missingVideo.has(match.id);
+    });
+    let waiting = false;
+    const fromKept: { playKey: string; r: FramingResult }[] = [];
+    const toFrame: typeof framable = [];
+    for (const c of framable) {
+      const file = matchById.get(c.source.matchId)!.videoUrl!;
+      const lookupKey = `${file}|${personKey ?? ""}`;
+      if (personKey && !kept.has(lookupKey)) {
+        waiting = true;
+        if (!looking.has(lookupKey)) {
+          looking.add(lookupKey);
+          void fingerprintOf(file)
+            .then((fv) => (fv ? findHighlightFramings(fv.fingerprint, personKey) : null))
+            .catch(() => null)
+            .then((found) => {
+              kept.set(lookupKey, found);
+              looking.delete(lookupKey);
+              setLookedUp((n) => n + 1);
+            });
+        }
+        continue;
+      }
+      const candidate = candidateByKey.get(c.source.playKey!)!;
+      const hit = kept.get(lookupKey)?.get(candidate.anchor.eventId);
+      const fv = fingerprinted.get(file);
+      if (hit && fv) {
+        const r = keptToResult(hit, cropWidthFrac(fv.probe.width, fv.probe.height), isShot(candidate));
+        answers.set(candidate.key, r);
+        fromKept.push({ playKey: candidate.key, r });
+        continue;
+      }
+      toFrame.push(c);
+    }
+    if (fromKept.length > 0) {
+      system((d) => fromKept.reduce((x, k) => applyToPlay(x, k.playKey, k.r), d));
+      return;
+    }
+    if (waiting) return;
+
+    if (!highlightFramingEnabled()) {
+      system((d) => pending.reduce((x, c) => setCrop(x, c.id, { mode: "centre", reason: "off" }), d));
+      return;
+    }
+
     const jobs: FrameJob[] = [];
     const seen = new Set<string>();
-    for (const c of pending) {
+    for (const c of toFrame) {
       const key = c.source.playKey!;
       if (inflight.current.has(key) || seen.has(key)) continue;
-      const match = matchById.get(c.source.matchId);
-      if (!match?.videoUrl || missingVideo.has(match.id)) continue;
+      const match = matchById.get(c.source.matchId)!;
       seen.add(key);
-      jobs.push({ candidate: candidateByKey.get(key)!, videoPath: match.videoUrl, window: { start: c.in, end: c.out }, teams: { home: match.homeTeam.name, away: match.awayTeam.name } });
+      jobs.push({ candidate: candidateByKey.get(key)!, videoPath: match.videoUrl!, window: { start: c.in, end: c.out }, teams: { home: match.homeTeam.name, away: match.awayTeam.name } });
     }
     if (jobs.length === 0) return;
     for (const j of jobs) inflight.current.add(j.candidate.key);
@@ -104,16 +180,23 @@ export function useProjectFraming({
       inflight.current.delete(key);
       setFraming(new Set(inflight.current));
     };
+    const jobByKey = new Map(jobs.map((j) => [j.candidate.key, j]));
     void frameHighlightClips(jobs, {
       signal: abort.current.signal,
       onClip: (o) => {
         settle(o.key);
-        const c = candidateByKey.get(o.key)!;
+        const job = jobByKey.get(o.key)!;
         if (o.ok) {
-          const r = result(o, c);
+          const r = result(o, job.candidate);
           answers.set(o.key, r);
           failures.delete(o.key);
           systemRef.current((d) => applyToPlay(d, o.key, r));
+          // Kept for the next time, for anyone with this recording.
+          if (personKey) {
+            const keep: KeptFraming = { window: job.window, observation: o.clip.observation };
+            kept.get(`${job.videoPath}|${personKey}`)?.set(job.candidate.anchor.eventId, keep);
+            void fingerprintOf(job.videoPath).then((fv) => (fv ? saveHighlightFraming(fv.fingerprint, personKey, job.candidate.anchor.eventId, keep) : undefined)).catch(() => {});
+          }
         } else {
           failures.set(o.key, o.error);
           systemRef.current((d) => failPlay(d, o.key));
@@ -130,7 +213,7 @@ export function useProjectFraming({
         }
       }
     });
-  }, [doc, ready, matchById, candidateByKey, missingVideo, system]);
+  }, [doc, ready, personKey, matchById, candidateByKey, missingVideo, system, lookedUp]);
 
   return { framing, failure: (playKey) => (playKey ? (failures.get(playKey) ?? null) : null) };
 }

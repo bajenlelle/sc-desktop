@@ -122,14 +122,22 @@ export async function frameHighlight(
   });
   if (!res.ok) return res;
   const { observation, usage } = res.data;
+  return { ok: true, data: { ...framedFromObservation(times, observation, cropWFrac, shot), observation, usage } };
+}
+
+/**
+ * The pan, the tighter window and the check flag from an observation of frames taken at `times`: what a framing
+ * call gives, and what a framing kept from before (highlight-framings-db.ts) gives again without a call.
+ */
+export function framedFromObservation(
+  times: number[],
+  observation: ClipObservation,
+  cropWFrac: number,
+  shot: boolean,
+): Pick<FramedClip, "keyframes" | "window" | "check"> {
   return {
-    ok: true,
-    data: {
-      keyframes: observationToKeyframes(times, observation, cropWFrac, shot),
-      window: shot ? suggestedWindow(times, observation) : null,
-      check: needsCheck(observation, times.length),
-      observation,
-      usage,
-    },
+    keyframes: observationToKeyframes(times, observation, cropWFrac, shot),
+    window: shot ? suggestedWindow(times, observation) : null,
+    check: needsCheck(observation, times.length),
   };
 }
