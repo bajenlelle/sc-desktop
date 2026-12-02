@@ -614,7 +614,8 @@ export function cardName(item: HighlightCardItem): string {
   const c = item.card;
   if (c.type === "intro") return c.fields.name.trim() ? `Intro · ${c.fields.name.trim()}` : "Intro card";
   if (c.type === "text") return c.text.trim() || "Text card";
-  if (c.type === "potg") return "Player of the game";
+  if (c.type === "potg") return c.name.trim() ? `Player of the game · ${c.name.trim()}` : "Player of the game";
+  if (c.type === "result") return c.score ? `Result · ${c.score}` : "Result card";
   if (c.type === "end") return "End card";
   return c.type === "stats" ? "Stats card" : "Image";
 }

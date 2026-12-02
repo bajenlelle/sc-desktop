@@ -266,6 +266,55 @@ function paintIntro(ctx: CanvasRenderingContext2D, f: Frame, fields: Extract<Hig
   }
 }
 
+/** Lines of text centred on the card as one block: each its size, weight and colour, `gap` px after it. */
+function paintBlock(ctx: CanvasRenderingContext2D, f: Frame, lines: { text: string; px: number; weight: 400 | 700; color: string; gap: number }[]) {
+  ctx.fillStyle = CARD_BG;
+  ctx.fillRect(0, 0, f.W, f.H);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  const shown = lines.filter((l) => l.text.trim());
+  if (shown.length === 0) return;
+  // Baselines from the first line's; the block's middle on the card's (cap height ≈ 0.72 em, descent ≈ 0.22 em).
+  const ys: number[] = [];
+  let y = 0;
+  shown.forEach((l, i) => {
+    ys.push(y);
+    if (i < shown.length - 1) y += l.gap;
+  });
+  const top = -shown[0].px * 0.72;
+  const bottom = ys[ys.length - 1] + shown[shown.length - 1].px * 0.22;
+  const shift = f.H / 2 - (top + bottom) / 2;
+  shown.forEach((l, i) => {
+    ctx.fillStyle = l.color;
+    fit(ctx, l.text, l.weight, l.px, f.W * 0.84);
+    ctx.fillText(l.text, f.W / 2, ys[i] + shift);
+  });
+}
+
+/** Player of the game: the title small in the brand's cyan, the name large, their line, the game's result. */
+function paintPotg(ctx: CanvasRenderingContext2D, f: Frame, card: Extract<HighlightCard, { type: "potg" }>) {
+  const k = f.k;
+  paintBlock(ctx, f, [
+    { text: "Player of the game", px: 44 * k, weight: 700, color: "#22d3ee", gap: 120 * k },
+    { text: card.name, px: 100 * k, weight: 700, color: INK, gap: 100 * k },
+    { text: card.line, px: 56 * k, weight: 700, color: "#d7dee4", gap: 80 * k },
+    { text: card.result, px: 40 * k, weight: 400, color: MUTED, gap: 0 },
+  ]);
+}
+
+/** A game's result: the two teams and the score, the subject's team in full white, the other muted. */
+function paintResult(ctx: CanvasRenderingContext2D, f: Frame, card: Extract<HighlightCard, { type: "result" }>) {
+  const k = f.k;
+  const [h, a] = card.score.split(/[–-]/).map((x) => x.trim());
+  const won = card.ours && h && a ? (card.ours === "home" ? Number(h) > Number(a) : Number(a) > Number(h)) : null;
+  paintBlock(ctx, f, [
+    { text: won ? "Win" : "Final", px: 44 * k, weight: 700, color: won ? "#22d3ee" : MUTED, gap: 110 * k },
+    { text: card.home, px: 56 * k, weight: 700, color: card.ours === "away" ? MUTED : INK, gap: 150 * k },
+    { text: card.score, px: 140 * k, weight: 700, color: INK, gap: 110 * k },
+    { text: card.away, px: 56 * k, weight: 700, color: card.ours === "home" ? MUTED : INK, gap: 0 },
+  ]);
+}
+
 /** A card of the video as a full frame: the intro card, a card of text, or the end card. */
 export async function highlightCardPng(card: HighlightCard, format: HighlightFormat = "9:16"): Promise<string> {
   if (card.type === "end") return highlightEndCardPng(card.line, format);
@@ -274,9 +323,9 @@ export async function highlightCardPng(card: HighlightCard, format: HighlightFor
   const [c, ctx] = canvas(f);
   if (card.type === "intro") paintIntro(ctx, f, card.fields);
   else if (card.type === "text") paintTextCard(ctx, f, card.text);
-  else {
-    // Cards that come with the coach's version (result, player of the game, image) show as their text for now.
-    paintTextCard(ctx, f, card.type === "potg" ? `${card.name} · ${card.line}` : card.type === "stats" ? "Stats" : "");
-  }
+  else if (card.type === "potg") paintPotg(ctx, f, card);
+  else if (card.type === "result") paintResult(ctx, f, card);
+  // An image or a stats card has no painter yet (the plan leaves them out).
+  else paintTextCard(ctx, f, card.type === "stats" ? "Stats" : "");
   return blobToBase64(await canvasToBlob(c));
 }

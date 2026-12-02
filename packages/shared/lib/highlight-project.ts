@@ -25,7 +25,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { computeVideoTime } from "./clip-timing";
 import type { SlowRate, SlowSection } from "./clip-timeline";
 import { shiftKeyframes, type CropKeyframe } from "./crop-path";
-import { candidateWindow, eventWindow, type SubjectPlay } from "./highlight-games";
+import { candidateWindow, eventWindow, type SubjectPlay, type Who } from "./highlight-games";
 import { highlightOrder, pickHighlights, type HighlightCandidate } from "./highlight-picks";
 import { buildSequence, type SequenceItem } from "./highlight-sequence";
 import type { StatsCardSpec } from "./stats-card";
@@ -111,7 +111,9 @@ export type HighlightCard =
   | { type: "text"; text: string }
   | { type: "image"; path: string }
   | { type: "stats"; spec: StatsCardSpec }
-  | { type: "potg"; name: string; result: string; line: string; logoUrl?: string; photoKey?: string };
+  | { type: "potg"; name: string; result: string; line: string; logoUrl?: string; photoKey?: string }
+  /** A game's result: the teams and the final score, the subject's team marked when it's a team's video. */
+  | { type: "result"; home: string; away: string; score: string; ours?: "home" | "away" };
 
 export interface HighlightCardItem {
   kind: "card";
@@ -177,6 +179,10 @@ export interface ProjectGameInput {
   game: ProjectGame;
   syncPoint: SyncPoint | undefined;
   candidates: HighlightCandidate[];
+  /** The subject's line in the game ("22 pts · 6 reb", "Won 78–60"): what a Player of the game card says. */
+  line?: string;
+  /** The game's teams and final score ("78–60", home first), for a result card. */
+  result?: { home: string; away: string; score: string | null };
 }
 
 /** A clip around a suggested play, or null when the game's sync can't place it. */
@@ -235,6 +241,8 @@ export function customClip(
 /**
  * A new project with the preset's suggestion on its timeline: the best plays
  * of the games (oldest game first), best first and the second best last.
+ * A team recap keeps the game's order and ends on the result; a player of the
+ * game opens on their card; a recruiting tape on who the player is.
  * `framing` false starts every clip centred instead of waiting for framing.
  */
 export function createProject(args: {
@@ -249,10 +257,14 @@ export function createProject(args: {
   const syncOf = new Map(games.map((g) => [g.game.matchId, g.syncPoint]));
   const placeable = games.flatMap((g) => g.candidates.filter((c) => candidateWindow(c, g.syncPoint)));
   const keys = pickHighlights(placeable, { targetSeconds: defaults.targetSeconds, min: defaults.min, max: defaults.max });
-  const ordered = highlightOrder(placeable.filter((c) => keys.has(c.key)));
+  const picked = placeable.filter((c) => keys.has(c.key));
+  const ordered = args.preset === "team_recap" ? picked : highlightOrder(picked);
   const clips = ordered.flatMap((c) => clipFromCandidate(c, syncOf.get(c.matchId), args.framing, args.newId()) ?? []);
-  // A recruiting tape opens on who the player is.
-  const items: HighlightItem[] = args.preset === "recruiting" && args.subject.kind === "player" ? [introCard(args.subject, args.newId()), ...clips] : clips;
+  const first = games[0];
+  const items: HighlightItem[] = [...clips];
+  if (args.preset === "recruiting" && args.subject.kind === "player") items.unshift(introCard(args.subject, args.newId()));
+  if (args.preset === "potg" && args.subject.kind === "player" && first) items.unshift(potgCard(args.subject, first, args.newId()));
+  if (args.preset === "team_recap" && first?.result?.score) items.push(resultCard(first.result, args.subject, args.newId()));
   return {
     v: HIGHLIGHT_PROJECT_VERSION,
     format: defaults.format,
@@ -399,7 +411,7 @@ export function setMusic(doc: HighlightProjectDoc, music: HighlightMusic | null)
 // ── cards ──
 
 /** How long a new card shows, seconds. */
-export const CARD_SECONDS: Record<"intro" | "text", number> = { intro: 4, text: 3 };
+export const CARD_SECONDS: Record<"intro" | "text" | "potg" | "result", number> = { intro: 4, text: 3, potg: 3.5, result: 3 };
 /** How short and long a card may be, seconds. */
 export const CARD_MIN_SECONDS = 1;
 export const CARD_MAX_SECONDS = 10;
@@ -412,6 +424,29 @@ export function introCard(subject: Extract<HighlightSubject, { kind: "player" }>
     seconds: CARD_SECONDS.intro,
     card: { type: "intro", fields: { name: subject.name, ...(subject.number ? { number: subject.number } : {}), ...(subject.teamName ? { team: subject.teamName } : {}) } },
   };
+}
+
+/** The player of the game: their name, their line, the game's result. */
+export function potgCard(subject: Extract<HighlightSubject, { kind: "player" }>, game: Pick<ProjectGameInput, "line" | "result">, id: string): HighlightCardItem {
+  const r = game.result;
+  return {
+    kind: "card",
+    id,
+    seconds: CARD_SECONDS.potg,
+    card: {
+      type: "potg",
+      name: `${subject.number ? `#${subject.number} ` : ""}${subject.name}`,
+      line: game.line ?? "",
+      result: r?.score ? `${r.home} ${r.score} ${r.away}` : "",
+    },
+  };
+}
+
+/** A game's result, the subject's team marked. */
+export function resultCard(result: { home: string; away: string; score: string | null }, subject: HighlightSubject, id: string): HighlightCardItem {
+  const team = subject.teamName;
+  const ours = team === result.home ? "home" : team === result.away ? "away" : undefined;
+  return { kind: "card", id, seconds: CARD_SECONDS.result, card: { type: "result", home: result.home, away: result.away, score: result.score ?? "", ...(ours ? { ours } : {}) } };
 }
 
 export function textCard(id: string, text = ""): HighlightCardItem {
@@ -673,4 +708,9 @@ export function defaultProjectTitle(preset: HighlightPreset, games: readonly Pro
   if (preset === "mix") return games.length > 1 ? `Season mix · ${games.length} games` : `Season mix · ${game}`;
   if (preset === "recruiting") return games.length > 1 ? `Recruiting tape · ${games.length} games` : `Recruiting tape · ${game}`;
   return game;
+}
+
+/** Whose plays the project is about, as the game logic reads it (highlight-games.ts). */
+export function whoOf(subject: HighlightSubject): Who {
+  return subject.kind === "player" ? { kind: "player", personKey: subject.personKey } : { kind: "team", teamName: subject.teamName };
 }

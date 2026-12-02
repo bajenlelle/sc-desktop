@@ -139,6 +139,12 @@ describe("sidebarPages", () => {
 
   it("is only their playlists for a player in a club: no Teams row", () => {
     expect(sidebarPages(playerInClub)).toEqual(["go-my-playlists"]);
+    // Not even Highlights: a club's highlights are its staff's.
+    expect(sidebarPages({ ...playerInClub, highlights: true })).toEqual(["go-my-playlists"]);
+  });
+
+  it("has Highlights for a club's staff once the page is released", () => {
+    expect(sidebarPages({ ...coachInClub, highlights: true })).toEqual(["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams", "go-highlights"]);
   });
 });
 

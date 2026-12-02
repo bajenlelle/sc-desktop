@@ -21,6 +21,7 @@ import { frameHighlightClips, type FrameJob, type FrameOutcome } from "@/lib/hig
 import { findHighlightFramings, keptToResult, saveHighlightFraming, type KeptFraming } from "@/lib/highlight-framings-db";
 import { highlightFramingEnabled } from "@/lib/release-flags";
 import { computeVideoFingerprint, type FingerprintedVideo } from "@/lib/video-fingerprint";
+import { personKey as personKeyOf } from "@scoutable/shared/lib/events";
 
 /** Answers by play, for the session. */
 const answers = new Map<string, FramingResult>();
@@ -71,7 +72,6 @@ function failPlay(doc: HighlightProjectDoc, playKey: string): HighlightProjectDo
 
 export function useProjectFraming({
   doc,
-  personKey,
   matchById,
   candidateByKey,
   missingVideo,
@@ -80,7 +80,6 @@ export function useProjectFraming({
 }: {
   doc: HighlightProjectDoc | null;
   /** Whose plays these are (the feed's person id): kept framings are per player. */
-  personKey: string | null;
   matchById: ReadonlyMap<string, StoredMatch>;
   candidateByKey: ReadonlyMap<string, HighlightCandidate>;
   missingVideo: ReadonlySet<string>;
@@ -126,13 +125,16 @@ export function useProjectFraming({
     const toFrame: typeof framable = [];
     for (const c of framable) {
       const file = matchById.get(c.source.matchId)!.videoUrl!;
-      const lookupKey = `${file}|${personKey ?? ""}`;
-      if (personKey && !kept.has(lookupKey)) {
+      const candidate = candidateByKey.get(c.source.playKey!)!;
+      // Kept per recording and per player: the play's own (a team's video has many).
+      const pk = personKeyOf(candidate.anchor);
+      const lookupKey = `${file}|${pk ?? ""}`;
+      if (pk && !kept.has(lookupKey)) {
         waiting = true;
         if (!looking.has(lookupKey)) {
           looking.add(lookupKey);
           void fingerprintOf(file)
-            .then((fv) => (fv ? findHighlightFramings(fv.fingerprint, personKey) : null))
+            .then((fv) => (fv ? findHighlightFramings(fv.fingerprint, pk) : null))
             .catch(() => null)
             .then((found) => {
               kept.set(lookupKey, found);
@@ -142,7 +144,6 @@ export function useProjectFraming({
         }
         continue;
       }
-      const candidate = candidateByKey.get(c.source.playKey!)!;
       const hit = kept.get(lookupKey)?.get(candidate.anchor.eventId);
       const fv = fingerprinted.get(file);
       if (hit && fv) {
@@ -193,10 +194,11 @@ export function useProjectFraming({
           failures.delete(o.key);
           systemRef.current((d) => applyToPlay(d, o.key, r));
           // Kept for the next time, for anyone with this recording.
-          if (personKey) {
+          const pk = personKeyOf(job.candidate.anchor);
+          if (pk) {
             const keep: KeptFraming = { window: job.window, observation: o.clip.observation };
-            kept.get(`${job.videoPath}|${personKey}`)?.set(job.candidate.anchor.eventId, keep);
-            void fingerprintOf(job.videoPath).then((fv) => (fv ? saveHighlightFraming(fv.fingerprint, personKey, job.candidate.anchor.eventId, keep) : undefined)).catch(() => {});
+            kept.get(`${job.videoPath}|${pk}`)?.set(job.candidate.anchor.eventId, keep);
+            void fingerprintOf(job.videoPath).then((fv) => (fv ? saveHighlightFraming(fv.fingerprint, pk, job.candidate.anchor.eventId, keep) : undefined)).catch(() => {});
           }
         } else {
           failures.set(o.key, o.error);
@@ -214,7 +216,7 @@ export function useProjectFraming({
         }
       }
     });
-  }, [doc, ready, personKey, matchById, candidateByKey, missingVideo, system, lookedUp]);
+  }, [doc, ready, matchById, candidateByKey, missingVideo, system, lookedUp]);
 
   return { framing, failure: (playKey) => (playKey ? (failures.get(playKey) ?? null) : null) };
 }

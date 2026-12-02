@@ -4,7 +4,7 @@
  * (its shape, its length against the kind's aim, cards to add).
  */
 import type { ReactNode } from "react";
-import { AlertTriangle, Copy, IdCard, Maximize2, Minus, Plus, RotateCcw, Trash2, Type } from "lucide-react";
+import { AlertTriangle, Award, Copy, IdCard, Maximize2, Minus, Plus, RotateCcw, Trash2, Trophy, Type } from "lucide-react";
 import {
   CARD_MAX_SECONDS,
   CARD_MIN_SECONDS,
@@ -144,6 +144,13 @@ const INTRO_FIELDS: { key: Exclude<keyof IntroFields, "photoKey">; label: string
 ];
 const seconds1 = (s: number) => `${(Math.round(s * 10) / 10).toFixed(1)} s`;
 
+const CARD_TITLES: Partial<Record<HighlightCard["type"], [string, string]>> = {
+  intro: ["Intro card", "Who you are, before the first clip"],
+  text: ["Text card", "A full frame of your own words"],
+  potg: ["Player of the game", "Their name, their line and the result"],
+  result: ["Result card", "The teams and the final score"],
+};
+
 export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove }: {
   item: HighlightCardItem;
   onCard: (card: HighlightCard) => void;
@@ -155,8 +162,8 @@ export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove }
   return (
     <div className="flex flex-col" aria-label="Card">
       <div className="px-3 pt-3 pb-2">
-        <p className="truncate text-sm font-medium">{card.type === "intro" ? "Intro card" : card.type === "text" ? "Text card" : "Card"}</p>
-        <p className="truncate text-xs text-muted-foreground">{card.type === "intro" ? "Who you are, before the first clip" : "A full frame of your own words"}</p>
+        <p className="truncate text-sm font-medium">{CARD_TITLES[card.type]?.[0] ?? "Card"}</p>
+        <p className="truncate text-xs text-muted-foreground">{CARD_TITLES[card.type]?.[1] ?? ""}</p>
       </div>
       {card.type === "intro" && (
         <Section title="On the card">
@@ -172,6 +179,34 @@ export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove }
             </label>
           ))}
           <p className="text-xs text-muted-foreground">Coaches look for name, number, position, height, class and how to reach you.</p>
+        </Section>
+      )}
+      {card.type === "potg" && (
+        <Section title="On the card">
+          {([
+            ["name", "Name", "#7 Your name"],
+            ["line", "Line", "22 pts · 6 reb"],
+            ["result", "Result", "Home 70–60 Away"],
+          ] as const).map(([key, label, placeholder]) => (
+            <label key={key} className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{label}</span>
+              <CommitInput label={label} value={card[key]} placeholder={placeholder} onCommit={(v) => onCard({ ...card, [key]: v.trim() })} />
+            </label>
+          ))}
+        </Section>
+      )}
+      {card.type === "result" && (
+        <Section title="On the card">
+          {([
+            ["home", "Home", "Home team"],
+            ["score", "Score", "70–60"],
+            ["away", "Away", "Away team"],
+          ] as const).map(([key, label, placeholder]) => (
+            <label key={key} className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-center gap-2 text-sm">
+              <span className="text-muted-foreground">{label}</span>
+              <CommitInput label={label} value={card[key]} placeholder={placeholder} onCommit={(v) => onCard({ ...card, [key]: v.trim() })} />
+            </label>
+          ))}
         </Section>
       )}
       {card.type === "text" && (
@@ -200,7 +235,7 @@ const FORMATS: { value: HighlightFormat; label: string }[] = [
   { value: "16:9", label: "Wide 16:9" },
 ];
 
-export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddText, children }: {
+export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddPotg, onAddResult, onAddText, children }: {
   doc: HighlightProjectDoc;
   seconds: number;
   clips: number;
@@ -210,6 +245,10 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
   onFormat: (format: HighlightFormat) => void;
   /** Null when the video has an intro card already, or its subject is a team. */
   onAddIntro: (() => void) | null;
+  /** Null when the video has one already, or its subject is a team. */
+  onAddPotg: (() => void) | null;
+  /** Null when the video has one already. */
+  onAddResult: (() => void) | null;
   onAddText: () => void;
   /** Sound and music, before the tips. */
   children?: ReactNode;
@@ -239,6 +278,8 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
       <Section title="Cards">
         <div className="flex flex-wrap gap-1.5">
           {onAddIntro && <Button variant="outline" size="xs" onClick={onAddIntro}><IdCard />Intro card</Button>}
+          {onAddPotg && <Button variant="outline" size="xs" onClick={onAddPotg}><Award />Player of the game</Button>}
+          {onAddResult && <Button variant="outline" size="xs" onClick={onAddResult}><Trophy />Result</Button>}
           <Button variant="outline" size="xs" onClick={onAddText}><Type />Text card</Button>
         </div>
         <p className="text-xs text-muted-foreground">A text card goes in after the clip at the playhead.</p>

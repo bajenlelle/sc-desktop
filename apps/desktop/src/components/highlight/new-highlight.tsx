@@ -1,24 +1,48 @@
 /**
- * New highlight: what kind of video, which games, and whose plays (the account's own player, asked once). Create
+ * New highlight: what kind of video, which games, and whose plays: in a personal space the account's own player
+ * (asked once), in a club the team or one of its players (`ClubWho`). The kinds offered follow the subject. Create
  * makes the project with the kind's suggestion on its timeline and opens it.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import { bestGameId, type MyGame } from "@scoutable/shared/lib/highlight-games";
+import { bestGameId, type GamePlayer, type MyGame } from "@scoutable/shared/lib/highlight-games";
 import { PRESETS, type HighlightPreset } from "@scoutable/shared/lib/highlight-project";
 import type { MyPlayer } from "@scoutable/shared/lib/my-player-db";
 import { formatDate } from "@/components/highlight/highlight-parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GroupedList, GroupHeader, GroupRow } from "@/components/ui/group";
+import { PopUpButton } from "@/components/ui/pop-up-button";
 import { cn } from "@/lib/utils";
 
-/** The kinds a player makes. Team recap and player of the game come with the coach's version. */
-const KINDS: { preset: HighlightPreset; label: string; description: string }[] = [
+export interface KindOption {
+  preset: HighlightPreset;
+  label: string;
+  description: string;
+}
+
+/** The kinds a player makes of their own plays (a personal space). */
+export const PLAYER_KINDS: KindOption[] = [
   { preset: "game_recap", label: "Game recap", description: "Your best plays from one game, about 30 s" },
   { preset: "single_play", label: "Single play", description: "One play, for a quick post" },
   { preset: "mix", label: "Season mix", description: "Your best plays from several games, about a minute" },
   { preset: "recruiting", label: "Recruiting tape", description: "Wide 16:9 with an intro card, for coaches and scouts" },
+];
+
+/** The kinds a coach makes of one of their players. */
+export const CLUB_PLAYER_KINDS: KindOption[] = [
+  { preset: "potg", label: "Player of the game", description: "Their card, then their best plays from one game" },
+  { preset: "game_recap", label: "Game recap", description: "Their best plays from one game, about 30 s" },
+  { preset: "single_play", label: "Single play", description: "One play, for a quick post" },
+  { preset: "mix", label: "Season mix", description: "Their best plays from several games, about a minute" },
+  { preset: "recruiting", label: "Recruiting tape", description: "Wide 16:9 with an intro card, for coaches and scouts" },
+];
+
+/** The kinds a coach makes of the whole team. */
+export const TEAM_KINDS: KindOption[] = [
+  { preset: "team_recap", label: "Team recap", description: "The team's best plays from one game, in order, ending on the result" },
+  { preset: "mix", label: "Season mix", description: "The team's best plays from several games, about a minute" },
+  { preset: "single_play", label: "Single play", description: "One play, for a quick post" },
 ];
 
 export interface NewHighlightChoice {
@@ -35,6 +59,8 @@ function Mark({ on, round }: { on: boolean; round: boolean }) {
 }
 
 export function NewHighlightForm({
+  kinds = PLAYER_KINDS,
+  who,
   player,
   mine,
   missingVideo,
@@ -43,16 +69,21 @@ export function NewHighlightForm({
   onCreate,
   onCancel,
 }: {
-  player: MyPlayer;
+  kinds?: KindOption[];
+  /** Whose plays, chosen above the kinds (a club's team or player); without it the player's own, below. */
+  who?: ReactNode;
+  player?: MyPlayer;
   mine: MyGame[];
   missingVideo: ReadonlySet<string>;
   creating: boolean;
-  onChangePlayer: () => void;
+  onChangePlayer?: () => void;
   onCreate: (choice: NewHighlightChoice) => void;
   onCancel?: () => void;
 }) {
   const usable = useMemo(() => mine.filter((g) => g.synced && g.candidates.length > 0 && !missingVideo.has(g.id)), [mine, missingVideo]);
-  const [preset, setPreset] = useState<HighlightPreset>("game_recap");
+  const [picked0, setPreset] = useState<HighlightPreset>(kinds[0].preset);
+  // A subject that changed may not offer the kind picked: the first it offers then.
+  const preset = kinds.some((k) => k.preset === picked0) ? picked0 : kinds[0].preset;
   const many = PRESETS[preset].games === "many";
   const [picked, setPicked] = useState<Set<string>>(new Set());
 
@@ -77,10 +108,11 @@ export function NewHighlightForm({
   const chosen = usable.filter((g) => picked.has(g.id));
   return (
     <div className="flex flex-col gap-6">
+      {who}
       <section>
         <GroupHeader title="Kind" />
         <GroupedList aria-label="Kind">
-          {KINDS.map((k) => (
+          {kinds.map((k) => (
             <GroupRow
               key={k.preset}
               onClick={() => setPreset(k.preset)}
@@ -119,11 +151,15 @@ export function NewHighlightForm({
       </section>
 
       <div className="flex items-center justify-between gap-3 px-1">
-        <p className="min-w-0 truncate text-sm">
-          <span className="text-muted-foreground">Your plays as </span>
-          <span className="font-medium">{player.number ? `#${player.number} ` : ""}{player.name}</span>
-          <Button variant="link" size="sm" className="ml-1 h-auto p-0 align-baseline" onClick={onChangePlayer}>Change</Button>
-        </p>
+        {player ? (
+          <p className="min-w-0 truncate text-sm">
+            <span className="text-muted-foreground">Your plays as </span>
+            <span className="font-medium">{player.number ? `#${player.number} ` : ""}{player.name}</span>
+            {onChangePlayer && <Button variant="link" size="sm" className="ml-1 h-auto p-0 align-baseline" onClick={onChangePlayer}>Change</Button>}
+          </p>
+        ) : (
+          <span />
+        )}
         <div className="flex shrink-0 gap-2">
           {onCancel && <Button variant="outline" onClick={onCancel}>Cancel</Button>}
           <Button disabled={chosen.length === 0 || creating} onClick={() => onCreate({ preset, gameIds: chosen.map((g) => g.id) })}>
@@ -132,5 +168,66 @@ export function NewHighlightForm({
         </div>
       </div>
     </div>
+  );
+}
+
+/** A club's choice of whose plays: one of the teams in its games, and the whole team or one of its players. */
+export function ClubWho({
+  teams,
+  team,
+  onTeam,
+  players,
+  playerKey,
+  onPlayer,
+}: {
+  teams: { name: string; games: number }[];
+  team: string;
+  onTeam: (name: string) => void;
+  players: GamePlayer[];
+  /** Null: the whole team. */
+  playerKey: string | null;
+  onPlayer: (personKey: string | null) => void;
+}) {
+  return (
+    <section>
+      <GroupHeader title="Who" />
+      <GroupedList aria-label="Who">
+        <GroupRow
+          label="Team"
+          trailing={
+            <PopUpButton
+              aria-label="Team"
+              value={team}
+              onValueChange={onTeam}
+              options={teams.map((t) => ({ value: t.name, label: t.name, description: t.games === 1 ? "1 game" : `${t.games} games` }))}
+              variant="field"
+              size="sm"
+              align="end"
+            />
+          }
+        />
+        <GroupRow
+          label="Plays of"
+          trailing={
+            <PopUpButton
+              aria-label="Plays of"
+              value={playerKey ?? "team"}
+              onValueChange={(v) => onPlayer(v === "team" ? null : v)}
+              options={[
+                { value: "team", label: "The whole team" },
+                ...players.map((p) => ({
+                  value: p.personId,
+                  label: `${p.number ? `#${p.number} ` : ""}${p.name}`,
+                  description: p.games === 1 ? "1 game" : `${p.games} games`,
+                })),
+              ]}
+              variant="field"
+              size="sm"
+              align="end"
+            />
+          }
+        />
+      </GroupedList>
+    </section>
   );
 }

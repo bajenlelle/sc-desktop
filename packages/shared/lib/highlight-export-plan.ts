@@ -126,13 +126,14 @@ export const KIND_OVERLAYS: Record<HighlightPreset, { hook: boolean; labels: boo
   mix: { hook: true, labels: false },
   recruiting: { hook: false, labels: false },
   team_recap: { hook: false, labels: true },
-  potg: { hook: true, labels: false },
+  // The card says who and how; the plays are labelled.
+  potg: { hook: false, labels: true },
 };
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 /** The cards the video has painters for; an image or a stats card is left out until it has one. */
-export const PAINTED_CARDS: ReadonlySet<HighlightCard["type"]> = new Set(["intro", "text", "potg"]);
+export const PAINTED_CARDS: ReadonlySet<HighlightCard["type"]> = new Set(["intro", "text", "potg", "result"]);
 
 export function resolveProject(
   doc: HighlightProjectDoc,
@@ -173,7 +174,8 @@ export function resolveProject(
     const graphic: ClipGraphic = item.graphic ?? (item.hideAuto ? "none" : byKind);
     let overlay: HighlightOverlay | null = null;
     if (graphic === "hook") overlay = hookOverlay(candidate, game, ctx.player);
-    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate);
+    // A team's video says whose play it is.
+    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate, { withPlayer: doc.subject.kind === "team" });
     // The user's own words for the hook or the label.
     const own = (item.texts ?? []).find((x) => (overlay?.kind === "hook" ? x.role === "hook" : x.role === "label"));
     if (overlay && own?.text.trim()) {
