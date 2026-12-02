@@ -8,7 +8,7 @@
  *   - stills and video probes are answered in the page (grab_frames and probe_video).
  * Framing is off in headless runs (playwright.config.ts). The first test turns it on and answers the
  * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
- * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting.
+ * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting, -timeline.
  */
 import type { Page } from "@playwright/test";
 import { expect, shot, test, waitForQuiet } from "../helpers";
@@ -191,9 +191,8 @@ test("highlights: a highlight is saved as it's edited, comes back, undoes and is
   await expect(page.getByRole("button", { name: "Create video" })).toBeEnabled();
 
   // Remove one, add one from More plays: two steps.
-  const first = tiles(page).first();
-  await first.hover();
-  await first.getByRole("button", { name: "Remove from the video" }).click();
+  await tiles(page).first().getByRole("button").first().click();
+  await page.keyboard.press("Delete");
   await expect(tiles(page)).toHaveCount(n - 1);
   await page.getByRole("region", { name: "Plays" }).getByRole("button", { name: /^Add / }).first().click();
   await expect(tiles(page)).toHaveCount(n);
@@ -286,4 +285,51 @@ test("highlights: the editor selects, trims, reframes by dragging the picture, d
   const cutClip = stored().items.find((i) => i.trimmed && i.crop.mode === "centre")!;
   expect(cutClip.out - cutClip.in).toBeCloseTo(3, 1);
   expect(framed(), "nothing was sent to be framed").toBe(0);
+});
+
+test("highlights: the timeline trims a clip by its end and splits it at the playhead", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  const n = await tiles(page).count();
+  const stored = () => [...store.rows.values()][0]?.content as unknown as { items: Array<{ id: string; in: number; out: number; source: { playKey: string | null } }> };
+  const pps = Number(await page.locator("[data-pps]").getAttribute("data-pps"));
+  expect(pps).toBeGreaterThan(0);
+
+  // Select the first clip, then drag its end 40 px to the right: the clip is 40 px of seconds longer.
+  const first = tiles(page).first();
+  const id = (await first.getAttribute("data-clip-id"))!;
+  await first.getByRole("button").first().click();
+  const before = stored().items.find((i) => i.id === id)!;
+  const end = first.getByRole("slider", { name: /^End of / });
+  const box = (await end.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(() => stored().items.find((i) => i.id === id)?.out ?? 0, { message: "the longer end is saved", timeout: 10_000 }).toBeGreaterThan(before.out + 30 / pps);
+  const trimmed = stored().items.find((i) => i.id === id)!;
+  expect(trimmed.out).toBeLessThan(before.out + 50 / pps);
+  expect(trimmed.in).toBe(before.in);
+
+  // Click in the middle of the clip (the playhead goes there) and split it with S.
+  const block = first.getByRole("button").first();
+  const b2 = (await block.boundingBox())!;
+  await page.mouse.click(b2.x + b2.width / 2, b2.y + b2.height / 2);
+  await page.keyboard.press("s");
+  await expect(tiles(page)).toHaveCount(n + 1);
+  await expect.poll(() => stored().items.length, { message: "the split is saved", timeout: 10_000 }).toBe(n + 1);
+  const [a, b] = stored().items;
+  expect(a.id).toBe(id);
+  expect(b.source.playKey).toBe(a.source.playKey);
+  expect(b.in).toBeCloseTo(a.out, 6);
+  expect(a.in).toBe(trimmed.in);
+  expect(b.out).toBe(trimmed.out);
+  await shot(page, name("timeline"));
+
+  // ⌘Z puts it back in one piece.
+  await page.keyboard.press("Meta+z");
+  await expect(tiles(page)).toHaveCount(n);
 });

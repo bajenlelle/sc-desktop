@@ -7,7 +7,7 @@
  *
  * Everything edits the saved project (lib/use-highlight-project.ts), each change a step of ⌘Z / ⇧⌘Z, saved a moment
  * later. Clips are framed with Claude as they come (lib/use-project-framing.ts) and centred until then. The
- * timeline with trim handles replaces the row of clips in step 5.
+ * timeline (components/highlight/timeline.tsx) moves, trims, splits and zooms (step 5).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -33,15 +33,16 @@ import {
   trimClip,
   type HighlightClipItem,
 } from "@scoutable/shared/lib/highlight-project";
-import { buildSequence } from "@scoutable/shared/lib/highlight-sequence";
+import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
+import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { upsertKeyframe } from "@/components/crop-editor";
 import { EmptyState } from "@/components/empty-state";
 import { ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
-import { ClipStrip } from "@/components/highlight/clip-strip";
 import { MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
 import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
+import { Timeline } from "@/components/highlight/timeline";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
 import { Page } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
@@ -276,6 +277,35 @@ export function HighlightProjectPage() {
   };
   const canFill = [...candidateByKey.keys()].some((k) => !inProject.has(k));
 
+  // How long each game's video is: how far a clip's end may be dragged.
+  const [durations, setDurations] = useState<ReadonlyMap<string, number>>(new Map());
+  useEffect(() => {
+    let cancelled = false;
+    for (const m of projectGames) {
+      if (!m.videoUrl || g.missingVideo.has(m.id) || durations.has(m.id)) continue;
+      probeVideo(m.videoUrl)
+        .then((probe) => !cancelled && setDurations((d) => new Map(d).set(m.id, probe.durationMs / 1000)))
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+    // Each game once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectGames, g.missingVideo]);
+
+  /** The clip under the playhead cut in two there. */
+  const split = useCallback(() => {
+    const at = locate(projectSequence, player.time());
+    if (!at || at.span.kind !== "play" || at.source === null) return;
+    const itemId = at.span.itemId;
+    const source = at.source;
+    const second = newId();
+    p.edit("Split clip", (d) => splitClip(d, itemId, source, second));
+    setSelected(itemId);
+    trackEvent("highlight_clip_split");
+  }, [projectSequence, player, p]);
+
   useKeyScope("highlight-project");
   useHotkeys("highlight-project", (e) => {
     const mod = e.metaKey || e.ctrlKey;
@@ -286,6 +316,9 @@ export function HighlightProjectPage() {
       else if (k === "y" && !IS_MACOS && !e.shiftKey) done = p.redo();
       else if (k === "d" && selected && !cutting) {
         duplicate(selected);
+        done = true;
+      } else if (k === "b" && !cutting) {
+        split();
         done = true;
       }
       if (done) e.preventDefault();
@@ -305,6 +338,10 @@ export function HighlightProjectPage() {
       case "l":
       case "L":
         player.play();
+        return;
+      case "s":
+      case "S":
+        if (!cutting) split();
         return;
       case "j":
       case "J":
@@ -535,18 +572,23 @@ export function HighlightProjectPage() {
           {clips.length === 0 ? (
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">No clips in the video. Add plays from the list on the left.</p>
           ) : (
-            <ClipStrip
+            <Timeline
               clips={clips}
-              playOf={(k) => (k ? playByKey.get(k) : undefined)}
-              matchById={matchById}
-              missingVideo={g.missingVideo}
-              framing={framing.framing}
+              sequence={projectSequence}
+              player={player}
               selected={selected}
               playing={!cutting && snapshot.spanKind !== "card" ? snapshot.itemId : null}
               vertical={vertical}
+              matchById={matchById}
+              missingVideo={g.missingVideo}
+              playOf={(k) => (k ? playByKey.get(k) : undefined)}
+              framing={framing.framing}
+              sourceDuration={(id) => durations.get(id)}
+              inactive={!!cutting}
+              onSelect={setSelected}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
-              onSelect={select}
-              onRemove={remove}
+              onTrim={(id, ends) => p.edit("Trim clip", (d) => trimClip(d, id, ends))}
+              onSplit={split}
             />
           )}
         </div>
