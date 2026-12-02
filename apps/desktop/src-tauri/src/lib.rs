@@ -53,6 +53,10 @@ enum ExportSegment {
     Image {
         png_base64: String,
         duration_seconds: f64,
+        /// The card carries the brand itself (a highlight's end card): when it
+        /// is the last segment, the watermark stops before it.
+        #[serde(default)]
+        unmarked: bool,
     },
 }
 
@@ -603,6 +607,7 @@ fn check_music(m: &MusicTrack) -> Result<(), String> {
 }
 
 /// concat_args, with a song mixed under the joined sound.
+#[cfg(test)]
 fn concat_args_with(
     inputs: &[String],
     watermark_png: Option<&str>,
@@ -611,7 +616,23 @@ fn concat_args_with(
     out: &str,
     music: Option<&MusicTrack>,
 ) -> Vec<String> {
+    concat_args_full(inputs, watermark_png, vertical, rate, out, music, false)
+}
+
+/// concat_args_with; `unmarked_tail` leaves the watermark off the last
+/// segment (an end card that shows the brand itself): the others are joined
+/// and marked, then the last is joined on, so the mark stops on its frame.
+fn concat_args_full(
+    inputs: &[String],
+    watermark_png: Option<&str>,
+    vertical: bool,
+    rate: &str,
+    out: &str,
+    music: Option<&MusicTrack>,
+    unmarked_tail: bool,
+) -> Vec<String> {
     let n = inputs.len();
+    let unmarked_tail = unmarked_tail && watermark_png.is_some() && n > 1;
     let mut args: Vec<String> = vec!["-y".to_string()];
     for p in inputs {
         args.push("-i".to_string());
@@ -629,16 +650,25 @@ fn concat_args_with(
     // With a song, the joined sound is mixed with it before it's the output's.
     let joined = if music.is_some() { "[ga]" } else { "[outa]" };
     let mut filter = String::new();
-    for i in 0..n {
+    let marked = if unmarked_tail { n - 1 } else { n };
+    for i in 0..marked {
         filter.push_str(&format!("[{i}:v:0][{i}:a:0]"));
     }
     if watermark_png.is_some() {
         // Vertical: bottom-center, lifted 700px — TikTok/Reels UI covers the
         // bottom ~35% and the right edge, where the 16:9 position would hide.
         let overlay_pos = if vertical { "(W-w)/2:H-h-700" } else { "W-w-24:H-h-48" };
-        filter.push_str(&format!(
-            "concat=n={n}:v=1:a=1[cv]{joined};[cv][{n}:v]overlay={overlay_pos}[outv]"
-        ));
+        if unmarked_tail {
+            let last = n - 1;
+            filter.push_str(&format!(
+                "concat=n={marked}:v=1:a=1[cv][ca];[cv][{n}:v]overlay={overlay_pos}[mv];\
+                 [mv][ca][{last}:v:0][{last}:a:0]concat=n=2:v=1:a=1[outv]{joined}"
+            ));
+        } else {
+            filter.push_str(&format!(
+                "concat=n={n}:v=1:a=1[cv]{joined};[cv][{n}:v]overlay={overlay_pos}[outv]"
+            ));
+        }
     } else {
         filter.push_str(&format!("concat=n={n}:v=1:a=1[outv]{joined}"));
     }
@@ -958,7 +988,7 @@ async fn export_playlist(
                 let _ = std::fs::remove_file(&png_path);
                 result?
             }
-            ExportSegment::Image { png_base64, duration_seconds } => {
+            ExportSegment::Image { png_base64, duration_seconds, .. } => {
                 let bytes = decode_card_png(png_base64, vertical)?;
                 let png_path = temp.track(std::env::temp_dir().join(format!("sc_card_{}_{}.png", timestamp, i)));
                 std::fs::write(&png_path, &bytes)
@@ -1001,13 +1031,15 @@ async fn export_playlist(
     // file (ffmpeg -y would truncate an existing one at once).
     let target = std::path::PathBuf::from(&output_path);
     let partial = temp.track(partial_output_path(&target));
-    let concat_args = concat_args_with(
+    let unmarked_tail = matches!(segments.last(), Some(ExportSegment::Image { unmarked: true, .. }));
+    let concat_args = concat_args_full(
         &inputs,
         with_watermark.then(|| watermark_png.to_str().unwrap()),
         vertical,
         &rate,
         partial.to_str().ok_or("Output path is not valid UTF-8")?,
         music.as_ref(),
+        unmarked_tail,
     );
     let result = run_ffmpeg(&app, &concat_args, job).await?;
     if !result.success {
@@ -2311,7 +2343,7 @@ mod tests {
     fn image_segment_deserializes_from_the_app() {
         let json = r#"[{"kind":"image","png_base64":"AAAA","duration_seconds":5.0}]"#;
         let segments: Vec<ExportSegment> = serde_json::from_str(json).unwrap();
-        assert!(matches!(&segments[0], ExportSegment::Image { png_base64, duration_seconds }
+        assert!(matches!(&segments[0], ExportSegment::Image { png_base64, duration_seconds, .. }
             if png_base64 == "AAAA" && (*duration_seconds - 5.0).abs() < f64::EPSILON));
     }
 
@@ -2440,6 +2472,37 @@ mod tests {
         let args = concat_args_with(&inputs, Some("/tmp/wm.png"), true, "25", "/out.mp4", Some(&song()));
         let graph = arg_after(&args, "-filter_complex");
         assert!(graph.starts_with("[0:v:0][0:a:0]concat=n=1:v=1:a=1[cv][ga];[cv][1:v]overlay=(W-w)/2:H-h-700[outv];[2:a:0]atrim"), "{graph}");
+    }
+
+    #[test]
+    fn an_unmarked_end_card_is_joined_after_the_watermark() {
+        let inputs = ["/tmp/a.mp4".to_string(), "/tmp/b.mp4".to_string(), "/tmp/end.mp4".to_string()];
+        let args = concat_args_full(&inputs, Some("/tmp/wm.png"), true, "25", "/out.mp4", Some(&song()), true);
+        let graph = arg_after(&args, "-filter_complex");
+        assert!(
+            graph.starts_with(
+                "[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[cv][ca];[cv][3:v]overlay=(W-w)/2:H-h-700[mv];\
+                 [mv][ca][2:v:0][2:a:0]concat=n=2:v=1:a=1[outv][ga];[4:a:0]atrim"
+            ),
+            "{graph}"
+        );
+        // Without a watermark, or with one segment, nothing changes.
+        assert_eq!(
+            concat_args_full(&inputs, None, true, "25", "/out.mp4", None, true),
+            concat_args_with(&inputs, None, true, "25", "/out.mp4", None)
+        );
+        let one = ["/tmp/a.mp4".to_string()];
+        assert_eq!(
+            concat_args_full(&one, Some("/tmp/wm.png"), true, "25", "/out.mp4", None, true),
+            concat_args_with(&one, Some("/tmp/wm.png"), true, "25", "/out.mp4", None)
+        );
+    }
+
+    #[test]
+    fn an_image_segment_reads_its_unmarked_flag() {
+        let segments: Vec<ExportSegment> = serde_json::from_str(r#"[{"kind":"image","png_base64":"AAAA","duration_seconds":2.0,"unmarked":true},{"kind":"image","png_base64":"AAAA","duration_seconds":2.0}]"#).unwrap();
+        assert!(matches!(segments[0], ExportSegment::Image { unmarked: true, .. }));
+        assert!(matches!(segments[1], ExportSegment::Image { unmarked: false, .. }));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { videoFileName } from "@scoutable/shared/lib/file-name";
 import type { PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -114,7 +115,8 @@ export type ExportSegment =
     }
   | { kind: 'text'; text: string; durationSeconds: number; card?: StatsCardSpec }
   /** A still the app drew (base64 PNG, the export's size), shown for a while: a highlight's end card. */
-  | { kind: 'image'; pngBase64: string; durationSeconds: number };
+  /** `unmarked`: a card that shows the brand itself (a highlight's end card): no watermark over it when it's last. */
+  | { kind: 'image'; pngBase64: string; durationSeconds: number; unmarked?: boolean };
 
 // Legacy interface kept for callers that haven't migrated yet
 export interface ExportItem {
@@ -143,7 +145,7 @@ type RustSegment =
       volume?: number;
     }
   | { kind: 'text'; text: string; duration_seconds: number }
-  | { kind: 'image'; png_base64: string; duration_seconds: number };
+  | { kind: 'image'; png_base64: string; duration_seconds: number; unmarked?: boolean };
 
 /** A segment that plays a video: a playlist's clip or a project's stretch. */
 type VideoSegment = Extract<ExportSegment, { kind: 'clip' | 'range' }>;
@@ -358,7 +360,7 @@ async function buildRustSegments(
   const rustSegments: RustSegment[] = segments
     .map((seg): RustSegment | null => {
       if (seg.kind === 'text') return cards.get(seg) ?? null;
-      if (seg.kind === 'image') return { kind: 'image', png_base64: seg.pngBase64, duration_seconds: seg.durationSeconds };
+      if (seg.kind === 'image') return { kind: 'image', png_base64: seg.pngBase64, duration_seconds: seg.durationSeconds, ...(seg.unmarked ? { unmarked: true } : {}) };
       const at = placed.get(seg);
       if (!at) return null;
       const { start, end, timeline, pngs } = at;
@@ -456,7 +458,7 @@ export async function exportPlaylist(
   await assertClipsWithinVideos(rustSegments);
 
   const outputPath = await save({
-    defaultPath: `${playlistName.replace(/[^a-z0-9]/gi, "_")}${vertical ? "_vertical" : ""}.mp4`,
+    defaultPath: videoFileName(playlistName, { vertical }),
     filters: [{ name: "MP4 Video", extensions: ["mp4"] }],
   });
   if (!outputPath) return null; // user cancelled
