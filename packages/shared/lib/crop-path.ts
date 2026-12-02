@@ -304,7 +304,20 @@ export interface RecordSample {
 }
 
 /** How far a recorded pass may stray from the hand's samples, of the frame's width. */
-export const RECORD_TOLERANCE = 0.006;
+export const RECORD_TOLERANCE = 0.012;
+/** The closest two points of a recorded pass may be, seconds: fewer points to see and to edit. */
+export const RECORD_MIN_GAP = 0.12;
+
+/** Points no closer than `gap` seconds apart (the first and last always kept). */
+function spaced(points: CropKeyframe[], gap: number): CropKeyframe[] {
+  if (points.length <= 2) return points;
+  const out: CropKeyframe[] = [points[0]];
+  for (let i = 1; i < points.length - 1; i++) if (points[i].t - out[out.length - 1].t >= gap) out.push(points[i]);
+  const last = points[points.length - 1];
+  if (last.t - out[out.length - 1].t < gap && out.length > 1) out.pop();
+  out.push(last);
+  return out;
+}
 
 /** One Euro filter (Casiez et al.): steady when the hand is slow, quick when it moves fast. */
 export function smoothSamples(samples: { t: number; cx: number }[], minCutoff = 1.2, beta = 0.6): { t: number; cx: number }[] {
@@ -357,9 +370,12 @@ export function recordPass(keyframes: CropKeyframe[] | undefined, samples: Recor
     if (st.length === 0) continue;
     const from = st[0].t;
     const to = st[st.length - 1].t;
-    const path = thinPoints(
-      smoothSamples(st).map((p) => ({ t: r3(p.t), cx: r4(p.cx) })),
-      RECORD_TOLERANCE,
+    const path = spaced(
+      thinPoints(
+        smoothSamples(st).map((p) => ({ t: r3(p.t), cx: r4(p.cx) })),
+        RECORD_TOLERANCE,
+      ),
+      RECORD_MIN_GAP,
     );
     // The old path where the hand let go, so the curve picks up from there.
     const before = kfs.length ? { t: r3(from - 0.15), cx: r4(cxAt(kfs, from - 0.15)) } : null;
