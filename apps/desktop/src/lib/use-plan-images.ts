@@ -5,7 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import type { HighlightPlan } from "@scoutable/shared/lib/highlight-export-plan";
-import { highlightEndCardPng, highlightOverlayPng, highlightTextPng } from "@/lib/highlight-painter";
+import { highlightCardPng, highlightEndCardPng, highlightOverlayPng, highlightTextPng } from "@/lib/highlight-painter";
 
 const painted = new Map<string, Promise<string | null>>();
 
@@ -27,9 +27,10 @@ export function usePlanTexts(plan: HighlightPlan | null): ReadonlyMap<string, Ti
   useEffect(() => {
     if (!plan) return;
     let cancelled = false;
+    const f = plan.format;
     const jobs = plan.segments.flatMap((s) =>
       s.kind === "clip"
-        ? s.texts.map((t) => paint(`text|${t.pos}|${t.text}`, () => highlightTextPng(t.text, t.pos)).then((url) => ({ itemId: s.itemId, url, srcFrom: t.srcFrom, srcTo: t.srcTo })))
+        ? s.texts.map((t) => paint(`text|${f}|${t.pos}|${t.text}`, () => highlightTextPng(t.text, t.pos, f)).then((url) => ({ itemId: s.itemId, url, srcFrom: t.srcFrom, srcTo: t.srcTo })))
         : [],
     );
     void Promise.all(jobs).then((done) => {
@@ -45,18 +46,20 @@ export function usePlanTexts(plan: HighlightPlan | null): ReadonlyMap<string, Ti
   return texts;
 }
 
-/** Image URLs by item id (a clip's overlay) and "end-card". */
+/** Image URLs by item id (a clip's overlay, a card) and "end-card". */
 export function usePlanImages(plan: HighlightPlan | null): ReadonlyMap<string, string> {
   const [images, setImages] = useState<ReadonlyMap<string, string>>(new Map());
   useEffect(() => {
     if (!plan) return;
     let cancelled = false;
+    const f = plan.format;
     const jobs = plan.segments.flatMap((s): Promise<[string, string | null]>[] => {
       if (s.kind === "clip" && s.overlay) {
         const o = s.overlay;
-        return [paint(JSON.stringify(o), () => highlightOverlayPng(o)).then((url) => [s.itemId, url])];
+        return [paint(`${f}|${JSON.stringify(o)}`, () => highlightOverlayPng(o, f)).then((url) => [s.itemId, url])];
       }
-      if (s.kind === "end") return [paint(`end|${s.line}`, () => highlightEndCardPng(s.line)).then((url) => ["end-card", url])];
+      if (s.kind === "card") return [paint(`card|${f}|${JSON.stringify(s.card)}`, () => highlightCardPng(s.card, f)).then((url) => [s.itemId, url])];
+      if (s.kind === "end") return [paint(`end|${f}|${s.line}`, () => highlightEndCardPng(s.line, f)).then((url) => ["end-card", url])];
       return [];
     });
     void Promise.all(jobs).then((pairs) => {

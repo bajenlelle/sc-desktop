@@ -12,6 +12,8 @@
  * - The ruler and the empty track scrub. ⌘ or pinch zooms around the pointer; Fit shows the whole video.
  * - In 9:16 a Follow lane under each clip says how its window moves (following the player, set by hand, centred),
  *   with a dot where the window was set by hand. It belongs to its clip and moves with it.
+ * - Cards (an intro, a card of text) are blocks on the same track: moved like a clip, selected to change their words
+ *   and length in the inspector.
  *
  * Positions are written outside React while things move (the playhead every frame); React lays out the blocks.
  */
@@ -22,7 +24,7 @@ import { cxAt } from "@scoutable/shared/lib/crop-path";
 import { segmentTimeline } from "@scoutable/shared/lib/clip-timeline";
 import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/highlight-export-plan";
 import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
-import { clipKeyframes, type HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
+import { clipKeyframes, type HighlightCardItem, type HighlightClipItem, type HighlightItem } from "@scoutable/shared/lib/highlight-project";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
 import { clampPps, fitScale, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
 import type { StoredMatch } from "@scoutable/shared/types/match";
@@ -54,7 +56,7 @@ interface Trim {
 }
 
 export function Timeline({
-  clips,
+  items,
   sequence,
   player,
   selected,
@@ -72,7 +74,8 @@ export function Timeline({
   onTrim,
   onSplit,
 }: {
-  clips: HighlightClipItem[];
+  /** The clips and cards in order. */
+  items: HighlightItem[];
   /** The preview's sequence: where each clip sits and how long it plays. */
   sequence: Sequence;
   player: SequencePlayer;
@@ -105,12 +108,19 @@ export function Timeline({
   const dragging = useRef(false);
 
   const duration = sequence.duration;
-  const byId = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);
-  const ids = dragOrder ?? clips.map((c) => c.id);
+  const byId = useMemo(() => new Map(items.map((c) => [c.id, c])), [items]);
+  const ids = dragOrder ?? items.map((c) => c.id);
+  const hasClip = items.some((i) => i.kind === "clip");
   useEffect(() => {
     setDragOrder(null);
     dragOrderRef.current = null;
-  }, [clips]);
+  }, [items]);
+  const dragEnd = () => {
+    window.setTimeout(() => { dragging.current = false; }, 100);
+    const next = dragOrderRef.current;
+    if (next && next.some((x, k) => x !== items[k]?.id)) onReorder(next);
+    else setDragOrder(null);
+  };
 
   // Fit the whole video until the user zooms.
   useLayoutEffect(() => {
@@ -240,7 +250,7 @@ export function Timeline({
       <div className="flex h-9 items-center gap-1 px-3">
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="sm" onClick={onSplit} disabled={clips.length === 0}>
+            <Button variant="ghost" size="sm" onClick={onSplit} disabled={!hasClip}>
               <Scissors />
               Split
             </Button>
@@ -277,6 +287,27 @@ export function Timeline({
                 const clip = byId.get(id);
                 const range = sequence.itemRange.get(id);
                 if (!clip) return [];
+                if (clip.kind === "card") {
+                  return [
+                    <TimelineCard
+                      key={id}
+                      item={clip}
+                      seconds={range ? range[1] - range[0] : 0}
+                      pps={pps}
+                      reduced={reduced}
+                      selected={selected === id}
+                      playing={playing === id}
+                      height={TRACK_H}
+                      onDragStart={() => { dragging.current = true; }}
+                      onDragEnd={dragEnd}
+                      onClick={() => {
+                        if (dragging.current) return;
+                        onSelect(id);
+                        if (range) player.seek(range[0]);
+                      }}
+                    />,
+                  ];
+                }
                 const seconds = range ? range[1] - range[0] : clip.out - clip.in;
                 const replayRange = sequence.itemRange.get(replayId(id));
                 return [
@@ -300,12 +331,7 @@ export function Timeline({
                       return [...(at !== null && player.getSnapshot().itemId === id ? [at] : []), ...(clip.source.anchorAt !== null ? [clip.source.anchorAt] : [])];
                     }}
                     onDragStart={() => { dragging.current = true; }}
-                    onDragEnd={() => {
-                      window.setTimeout(() => { dragging.current = false; }, 100);
-                      const next = dragOrderRef.current;
-                      if (next && next.some((x, k) => x !== clips[k]?.id)) onReorder(next);
-                      else setDragOrder(null);
-                    }}
+                    onDragEnd={dragEnd}
                     onClick={(offsetSeconds) => {
                       if (dragging.current) return;
                       onSelect(id);
@@ -573,6 +599,75 @@ function TimelineClip({
           {replayW > 44 ? `Replay ${clip.replay?.rate === 0.25 ? "¼×" : "½×"}` : "↺"}
         </div>
       )}
+    </Reorder.Item>
+  );
+}
+
+/** What a card says on its block. */
+export function cardName(item: HighlightCardItem): string {
+  const c = item.card;
+  if (c.type === "intro") return c.fields.name.trim() ? `Intro · ${c.fields.name.trim()}` : "Intro card";
+  if (c.type === "text") return c.text.trim() || "Text card";
+  if (c.type === "potg") return "Player of the game";
+  if (c.type === "end") return "End card";
+  return c.type === "stats" ? "Stats card" : "Image";
+}
+
+/** A card on the track: a plain block as long as it shows, moved like a clip. */
+function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, onDragStart, onDragEnd, onClick }: {
+  item: HighlightCardItem;
+  /** How long it shows; 0 when the video leaves it out. */
+  seconds: number;
+  pps: number;
+  reduced: boolean;
+  selected: boolean;
+  playing: boolean;
+  height: number;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onClick: () => void;
+}) {
+  const controls = useDragControls();
+  const w = Math.max(24, (seconds || item.seconds) * pps);
+  const name = cardName(item);
+  return (
+    <Reorder.Item
+      as="div"
+      value={item.id}
+      dragListener={false}
+      dragControls={controls}
+      transition={reduced ? { duration: 0 } : springs.standard}
+      whileDrag={{ scale: 1.03, zIndex: 30 }}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      className="relative flex h-full shrink-0 px-px"
+      style={{ width: w + 2 }}
+      data-card-id={item.id}
+      data-card-type={item.card.type}
+      data-selected={selected || undefined}
+    >
+      <div
+        role="button"
+        tabIndex={-1}
+        aria-label={`${name}, ${item.seconds} s`}
+        aria-pressed={selected}
+        onPointerDown={(e) => {
+          if (e.button === 0) controls.start(e);
+        }}
+        onClick={onClick}
+        style={{ height, width: w }}
+        className={cn(
+          "relative flex shrink-0 cursor-grab touch-none items-center overflow-hidden rounded-md bg-[#161b24] px-1.5 active:cursor-grabbing",
+          selected ? "ring-2 ring-primary" : "ring-1 ring-inset ring-white/10",
+          seconds === 0 && "opacity-50",
+        )}
+      >
+        <span className="truncate text-[10px] leading-4 font-medium text-white/90">
+          {name}
+          <span className="font-normal text-white/60 nums"> {Number.isInteger(item.seconds) ? `${item.seconds} s` : `${item.seconds.toFixed(1)} s`}</span>
+        </span>
+        {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
+      </div>
     </Reorder.Item>
   );
 }

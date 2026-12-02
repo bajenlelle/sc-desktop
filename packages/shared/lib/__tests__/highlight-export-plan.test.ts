@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
 import { clipIdOf, END_CARD_ID, planSequenceItems, renderedTimeOf, replayId, resolveProject, type PlanGame } from "../highlight-export-plan";
-import { clipLevel, createProject, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
+import { addClip, clipLevel, createProject, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
@@ -36,6 +36,24 @@ const ctx = (games: Map<string, PlanGame> = new Map([["m1", game]])) => ({
   candidateOf: (k: string) => candidates.find((c) => c.key === k),
   player: { name: "Probe Player", number: "7" },
   endCard: { line: "Clipped automatically with", seconds: 2 },
+});
+
+describe("cards in the plan", () => {
+  it("paints an intro and a text card where they are, as long as they show, and leaves out cards with no painter", () => {
+    let doc = project("recruiting");
+    doc = addClip(doc, textCard("t1", "Defense"), 2);
+    doc = addClip(doc, { kind: "card", id: "img", seconds: 3, card: { type: "image", path: "/x.png" } });
+    const plan = resolveProject(doc, ctx());
+    expect(plan.format).toBe("16:9");
+    expect(plan.segments[0]).toMatchObject({ kind: "card", itemId: doc.items[0].id, card: { type: "intro" }, seconds: 4 });
+    expect(plan.segments[2]).toMatchObject({ kind: "card", itemId: "t1", card: { type: "text", text: "Defense" }, seconds: 3 });
+    expect(plan.segments.some((s) => s.kind === "card" && s.itemId === "img")).toBe(false);
+    // A recruiting tape has no hook and no labels, and no pan in 16:9.
+    expect(plan.segments.every((s) => s.kind !== "clip" || (s.overlay === null && s.cropKeyframes.length === 0))).toBe(true);
+    const seq = buildSequence(planSequenceItems(plan));
+    expect(seq.duration).toBeCloseTo(plan.seconds, 3);
+    expect(seq.itemRange.get("t1")).toBeDefined();
+  });
 });
 
 describe("resolveProject", () => {

@@ -98,7 +98,8 @@ export function useProjectFraming({
   useEffect(() => () => abort.current?.abort(), []);
 
   useEffect(() => {
-    if (!doc || !ready) return;
+    // Only a 9:16 video crops: a 16:9 one keeps its clips waiting (no calls) until it's switched to 9:16.
+    if (!doc || !ready || doc.format !== "9:16") return;
     const pending = doc.items.flatMap((i) => (i.kind === "clip" && i.crop.mode === "pending" ? [i] : []));
     if (pending.length === 0) return;
 

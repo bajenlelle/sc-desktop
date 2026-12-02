@@ -13,11 +13,12 @@ import { Button } from "@/components/ui/button";
 import { GroupedList, GroupHeader, GroupRow } from "@/components/ui/group";
 import { cn } from "@/lib/utils";
 
-/** The kinds this build makes. Recruiting tape, team recap and player of the game come with their cards and 16:9. */
+/** The kinds a player makes. Team recap and player of the game come with the coach's version. */
 const KINDS: { preset: HighlightPreset; label: string; description: string }[] = [
   { preset: "game_recap", label: "Game recap", description: "Your best plays from one game, about 30 s" },
   { preset: "single_play", label: "Single play", description: "One play, for a quick post" },
   { preset: "mix", label: "Season mix", description: "Your best plays from several games, about a minute" },
+  { preset: "recruiting", label: "Recruiting tape", description: "Wide 16:9 with an intro card, for coaches and scouts" },
 ];
 
 export interface NewHighlightChoice {

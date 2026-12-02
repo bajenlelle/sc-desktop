@@ -245,7 +245,9 @@ export function createProject(args: {
   const placeable = games.flatMap((g) => g.candidates.filter((c) => candidateWindow(c, g.syncPoint)));
   const keys = pickHighlights(placeable, { targetSeconds: defaults.targetSeconds, min: defaults.min, max: defaults.max });
   const ordered = highlightOrder(placeable.filter((c) => keys.has(c.key)));
-  const items = ordered.flatMap((c) => clipFromCandidate(c, syncOf.get(c.matchId), args.framing, args.newId()) ?? []);
+  const clips = ordered.flatMap((c) => clipFromCandidate(c, syncOf.get(c.matchId), args.framing, args.newId()) ?? []);
+  // A recruiting tape opens on who the player is.
+  const items: HighlightItem[] = args.preset === "recruiting" && args.subject.kind === "player" ? [introCard(args.subject, args.newId()), ...clips] : clips;
   return {
     v: HIGHLIGHT_PROJECT_VERSION,
     format: defaults.format,
@@ -378,6 +380,54 @@ export function setClipSound(doc: HighlightProjectDoc, id: string, sound: { volu
 
 export function setMusic(doc: HighlightProjectDoc, music: HighlightMusic | null): HighlightProjectDoc {
   return { ...doc, music };
+}
+
+// ── cards ──
+
+/** How long a new card shows, seconds. */
+export const CARD_SECONDS: Record<"intro" | "text", number> = { intro: 4, text: 3 };
+/** How short and long a card may be, seconds. */
+export const CARD_MIN_SECONDS = 1;
+export const CARD_MAX_SECONDS = 10;
+
+/** An intro card with what the project knows of the player; the rest is the user's to fill in. */
+export function introCard(subject: Extract<HighlightSubject, { kind: "player" }>, id: string): HighlightCardItem {
+  return {
+    kind: "card",
+    id,
+    seconds: CARD_SECONDS.intro,
+    card: { type: "intro", fields: { name: subject.name, ...(subject.number ? { number: subject.number } : {}), ...(subject.teamName ? { team: subject.teamName } : {}) } },
+  };
+}
+
+export function textCard(id: string, text = ""): HighlightCardItem {
+  return { kind: "card", id, seconds: CARD_SECONDS.text, card: { type: "text", text } };
+}
+
+function mapCard(doc: HighlightProjectDoc, id: string, change: (card: HighlightCardItem) => HighlightCardItem): HighlightProjectDoc {
+  let changed = false;
+  const items = doc.items.map((i) => {
+    if (i.id !== id || i.kind !== "card") return i;
+    const next = change(i);
+    if (next !== i) changed = true;
+    return next;
+  });
+  return changed ? { ...doc, items } : doc;
+}
+
+export function setCard(doc: HighlightProjectDoc, id: string, card: HighlightCard): HighlightProjectDoc {
+  return mapCard(doc, id, (c) => (JSON.stringify(c.card) === JSON.stringify(card) ? c : { ...c, card }));
+}
+
+/** How long the card shows, kept between CARD_MIN_SECONDS and CARD_MAX_SECONDS. */
+export function setCardSeconds(doc: HighlightProjectDoc, id: string, seconds: number): HighlightProjectDoc {
+  const s = Math.round(Math.min(CARD_MAX_SECONDS, Math.max(CARD_MIN_SECONDS, seconds)) * 10) / 10;
+  return mapCard(doc, id, (c) => (c.seconds === s ? c : { ...c, seconds: s }));
+}
+
+/** The video's shape. Each clip keeps its window, so going back to 9:16 frames it as before. */
+export function setFormat(doc: HighlightProjectDoc, format: HighlightFormat): HighlightProjectDoc {
+  return doc.format === format ? doc : { ...doc, format };
 }
 
 /** A copy of the item right after it. */
@@ -607,5 +657,6 @@ export function defaultProjectTitle(preset: HighlightPreset, games: readonly Pro
   const game = games[0]?.title ?? "Highlight";
   if (preset === "single_play") return firstPlay ? `${firstPlay} · ${game}` : game;
   if (preset === "mix") return games.length > 1 ? `Season mix · ${games.length} games` : `Season mix · ${game}`;
+  if (preset === "recruiting") return games.length > 1 ? `Recruiting tape · ${games.length} games` : `Recruiting tape · ${game}`;
   return game;
 }

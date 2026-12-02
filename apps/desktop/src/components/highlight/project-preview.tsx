@@ -111,7 +111,6 @@ export function ProjectPreview({
   keyframesOf,
   bridgeStill,
   images,
-  texts,
   textImages,
   holdShapes,
   drawOverlay,
@@ -132,10 +131,8 @@ export function ProjectPreview({
   onFullFrame?: (on: boolean) => void;
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
   bridgeStill: string | null;
-  /** Painted graphics by clip id, and the end card. */
+  /** Painted graphics by item id (a clip's overlay, a card), and the end card. */
   images: ReadonlyMap<string, string>;
-  /** Text cards by id. */
-  texts: ReadonlyMap<string, string>;
   /** The user's text on each clip, shown between its source seconds. */
   textImages: ReadonlyMap<string, TimedImage[]>;
   /** The drawing over the frame being held, if one is. */
@@ -173,10 +170,8 @@ export function ProjectPreview({
         frameOverlay={holdShapes && !drawOverlay ? <DrawingLayer key={snapshot.holdDrawingId ?? "hold"} shapes={holdShapes} /> : null}
         className="flex-1"
       >
-        {card && id === END_CARD_ID && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full bg-black object-contain" />}
-        {card && id !== END_CARD_ID && (
-          <div className="absolute inset-0 flex items-center justify-center bg-neutral-950 p-6 text-center text-lg font-semibold text-white">{id ? texts.get(id) : ""}</div>
-        )}
+        {card && <div className="absolute inset-0 bg-[#161b24]" />}
+        {card && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full object-contain" data-preview-card={id === END_CARD_ID ? "end" : id} />}
         {!card && !fullFrame && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full object-fill" data-preview-overlay />}
         {!card && !fullFrame && id && textImages.get(id) && <TimedImages player={player} images={textImages.get(id)!} />}
         {stageFormat === "9:16" && !card && (

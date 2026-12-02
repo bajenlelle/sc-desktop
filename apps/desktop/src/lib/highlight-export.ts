@@ -13,7 +13,7 @@ import { finalScore, HIGHLIGHT_END_CARD_SECONDS } from "@scoutable/shared/lib/hi
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { dropClipsOutsideVideos, exportPlaylist, type ExportOptions, type ExportSegment } from "@/lib/export";
 import { shareContentKey } from "@/lib/highlight-share";
-import { highlightEndCardPng, highlightOverlayPng, highlightTextPng } from "@/lib/highlight-painter";
+import { highlightCardPng, highlightEndCardPng, highlightOverlayPng, highlightTextPng } from "@/lib/highlight-painter";
 
 /** The end card's line, read with the wordmark under it. */
 export const END_CARD_LINE = "Clipped automatically with";
@@ -61,12 +61,13 @@ export async function planSegments(plan: HighlightPlan): Promise<ExportSegment[]
   };
   return Promise.all(
     plan.segments.map(async (s): Promise<ExportSegment> => {
-      if (s.kind === "text") return { kind: "text", text: s.text, durationSeconds: s.seconds };
-      if (s.kind === "end") return { kind: "image", pngBase64: await paint(`end|${s.line}`, () => highlightEndCardPng(s.line)), durationSeconds: s.seconds };
+      const f = plan.format;
+      if (s.kind === "card") return { kind: "image", pngBase64: await paint(`card|${f}|${JSON.stringify(s.card)}`, () => highlightCardPng(s.card, f)), durationSeconds: s.seconds };
+      if (s.kind === "end") return { kind: "image", pngBase64: await paint(`end|${f}|${s.line}`, () => highlightEndCardPng(s.line, f)), durationSeconds: s.seconds };
       const overlay = s.overlay;
-      const png = overlay ? await paint(JSON.stringify(overlay), () => highlightOverlayPng(overlay)) : null;
+      const png = overlay ? await paint(`${f}|${JSON.stringify(overlay)}`, () => highlightOverlayPng(overlay, f)) : null;
       const texts = await Promise.all(
-        s.texts.map(async (t) => ({ pngBase64: await paint(`text|${t.pos}|${t.text}`, () => highlightTextPng(t.text, t.pos)), from: t.from, to: t.to })),
+        s.texts.map(async (t) => ({ pngBase64: await paint(`text|${f}|${t.pos}|${t.text}`, () => highlightTextPng(t.text, t.pos, f)), from: t.from, to: t.to })),
       );
       return {
         kind: "range",
