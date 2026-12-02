@@ -22,7 +22,7 @@ const RATES: { value: string; label: string; title: string }[] = [
 
 /** What the bar says, from where things are. */
 function hint(editor: FramingEditor): string {
-  if (editor.recording) return "Drag the window to follow the player. Let go and the rest stays as it was.";
+  if (editor.recording) return "Drag the window to follow the player. Let go and it stays where you drop it.";
   const n = editor.keyframes.length;
   if (n === 0) return "Click the player in the picture. The window stays there for the whole clip.";
   if (n === 1) return "The window stays here for the whole clip. To pan, go to another moment and click again.";
@@ -218,8 +218,9 @@ export function FramingBar({
         </Button>
         <span className="flex-1" />
         {onDone && (
-          <Button size="xs" variant="outline" onClick={onDone} disabled={editor.recording}>
+          <Button size="xs" onClick={onDone} disabled={editor.recording}>
             Done
+            <Kbd>↵</Kbd>
           </Button>
         )}
       </div>

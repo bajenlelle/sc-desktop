@@ -23,11 +23,13 @@
 import type { PlayByPlayEvent, SyncPoint } from "../types/match";
 import type { ClipDrawing } from "./clip-drawing";
 import { computeVideoTime } from "./clip-timing";
+import { playClock } from "./events";
 import type { SlowRate, SlowSection } from "./clip-timeline";
 import { shiftKeyframes, type CropKeyframe } from "./crop-path";
 import { candidateWindow, eventWindow, type SubjectPlay, type Who } from "./highlight-games";
 import { highlightOrder, pickHighlights, type HighlightCandidate } from "./highlight-picks";
 import { buildSequence, type SequenceItem } from "./highlight-sequence";
+import { fitZoom, type ZoomSection } from "./highlight-zoom";
 import type { StatsCardSpec } from "./stats-card";
 
 export const HIGHLIGHT_PROJECT_VERSION = 1;
@@ -95,6 +97,8 @@ export interface HighlightClipItem {
   slows?: SlowSection[];
   drawings?: ClipDrawing[];
   replay?: { from: number; to: number; rate: SlowRate };
+  /** Stretches zoomed in on a point (highlight-zoom.ts), in source seconds, apart from each other. */
+  zooms?: ZoomSection[];
   texts?: ClipText[];
   /** The kind's own hook or label left off this clip (older documents; `graphic` "none" now). */
   hideAuto?: boolean;
@@ -128,7 +132,12 @@ export interface HighlightMusic {
   path: string;
   name: string;
   durationMs: number;
+  /** Where in the song it starts playing, seconds of the song. */
   offset: number;
+  /** Where in the video the song starts, seconds of the video; from the start when not set. */
+  at?: number;
+  /** Where in the video it stops; at the video's end when not set (it follows the video as clips come and go). */
+  until?: number;
   volume: number;
   fadeIn: number;
   fadeOut: number;
@@ -147,6 +156,8 @@ export interface HighlightProjectDoc {
   transitions: "cut" | "fade";
   /** What the length meter aims at, seconds. */
   targetSeconds: number;
+  /** Labels on the plays after the first, when the user chose; otherwise the kind of video decides. */
+  labels?: boolean;
 }
 
 export interface PresetDefaults {
@@ -351,6 +362,23 @@ export function defaultReplay(clip: HighlightClipItem): { from: number; to: numb
   return { from: r3(end - len), to: r3(end), rate: 0.5 };
 }
 
+/** A zoom put in or changed (kept inside the clip and off its others), or taken out with `null`. */
+export function setZoom(doc: HighlightProjectDoc, clipId: string, zoomId: string, zoom: ZoomSection | null): HighlightProjectDoc {
+  return mapClip(doc, clipId, (c) => {
+    const rest = (c.zooms ?? []).filter((z) => z.id !== zoomId);
+    if (!zoom) {
+      if (rest.length === (c.zooms ?? []).length) return c;
+      if (rest.length === 0) {
+        const { zooms: _gone, ...clip } = c;
+        return clip;
+      }
+      return { ...c, zooms: rest };
+    }
+    const fitted = fitZoom(rest, { ...zoom, id: zoomId }, { start: c.in, end: c.out });
+    return { ...c, zooms: [...rest, fitted].sort((a, b) => a.from - b.from) };
+  });
+}
+
 export function setReplay(doc: HighlightProjectDoc, id: string, replay: HighlightClipItem["replay"] | null): HighlightProjectDoc {
   return mapClip(doc, id, (c) => {
     if (!replay) {
@@ -384,10 +412,13 @@ export function setGraphic(doc: HighlightProjectDoc, id: string, graphic: ClipGr
 
 export const DUCKED_GAME = 0.35;
 
-/** A clip's sound in the video: muted, or the game's level times its own, lowered under a song when asked. */
-export function clipLevel(doc: Pick<HighlightProjectDoc, "audio" | "music">, clip: Pick<HighlightClipItem, "volume" | "muted">): number {
+/**
+ * A clip's sound in the video: muted, or the game's level times its own, lowered when asked while the song plays
+ * over it (`underSong`: the plan knows where the clip is; anywhere else, assume the song is there).
+ */
+export function clipLevel(doc: Pick<HighlightProjectDoc, "audio" | "music">, clip: Pick<HighlightClipItem, "volume" | "muted">, underSong = true): number {
   if (clip.muted) return 0;
-  const level = doc.audio.gameVolume * (clip.volume ?? 1) * (doc.music?.duckGame ? DUCKED_GAME : 1);
+  const level = doc.audio.gameVolume * (clip.volume ?? 1) * (doc.music?.duckGame && underSong ? DUCKED_GAME : 1);
   return Math.round(Math.min(1, Math.max(0, level)) * 1000) / 1000;
 }
 
@@ -406,6 +437,35 @@ export function setClipSound(doc: HighlightProjectDoc, id: string, sound: { volu
 
 export function setMusic(doc: HighlightProjectDoc, music: HighlightMusic | null): HighlightProjectDoc {
   return { ...doc, music };
+}
+
+/** The shortest stretch a song can be cut to, seconds. */
+export const MIN_MUSIC_SECONDS = 1;
+
+/** Where the song plays in a video `total` seconds long: from `at` to `until`, both inside the video. */
+export function musicRange(music: Pick<HighlightMusic, "at" | "until" | "offset" | "durationMs">, total: number): [number, number] {
+  const at = Math.min(Math.max(0, total - MIN_MUSIC_SECONDS), Math.max(0, music.at ?? 0));
+  const songLeft = music.durationMs > 0 ? music.durationMs / 1000 - music.offset : Number.POSITIVE_INFINITY;
+  const until = Math.min(total, music.until ?? total, at + songLeft);
+  return [r3(at), r3(Math.max(Math.min(total, at + MIN_MUSIC_SECONDS), until))];
+}
+
+/**
+ * The song placed again: moved in the video (`at`), cut at either end, or slid under its stretch (`offset`). An end
+ * at the video's own end stays unset, so the song keeps running to the end as the video changes length.
+ */
+export function setMusicRange(doc: HighlightProjectDoc, total: number, next: { at: number; until: number; offset: number }): HighlightProjectDoc {
+  const m = doc.music;
+  if (!m) return doc;
+  const offset = r3(Math.max(0, next.offset));
+  const at = r3(Math.max(0, next.at));
+  const toEnd = next.until >= total - 0.01;
+  const music: HighlightMusic = { ...m, offset, at };
+  if (toEnd) delete music.until;
+  else music.until = r3(next.until);
+  if (at === 0) delete music.at;
+  const same = music.offset === m.offset && (music.at ?? 0) === (m.at ?? 0) && music.until === m.until;
+  return same ? doc : { ...doc, music };
 }
 
 // ── cards ──
@@ -475,6 +535,11 @@ export function setCardSeconds(doc: HighlightProjectDoc, id: string, seconds: nu
 }
 
 /** The video's shape. Each clip keeps its window, so going back to 9:16 frames it as before. */
+/** Labels on every play or none, for the whole video. */
+export function setLabels(doc: HighlightProjectDoc, on: boolean): HighlightProjectDoc {
+  return doc.labels === on ? doc : { ...doc, labels: on };
+}
+
 export function setFormat(doc: HighlightProjectDoc, format: HighlightFormat): HighlightProjectDoc {
   return doc.format === format ? doc : { ...doc, format };
 }
@@ -582,6 +647,38 @@ export function playKeysInProject(doc: HighlightProjectDoc): Set<string> {
   return new Set(doc.items.flatMap((i) => (i.kind === "clip" && i.source.playKey ? [i.source.playKey] : [])));
 }
 
+/** The stretches the user cut by hand from each game, in the video's order. */
+export function cutsByGame(doc: HighlightProjectDoc): Map<string, HighlightClipItem[]> {
+  const out = new Map<string, HighlightClipItem[]>();
+  for (const i of doc.items) {
+    if (i.kind !== "clip" || i.source.playKey) continue;
+    out.set(i.source.matchId, [...(out.get(i.source.matchId) ?? []), i]);
+  }
+  return out;
+}
+
+/** Every stretch of one game already in the video, sorted and merged where they overlap. */
+export function usedStretches(doc: HighlightProjectDoc, matchId: string): [number, number][] {
+  const spans = doc.items
+    .flatMap((i) => (i.kind === "clip" && i.source.matchId === matchId ? [[i.in, i.out] as [number, number]] : []))
+    .sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const s of spans) {
+    const last = merged[merged.length - 1];
+    if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]);
+    else merged.push([s[0], s[1]]);
+  }
+  return merged;
+}
+
+/** Where a clip the user cut is in its game, as the game clock of the play nearest it ("Q3 4:12"). */
+export function cutClock(clip: HighlightClipItem, events: readonly PlayByPlayEvent[]): string | null {
+  const id = clip.source.anchorEventId;
+  if (id === null) return null;
+  const e = events.find((x) => x.eventId === id);
+  return e ? playClock(e) : null;
+}
+
 // ── keeping it true to its games ──
 
 /** The clip and everything on it `delta` seconds later in the video. */
@@ -597,6 +694,7 @@ export function shiftClip(clip: HighlightClipItem, delta: number): HighlightClip
     ...(clip.slows ? { slows: clip.slows.map((s) => ({ ...s, t: at(s.t) })) } : {}),
     ...(clip.drawings ? { drawings: clip.drawings.map((d) => ({ ...d, t: at(d.t) })) } : {}),
     ...(clip.replay ? { replay: { ...clip.replay, from: at(clip.replay.from), to: at(clip.replay.to) } } : {}),
+    ...(clip.zooms ? { zooms: clip.zooms.map((z) => ({ ...z, from: at(z.from), to: at(z.to) })) } : {}),
     ...(clip.texts ? { texts: clip.texts.map((x) => ({ ...x, ...(x.from != null ? { from: at(x.from) } : {}), ...(x.to != null ? { to: at(x.to) } : {}) })) } : {}),
   };
 }
@@ -680,6 +778,7 @@ export function parseProject(raw: unknown): HighlightProjectDoc | null {
     audio: isObj(raw.audio) && isNum(raw.audio.gameVolume) ? { gameVolume: raw.audio.gameVolume } : { gameVolume: 1 },
     transitions: raw.transitions === "fade" ? "fade" : "cut",
     targetSeconds: isNum(raw.targetSeconds) ? raw.targetSeconds : PRESETS[preset].targetSeconds,
+    ...(typeof raw.labels === "boolean" ? { labels: raw.labels } : {}),
   };
 }
 

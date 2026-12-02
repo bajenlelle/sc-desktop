@@ -7,6 +7,9 @@ import {
   applyFraming,
   clipFromCandidate,
   createProject,
+  customClip,
+  cutClock,
+  cutsByGame,
   framingFailed,
   healGames,
   moveItem,
@@ -21,6 +24,7 @@ import {
   setCrop,
   setFormat,
   textCard,
+  usedStretches,
   CARD_MAX_SECONDS,
   type HighlightClipItem,
   type HighlightProjectDoc,
@@ -259,5 +263,33 @@ describe("cards and format", () => {
     expect(wide.format).toBe("16:9");
     expect(wide.items).toBe(doc.items);
     expect(setFormat(wide, "16:9")).toBe(wide);
+  });
+});
+
+describe("clips cut by hand", () => {
+  const plays = [ev(60, "2pt"), ev(120, "3pt", { period: 3, gameClockTime: "04:12" } as Partial<PlayByPlayEvent>)];
+  const g = game("m1", plays);
+  const base = () => createProject({ preset: "single_play", subject: SUBJECT, games: [g], framing: false, newId: ids() });
+
+  it("lists each game's cuts in the video's order and says where they are", () => {
+    const anchor = plays[1];
+    let doc = addClip(base(), customClip("m1", 300, 306, { eventId: anchor.eventId, at: 220 }, "cut-b"));
+    doc = addClip(doc, customClip("m1", 50, 55, null, "cut-a"), 0);
+    expect(cutsByGame(doc).get("m1")?.map((c) => c.id)).toEqual(["cut-a", "cut-b"]);
+    expect(cutsByGame(doc).has("m2")).toBe(false);
+    const b = doc.items.find((i) => i.id === "cut-b") as HighlightClipItem;
+    expect(cutClock(b, plays)).toBe("Q3 04:12");
+    expect(cutClock(doc.items[0] as HighlightClipItem, plays)).toBeNull();
+  });
+
+  it("merges the stretches of a game already in the video", () => {
+    let doc = addClip(base(), customClip("m1", 10, 20, null, "a"));
+    doc = addClip(doc, customClip("m1", 15, 25, null, "b"));
+    doc = addClip(doc, customClip("m1", 40, 45, null, "c"));
+    doc = addClip(doc, customClip("m2", 0, 5, null, "d"));
+    const used = usedStretches(doc, "m1");
+    expect(used.slice(0, 1)).toEqual([[10, 25]]);
+    expect(used).toContainEqual([40, 45]);
+    expect(used.every(([a, b], k) => a < b && (k === 0 || a > used[k - 1][1]))).toBe(true);
   });
 });

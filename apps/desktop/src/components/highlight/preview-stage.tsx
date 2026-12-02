@@ -19,6 +19,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { clampCx, cropTranslateX, cropWidthFrac, cxAt, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { zoomAt, zoomOffset, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import type { SequencePlayer, SequenceSnapshot } from "@/lib/sequence-player";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +33,7 @@ export function PreviewStage({
   snapshot,
   format,
   keyframesOf,
+  zoomsOf,
   bridgeStill,
   onReframe,
   onPress,
@@ -45,6 +47,8 @@ export function PreviewStage({
   format: StageFormat;
   /** The pan of the clip with this id; none = the middle. */
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
+  /** The zooms of the clip with this id (highlight-zoom.ts): the picture enlarged around a point, as the export does. */
+  zoomsOf?: (itemId: string) => ZoomSection[] | undefined;
   /** The still to show while the player bridges a cut; null = the video as it is. */
   bridgeStill: string | null;
   /** A drag of the picture in 9:16: the window's new centre, as it moves and when it's let go. */
@@ -59,6 +63,7 @@ export function PreviewStage({
 }) {
   const roomRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ w: 0, h: 0 });
 
@@ -93,8 +98,10 @@ export function PreviewStage({
   const drawn = useRef({ cx: 0.5, frameW: 0, cropW: 1 });
   const drag = useRef<{ pointerId: number; x: number; cx: number; moved: boolean } | null>(null);
   const keyframesRef = useRef(keyframesOf);
+  const zoomsRef = useRef(zoomsOf);
   useLayoutEffect(() => {
     keyframesRef.current = keyframesOf;
+    zoomsRef.current = zoomsOf;
   });
 
   // The frame's size and place, every display frame: its width from the video's own shape, its place from the pan.
@@ -104,6 +111,7 @@ export function PreviewStage({
     let raf = 0;
     let lastW = -1;
     let lastX = NaN;
+    let lastZoom = "";
     const tick = () => {
       const v = player.video();
       const shape = v.videoWidth > 0 && v.videoHeight > 0 ? v.videoWidth / v.videoHeight : 16 / 9;
@@ -124,6 +132,20 @@ export function PreviewStage({
       if (x !== lastX) {
         frame.style.transform = `translate3d(${x}px, 0, 0)`;
         lastX = x;
+      }
+      // The zoom, over the picture as it's seen (after the 9:16 window), as the export applies it.
+      const zl = zoomRef.current;
+      if (zl) {
+        const itemId = player.getSnapshot().itemId;
+        const at = player.pictureTime();
+        const zs = itemId !== null && at !== null ? zoomsRef.current?.(itemId) : undefined;
+        const { z, x: fx, y: fy } = zs && at !== null ? zoomAt(zs, at) : { z: 1, x: 0.5, y: 0.5 };
+        const { ox, oy } = zoomOffset(z, fx, fy);
+        const t = z === 1 ? "none" : `translate3d(${-ox * stageW}px, ${-oy * stageH}px, 0) scale(${z})`;
+        if (t !== lastZoom) {
+          zl.style.transform = t;
+          lastZoom = t;
+        }
       }
       raf = requestAnimationFrame(tick);
     };
@@ -167,11 +189,13 @@ export function PreviewStage({
           if (d?.moved) onReframe?.("end", drawn.current.cx);
         }}
       >
-        <div ref={frameRef} data-stage-frame className="absolute left-0 top-0 h-full will-change-transform">
-          {/* The videos are put here by hand (they outlive this component's renders); React owns nothing inside. */}
-          <div ref={hostRef} className="absolute inset-0" />
-          {snapshot.bridge && bridgeStill && <img src={bridgeStill} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
-          {frameOverlay}
+        <div ref={zoomRef} data-stage-zoom className="absolute inset-0 origin-top-left will-change-transform">
+          <div ref={frameRef} data-stage-frame className="absolute left-0 top-0 h-full will-change-transform">
+            {/* The videos are put here by hand (they outlive this component's renders); React owns nothing inside. */}
+            <div ref={hostRef} className="absolute inset-0" />
+            {snapshot.bridge && bridgeStill && <img src={bridgeStill} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
+            {frameOverlay}
+          </div>
         </div>
         {children && <div className="pointer-events-none absolute inset-0 [&_.pointer-events-auto]:pointer-events-auto">{children}</div>}
       </div>

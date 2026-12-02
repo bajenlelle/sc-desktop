@@ -6,7 +6,7 @@ import { useMemo, useState } from "react";
 import { Check, Plus, Scissors } from "lucide-react";
 import { playClock } from "@scoutable/shared/lib/events";
 import type { SubjectPlay, SubjectPlayKind } from "@scoutable/shared/lib/highlight-games";
-import { playName } from "@/components/highlight/highlight-parts";
+import { formatLength, playName } from "@/components/highlight/highlight-parts";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -15,6 +15,8 @@ export interface PlaysPanelGame {
   id: string;
   title: string;
   plays: SubjectPlay[];
+  /** The stretches cut from it by hand, in the video's order: where each is in the game, and how long. */
+  cuts: { id: string; at: string | null; seconds: number }[];
   /** Its video is on this computer and it's synced: plays can be added and cut. */
   usable: boolean;
 }
@@ -44,7 +46,7 @@ function scoreAfter(p: SubjectPlay): string | null {
   return e.scoreHome != null && e.scoreAway != null ? `${e.scoreHome}–${e.scoreAway}` : null;
 }
 
-export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, withPlayer = false }: {
+export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, withPlayer = false }: {
   games: PlaysPanelGame[];
   /** A team's video: each play says whose it is. */
   withPlayer?: boolean;
@@ -54,6 +56,8 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, withPlayer 
   /** A play already in the video: select its clip. */
   onShow: (p: SubjectPlay) => void;
   onCut: (gameId: string) => void;
+  /** A cut in the video: select its clip. */
+  onShowCut: (clipId: string) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const kinds = FILTERS.find((f) => f.id === filter)!.kinds;
@@ -94,6 +98,29 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, withPlayer 
                 <TooltipContent side="right">Cut any part of this game</TooltipContent>
               </Tooltip>
             </div>
+            {g.cuts.length > 0 && (
+              <ul className="mb-1 flex flex-col" aria-label={`Your cuts from ${g.title}`}>
+                {g.cuts.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={() => onShowCut(c.id)}
+                      aria-label={`Show your cut${c.at ? ` at ${c.at}` : ""}`}
+                      className="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection"
+                      data-cut-id={c.id}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1 truncate text-sm text-foreground"><Scissors className="size-3 shrink-0 text-muted-foreground" />Your cut</span>
+                        <span className="block text-xs text-muted-foreground nums">{c.at ? `${c.at} · ` : ""}{formatLength(c.seconds)}</span>
+                      </span>
+                      <span className="flex size-6 shrink-0 items-center justify-center rounded-full text-primary">
+                        <Check className="size-4" />
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             {g.plays.length === 0 ? (
               <p className="px-1 py-1 text-xs text-muted-foreground">No plays like this</p>
             ) : (

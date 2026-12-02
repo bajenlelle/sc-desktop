@@ -77,6 +77,7 @@ export async function planSegments(plan: HighlightPlan): Promise<ExportSegment[]
         end: s.end,
         volume: s.volume,
         cropKeyframes: s.cropKeyframes,
+        zooms: s.zooms,
         drawings: s.drawings,
         slowMotion: s.slows,
         overlays: [...(png ? [{ pngBase64: png }] : []), ...texts],

@@ -4,14 +4,17 @@
  * makes the project with the kind's suggestion on its timeline and opens it.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronsUpDown } from "lucide-react";
 import { bestGameId, type GamePlayer, type MyGame } from "@scoutable/shared/lib/highlight-games";
 import { PRESETS, type HighlightPreset } from "@scoutable/shared/lib/highlight-project";
 import type { MyPlayer } from "@scoutable/shared/lib/my-player-db";
-import { formatDate } from "@/components/highlight/highlight-parts";
+import { formatDate, PlayerChooser } from "@/components/highlight/highlight-parts";
+import { PlayerPhoto } from "@/components/report/player-photo";
+import { usePlayerPhotos } from "@/components/report/use-player-photos";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GroupedList, GroupHeader, GroupRow } from "@/components/ui/group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PopUpButton } from "@/components/ui/pop-up-button";
 import { cn } from "@/lib/utils";
 
@@ -206,28 +209,47 @@ export function ClubWho({
             />
           }
         />
-        <GroupRow
-          label="Plays of"
-          trailing={
-            <PopUpButton
-              aria-label="Plays of"
-              value={playerKey ?? "team"}
-              onValueChange={(v) => onPlayer(v === "team" ? null : v)}
-              options={[
-                { value: "team", label: "The whole team" },
-                ...players.map((p) => ({
-                  value: p.personId,
-                  label: `${p.number ? `#${p.number} ` : ""}${p.name}`,
-                  description: p.games === 1 ? "1 game" : `${p.games} games`,
-                })),
-              ]}
-              variant="field"
-              size="sm"
-              align="end"
-            />
-          }
-        />
+        <GroupRow label="Plays of" trailing={<PlaysOf players={players} playerKey={playerKey} onPlayer={onPlayer} />} />
       </GroupedList>
     </section>
+  );
+}
+
+/** The "Plays of" button: the whole team or the player chosen, opening a searchable list of the team's players. */
+function PlaysOf({ players, playerKey, onPlayer }: { players: GamePlayer[]; playerKey: string | null; onPlayer: (personKey: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const current = playerKey ? players.find((p) => p.personId === playerKey) : undefined;
+  const photos = usePlayerPhotos(current ? [current.personId] : []);
+  return (
+    // Modal: in the New highlight dialog the list must take the scroll lock to scroll.
+    <Popover open={open} onOpenChange={setOpen} modal>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label="Plays of"
+          className={cn(
+            "inline-flex h-6 max-w-64 min-w-0 items-center justify-between gap-1.5 rounded-md bg-card pr-1 text-callout text-foreground shadow-xs ring-1 ring-separator outline-none",
+            "transition-[background-color,transform] duration-100 hover:bg-fill-1 active:scale-[0.98] active:bg-fill-2 data-[state=open]:bg-fill-2",
+            "focus-visible:ring-2 focus-visible:ring-selection",
+            current ? "pl-1" : "pl-2",
+          )}
+        >
+          {current && <PlayerPhoto photoKey={photos.get(current.personId)} px={18} fallback={null} />}
+          <span className="truncate">{current ? `${current.number ? `#${current.number} ` : ""}${current.name}` : "The whole team"}</span>
+          <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      </PopoverTrigger>
+      {/* Solid, not the translucent material: over the dialog, the form's text would show through the list. */}
+      <PopoverContent align="end" className="w-80 overflow-hidden bg-popover p-0 backdrop-blur-none">
+        <PlayerChooser
+          players={players}
+          value={playerKey}
+          onChoose={(k) => {
+            onPlayer(k);
+            setOpen(false);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

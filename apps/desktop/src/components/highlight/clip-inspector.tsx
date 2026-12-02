@@ -4,7 +4,7 @@
  * (its shape, its length against the kind's aim, cards to add).
  */
 import type { ReactNode } from "react";
-import { AlertTriangle, Award, Copy, IdCard, Maximize2, Minus, Plus, RotateCcw, Trash2, Trophy, Type } from "lucide-react";
+import { AlertTriangle, Award, ChevronLeft, Copy, IdCard, Maximize2, Minus, Plus, RotateCcw, Trash2, Trophy, Type } from "lucide-react";
 import {
   CARD_MAX_SECONDS,
   CARD_MIN_SECONDS,
@@ -18,6 +18,8 @@ import { CommitInput } from "@/components/highlight/clip-effects";
 import { formatLength } from "@/components/highlight/highlight-parts";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
+import { Switch } from "@/components/ui/switch";
+import { labelRules } from "@scoutable/shared/lib/highlight-export-plan";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
 
@@ -29,6 +31,27 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="text-xs font-medium text-muted-foreground">{title}</h3>
       {children}
     </section>
+  );
+}
+
+/** The selected item's title, under a way back to the whole video's settings. */
+export function ItemHeader({ title, subtitle, onBack }: { title: string; subtitle: string | null; onBack?: () => void }) {
+  return (
+    <div className="px-3 pt-2 pb-2">
+      {onBack && (
+        <button
+          type="button"
+          onClick={onBack}
+          className="-ml-1 mb-1 flex h-6 items-center gap-0.5 rounded-md px-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-100 hover:bg-fill-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-selection"
+          title="Back to the video's settings (Esc)"
+        >
+          <ChevronLeft className="size-3.5" />
+          Video
+        </button>
+      )}
+      <p className="truncate text-sm font-medium">{title}</p>
+      {subtitle && <p className="truncate text-xs text-muted-foreground nums">{subtitle}</p>}
+    </div>
   );
 }
 
@@ -72,6 +95,7 @@ export function ClipInspector({
   onFrameAgain,
   onDuplicate,
   onRemove,
+  onBack,
   children,
 }: {
   clip: HighlightClipItem;
@@ -88,16 +112,15 @@ export function ClipInspector({
   onFrameAgain: () => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  /** Back to the whole video's settings. */
+  onBack?: () => void;
   /** Effects and text, between framing and the clip's own actions. */
   children?: ReactNode;
 }) {
   const auto = clip.crop.mode === "auto" ? clip.crop : null;
   return (
     <div className="flex flex-col" aria-label="Clip">
-      <div className="px-3 pt-3 pb-2">
-        <p className="truncate text-sm font-medium">{title}</p>
-        {subtitle && <p className="truncate text-xs text-muted-foreground nums">{subtitle}</p>}
-      </div>
+      <ItemHeader title={title} subtitle={subtitle} onBack={onBack} />
       <Section title={`Length · ${formatLength(clip.out - clip.in)}`}>
         <Nudge label="Start" onEarlier={() => onTrim({ in: clip.in - NUDGE })} onLater={() => onTrim({ in: clip.in + NUDGE })} />
         <Nudge label="End" onEarlier={() => onTrim({ out: clip.out - NUDGE })} onLater={() => onTrim({ out: clip.out + NUDGE })} />
@@ -151,20 +174,18 @@ const CARD_TITLES: Partial<Record<HighlightCard["type"], [string, string]>> = {
   result: ["Result card", "The teams and the final score"],
 };
 
-export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove }: {
+export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove, onBack }: {
   item: HighlightCardItem;
   onCard: (card: HighlightCard) => void;
   onSeconds: (seconds: number) => void;
   onDuplicate: () => void;
   onRemove: () => void;
+  onBack?: () => void;
 }) {
   const card = item.card;
   return (
     <div className="flex flex-col" aria-label="Card">
-      <div className="px-3 pt-3 pb-2">
-        <p className="truncate text-sm font-medium">{CARD_TITLES[card.type]?.[0] ?? "Card"}</p>
-        <p className="truncate text-xs text-muted-foreground">{CARD_TITLES[card.type]?.[1] ?? ""}</p>
-      </div>
+      <ItemHeader title={CARD_TITLES[card.type]?.[0] ?? "Card"} subtitle={CARD_TITLES[card.type]?.[1] ?? null} onBack={onBack} />
       {card.type === "intro" && (
         <Section title="On the card">
           {INTRO_FIELDS.map((f) => (
@@ -235,7 +256,7 @@ const FORMATS: { value: HighlightFormat; label: string }[] = [
   { value: "16:9", label: "Wide 16:9" },
 ];
 
-export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddPotg, onAddResult, onAddText, children }: {
+export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddPotg, onAddResult, onAddText, onLabels, children }: {
   doc: HighlightProjectDoc;
   seconds: number;
   clips: number;
@@ -250,6 +271,8 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
   /** Null when the video has one already. */
   onAddResult: (() => void) | null;
   onAddText: () => void;
+  /** Labels on every play, or none. */
+  onLabels: (on: boolean) => void;
   /** Sound and music, before the tips. */
   children?: ReactNode;
 }) {
@@ -275,6 +298,13 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
           </Button>
         )}
       </Section>
+      <Section title="Text on plays">
+        <label className="flex items-center justify-between gap-2 text-sm">
+          <span>Label every play</span>
+          <Switch checked={labelRules(doc).labels} onCheckedChange={onLabels} aria-label="Label every play" />
+        </label>
+        <p className="text-xs text-muted-foreground">A short line on each play, like “3PT made · Q2 4:10”. Change one clip in its own settings.</p>
+      </Section>
       <Section title="Cards">
         <div className="flex flex-wrap gap-1.5">
           {onAddIntro && <Button variant="outline" size="xs" onClick={onAddIntro}><IdCard />Intro card</Button>}
@@ -286,7 +316,7 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
       </Section>
       {children}
       <Section title="Tips">
-        <p className="text-xs text-muted-foreground">Select a clip to change it. <Kbd>Space</Kbd> plays, <Kbd>⌘Z</Kbd> undoes.</p>
+        <p className="text-xs text-muted-foreground">Select a clip to change it, and click an empty part of the timeline to come back here. <Kbd>Space</Kbd> plays, <Kbd>⌘Z</Kbd> undoes.</p>
       </Section>
     </div>
   );

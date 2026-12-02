@@ -307,6 +307,8 @@ export interface RecordSample {
 export const RECORD_TOLERANCE = 0.012;
 /** The closest two points of a recorded pass may be, seconds: fewer points to see and to edit. */
 export const RECORD_MIN_GAP = 0.12;
+/** After a recorded stretch is let go, old points this close after it go too: the window rests where it was dropped. */
+export const LATCH_HOLD = 0.4;
 
 /** Points no closer than `gap` seconds apart (the first and last always kept). */
 function spaced(points: CropKeyframe[], gap: number): CropKeyframe[] {
@@ -377,12 +379,15 @@ export function recordPass(keyframes: CropKeyframe[] | undefined, samples: Recor
       ),
       RECORD_MIN_GAP,
     );
-    // The old path where the hand let go, so the curve picks up from there.
+    // The old path where the hand took hold, so the curve leaves it smoothly. Where it's let go the window stays (a
+    // latch): the pass's last point holds until the next point set before, which it then eases to.
     const before = kfs.length ? { t: r3(from - 0.15), cx: r4(cxAt(kfs, from - 0.15)) } : null;
-    const after = kfs.length ? { t: r3(to + 0.15), cx: r4(cxAt(kfs, to + 0.15)) } : null;
-    const kept = kfs.filter((k) => k.t < from - 0.15 - 0.001 || k.t > to + 0.15 + 0.001);
-    const joins = [before, after].filter((k): k is CropKeyframe => !!k && inClip(k.t) && (!clip || (k.t > clip.start && k.t < clip.end)));
-    kfs = clean([...kept, ...joins, ...path]);
+    // The drop is where the hand was, not the smoothed curve's lagging end.
+    const drop = { t: r3(to), cx: r4(st[st.length - 1].cx) };
+    const body = st.length > 1 ? path.filter((p) => p.t < to - RECORD_MIN_GAP / 2) : [];
+    const kept = kfs.filter((k) => k.t < from - 0.15 - 0.001 || k.t > to + LATCH_HOLD + 0.001);
+    const joins = [before].filter((k): k is CropKeyframe => !!k && inClip(k.t) && (!clip || (k.t > clip.start && k.t < clip.end)));
+    kfs = clean([...kept, ...joins, ...body, drop]);
   }
   return kfs;
 }

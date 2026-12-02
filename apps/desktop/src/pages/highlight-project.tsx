@@ -24,6 +24,8 @@ import {
   clipFromPlay,
   clipKeyframes,
   customClip,
+  cutClock,
+  cutsByGame,
   duplicateItem,
   fillToTarget,
   introCard,
@@ -43,12 +45,16 @@ import {
   setFormat,
   setGameVolume,
   setMusic,
+  setMusicRange,
   setGraphic,
+  setLabels,
   setReplay,
   setSlows,
+  setZoom,
   textCard,
   trimClip,
   upsertDrawing,
+  usedStretches,
   whoOf,
   type ClipGraphic,
   type HighlightCardItem,
@@ -56,6 +62,8 @@ import {
 } from "@scoutable/shared/lib/highlight-project";
 import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
 import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
+import { newZoom, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
+import { ZoomPoint } from "@/components/highlight/zoom-point";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { FramingBar } from "@/components/framing/framing-bar";
 import { FramingOverlay } from "@/components/framing/framing-overlay";
@@ -65,9 +73,9 @@ import { DrawBar } from "@/components/editor/draw-bar";
 import { DrawOverlay } from "@/components/editor/draw-overlay";
 import { useDrawSession } from "@/components/editor/use-draw-session";
 import { EffectsSection, TextSection } from "@/components/highlight/clip-effects";
-import { ClipSoundSection, VideoSoundSection } from "@/components/highlight/sound-controls";
+import { ClipSoundSection, MusicInspector, VideoSoundSection } from "@/components/highlight/sound-controls";
 import { CardInspector, ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
-import { MadeDialog } from "@/components/highlight/highlight-parts";
+import { formatLength, MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
 import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
 import { cardName, Timeline } from "@/components/highlight/timeline";
@@ -108,6 +116,8 @@ const FRAME = 1 / 25;
 const newId = () => crypto.randomUUID();
 const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 const NO_TEXTS: ReadonlyMap<string, never[]> = new Map();
+/** What `selected` holds when the song is selected on the timeline. */
+const MUSIC_ID = "music";
 
 /** Cutting a stretch of one game by hand: the whole game in the preview, with the marks set so far. */
 interface Cutting {
@@ -118,6 +128,8 @@ interface Cutting {
   start: number;
   from: number | null;
   to: number | null;
+  /** The last clip added from here, said in the bar until the next mark. */
+  added?: { label: string; seconds: number } | null;
 }
 
 export function HighlightProjectPage() {
@@ -195,13 +207,23 @@ export function HighlightProjectPage() {
   }, [player, cutSequence, cutStart]);
 
   const [selected, setSelected] = useState<string | null>(null);
+  // A clip that just came in, for the timeline to bring into view and make glow.
+  const [reveal, setReveal] = useState<{ id: string; n: number } | null>(null);
+  const revealItem = useCallback((id: string) => setReveal((r) => ({ id, n: (r?.n ?? 0) + 1 })), []);
   const selectedClip = selected ? clipById.get(selected) : undefined;
   const selectedCard = useMemo(
     () => (selected ? doc?.items.find((i): i is HighlightCardItem => i.kind === "card" && i.id === selected) : undefined),
     [doc, selected],
   );
+  const musicSelected = selected === MUSIC_ID && !!doc?.music;
+  // A zoom being changed: its clip is selected, and its point shows over the picture.
+  const [zoomSel, setZoomSel] = useState<{ clipId: string; zoomId: string } | null>(null);
+  const selectedZoom = zoomSel && zoomSel.clipId === selected ? (clipById.get(zoomSel.clipId)?.zooms ?? []).find((z) => z.id === zoomSel.zoomId) ?? null : null;
   useEffect(() => {
-    if (selected && !doc?.items.some((i) => i.id === selected)) setSelected(null);
+    if (zoomSel && !selectedZoom) setZoomSel(null);
+  }, [zoomSel, selectedZoom]);
+  useEffect(() => {
+    if (selected && !(selected === MUSIC_ID ? doc?.music : doc?.items.some((i) => i.id === selected))) setSelected(null);
   }, [selected, doc]);
   const [fullFrame, setFullFrame] = useState(false);
 
@@ -289,13 +311,12 @@ export function HighlightProjectPage() {
     onExit: closeFraming,
     active: !!framingSequence,
   });
-  /** Frame a clip over the whole picture, at the second on screen when it's in that clip. */
+  /** Frame a clip over the whole picture, from its first frame: framing starts with where the window begins. */
   const openFraming = useCallback(
     (id: string) => {
       const clip = clipById.get(id);
       if (!clip || !matchById.get(clip.source.matchId)?.videoUrl) return;
-      const t = player.getSnapshot().itemId && clipIdOf(player.getSnapshot().itemId!) === id ? player.pictureTime() : null;
-      framingAt.current = t !== null && t >= clip.in && t <= clip.out ? t : clip.in;
+      framingAt.current = clip.in;
       player.pause();
       setCutting(null);
       setSelected(id);
@@ -334,9 +355,10 @@ export function HighlightProjectPage() {
       if (!clip) return;
       p.edit(`Add ${subjectPlayName(pl)}`, (d) => addClip(d, clip));
       setSelected(clip.id);
+      revealItem(clip.id);
       trackEvent("highlight_clip_toggled", { on: true, kind: pl.kind });
     },
-    [p, matchById],
+    [p, matchById, revealItem],
   );
 
   const remove = useCallback(
@@ -425,9 +447,31 @@ export function HighlightProjectPage() {
     const after = selected ? (doc?.items.findIndex((i) => i.id === selected) ?? -1) : -1;
     p.edit("Cut a clip", (d) => addClip(d, clip, after >= 0 ? after + 1 : undefined));
     trackEvent("highlight_clip_cut", { seconds: Math.round(clip.out - clip.in) });
-    setCutting(null);
+    // Still cutting: the next one goes after this one, and the bar says it's in.
+    setCutting({ ...cutting, start: clip.out, from: null, to: null, added: { label: (match && cutClock(clip, match.events)) || "Your cut", seconds: clip.out - clip.in } });
     setSelected(clip.id);
+    revealItem(clip.id);
   };
+
+  /** A zoom at the playhead in the clip there (or the selected one), selected so its point can be put on the player. */
+  const addZoom = () => {
+    const at = locate(projectSequence, player.time());
+    const clip = (at && clipById.get(clipIdOf(at.span.itemId))) || selectedClip;
+    if (!clip) return;
+    const t = at?.source != null && clipIdOf(at.span.itemId) === clip.id ? at.source : (clip.source.anchorAt ?? clip.in);
+    const z = newZoom(clip.zooms, Math.min(clip.out, Math.max(clip.in, t)), { start: clip.in, end: clip.out }, newId());
+    if (!z) {
+      toast("There's a zoom here already", { description: "Select it on the timeline to change it." });
+      return;
+    }
+    player.pause();
+    p.edit("Zoom in", (d) => setZoom(d, clip.id, z.id, z));
+    setSelected(clip.id);
+    setZoomSel({ clipId: clip.id, zoomId: z.id });
+    trackEvent("highlight_zoom_added");
+  };
+  const changeZoom = (clipId: string, z: ZoomSection | null, zoomId = z?.id ?? "") =>
+    p.edit(z ? "Change the zoom" : "Remove zoom", (d) => setZoom(d, clipId, zoomId, z));
 
   /** The source second under the playhead, when the playhead is in this clip. */
   const playheadIn = useCallback(
@@ -590,15 +634,25 @@ export function HighlightProjectPage() {
       }
       case "i":
       case "I":
-        if (cutting) setCutting({ ...cutting, from: t, to: cutting.to !== null && cutting.to <= t ? null : cutting.to });
+        if (cutting) setCutting({ ...cutting, added: null, from: t, to: cutting.to !== null && cutting.to <= t ? null : cutting.to });
         return;
       case "o":
       case "O":
-        if (cutting) setCutting({ ...cutting, to: t, from: cutting.from !== null && cutting.from >= t ? null : cutting.from });
+        if (cutting) setCutting({ ...cutting, added: null, to: t, from: cutting.from !== null && cutting.from >= t ? null : cutting.from });
+        return;
+      case "z":
+      case "Z":
+        if (!cutting && !framingSequence && !draw.session) addZoom();
         return;
       case "Backspace":
       case "Delete":
-        if (selectedClip && !cutting) {
+        if (selectedZoom && zoomSel && !cutting) {
+          e.preventDefault();
+          changeZoom(zoomSel.clipId, null, zoomSel.zoomId);
+        } else if (musicSelected && !cutting) {
+          e.preventDefault();
+          p.edit("Remove music", (d) => setMusic(d, null));
+        } else if (selectedClip && !cutting) {
           e.preventDefault();
           remove(selectedClip);
         } else if (selectedCard && !cutting) {
@@ -607,7 +661,8 @@ export function HighlightProjectPage() {
         }
         return;
       case "Escape":
-        if (drawingClip) finishDraw();
+        if (selectedZoom) setZoomSel(null);
+        else if (drawingClip) finishDraw();
         else if (cutting) setCutting(null);
         else if (fullFrame) setFullFrame(false);
         else setSelected(null);
@@ -697,19 +752,26 @@ export function HighlightProjectPage() {
     }
   };
 
+  const cuts = useMemo(() => (doc ? cutsByGame(doc) : new Map<string, HighlightClipItem[]>()), [doc]);
   const panelGames: PlaysPanelGame[] = useMemo(
     () =>
       projectGames.map((m) => ({
         id: m.id,
         title: `${m.homeTeam.name} – ${m.awayTeam.name}`,
         plays: playsByGame.get(m.id) ?? [],
+        cuts: (cuts.get(m.id) ?? []).map((c) => ({ id: c.id, at: cutClock(c, m.events), seconds: c.out - c.in })),
         usable: !!m.videoUrl && !!m.syncPoint && !g.missingVideo.has(m.id),
       })),
-    [projectGames, playsByGame, g.missingVideo],
+    [projectGames, playsByGame, cuts, g.missingVideo],
   );
+  // What of the game being cut from is in the video already: marked on its scrubber.
+  const cutUsed = useMemo(() => (doc && cutting ? usedStretches(doc, cutting.matchId) : undefined), [doc, cutting]);
 
   const inspector = () => {
     if (!doc) return null;
+    if (musicSelected && doc.music) {
+      return <MusicInspector music={doc.music} onMusic={(m, label) => p.edit(label, (d) => setMusic(d, m))} onBack={() => setSelected(null)} />;
+    }
     if (selectedCard) {
       return (
         <CardInspector
@@ -718,6 +780,7 @@ export function HighlightProjectPage() {
           onSeconds={(s) => p.edit("Card length", (d) => setCardSeconds(d, selectedCard.id, s))}
           onDuplicate={() => duplicate(selectedCard.id)}
           onRemove={() => removeCard(selectedCard)}
+          onBack={() => setSelected(null)}
         />
       );
     }
@@ -739,6 +802,7 @@ export function HighlightProjectPage() {
           onAddPotg={doc.subject.kind === "player" && !doc.items.some((i) => i.kind === "card" && i.card.type === "potg") ? () => addCard("potg") : null}
           onAddResult={!doc.items.some((i) => i.kind === "card" && i.card.type === "result") ? () => addCard("result") : null}
           onAddText={() => addCard("text")}
+          onLabels={(on) => p.edit(on ? "Labels on" : "Labels off", (d) => setLabels(d, on))}
         >
           <VideoSoundSection
             gameVolume={doc.audio.gameVolume}
@@ -758,8 +822,8 @@ export function HighlightProjectPage() {
     return (
       <ClipInspector
         clip={selectedClip}
-        title={pl ? subjectPlayName(pl) : "Clip you cut"}
-        subtitle={[pl ? playClock(pl.anchor) : null, gameTitle].filter(Boolean).join(" · ") || null}
+        title={pl ? subjectPlayName(pl) : "Your cut"}
+        subtitle={[pl ? playClock(pl.anchor) : match ? cutClock(selectedClip, match.events) : null, gameTitle].filter(Boolean).join(" · ") || null}
         framing={!!selectedClip.source.playKey && framing.framing.has(selectedClip.source.playKey)}
         canFrame={!!pl?.candidate && highlightFramingEnabled()}
         vertical={vertical}
@@ -769,6 +833,7 @@ export function HighlightProjectPage() {
         onFrameAgain={() => p.edit("Follow the player", (d) => setCrop(d, selectedClip.id, { mode: "pending" }))}
         onDuplicate={() => duplicate(selectedClip.id)}
         onRemove={() => remove(selectedClip)}
+        onBack={() => setSelected(null)}
       >
         <EffectsSection
           clip={selectedClip}
@@ -779,6 +844,10 @@ export function HighlightProjectPage() {
           }
           onDraw={(existing) => startDraw(selectedClip, existing)}
           onRemoveDrawing={(id) => p.edit("Remove freeze frame", (d) => removeDrawing(d, selectedClip.id, id))}
+          selectedZoom={selectedZoom?.id ?? null}
+          onAddZoom={addZoom}
+          onZoom={(id, z) => changeZoom(selectedClip.id, z, id)}
+          onSelectZoom={(id) => setZoomSel(id ? { clipId: selectedClip.id, zoomId: id } : null)}
         />
         <TextSection
           clip={selectedClip}
@@ -796,15 +865,24 @@ export function HighlightProjectPage() {
 
   const cutBar = cutting && (
     <div className="flex flex-wrap items-center gap-2 rounded-lg bg-fill-1 px-3 py-2 text-sm" role="group" aria-label="Cut from the game">
-      <span className="min-w-0 flex-1 truncate">
-        Cutting from <span className="font-medium">{cutting.title}</span>
-        <span className="text-muted-foreground nums">
-          {cutting.from !== null ? ` · from ${clockText(cutting.from)}` : ""}
-          {cutting.to !== null ? ` to ${clockText(cutting.to)}` : ""}
-        </span>
+      <span className="min-w-0 flex-1 truncate" aria-live="polite">
+        {cutting.added ? (
+          <>
+            <span className="font-medium">Added {cutting.added.label}</span>
+            <span className="text-muted-foreground nums"> · {formatLength(cutting.added.seconds)}</span>
+          </>
+        ) : (
+          <>
+            Cutting from <span className="font-medium">{cutting.title}</span>
+            <span className="text-muted-foreground nums">
+              {cutting.from !== null ? ` · from ${clockText(cutting.from)}` : ""}
+              {cutting.to !== null ? ` to ${clockText(cutting.to)}` : ""}
+            </span>
+          </>
+        )}
       </span>
-      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, from: player.time() })}>Start here <Kbd>I</Kbd></Button>
-      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, to: player.time() })}>End here <Kbd>O</Kbd></Button>
+      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, added: null, from: player.time() })}>Start here <Kbd>I</Kbd></Button>
+      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, added: null, to: player.time() })}>End here <Kbd>O</Kbd></Button>
       <Button size="sm" onClick={addCut}>Add clip</Button>
       <Button variant="outline" size="sm" onClick={() => setCutting(null)}>Done</Button>
     </div>
@@ -833,9 +911,21 @@ export function HighlightProjectPage() {
               if (clip) select(clip.id);
             }}
             onCut={(id) => void startCutting(id)}
+            onShowCut={(id) => {
+              setCutting(null);
+              select(id);
+              revealItem(id);
+            }}
           />
         </aside>
-        <main className="min-h-0 min-w-0 p-3" aria-label="Preview">
+        <main
+          className="min-h-0 min-w-0 p-3"
+          aria-label="Preview"
+          // The space around the picture is empty space too: a click there shows the whole video's settings.
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget && !aside) setSelected(null);
+          }}
+        >
           <ProjectPreview
             player={player}
             videos={videos}
@@ -856,6 +946,20 @@ export function HighlightProjectPage() {
                   }
             }
             keyframesOf={keyframesOf}
+            zoomsOf={
+              aside
+                ? undefined
+                : (seqId) => {
+                    const id = clipIdOf(seqId);
+                    // The zoom being changed shows unzoomed, with its frame over the picture.
+                    return zoomSel?.clipId === id && selectedZoom ? undefined : clipById.get(id)?.zooms;
+                  }
+            }
+            stageOverlay={
+              selectedZoom && zoomSel && !aside && snapshot.itemId && clipIdOf(snapshot.itemId) === zoomSel.clipId ? (
+                <ZoomPoint key={selectedZoom.id} zoom={selectedZoom} onCommit={(pt) => changeZoom(zoomSel.clipId, { ...selectedZoom, ...pt })} />
+              ) : undefined
+            }
             bridgeStill={bridgeStill}
             images={aside ? NO_IMAGES : images}
             textImages={aside ? NO_TEXTS : textImages}
@@ -881,7 +985,7 @@ export function HighlightProjectPage() {
             }
             watermark={!aside && watermark}
             onReframe={aside ? undefined : onReframe}
-            marks={cutting ? { from: cutting.from, to: cutting.to } : undefined}
+            marks={cutting ? { from: cutting.from, to: cutting.to, used: cutUsed } : undefined}
             below={
               framingSequence ? (
                 <FramingBar editor={framer} onDone={closeFraming} />
@@ -923,11 +1027,38 @@ export function HighlightProjectPage() {
               framing={framing.framing}
               sourceDuration={(id) => durations.get(id)}
               inactive={aside}
-              music={doc.music ? { name: doc.music.name, seconds: plan?.seconds ?? 0 } : null}
-              onSelect={setSelected}
+              music={doc.music}
+              videoSeconds={plan?.seconds ?? 0}
+              musicSelected={musicSelected}
+              onSelectMusic={() => setSelected(MUSIC_ID)}
+              onMusicPlace={(next, label) => p.edit(label, (d) => setMusicRange(d, plan?.seconds ?? 0, next))}
+              onMusicFades={(f) => doc.music && p.edit("Song fades", (d) => (d.music ? setMusic(d, { ...d.music, ...f }) : d))}
+              reveal={reveal}
+              zoomSelected={selectedZoom ? zoomSel : null}
+              onSelectZoom={(clipId, zoomId) => {
+                setSelected(clipId);
+                setZoomSel({ clipId, zoomId });
+                player.pause();
+                const z = clipById.get(clipId)?.zooms?.find((x) => x.id === zoomId);
+                const range = projectSequence.itemRange.get(clipId);
+                const clip = clipById.get(clipId);
+                // Onto the zoom's moment, so its point is put on what's there.
+                if (z && range && clip) player.seek(range[0] + Math.max(0, (z.from + z.to) / 2 - clip.in));
+                requestAnimationFrame(() => document.querySelector(`[data-inspector-zoom="${zoomId}"]`)?.scrollIntoView({ block: "nearest" }));
+              }}
+              onZoom={(clipId, z) => changeZoom(clipId, z)}
+              onSelect={(id) => {
+                setSelected(id);
+                setZoomSel(null);
+              }}
+              onDeselect={() => setSelected(null)}
               onFraming={openFraming}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
               onTrim={(id, ends) => p.edit("Trim clip", (d) => trimClip(d, id, ends))}
+              onReplay={(id, [from, to]) => {
+                const r = clipById.get(id)?.replay;
+                if (r) p.edit("Change the replay", (d) => setReplay(d, id, { ...r, from, to }));
+              }}
               onSplit={split}
             />
           )}

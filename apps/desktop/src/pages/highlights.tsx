@@ -8,10 +8,11 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { AnimatePresence, motion, type Variants } from "framer-motion";
 import { toast } from "sonner";
 import { Film, MoreHorizontal, Plus } from "lucide-react";
 import { cropWidthFrac, cxAt } from "@scoutable/shared/lib/crop-path";
-import { subjectGames, teamPlayers, teamsInGames, type MyGame, type Who } from "@scoutable/shared/lib/highlight-games";
+import { ownTeamGuess, subjectGames, teamPlayers, teamsInGames, type MyGame, type Who } from "@scoutable/shared/lib/highlight-games";
 import { finalScore } from "@scoutable/shared/lib/highlight-render";
 import {
   clipKeyframes,
@@ -33,6 +34,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { trackEvent } from "@/lib/analytics";
+import { springs } from "@/lib/motion";
 import { useAuth } from "@/lib/auth-context";
 import { usePageTitle } from "@/lib/nav-history";
 import { relativeTime } from "@/lib/format-date";
@@ -51,6 +53,13 @@ import { useSpaceTeam } from "@/lib/use-my-team-ids";
 import { forgetHighlightProject } from "@/lib/use-highlight-project";
 
 const CROP_W = cropWidthFrac(1920, 1080);
+
+/** A page pushed in from the right (custom 1) or back from the left (-1), leaving the other way. */
+const swapVariants: Variants = {
+  hidden: (dir: number) => ({ opacity: 0, x: 40 * dir }),
+  visible: { opacity: 1, x: 0, transition: springs.gentle },
+  exit: (dir: number) => ({ opacity: 0, x: -40 * dir, transition: springs.exit }),
+};
 const newId = () => crypto.randomUUID();
 
 /** The project's games as its suggestions read them, with the subject's line and the result for its cards. */
@@ -197,6 +206,9 @@ export function HighlightsPage() {
     }
   };
 
+  // "Who are you?" opens on this team's players: the one in most of the games (a tie goes to the space's own team).
+  const ownTeam = useMemo(() => ownTeamGuess(g.games, ownTeamIn(teams, spaceTeam?.name ?? null)), [g.games, teams, spaceTeam?.name]);
+
   const loading = g.loading || projects === null;
   const empty = !loading && projects!.length === 0;
 
@@ -228,9 +240,27 @@ export function HighlightsPage() {
         />
       );
     }
-    if (!g.player || choosing) {
-      return <PlayerPicker players={g.players} onPick={async (p) => { await g.choosePlayer(p); setChoosing(false); }} onCancel={g.player ? () => setChoosing(false) : undefined} />;
-    }
+    // "Who are you?" and what follows it trade places like pages: the form comes in from the right once the pick is
+    // saved, and Change brings the picker back from the left. A cross-fade under reduced motion (MotionConfig).
+    const picking = !g.player || choosing;
+    return (
+      // Clipped sideways only, with room for the cards' focus rings: a dialog that scrolls would show a scroll bar.
+      <div className="-mx-2 overflow-x-clip px-2">
+        <AnimatePresence mode="wait" initial={false} custom={picking ? -1 : 1}>
+          <motion.div key={picking ? "picker" : "form"} custom={picking ? -1 : 1} variants={swapVariants} initial="hidden" animate="visible" exit="exit">
+            {picking ? (
+              <PlayerPicker players={g.players} ownTeam={ownTeam} onPick={async (p) => { await g.choosePlayer(p); setChoosing(false); }} onCancel={g.player ? () => setChoosing(false) : undefined} />
+            ) : (
+              personalForm()
+            )}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    );
+  };
+
+  const personalForm = () => {
+    if (!g.player) return null;
     if (g.mine.length === 0) {
       return (
         <EmptyState

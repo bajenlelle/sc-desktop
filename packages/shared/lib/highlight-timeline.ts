@@ -66,6 +66,54 @@ export function trimLimits(clip: Pick<HighlightClipItem, "in" | "out">, edge: "i
     : { min: r3(clip.in + MIN_CLIP_SECONDS), max: sourceDuration ?? Number.POSITIVE_INFINITY };
 }
 
+/** How a block on the timeline is being dragged: all of it, or one of its ends. */
+export type BlockMode = "move" | "start" | "end";
+
+/**
+ * A block attached to the track (a replay's stretch, a zoom, the song) dragged by `delta`: moved whole (its length
+ * kept, stopped at the bounds), or one end trimmed (stopped at the bound and at `minLength` from the other end).
+ */
+export function dragBlock(
+  range: readonly [number, number],
+  mode: BlockMode,
+  delta: number,
+  bounds: { min: number; max: number; minLength: number },
+): [number, number] {
+  const [a, b] = range;
+  const len = b - a;
+  if (mode === "move") {
+    const from = Math.min(bounds.max - len, Math.max(bounds.min, a + delta));
+    return [r3(from), r3(from + len)];
+  }
+  if (mode === "start") return [r3(Math.min(b - bounds.minLength, Math.max(bounds.min, a + delta))), b];
+  return [a, r3(Math.max(a + bounds.minLength, Math.min(bounds.max, b + delta)))];
+}
+
+/** A block's drag snapped: the moving end onto a target, or, moving it whole, whichever end is nearer one. */
+export function snapBlock(
+  range: readonly [number, number],
+  mode: BlockMode,
+  targets: readonly number[],
+  within: number,
+): { range: [number, number]; at: number | null } {
+  const [a, b] = range;
+  if (mode === "start") {
+    const s = snapTo(a, targets, within);
+    return { range: [s, b], at: s !== a ? s : null };
+  }
+  if (mode === "end") {
+    const s = snapTo(b, targets, within);
+    return { range: [a, s], at: s !== b ? s : null };
+  }
+  const sa = snapTo(a, targets, within);
+  const sb = snapTo(b, targets, within);
+  const da = Math.abs(sa - a);
+  const db = Math.abs(sb - b);
+  if (sa !== a && (sb === b || da <= db)) return { range: [sa, r3(sa + b - a)], at: sa };
+  if (sb !== b) return { range: [r3(sb - (b - a)), sb], at: sb };
+  return { range: [a, b], at: null };
+}
+
 /** `t` moved onto the nearest of `targets` within `within` seconds, else as it is. */
 export function snapTo(t: number, targets: readonly number[], within: number): number {
   let best = t;

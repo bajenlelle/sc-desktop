@@ -9,6 +9,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
 import type { DrawingShape } from "@scoutable/shared/lib/clip-drawing";
+import type { ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { END_CARD_ID } from "@scoutable/shared/lib/highlight-export-plan";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
@@ -26,11 +27,14 @@ export const clockText = (t: number) => {
   return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 };
 
+type Marks = { from: number | null; to: number | null; used?: [number, number][] };
+
 /** The whole video as a track: a fill to the playhead, a tick at every clip's start, and marks when cutting. */
 export function SequenceScrubber({ player, sequence, marks, label = "Position" }: {
   player: SequencePlayer;
   sequence: Sequence;
-  marks?: { from: number | null; to: number | null };
+  /** Cutting: the stretch marked so far, and the stretches already in the video. */
+  marks?: Marks;
   label?: string;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -91,6 +95,15 @@ export function SequenceScrubber({ player, sequence, marks, label = "Position" }
           <div className="absolute inset-y-0 bg-primary/50" style={{ left: pct(marks.from), right: marks.to !== null ? `calc(100% - ${pct(marks.to)})` : "0" }} />
         )}
       </div>
+      {marks?.used?.map(([a, b]) => (
+        <span
+          key={a}
+          className="pointer-events-none absolute top-[5px] h-[3px] rounded-full bg-primary"
+          style={{ left: pct(a), width: `max(3px, calc(${pct(b)} - ${pct(a)}))` }}
+          data-used
+          title="Already in the video"
+        />
+      ))}
       {ticks.map((t) => (
         <span key={t} className="pointer-events-none absolute top-1/2 h-2.5 w-px -translate-y-1/2 bg-separator" style={{ left: pct(t) }} />
       ))}
@@ -108,6 +121,8 @@ export function ProjectPreview({
   fullFrame,
   onFullFrame,
   keyframesOf,
+  zoomsOf,
+  stageOverlay,
   bridgeStill,
   images,
   textImages,
@@ -128,6 +143,10 @@ export function ProjectPreview({
   fullFrame: boolean;
   onFullFrame?: (on: boolean) => void;
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
+  /** The zooms of the clip with this id, as the export applies them. */
+  zoomsOf?: (itemId: string) => ZoomSection[] | undefined;
+  /** Over the picture, taking presses: where a selected zoom goes. */
+  stageOverlay?: ReactNode;
   bridgeStill: string | null;
   /** Painted graphics by item id (a clip's overlay, a card), and the end card. */
   images: ReadonlyMap<string, string>;
@@ -139,8 +158,8 @@ export function ProjectPreview({
   drawOverlay?: ReactNode;
   watermark: boolean;
   onReframe?: (phase: "start" | "move" | "end", cx: number) => void;
-  /** Full frame: the window dragged to `cx` at source second `t`. */
-  marks?: { from: number | null; to: number | null };
+  /** Cutting from a game: the marks set so far, and what's in the video already. */
+  marks?: Marks;
   /** Controls in the bar under the scrubber's row, on the right (cutting from a game). */
   below?: ReactNode;
 }) {
@@ -158,6 +177,7 @@ export function ProjectPreview({
         snapshot={snapshot}
         format={stageFormat}
         keyframesOf={keyframesOf}
+        zoomsOf={fullFrame ? undefined : zoomsOf}
         bridgeStill={bridgeStill}
         onReframe={stageFormat === "9:16" ? onReframe : undefined}
         onPress={fullFrame ? undefined : () => player.toggle()}
@@ -181,6 +201,7 @@ export function ProjectPreview({
           </div>
         )}
         {fullFrame && !card && drawOverlay && <div className="pointer-events-auto absolute inset-0">{drawOverlay}</div>}
+        {!fullFrame && !card && stageOverlay}
       </PreviewStage>
       <div className="flex items-center gap-2 px-1">
         <Button variant="ghost" size="icon-sm" aria-label={snapshot.playing ? "Pause" : "Play"} onClick={() => player.toggle()}>

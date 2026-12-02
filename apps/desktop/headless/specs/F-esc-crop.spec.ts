@@ -137,7 +137,12 @@ test("Esc leaves the vertical crop and only that", { tag: "@alone" }, async ({ p
   await expect(page.locator("[data-framing-written]")).toHaveCount(1);
   await expect.poll(() => page.locator("[data-framing-point]").count(), { message: "the pass's points show while recording" }).toBeGreaterThan(2);
   await shot(page, name("recording"));
+  const dropped = (await win.boundingBox())!;
   await page.mouse.up();
+  // Let go: the window stays where it was dropped while the recording plays on.
+  await page.waitForTimeout(300);
+  const after = (await win.boundingBox())!;
+  expect(Math.abs(after.x - dropped.x), "it stays where it was dropped").toBeLessThan(6);
   await page.keyboard.press("r");
   await expect(overlay).not.toHaveAttribute("data-recording", "true");
   await expect.poll(async () => (await stored()).length, { message: "the recorded pass is saved", timeout: 10_000 }).toBeGreaterThan(2);

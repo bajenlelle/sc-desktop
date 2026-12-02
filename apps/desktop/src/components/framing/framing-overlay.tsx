@@ -5,13 +5,14 @@
  * motion) and keeps following the pointer until it's let go, which saves it at the playhead. A press on the window
  * itself drags it from where it was grabbed. Recording works the same way while the button is held: a press on the
  * window drags it from where it was grabbed (no jump), a press beside it glides it there and drags on from there; let
- * go and it shows the path again.
+ * go and it stays where it was dropped (crop-path.ts recordPass, a latch).
  *
  * Positions are written outside React every display frame (timeupdate is ~4 Hz in WKWebView); everything is plain
  * divs, nothing canvas-backed over the video.
  */
 import { useEffect, useRef } from "react";
 import { animate, type AnimationPlaybackControls } from "framer-motion";
+import { cxAt } from "@scoutable/shared/lib/crop-path";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { FramingEditor } from "./use-framing-editor";
@@ -43,7 +44,12 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
       if (c && win && leftRef.current && rightRef.current) {
         const t = ed.clock.time();
         const frac = ed.windowFrac();
-        const cx = ed.recording && ed.pointer.current.held ? ed.clamp(ed.pointer.current.cx) : ed.clamp(ed.live.current ?? ed.path.at(t));
+        // Recording: the hand while it holds the window, and the pass as it stands once it's let go (it stays where it
+        // was dropped), not the path from before.
+        const pass = ed.recording ? ed.livePass.current : null;
+        const cx = ed.recording && ed.pointer.current.held
+          ? ed.clamp(ed.pointer.current.cx)
+          : ed.clamp(ed.live.current ?? (pass && pass.version > 0 ? cxAt(pass.keyframes, t) : ed.path.at(t)));
         shown.current = cx;
         const w = c.clientWidth;
         const winW = frac * w;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
 import { clipIdOf, END_CARD_ID, planSequenceItems, renderedTimeOf, replayId, resolveProject, type PlanGame } from "../highlight-export-plan";
-import { addClip, clipLevel, createProject, customClip, setGraphic, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
+import { addClip, clipLevel, createProject, customClip, setGraphic, setLabels, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setMusicRange, musicRange, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
@@ -61,6 +61,16 @@ describe("the graphic on each clip", () => {
     const hooked = resolveProject(setGraphic(doc, "cut1", "hook"), ctx()).segments.find((s) => s.kind === "clip" && s.itemId === "cut1");
     expect(hooked).toMatchObject({ overlay: { kind: "hook", line: "9 pts" } });
     expect(hooked?.kind === "clip" && hooked.overlay?.kind === "hook" && hooked.overlay.who).toMatch(/^#7 Probe Player/);
+  });
+
+  it("labels every play or none when the user says so for the whole video, and a clip's own choice still wins", () => {
+    const doc = project("game_recap");
+    const ids = doc.items.map((i) => i.id);
+    expect(overlays(setLabels(doc, false))).toEqual(["hook", ...Array(ids.length - 1).fill("none")]);
+    const mix = { ...doc, preset: "mix" as const };
+    expect(overlays(setLabels(mix, true))).toEqual(["hook", ...Array(ids.length - 1).fill("label")]);
+    expect(overlays(setGraphic(setLabels(doc, false), ids[1], "label"))[1]).toBe("label");
+    expect(setLabels(setLabels(doc, true), true).labels).toBe(true);
   });
 
   it("reads an older document's hidden label as none", () => {
@@ -203,8 +213,34 @@ describe("sound in the plan", () => {
     const plan = resolveProject(doc, ctx());
     clips = plan.segments.filter((s) => s.kind === "clip");
     expect(clips[2]).toMatchObject({ volume: 0.28 });
-    expect(plan.music).toEqual({ path: "/m/song.mp3", startSeconds: 15, playSeconds: plan.seconds, volume: 0.7, fadeInSeconds: 1, fadeOutSeconds: 2 });
+    expect(plan.music).toEqual({ path: "/m/song.mp3", startSeconds: 15, playSeconds: plan.seconds, delaySeconds: 0, volume: 0.7, fadeInSeconds: 1, fadeOutSeconds: 2 });
     expect(clipLevel(doc, { muted: true })).toBe(0);
+  });
+
+  it("starts the song where it's put, stops it where it's cut, and lowers the game only under it", () => {
+    const base = setMusic(project("game_recap"), { path: "/m/song.mp3", name: "song.mp3", durationMs: 120_000, offset: 10, volume: 0.7, fadeIn: 1, fadeOut: 2, duckGame: true });
+    const total = resolveProject(base, ctx()).seconds;
+    const clipsOf = (d: HighlightProjectDoc) => resolveProject(d, ctx()).segments.filter((s) => s.kind === "clip");
+    const first = clipsOf(base)[0];
+    const firstLong = first.kind === "clip" ? first.end - first.start : 0;
+    // From the second clip on, cut a second before the end.
+    const doc = setMusicRange(base, total, { at: firstLong, until: total - 1, offset: 10 });
+    const plan = resolveProject(doc, ctx());
+    expect(plan.music).toMatchObject({ startSeconds: 10, delaySeconds: firstLong, playSeconds: total - 1 - firstLong });
+    const levels = clipsOf(doc).map((c) => c.kind === "clip" && c.volume);
+    expect(levels[0], "the first clip has the game at its own level").toBe(1);
+    expect(levels[1], "the song lowers the game under the second").toBe(0.35);
+    // An end at the video's end isn't kept: the song follows the video's length.
+    expect(setMusicRange(base, total, { at: 0, until: total, offset: 10 })).toBe(base);
+    expect(setMusicRange(doc, total, { at: 0, until: total, offset: 10 }).music).not.toHaveProperty("until");
+  });
+
+  it("keeps the song inside the video and the song's own length", () => {
+    const m = { at: 50, until: 80, offset: 30, durationMs: 40_000 };
+    expect(musicRange(m, 60)).toEqual([50, 60]);
+    expect(musicRange({ ...m, at: 0 }, 60)).toEqual([0, 10]);
+    expect(musicRange({ offset: 0, durationMs: 0 }, 20)).toEqual([0, 20]);
+    expect(musicRange({ ...m, at: 100 }, 20)).toEqual([19, 20]);
   });
 
   it("has no song without a clip to put it under", () => {
