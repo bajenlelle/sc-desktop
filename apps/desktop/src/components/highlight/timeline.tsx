@@ -19,14 +19,14 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { animate, motion, Reorder, useDragControls } from "framer-motion";
-import { Minus, Plus, Scissors } from "lucide-react";
+import { Crosshair, Film, Minus, Music, Plus, Scissors, Sparkles } from "lucide-react";
 import { cxAt } from "@scoutable/shared/lib/crop-path";
 import { segmentTimeline } from "@scoutable/shared/lib/clip-timeline";
 import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/highlight-export-plan";
 import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import { clipKeyframes, cutClock, type HighlightMusic, type HighlightCardItem, type HighlightClipItem, type HighlightItem } from "@scoutable/shared/lib/highlight-project";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
-import { clampPps, clipLaneSpans, laneRows, fitScale, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
+import { clampPps, clipLaneSpans, laneRows, fitScale, MAX_PPS, MIN_PPS, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { formatLength } from "@/components/highlight/highlight-parts";
 import { subjectPlayName } from "@/components/highlight/plays-panel";
@@ -293,8 +293,30 @@ export function Timeline({
     1,
     ...items.map((i) => (i.kind === "clip" ? Math.max(0, ...laneRows(clipLaneSpans(i)).values()) + 1 : 1)),
   );
-  const laneH = effects ? effectsLaneHeight(effectRows) + 4 : 0;
-  const trackH = TRACK_H + laneH + (vertical ? LANE_GAP + LANE_H : 0);
+  // The rows, top to bottom: the clips, their effects, how their window moves (9:16), then the song.
+  const effectsH = effects ? effectsLaneHeight(effectRows) : 0;
+  const effectsY = TRACK_H + LANE_GAP;
+  const followY = effectsY + (effects ? effectsH + LANE_GAP : 0);
+  const trackH = (vertical ? followY + LANE_H : effects ? effectsY + effectsH : TRACK_H);
+  const rows: { key: string; label: string; icon: React.ReactNode; top: number; height: number }[] = [
+    { key: "clips", label: "Clips and cards", icon: <Film />, top: RULER_H, height: TRACK_H },
+    ...(effects ? [{ key: "effects", label: "Effects: slow motion, freeze frames, zooms", icon: <Sparkles />, top: RULER_H + effectsY, height: effectsH }] : []),
+    ...(vertical ? [{ key: "follow", label: "How the 9:16 window follows the player", icon: <Crosshair />, top: RULER_H + followY, height: LANE_H }] : []),
+    ...(music ? [{ key: "music", label: "Music", icon: <Music />, top: RULER_H + trackH + LANE_GAP, height: MUSIC_H }] : []),
+  ];
+  // A line that follows the pointer over the timeline: where a click would put the playhead.
+  const skimRef = useRef<HTMLDivElement>(null);
+  const skim = (e: React.PointerEvent<HTMLDivElement>) => {
+    const line = skimRef.current;
+    if (!line) return;
+    if (e.buttons !== 0 || (e.target as Element).closest("[data-effect],[data-lane],[role=slider]")) {
+      line.style.opacity = "0";
+      return;
+    }
+    const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+    line.style.transform = `translate3d(${x}px, 0, 0)`;
+    line.style.opacity = "1";
+  };
   const width = PAD * 2 + duration * pps + 80;
   const endRange = sequence.itemRange.get(END_CARD_ID);
   const endCard = endRange ? ([END_CARD_ID, endRange] as const) : null;
@@ -317,19 +339,57 @@ export function Timeline({
         </Tooltip>
         <span className="flex-1" />
         <Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => zoomTo(pps / 1.5, undefined, true)}><Minus /></Button>
+        <input
+          type="range"
+          aria-label="Zoom"
+          min={0}
+          max={1000}
+          value={Math.round((Math.log(pps / MIN_PPS) / Math.log(MAX_PPS / MIN_PPS)) * 1000)}
+          onChange={(e) => zoomTo(MIN_PPS * Math.pow(MAX_PPS / MIN_PPS, Number(e.target.value) / 1000))}
+          className="h-1 w-24 cursor-pointer accent-foreground"
+        />
         <Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => zoomTo(pps * 1.5, undefined, true)}><Plus /></Button>
         <Button variant="ghost" size="xs" onClick={fit}>Fit</Button>
       </div>
-      <div ref={scrollRef} className="relative overflow-x-auto overflow-y-hidden pb-2" data-pps={pps.toFixed(2)}>
-        <div className="relative" style={{ width }}>
-          <div className="relative cursor-pointer select-none" style={{ height: RULER_H }} {...scrubHandlers} aria-label="Ruler">
+      <div className="flex min-w-0">
+      {/* What each row is, beside it. */}
+      <div className="relative w-8 shrink-0 border-r border-separator/60" aria-hidden>
+        {rows.map((r) => (
+          <Tooltip key={r.key}>
+            <TooltipTrigger asChild>
+              <span
+                className="absolute inset-x-0 flex items-center justify-center text-muted-foreground/70 [&_svg]:size-3.5"
+                style={{ top: r.top, height: r.height }}
+                data-row-label={r.key}
+              >
+                {r.icon}
+              </span>
+            </TooltipTrigger>
+            <TooltipContent side="right">{r.label}</TooltipContent>
+          </Tooltip>
+        ))}
+      </div>
+      <div ref={scrollRef} className="relative min-w-0 flex-1 overflow-x-auto overflow-y-hidden pb-2" data-pps={pps.toFixed(2)}>
+        <div
+          className="relative"
+          style={{ width }}
+          onPointerMove={skim}
+          onPointerLeave={() => {
+            if (skimRef.current) skimRef.current.style.opacity = "0";
+          }}
+        >
+          <div className="relative cursor-pointer border-b border-separator/60 select-none" style={{ height: RULER_H }} {...scrubHandlers} aria-label="Ruler">
             {ticks.map((t) => (
               <span key={t.t} className="pointer-events-none absolute bottom-0" style={{ left: PAD + t.t * pps }}>
-                <span className={cn("absolute bottom-0 w-px", t.major ? "h-2 bg-muted-foreground/60" : "h-1 bg-muted-foreground/30")} />
-                {t.major && <span className="absolute bottom-2 left-1 text-[10px] text-muted-foreground nums">{rulerLabel(t.t)}</span>}
+                <span className={cn("absolute bottom-0 w-px", t.major ? "h-2 bg-muted-foreground/50" : "h-1 bg-muted-foreground/25")} />
+                {t.major && <span className="absolute bottom-[7px] left-1 text-[10px] leading-none text-muted-foreground/80 nums">{rulerLabel(t.t)}</span>}
               </span>
             ))}
           </div>
+          {/* Each row of the timeline as one band behind its blocks. */}
+          {rows.slice(1).map((r) => (
+            <div key={r.key} className="pointer-events-none absolute right-2 rounded-md bg-fill-1/60" style={{ left: PAD - 4, top: r.top, height: r.height }} data-row-band={r.key} />
+          ))}
           <div
             className="relative flex"
             style={{ height: trackH, paddingLeft: PAD }}
@@ -455,13 +515,13 @@ export function Timeline({
               })}
             </Reorder.Group>
             {endCard && (
-              <div className="ml-px flex shrink-0 items-center justify-center rounded-md bg-fill-2 text-[11px] text-muted-foreground" style={{ width: (endCard[1][1] - endCard[1][0]) * pps, height: TRACK_H }} title="End card">
+              <div className="ml-[3px] flex shrink-0 items-center justify-center rounded-lg bg-fill-2 text-[11px] text-muted-foreground ring-1 ring-inset ring-black/5 dark:ring-white/5" style={{ width: (endCard[1][1] - endCard[1][0]) * pps, height: TRACK_H }} title="End card">
                 {(endCard[1][1] - endCard[1][0]) * pps > 50 ? "End card" : ""}
               </div>
             )}
           </div>
           {music && videoSeconds > 0 && (
-            <div className="mt-1" onPointerDown={(e) => e.target === e.currentTarget && onDeselect?.()}>
+            <div style={{ marginTop: LANE_GAP }} onPointerDown={(e) => e.target === e.currentTarget && onDeselect?.()}>
               <MusicBlock
                 music={music}
                 total={videoSeconds}
@@ -475,11 +535,15 @@ export function Timeline({
               />
             </div>
           )}
-          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH + (music ? MUSIC_H + 4 : 0) }} aria-hidden>
-            <div className="absolute -left-[5px] top-0 size-2.5 rounded-full bg-destructive" />
-            <div className="absolute left-0 top-0 h-full w-px -translate-x-1/2 bg-destructive" />
+          <div ref={skimRef} className="pointer-events-none absolute top-0 left-0 z-10 w-px bg-foreground/25 opacity-0 transition-opacity duration-100" style={{ height: RULER_H + trackH + (music ? MUSIC_H + LANE_GAP : 0) }} aria-hidden />
+          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH + (music ? MUSIC_H + LANE_GAP : 0) }} aria-hidden data-playhead>
+            <svg className="absolute -left-[6px] top-0 drop-shadow-sm" width="12" height="15" viewBox="0 0 12 15" aria-hidden>
+              <path d="M2 0h8a2 2 0 0 1 2 2v6.6a2 2 0 0 1-.7 1.5L6 14.7.7 10.1A2 2 0 0 1 0 8.6V2a2 2 0 0 1 2-2Z" className="fill-destructive" />
+            </svg>
+            <div className="absolute left-0 top-3 bottom-0 w-[1.5px] -translate-x-1/2 rounded-full bg-destructive" />
           </div>
         </div>
+      </div>
       </div>
     </div>
   );
@@ -615,8 +679,8 @@ function TimelineClip({
       whileDrag={{ scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={cn("relative flex h-full shrink-0 px-px", trim && "z-10")}
-      style={{ width: w + replayW + 2, marginLeft: -shift }}
+      className={cn("relative flex h-full shrink-0 px-[1.5px]", trim && "z-10")}
+      style={{ width: w + replayW + 3, marginLeft: -shift }}
       data-clip-id={clip.id}
       data-crop={clip.crop.mode}
       data-selected={selected || undefined}
@@ -637,10 +701,9 @@ function TimelineClip({
           onDoubleClick={onDoubleClick}
           style={{ height: TRACK_H }}
           className={cn(
-            "group/clip relative shrink-0 cursor-grab touch-none rounded-md bg-fill-2 active:cursor-grabbing",
+            "group/clip relative shrink-0 cursor-grab touch-none rounded-lg bg-fill-2 active:cursor-grabbing",
             replayW > 0 && "rounded-r-none",
             trim ? "overflow-visible" : "overflow-hidden",
-            selected && "ring-2 ring-primary",
           )}
         >
           {strip.map((f) => {
@@ -658,14 +721,21 @@ function TimelineClip({
               />
             );
           })}
-          <div className={cn("pointer-events-none absolute inset-0 rounded-md ring-1 ring-inset", replayW > 0 && "rounded-r-none", selected ? "ring-transparent" : "ring-black/10 dark:ring-white/10")} />
-          <span className="pointer-events-none absolute top-1 left-1.5 max-w-[calc(100%-12px)] truncate rounded bg-black/55 px-1 text-[10px] leading-4 font-medium text-white">
-            {byHand && <Scissors className="mr-0.5 inline size-2.5 align-[-1px]" aria-label="Cut by you" />}
-            {name}
-            <span className="font-normal text-white/70 nums"> {formatLength(b - a)}</span>
+          {/* The outline: a hairline, brighter on hover, the accent inside the block when selected (never over a neighbour). */}
+          <div
+            className={cn(
+              "pointer-events-none absolute inset-0 z-[1] rounded-lg ring-inset transition-shadow duration-100",
+              replayW > 0 && "rounded-r-none",
+              selected ? "ring-2 ring-primary" : "ring-1 ring-black/10 group-hover/clip:ring-black/25 dark:ring-white/10 dark:group-hover/clip:ring-white/30",
+            )}
+          />
+          <span className="pointer-events-none absolute top-1.5 left-2 z-[2] flex max-w-[calc(100%-16px)] items-center truncate rounded-md bg-black/45 px-1.5 text-[11px] leading-[18px] font-medium text-white backdrop-blur-sm">
+            {byHand && <Scissors className="mr-1 size-2.5 shrink-0" aria-label="Cut by you" />}
+            <span className="truncate">{name}</span>
+            <span className="ml-1 shrink-0 font-normal text-white/70 nums">{formatLength(b - a)}</span>
           </span>
-          {hasText && <span className="pointer-events-none absolute top-1 right-3 rounded bg-black/55 px-1 text-[10px] leading-4 font-semibold text-white" title="Has text">T</span>}
-          {framing && <span className="pointer-events-none absolute bottom-5 left-1.5 rounded bg-black/55 px-1 text-[10px] text-white">Framing…</span>}
+          {hasText && <span className="pointer-events-none absolute top-1.5 right-3 z-[2] rounded-md bg-black/45 px-1.5 text-[11px] leading-[18px] font-semibold text-white backdrop-blur-sm" title="Has text">T</span>}
+          {framing && <span className="pointer-events-none absolute bottom-1.5 left-2 z-[2] rounded-md bg-black/45 px-1.5 text-[10px] leading-4 text-white backdrop-blur-sm">Framing…</span>}
           {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
           {glow !== null && (
             <motion.span
@@ -691,16 +761,22 @@ function TimelineClip({
               onPointerCancel={edgeUp}
               onClick={(e) => e.stopPropagation()}
               className={cn(
-                "absolute top-0 z-10 flex h-full w-2.5 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/clip:opacity-100",
-                edge === "in" ? "left-0" : "right-0",
-                (selected || trim?.edge === edge) && "opacity-100",
+                "absolute top-0 z-10 flex h-full w-3 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/clip:opacity-100",
+                edge === "in" ? "left-0 rounded-l-lg" : "right-0 rounded-r-lg",
+                // Selected: the handles are part of its outline, in the accent, like the grips of a trimmer.
+                selected || trim?.edge === edge ? "bg-primary opacity-100" : "bg-black/35",
+                edge === "out" && replayW > 0 && "rounded-r-none",
               )}
             >
-              <span className="h-7 w-1 rounded-full bg-white shadow ring-1 ring-black/20" />
+              <span className="h-5 w-[3px] rounded-full bg-white/90" />
             </div>
           ))}
         </div>
-        {effects && <EffectsLane clip={clip} width={w} rows={effectRows} pps={pps} xOf={xOf} windows={cut.windows} zoomSelected={zoomSelected} actions={effects} />}
+        {effects && (
+          <div style={{ marginTop: LANE_GAP }}>
+            <EffectsLane clip={clip} width={w} rows={effectRows} pps={pps} xOf={xOf} windows={cut.windows} zoomSelected={zoomSelected} actions={effects} />
+          </div>
+        )}
         {vertical && <FollowLane clip={clip} framing={framing} xOf={xOf} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
       </div>
       {replayW > 0 && (
@@ -710,8 +786,8 @@ function TimelineClip({
           aria-label={`Slow-mo replay, ${formatLength(replay.shown[1] - replay.shown[0])} of the play`}
           {...replay.handlers("move")}
           className={cn(
-            "group/replay relative flex shrink-0 cursor-grab touch-none items-center justify-center overflow-hidden rounded-r-md border-l border-dashed border-white/40 bg-fill-3 text-[10px] font-medium text-muted-foreground active:cursor-grabbing",
-            replay.live && "ring-2 ring-primary/60",
+            "group/replay relative flex shrink-0 cursor-grab touch-none items-center justify-center overflow-hidden rounded-r-lg border-l border-dashed border-foreground/25 bg-fill-3 text-[10.5px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-fill-2 active:cursor-grabbing",
+            replay.live && "ring-2 ring-inset ring-primary/60",
           )}
           style={{ width: replayW, height: TRACK_H }}
           data-effect="replay"
@@ -786,8 +862,8 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
       whileDrag={{ scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className="relative flex h-full shrink-0 px-px"
-      style={{ width: w + 2 }}
+      className="relative flex h-full shrink-0 px-[1.5px]"
+      style={{ width: w + 3 }}
       data-card-id={item.id}
       data-card-type={item.card.type}
       data-selected={selected || undefined}
@@ -803,12 +879,12 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
         onClick={onClick}
         style={{ height, width: w }}
         className={cn(
-          "relative flex shrink-0 cursor-grab touch-none items-center overflow-hidden rounded-md bg-[#161b24] px-1.5 active:cursor-grabbing",
-          selected ? "ring-2 ring-primary" : "ring-1 ring-inset ring-white/10",
+          "relative flex shrink-0 cursor-grab touch-none items-center overflow-hidden rounded-lg bg-[#161b24] px-2 transition-shadow duration-100 active:cursor-grabbing",
+          selected ? "ring-2 ring-inset ring-primary" : "ring-1 ring-inset ring-white/10 hover:ring-white/25",
           seconds === 0 && "opacity-50",
         )}
       >
-        <span className="truncate text-[10px] leading-4 font-medium text-white/90">
+        <span className="truncate text-[11px] leading-4 font-medium text-white/90">
           {name}
           <span className="font-normal text-white/60 nums"> {Number.isInteger(item.seconds) ? `${item.seconds} s` : `${item.seconds.toFixed(1)} s`}</span>
         </span>
@@ -827,16 +903,16 @@ function FollowLane({ clip, framing, xOf, onClick }: {
 }) {
   const crop = clip.crop;
   const [label, tone] = framing
-    ? ["Following…", "bg-fill-1 text-muted-foreground"]
+    ? ["Following…", "text-muted-foreground"]
     : crop.mode === "auto"
       ? crop.check || crop.shotMissing
-        ? ["Check", "bg-warning/15 text-warning"]
-        : ["Follows", "bg-primary/12 text-primary"]
+        ? ["Check", "bg-warning/15 text-warning ring-1 ring-inset ring-warning/40"]
+        : ["Follows", "text-primary"]
       : crop.mode === "manual"
-        ? ["Set by you", "bg-fill-2 text-foreground"]
+        ? ["Set by you", "text-foreground/80"]
         : crop.mode === "pending"
-          ? ["Waiting", "bg-fill-1 text-muted-foreground"]
-          : ["Centred", "bg-fill-1 text-muted-foreground"];
+          ? ["Waiting", "text-muted-foreground"]
+          : ["Centred", "text-muted-foreground/80"];
   return (
     <button
       type="button"
@@ -844,16 +920,16 @@ function FollowLane({ clip, framing, xOf, onClick }: {
       onClick={onClick}
       aria-label={`Window: ${label}`}
       title="Edit framing"
-      className={cn("relative shrink-0 overflow-hidden rounded text-left text-[10px] font-medium leading-[18px]", tone)}
+      className={cn("group/follow relative shrink-0 overflow-hidden rounded-md text-left text-[10.5px] font-medium leading-[18px] transition-colors duration-100 hover:bg-fill-2", tone)}
       style={{ height: LANE_H, marginTop: LANE_GAP }}
       data-follow={crop.mode}
     >
-      <span className="relative z-10 px-1.5">{label}</span>
+      <span className="relative z-10 px-2">{label}</span>
       {crop.mode === "manual" &&
         crop.keyframes
           .filter((k) => k.t >= clip.in && k.t <= clip.out)
           .map((k) => (
-            <span key={k.t} className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/60" style={{ left: xOf(k.t) }} />
+            <span key={k.t} className="absolute top-1/2 size-[7px] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[1.5px] bg-foreground/55" style={{ left: xOf(k.t) }} />
           ))}
     </button>
   );

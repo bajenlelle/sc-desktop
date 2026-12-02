@@ -34,6 +34,7 @@ export function PreviewStage({
   format,
   keyframesOf,
   zoomsOf,
+  zoomPeek,
   bridgeStill,
   onReframe,
   onPress,
@@ -49,6 +50,8 @@ export function PreviewStage({
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
   /** The zooms of the clip with this id (highlight-zoom.ts): the picture enlarged around a point, as the export does. */
   zoomsOf?: (itemId: string) => ZoomSection[] | undefined;
+  /** 0–1: how far the zoom is taken back to the whole picture (aiming a zoom shows what's around it). */
+  zoomPeek?: { current: number };
   /** The still to show while the player bridges a cut; null = the video as it is. */
   bridgeStill: string | null;
   /** A drag of the picture in 9:16: the window's new centre, as it moves and when it's let go. */
@@ -139,7 +142,9 @@ export function PreviewStage({
         const itemId = player.getSnapshot().itemId;
         const at = player.pictureTime();
         const zs = itemId !== null && at !== null ? zoomsRef.current?.(itemId) : undefined;
-        const { z, x: fx, y: fy } = zs && at !== null ? zoomAt(zs, at) : { z: 1, x: 0.5, y: 0.5 };
+        const found = zs && at !== null ? zoomAt(zs, at) : { z: 1, x: 0.5, y: 0.5 };
+        const { x: fx, y: fy } = found;
+        const z = 1 + (found.z - 1) * (1 - Math.min(1, Math.max(0, zoomPeek?.current ?? 0)));
         const { ox, oy } = zoomOffset(z, fx, fy);
         const t = z === 1 ? "none" : `translate3d(${-ox * stageW}px, ${-oy * stageH}px, 0) scale(${z})`;
         if (t !== lastZoom) {
@@ -151,7 +156,7 @@ export function PreviewStage({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [player, format, stageW, stageH]);
+  }, [player, format, stageW, stageH, zoomPeek]);
 
   return (
     <div ref={roomRef} className={cn("flex h-full min-h-0 w-full min-w-0 items-center justify-center", className)}>

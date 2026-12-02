@@ -8,7 +8,8 @@
  * - Effects that share a moment stack on rows of their own (laneRows); the lane is one row otherwise.
  * - Hover the empty lane for a +: slow motion, a held frame or a zoom right at that moment.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Pause, Plus, Snail, ZoomIn } from "lucide-react";
 import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { clampSlowLength, slowRoom, SLOW_MIN_LENGTH, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
@@ -20,8 +21,12 @@ import { useBlockDrag } from "@/components/highlight/use-block-drag";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
-export const EFFECT_ROW_H = 16;
-const ROW_GAP = 2;
+export const EFFECT_ROW_H = 20;
+const ROW_GAP = 3;
+/** The + keeps this far from any block, pixels: an end being reached for is never covered. */
+const PLUS_CLEAR = 18;
+/** The pointer rests this long on the empty lane before the + shows, ms: passing over it shows nothing. */
+const PLUS_DWELL = 160;
 
 /** How tall a lane of `rows` rows is, pixels. */
 export const effectsLaneHeight = (rows: number) => Math.max(1, rows) * (EFFECT_ROW_H + ROW_GAP) + ROW_GAP;
@@ -77,28 +82,56 @@ export function EffectsLane({
     }
     return Math.round(((lo + hi) / 2) * 1000) / 1000;
   };
+  // Where the blocks are on the lane, pixels: the + stays clear of all of them.
+  const taken: [number, number][] = [
+    ...(clip.slows ?? []).map((sl) => [xOf(sl.t), xOf(sl.t + sl.length)] as [number, number]),
+    ...windows.map((wd) => [wd.from * pps, wd.to * pps] as [number, number]),
+    ...(clip.zooms ?? []).map((z) => [xOf(z.from), xOf(z.to)] as [number, number]),
+  ];
+  const clear = (x: number) => x >= 10 && x <= width - 10 && taken.every(([l, r]) => x < l - PLUS_CLEAR || x > r + PLUS_CLEAR);
+  const dwell = useRef<number | null>(null);
+  const pending = useRef<number | null>(null);
+  const hide = () => {
+    if (dwell.current !== null) window.clearTimeout(dwell.current);
+    dwell.current = null;
+    pending.current = null;
+    setHover(null);
+  };
+  useEffect(() => () => {
+    if (dwell.current !== null) window.clearTimeout(dwell.current);
+  }, []);
   const plusAt = menu ?? hover;
-  const empty = (clip.slows?.length ?? 0) + (clip.drawings?.length ?? 0) + (clip.zooms?.length ?? 0) === 0;
   return (
     <div
-      className="group/lane relative shrink-0 rounded bg-fill-1/70"
-      style={{ width, height: effectsLaneHeight(rows), marginTop: 4 }}
+      className="relative shrink-0"
+      style={{ width, height: effectsLaneHeight(rows) }}
       onPointerMove={(e) => {
+        if (menu !== null) return;
         const over = e.target as Element;
-        // On the + itself it stays put; over an effect there is no +.
-        if (over.closest("[data-effects-add]") || menu !== null) return;
-        if (over.closest("[data-effect]")) {
-          setHover(null);
+        // On the + itself it stays put.
+        if (over.closest("[data-effects-add]")) return;
+        const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
+        // Nothing while a button is held (a drag), over a block, or near one.
+        if (e.buttons !== 0 || over.closest("[data-effect]") || !clear(x)) {
+          hide();
           return;
         }
-        setHover(e.clientX - e.currentTarget.getBoundingClientRect().left);
+        if (hover !== null) {
+          setHover(x);
+          return;
+        }
+        pending.current = x;
+        if (dwell.current === null) {
+          dwell.current = window.setTimeout(() => {
+            dwell.current = null;
+            if (pending.current !== null) setHover(pending.current);
+          }, PLUS_DWELL);
+        }
       }}
-      onPointerLeave={() => menu === null && setHover(null)}
+      onPointerDown={() => menu === null && hide()}
+      onPointerLeave={() => menu === null && hide()}
       data-effects-lane={clip.id}
     >
-      {empty && width > 90 && plusAt === null && (
-        <span className="pointer-events-none absolute top-1/2 left-1.5 -translate-y-1/2 text-[10px] text-muted-foreground/70 opacity-0 transition-opacity duration-100 group-hover/lane:opacity-100">Effects</span>
-      )}
       {(clip.slows ?? []).map((s) => (
         <SlowBlock key={s.id} slow={s} clip={clip} pps={pps} xOf={xOf} tOf={tOf} top={top(s.id)} actions={actions} />
       ))}
@@ -108,19 +141,27 @@ export function EffectsLane({
       {(clip.zooms ?? []).map((z) => (
         <ZoomBlock key={z.id} zoom={z} clip={clip} pps={pps} xOf={xOf} tOf={tOf} top={top(z.id)} selected={zoomSelected === z.id} actions={actions} />
       ))}
+      <AnimatePresence>
       {plusAt !== null && (
-        <DropdownMenu open={menu !== null} onOpenChange={(open) => setMenu(open ? (hover ?? 0) : null)}>
+        <DropdownMenu open={menu !== null} onOpenChange={(open) => {
+          setMenu(open ? (hover ?? 0) : null);
+          if (!open) hide();
+        }}>
           <DropdownMenuTrigger asChild>
-            <button
+            <motion.button
               type="button"
               aria-label="Add an effect here"
-              className="absolute top-1/2 z-10 flex size-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-foreground text-background shadow"
-              style={{ left: Math.min(width - 8, Math.max(8, plusAt)) }}
+              initial={{ opacity: 0, scale: 0.6 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.6 }}
+              transition={{ duration: 0.12 }}
+              className="absolute top-1/2 z-10 -mt-[9px] -ml-[9px] flex size-[18px] items-center justify-center rounded-full bg-primary text-primary-foreground shadow-md ring-2 ring-background outline-none"
+              style={{ left: plusAt }}
               onPointerDown={(e) => e.stopPropagation()}
               data-effects-add
             >
-              <Plus className="size-3" />
-            </button>
+              <Plus className="size-3" strokeWidth={2.5} />
+            </motion.button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="bottom">
             <DropdownMenuItem onSelect={() => actions.onAdd(clip.id, "slow", tOf(plusAt))}><Snail />Slow motion here</DropdownMenuItem>
@@ -129,6 +170,7 @@ export function EffectsLane({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -139,7 +181,15 @@ const unevenDelta = (xOf: (t: number) => number, tOf: (x: number) => number) => 
   return tOf(xOf(from) + dx) - from;
 };
 
-const BLOCK = "absolute flex cursor-grab touch-none items-center overflow-hidden rounded-sm px-1 text-[10px] font-semibold text-black active:cursor-grabbing";
+/** Every effect is the same chip: tinted with its colour, an icon and a name, filled solid when selected. */
+const BLOCK =
+  "group/effect absolute flex cursor-grab touch-none items-center gap-1 overflow-hidden rounded-md border px-1.5 text-[10.5px] leading-none font-medium transition-[background-color,box-shadow] duration-100 active:cursor-grabbing";
+const TONES = {
+  slow: "border-amber-500/55 bg-amber-400/20 text-amber-800 hover:bg-amber-400/30 dark:text-amber-200",
+  freeze: "border-sky-500/55 bg-sky-400/20 text-sky-800 hover:bg-sky-400/30 dark:text-sky-200",
+  zoom: "border-indigo-500/55 bg-indigo-400/20 text-indigo-800 hover:bg-indigo-400/30 dark:text-indigo-200",
+  zoomOn: "border-indigo-500 bg-indigo-500 text-white shadow-sm",
+} as const;
 
 function Edges({ handlers, mode, selected, label }: {
   handlers: (mode: "start" | "end") => Record<string, unknown>;
@@ -157,12 +207,14 @@ function Edges({ handlers, mode, selected, label }: {
           tabIndex={-1}
           {...handlers(edge)}
           className={cn(
-            "absolute inset-y-0 w-1.5 cursor-ew-resize touch-none bg-black/25 opacity-0 transition-opacity duration-100 group-hover/effect:opacity-100",
+            "absolute inset-y-0 flex w-2 cursor-ew-resize touch-none items-center justify-center opacity-0 transition-opacity duration-100 group-hover/effect:opacity-100",
             edge === "start" ? "left-0" : "right-0",
             (selected || mode === edge) && "opacity-100",
           )}
           data-effect-edge={edge}
-        />
+        >
+          <span className="h-2.5 w-[3px] rounded-full bg-current opacity-60" />
+        </span>
       ))}
     </>
   );
@@ -193,12 +245,13 @@ function SlowBlock({ slow, clip, pps, xOf, tOf, top, actions }: { slow: SlowSect
       tabIndex={-1}
       aria-label={`Slow motion ${label}, ${formatLength(b - a)}`}
       {...drag.handlers("move")}
-      className={cn(BLOCK, "group/effect bg-amber-400/90")}
+      className={cn(BLOCK, TONES.slow)}
       style={{ left, width: w, top, height: EFFECT_ROW_H }}
       data-effect="slow"
       title="Slow motion: drag to move it, drag an end to change its length"
     >
-      <span className="pointer-events-none truncate">{w > 52 ? `Slow ${label}` : label}</span>
+      {w > 34 && <Snail className="pointer-events-none size-3 shrink-0" />}
+      <span className="pointer-events-none truncate">{w > 70 ? `Slow ${label}` : label}</span>
       <Edges handlers={drag.handlers} mode={drag.live?.mode} selected={false} label="slow motion" />
     </div>
   );
@@ -220,12 +273,13 @@ function FreezeBlock({ drawing, clip, pps, xOf, tOf, left, width, top, actions }
       tabIndex={-1}
       aria-label={`Freeze frame, ${formatLength(drawing.hold)}`}
       {...drag.handlers("move")}
-      className={cn(BLOCK, "bg-sky-400/90")}
-      style={{ left: x, width: Math.max(8, width), top, height: EFFECT_ROW_H }}
+      className={cn(BLOCK, TONES.freeze)}
+      style={{ left: x, width: Math.max(14, width), top, height: EFFECT_ROW_H }}
       data-effect="freeze"
       title="Freeze frame: drag to move it, click to change the drawing"
     >
-      <span className="pointer-events-none truncate">{width > 44 ? "Freeze" : "❚❚"}</span>
+      <Pause className="pointer-events-none size-3 shrink-0" />
+      {width > 58 && <span className="pointer-events-none truncate">Freeze</span>}
     </div>
   );
 }
@@ -250,13 +304,14 @@ function ZoomBlock({ zoom, clip, pps, xOf, tOf, top, selected, actions }: { zoom
       aria-label={`Zoom ${zoom.scale}×, ${formatLength(b - a)}`}
       aria-pressed={selected}
       {...drag.handlers("move")}
-      className={cn(BLOCK, "group/effect bg-indigo-400/90", selected && "ring-2 ring-foreground")}
+      className={cn(BLOCK, selected ? TONES.zoomOn : TONES.zoom)}
       style={{ left, width: w, top, height: EFFECT_ROW_H }}
       data-effect="zoom"
       data-zoom-id={zoom.id}
       title="Zoom: drag to move it, drag an end to change its length, click to aim it"
     >
-      <span className="pointer-events-none truncate">{w > 52 ? `Zoom ${zoom.scale}×` : "⊕"}</span>
+      {w > 34 && <ZoomIn className="pointer-events-none size-3 shrink-0" />}
+      <span className="pointer-events-none truncate">{w > 70 ? `Zoom ${zoom.scale}×` : `${zoom.scale}×`}</span>
       <Edges handlers={drag.handlers} mode={drag.live?.mode} selected={selected} label="zoom" />
     </div>
   );

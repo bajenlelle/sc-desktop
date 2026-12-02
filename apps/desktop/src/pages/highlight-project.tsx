@@ -220,6 +220,8 @@ export function HighlightProjectPage() {
   const musicSelected = selected === MUSIC_ID && !!doc?.music;
   // A zoom being changed: its clip is selected, and its point shows over the picture.
   const [zoomSel, setZoomSel] = useState<{ clipId: string; zoomId: string } | null>(null);
+  /** How far the picture is out of the zoom being aimed, 0–1 (components/highlight/zoom-point.tsx). */
+  const zoomPeek = useRef(0);
   const selectedZoom = zoomSel && zoomSel.clipId === selected ? (clipById.get(zoomSel.clipId)?.zooms ?? []).find((z) => z.id === zoomSel.zoomId) ?? null : null;
   useEffect(() => {
     if (zoomSel && !selectedZoom) setZoomSel(null);
@@ -470,6 +472,7 @@ export function HighlightProjectPage() {
     p.edit("Zoom in", (d) => setZoom(d, clip.id, z.id, z));
     setSelected(clip.id);
     setZoomSel({ clipId: clip.id, zoomId: z.id });
+    seekSource(clip, (z.from + z.to) / 2);
     trackEvent("highlight_zoom_added");
   };
   const changeZoom = (clipId: string, z: ZoomSection | null, zoomId = z?.id ?? "") =>
@@ -803,7 +806,12 @@ export function HighlightProjectPage() {
       const clip = clipById.get(clipId);
       if (clip) startDraw(clip, drawing);
     },
-    onZoom: (clipId, z) => changeZoom(clipId, z),
+    onZoom: (clipId, z) => {
+      changeZoom(clipId, z);
+      // Where it is now, at full zoom: the result shows at once.
+      const clip = clipById.get(clipId);
+      if (clip) window.setTimeout(() => seekSource(clip, (z.from + z.to) / 2), 0);
+    },
     onZoomSelect: selectZoom,
     onAdd: (clipId, kind, t) => {
       const clip = clipById.get(clipId);
@@ -817,7 +825,11 @@ export function HighlightProjectPage() {
         if (!z) return;
         p.edit("Zoom in", (d) => setZoom(d, clipId, z.id, z));
         trackEvent("highlight_zoom_added");
-        selectZoom(clipId, z.id);
+        setSelected(clipId);
+        setZoomSel({ clipId, zoomId: z.id });
+        player.pause();
+        // At its middle, fully in: what it does shows straight away.
+        seekSource(clip, (z.from + z.to) / 2);
         return;
       }
       const hit = slowAtPlayhead(clip.slows ?? [], t, clip.in, clip.out, newId);
@@ -1011,13 +1023,13 @@ export function HighlightProjectPage() {
                 ? undefined
                 : (seqId) => {
                     const id = clipIdOf(seqId);
-                    // The zoom being changed shows unzoomed, with its frame over the picture.
-                    return zoomSel?.clipId === id && selectedZoom ? undefined : clipById.get(id)?.zooms;
+                    return clipById.get(id)?.zooms;
                   }
             }
+            zoomPeek={zoomPeek}
             stageOverlay={
               selectedZoom && zoomSel && !aside && snapshot.itemId && clipIdOf(snapshot.itemId) === zoomSel.clipId ? (
-                <ZoomPoint key={selectedZoom.id} zoom={selectedZoom} onCommit={(pt) => changeZoom(zoomSel.clipId, { ...selectedZoom, ...pt })} />
+                <ZoomPoint key={selectedZoom.id} zoom={selectedZoom} peek={zoomPeek} onCommit={(pt) => changeZoom(zoomSel.clipId, { ...selectedZoom, ...pt })} />
               ) : undefined
             }
             bridgeStill={bridgeStill}
