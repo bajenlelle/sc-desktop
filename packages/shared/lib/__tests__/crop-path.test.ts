@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CropKeyframe } from "../crop-path";
 import {
   bakePath,
+  BAKE_MAX_POINTS,
   BAKE_TOLERANCE,
   clampCx,
   cropTranslateX,
@@ -183,6 +184,17 @@ describe("bakePath and thinPoints", () => {
     const kfs = [kf(0, 0.3), kf(3, 0.7), kf(5, 0.4)];
     const baked = bakePath(kfs, 0, 5);
     for (let t = 0; t <= 5; t += 0.01) expect(Math.abs(linearCxAt(baked, t) - cxAt(kfs, t))).toBeLessThan(BAKE_TOLERANCE + 0.001);
+  });
+});
+
+describe("a long busy path for the export", () => {
+  it("stays within the points ffmpeg can nest", () => {
+    // A minute of wobbling recorded by hand.
+    const kfs = Array.from({ length: 400 }, (_, i) => kf(i * 0.15, 0.5 + 0.25 * Math.sin(i * 0.4)));
+    const out = toSegmentKeyframes(kfs, 0, 60);
+    expect(out.length).toBeLessThanOrEqual(BAKE_MAX_POINTS);
+    expect(out[0].t).toBe(0);
+    expect(out.at(-1)!.t).toBe(60);
   });
 });
 
