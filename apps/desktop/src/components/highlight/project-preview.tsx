@@ -1,0 +1,220 @@
+/**
+ * A highlight's preview: the video as it will render, on one video element (lib/sequence-player.ts) in its own
+ * shape (preview-stage.tsx), with the same graphics as the export painted over it, the platforms' safe zones, the
+ * watermark when the video gets one, and a scrubber over the whole video under it.
+ *
+ * In 9:16 the picture can be dragged sideways to move the window at that moment. Full frame shows the whole game
+ * frame with the window over it instead (crop-editor.tsx's CropOverlay), the precise way to adjust it.
+ */
+import { useEffect, useRef, type ReactNode } from "react";
+import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
+import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { END_CARD_ID } from "@scoutable/shared/lib/highlight-export-plan";
+import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
+import { CropOverlay } from "@/components/crop-editor";
+import { PreviewStage, type StageFormat } from "@/components/highlight/preview-stage";
+import { Wordmark } from "@/components/logo";
+import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { SequencePlayer, SequenceSnapshot } from "@/lib/sequence-player";
+import { cn } from "@/lib/utils";
+
+export const clockText = (t: number) => {
+  const s = Math.max(0, t);
+  return `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+};
+
+/** The whole video as a track: a fill to the playhead, a tick at every clip's start, and marks when cutting. */
+export function SequenceScrubber({ player, sequence, marks, label = "Position" }: {
+  player: SequencePlayer;
+  sequence: Sequence;
+  marks?: { from: number | null; to: number | null };
+  label?: string;
+}) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const dragging = useRef<number | null>(null);
+  const duration = Math.max(0.001, sequence.duration);
+
+  useEffect(() => {
+    let raf = 0;
+    let last = -1;
+    const tick = () => {
+      const f = Math.min(1, Math.max(0, player.time() / duration));
+      if (f !== last) {
+        last = f;
+        if (fillRef.current) fillRef.current.style.transform = `scaleX(${f})`;
+        if (thumbRef.current) thumbRef.current.style.left = `${f * 100}%`;
+        trackRef.current?.setAttribute("aria-valuenow", player.time().toFixed(1));
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [player, duration]);
+
+  const seekAt = (clientX: number) => {
+    const rect = trackRef.current!.getBoundingClientRect();
+    player.seek(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) * duration);
+  };
+  const ticks = [...sequence.itemRange.values()].map(([start]) => start).filter((t) => t > 0);
+  const pct = (t: number) => `${(Math.min(duration, Math.max(0, t)) / duration) * 100}%`;
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={Number(duration.toFixed(1))}
+      className="group relative flex h-6 min-w-0 flex-1 cursor-pointer touch-none items-center outline-none"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        if (player.getSnapshot().playing) player.pause();
+        dragging.current = e.pointerId;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        seekAt(e.clientX);
+      }}
+      onPointerMove={(e) => {
+        if (dragging.current === e.pointerId) seekAt(e.clientX);
+      }}
+      onPointerUp={() => {
+        dragging.current = null;
+      }}
+    >
+      <div className="relative h-1 w-full overflow-hidden rounded-full bg-fill-3">
+        <div ref={fillRef} className="absolute inset-0 origin-left bg-foreground/70" style={{ transform: "scaleX(0)" }} />
+        {marks && marks.from !== null && (
+          <div className="absolute inset-y-0 bg-primary/50" style={{ left: pct(marks.from), right: marks.to !== null ? `calc(100% - ${pct(marks.to)})` : "0" }} />
+        )}
+      </div>
+      {ticks.map((t) => (
+        <span key={t} className="pointer-events-none absolute top-1/2 h-2.5 w-px -translate-y-1/2 bg-separator" style={{ left: pct(t) }} />
+      ))}
+      <div ref={thumbRef} className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground shadow-sm transition-transform group-active:scale-125" style={{ left: 0 }} />
+    </div>
+  );
+}
+
+export function ProjectPreview({
+  player,
+  videos,
+  snapshot,
+  sequence,
+  format,
+  fullFrame,
+  onFullFrame,
+  keyframesOf,
+  bridgeStill,
+  images,
+  texts,
+  watermark,
+  onReframe,
+  onCommitKeyframe,
+  marks,
+  below,
+}: {
+  player: SequencePlayer;
+  videos: HTMLVideoElement[];
+  snapshot: SequenceSnapshot;
+  sequence: Sequence;
+  /** The video's shape. */
+  format: StageFormat;
+  /** Show the whole game frame with the 9:16 window over it. */
+  fullFrame: boolean;
+  onFullFrame?: (on: boolean) => void;
+  keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
+  bridgeStill: string | null;
+  /** Painted graphics by clip id, and the end card. */
+  images: ReadonlyMap<string, string>;
+  /** Text cards by id. */
+  texts: ReadonlyMap<string, string>;
+  watermark: boolean;
+  onReframe?: (phase: "start" | "move" | "end", cx: number) => void;
+  /** Full frame: the window dragged to `cx` at source second `t`. */
+  onCommitKeyframe?: (t: number, cx: number) => void;
+  marks?: { from: number | null; to: number | null };
+  /** Controls in the bar under the scrubber's row, on the right (cutting from a game). */
+  below?: ReactNode;
+}) {
+  const vertical = format === "9:16";
+  const stageFormat: StageFormat = vertical && !fullFrame ? "9:16" : "16:9";
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  videoRef.current = player.video();
+  const id = snapshot.itemId;
+  const card = snapshot.spanKind === "card";
+  const image = id ? images.get(id) : undefined;
+  const itemKfs = id && !card ? keyframesOf(id) : undefined;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <PreviewStage
+        player={player}
+        videos={videos}
+        snapshot={snapshot}
+        format={stageFormat}
+        keyframesOf={keyframesOf}
+        bridgeStill={bridgeStill}
+        onReframe={stageFormat === "9:16" ? onReframe : undefined}
+        onPress={fullFrame ? undefined : () => player.toggle()}
+        className="flex-1"
+      >
+        {card && id === END_CARD_ID && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full bg-black object-contain" />}
+        {card && id !== END_CARD_ID && (
+          <div className="absolute inset-0 flex items-center justify-center bg-neutral-950 p-6 text-center text-lg font-semibold text-white">{id ? texts.get(id) : ""}</div>
+        )}
+        {!card && !fullFrame && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full object-fill" data-preview-overlay />}
+        {stageFormat === "9:16" && !card && (
+          <>
+            <div className="absolute inset-x-0 top-[14%] border-t border-dashed border-white/25" />
+            <div className="absolute inset-x-0 bottom-[35%] border-t border-dashed border-white/25" />
+          </>
+        )}
+        {watermark && !fullFrame && (
+          <div className={cn("absolute left-1/2 w-[21%] -translate-x-1/2 opacity-80", vertical ? "bottom-[36.5%]" : "bottom-[7%] left-auto right-[2%] translate-x-0")}>
+            <Wordmark className="h-auto w-full" />
+          </div>
+        )}
+        {fullFrame && !card && onCommitKeyframe && (
+          <div className="pointer-events-auto absolute inset-0">
+            <CropOverlay videoRef={videoRef} keyframes={itemKfs ?? []} dimmed={false} onCommit={onCommitKeyframe} />
+          </div>
+        )}
+      </PreviewStage>
+      <div className="flex items-center gap-2 px-1">
+        <Button variant="ghost" size="icon-sm" aria-label={snapshot.playing ? "Pause" : "Play"} onClick={() => player.toggle()}>
+          {snapshot.playing ? <Pause /> : <Play />}
+        </Button>
+        <SequenceScrubber player={player} sequence={sequence} marks={marks} />
+        <TimeReadout player={player} duration={sequence.duration} />
+        {vertical && onFullFrame && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={fullFrame ? "Show the video" : "Full frame"} aria-pressed={fullFrame} onClick={() => onFullFrame(!fullFrame)}>
+                {fullFrame ? <Minimize2 /> : <Maximize2 />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{fullFrame ? "Show the video" : "Full frame: move the window over the whole picture"}</TooltipContent>
+          </Tooltip>
+        )}
+      </div>
+      {below}
+    </div>
+  );
+}
+
+function TimeReadout({ player, duration }: { player: SequencePlayer; duration: number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const text = `${clockText(player.time())} / ${clockText(duration)}`;
+      if (ref.current && ref.current.textContent !== text) ref.current.textContent = text;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [player, duration]);
+  return <span ref={ref} className="nums min-w-24 shrink-0 whitespace-nowrap text-right text-xs text-muted-foreground" />;
+}

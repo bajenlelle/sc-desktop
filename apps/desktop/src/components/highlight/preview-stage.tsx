@@ -9,11 +9,16 @@
  * player as it will in the file. Everything is plain elements: nothing
  * canvas-backed may sit over the video in WKWebView.
  *
+ * In 9:16, dragging the picture sideways moves the window (`onReframe`): the
+ * frame follows the pointer 1:1 from where it was grabbed, and the window is
+ * kept inside the frame as the export keeps it. A press without a drag is a
+ * click (`onPress`: play or pause).
+ *
  * While the player waits for the first frame after a cut ("bridge"), a still
  * of that frame covers the video, inside the same moving layer.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { cropTranslateX, cropWidthFrac, cxAt, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { clampCx, cropTranslateX, cropWidthFrac, cxAt, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import type { SequencePlayer, SequenceSnapshot } from "@/lib/sequence-player";
 import { cn } from "@/lib/utils";
 
@@ -28,6 +33,8 @@ export function PreviewStage({
   format,
   keyframesOf,
   bridgeStill,
+  onReframe,
+  onPress,
   children,
   className,
 }: {
@@ -39,6 +46,10 @@ export function PreviewStage({
   keyframesOf: (itemId: string) => CropKeyframe[] | undefined;
   /** The still to show while the player bridges a cut; null = the video as it is. */
   bridgeStill: string | null;
+  /** A drag of the picture in 9:16: the window's new centre, as it moves and when it's let go. */
+  onReframe?: (phase: "start" | "move" | "end", cx: number) => void;
+  /** A press on the picture that wasn't a drag. */
+  onPress?: () => void;
   /** Drawn over the stage, stage-sized: a card, text, guides. */
   children?: ReactNode;
   className?: string;
@@ -75,6 +86,9 @@ export function PreviewStage({
     };
   }, [videos]);
 
+  /** The window's centre and the frame's width on screen, as last drawn: where a drag starts from. */
+  const drawn = useRef({ cx: 0.5, frameW: 0, cropW: 1 });
+  const drag = useRef<{ pointerId: number; x: number; cx: number; moved: boolean } | null>(null);
   const keyframesRef = useRef(keyframesOf);
   useLayoutEffect(() => {
     keyframesRef.current = keyframesOf;
@@ -98,6 +112,7 @@ export function PreviewStage({
         const at = player.pictureTime();
         const cx = itemId !== null && at !== null ? cxAt(keyframesRef.current(itemId), at) : 0.5;
         x = cropTranslateX(cx, cropWidthFrac(shape, 1), w, stageW);
+        drawn.current = { cx: clampCx(cx, cropWidthFrac(shape, 1)), frameW: w, cropW: cropWidthFrac(shape, 1) };
       }
       if (w !== lastW) {
         frame.style.width = `${w}px`;
@@ -115,13 +130,46 @@ export function PreviewStage({
 
   return (
     <div ref={roomRef} className={cn("flex h-full min-h-0 w-full min-w-0 items-center justify-center", className)}>
-      <div className="dark relative overflow-hidden rounded-xl bg-black" style={{ width: stageW, height: stageH }} data-stage-format={format}>
+      <div
+        className={cn("dark relative touch-none overflow-hidden rounded-xl bg-black select-none", onReframe && format === "9:16" && "cursor-grab active:cursor-grabbing")}
+        style={{ width: stageW, height: stageH }}
+        data-stage-format={format}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || (!onReframe && !onPress)) return;
+          drag.current = { pointerId: e.pointerId, x: e.clientX, cx: drawn.current.cx, moved: false };
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const d = drag.current;
+          if (!d || d.pointerId !== e.pointerId || !onReframe || format !== "9:16" || drawn.current.frameW === 0) return;
+          const dx = e.clientX - d.x;
+          if (!d.moved) {
+            if (Math.abs(dx) < 3) return;
+            d.moved = true;
+            onReframe("start", d.cx);
+          }
+          // Dragging the picture right shows more of its left: the window moves the other way.
+          onReframe("move", clampCx(d.cx - dx / drawn.current.frameW, drawn.current.cropW));
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          drag.current = null;
+          if (!d || d.pointerId !== e.pointerId) return;
+          if (d.moved) onReframe?.("end", clampCx(d.cx - (e.clientX - d.x) / drawn.current.frameW, drawn.current.cropW));
+          else onPress?.();
+        }}
+        onPointerCancel={() => {
+          const d = drag.current;
+          drag.current = null;
+          if (d?.moved) onReframe?.("end", drawn.current.cx);
+        }}
+      >
         <div ref={frameRef} data-stage-frame className="absolute left-0 top-0 h-full will-change-transform">
           {/* The videos are put here by hand (they outlive this component's renders); React owns nothing inside. */}
           <div ref={hostRef} className="absolute inset-0" />
           {snapshot.bridge && bridgeStill && <img src={bridgeStill} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-full w-full object-contain" />}
         </div>
-        {children && <div className="absolute inset-0">{children}</div>}
+        {children && <div className="pointer-events-none absolute inset-0 [&_.pointer-events-auto]:pointer-events-auto">{children}</div>}
       </div>
     </div>
   );
