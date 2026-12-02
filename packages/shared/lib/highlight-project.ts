@@ -348,6 +348,54 @@ export function removeDrawing(doc: HighlightProjectDoc, id: string, drawingId: s
   });
 }
 
+/** An effect on a clip: slow motion, a frame held with a drawing, or a zoom. */
+export type EffectKind = "slow" | "freeze" | "zoom";
+
+/** Removes one effect from its clip. */
+export function removeEffect(doc: HighlightProjectDoc, clipId: string, kind: EffectKind, effectId: string): HighlightProjectDoc {
+  if (kind === "freeze") return removeDrawing(doc, clipId, effectId);
+  if (kind === "zoom") return setZoom(doc, clipId, effectId, null);
+  return mapClip(doc, clipId, (c) => {
+    const slows = (c.slows ?? []).filter((x) => x.id !== effectId);
+    return slows.length === (c.slows ?? []).length ? c : { ...c, slows };
+  });
+}
+
+/**
+ * A copy of one effect next to it, under `copyId`: right after it where there's room (the same length, or what
+ * room there is), else right before; a held frame half a second later. The same document when there's no room.
+ */
+export function duplicateEffect(doc: HighlightProjectDoc, clipId: string, kind: EffectKind, effectId: string, copyId: string): HighlightProjectDoc {
+  const clip = doc.items.find((i): i is HighlightClipItem => i.kind === "clip" && i.id === clipId);
+  if (!clip) return doc;
+  const GAP = 0.1;
+  /** Where a copy `len` long goes among `taken` stretches: after `[a, b]` if it fits, else before. */
+  const place = (a: number, b: number, len: number, minLen: number, taken: [number, number][]): [number, number] | null => {
+    const nextStart = Math.min(clip.out, ...taken.filter(([s]) => s >= b).map(([s]) => s));
+    if (nextStart - (b + GAP) >= minLen) return [r3(b + GAP), r3(Math.min(nextStart, b + GAP + len))];
+    const prevEnd = Math.max(clip.in, ...taken.filter(([, e]) => e <= a).map(([, e]) => e));
+    if (a - GAP - prevEnd >= minLen) return [r3(Math.max(prevEnd, a - GAP - len)), r3(a - GAP)];
+    return null;
+  };
+  if (kind === "zoom") {
+    const z = (clip.zooms ?? []).find((x) => x.id === effectId);
+    if (!z) return doc;
+    const spot = place(z.from, z.to, z.to - z.from, 0.5, (clip.zooms ?? []).filter((x) => x.id !== z.id).map((x) => [x.from, x.to]));
+    return spot ? setZoom(doc, clipId, copyId, { ...z, id: copyId, from: spot[0], to: spot[1] }) : doc;
+  }
+  if (kind === "slow") {
+    const sl = (clip.slows ?? []).find((x) => x.id === effectId);
+    if (!sl) return doc;
+    const spot = place(sl.t, sl.t + sl.length, sl.length, 0.5, (clip.slows ?? []).filter((x) => x.id !== sl.id).map((x) => [x.t, x.t + x.length]));
+    return spot ? setSlows(doc, clipId, [...(clip.slows ?? []), { ...sl, id: copyId, t: spot[0], length: r3(spot[1] - spot[0]) }]) : doc;
+  }
+  const d = (clip.drawings ?? []).find((x) => x.id === effectId);
+  if (!d) return doc;
+  const t = d.t + 0.5 <= clip.out - 0.1 ? d.t + 0.5 : d.t - 0.5;
+  if (t < clip.in) return doc;
+  return upsertDrawing(doc, clipId, { ...d, id: copyId, t: r3(t), shapes: d.shapes.map((sh) => ({ ...sh })) });
+}
+
 export function setSlows(doc: HighlightProjectDoc, id: string, slows: SlowSection[]): HighlightProjectDoc {
   return mapClip(doc, id, (c) => ({ ...c, slows: [...slows].sort((a, b) => a.t - b.t) }));
 }

@@ -292,7 +292,7 @@ test("highlights: a new game recap, its plays framed and saved, sent to the phon
   await expect(page.locator('[data-crop="pending"]')).toHaveCount(0, { timeout: 30_000 });
   expect(await page.locator('[data-crop="auto"]').count(), "the kept framings apply").toBe(await tiles(page).count());
   expect(framed(), "no new model call").toBe(calls);
-  await expect(page.locator('[data-follow="auto"]').first()).toHaveText(/Follows|Check/);
+  await expect(page.locator('[data-follow="auto"]').first()).toHaveText(/Follows|Check framing/);
 });
 
 test("highlights: a highlight is saved as it's edited, comes back, undoes and is deleted", async ({ page, browserName }) => {
@@ -519,9 +519,19 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   const item = () => stored().find((i) => i.id === id)!;
   await first.getByRole("button").first().click();
 
-  await page.getByRole("button", { name: "Slow motion" }).click();
+  await page.getByRole("button", { name: "Slow motion", exact: true }).click();
   await expect.poll(() => item().slows?.length ?? 0, { timeout: 10_000 }).toBe(1);
   await expect(first.locator('[data-effect="slow"]')).toHaveCount(1);
+  // The new slow motion is selected on its own: its inspector, ⌘D copies it alone, Delete takes the copy out, Esc goes
+  // back to the clip.
+  await expect(page.locator('[data-effect-inspector="slow"]')).toBeVisible();
+  await expect(first.locator('[role="button"][aria-pressed="true"][data-effect]')).toHaveCount(1);
+  await expect(tiles(page).first()).not.toHaveAttribute("data-selected", "true");
+  await page.keyboard.press("Meta+d");
+  await expect.poll(() => item().slows?.length ?? 0, { message: "only the slow motion is copied", timeout: 10_000 }).toBe(2);
+  await page.keyboard.press("Delete");
+  await expect.poll(() => item().slows?.length ?? 0, { timeout: 10_000 }).toBe(1);
+  await first.getByRole("button").first().click();
 
   await page.getByRole("switch", { name: "Slow-mo replay" }).click();
   await expect.poll(() => item().replay?.rate, { timeout: 10_000 }).toBe(0.5);
@@ -549,7 +559,7 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   expect(item().replay!.from).toBeGreaterThanOrEqual(item().in);
 
   // Freeze a frame and put a spotlight on it with the drawing tools, on the whole picture.
-  await page.getByRole("button", { name: "Freeze and draw" }).click();
+  await page.getByRole("button", { name: "Freeze and draw", exact: true }).click();
   const stage = page.locator('[data-stage-format="16:9"]');
   await expect(stage).toBeVisible();
   const box = (await stage.boundingBox())!;

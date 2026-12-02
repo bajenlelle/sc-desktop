@@ -2,15 +2,15 @@
  * The highlight preview's sound: each clip at the level the export gives it (the game's level, the clip's own,
  * lowered under a song when asked), and the song itself under the whole video.
  *
- * The song plays on an <audio> element of its own, following the preview's clock over its own stretch of the video: it
- * starts where the video is,
+ * The song plays from memory with Web Audio (song-audio.ts: never streamed on an <audio> element, which could freeze
+ * WebKit's media process), following the preview's clock over its own stretch of the video: it starts where the video is,
  * is put back in place when it drifts more than a third of a second (a cut's short wait, a held frame), fades in
  * and out as the export does, and stops with the video. The export mixes it exactly; the preview is close.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HighlightPlan, PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { clipIdOf } from "@scoutable/shared/lib/highlight-export-plan";
-import { releaseVideo } from "@/lib/release-video";
+import { loadSong, songContext } from "@/lib/song-audio";
 import type { SequencePlayer, SequenceSnapshot } from "@/lib/sequence-player";
 import { streamFileSrc } from "@/lib/stream";
 
@@ -38,47 +38,75 @@ export function usePreviewSound(player: SequencePlayer, snapshot: SequenceSnapsh
   }, [player, snapshot.itemId, snapshot.active, enabled, plan]);
 
   const music = enabled ? (plan?.music ?? null) : null;
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const path = music?.path ?? null;
-  useEffect(() => {
-    if (!path) return;
-    const audio = new Audio(streamFileSrc(path));
-    audio.preload = "auto";
-    audioRef.current = audio;
-    return () => {
-      audioRef.current = null;
-      releaseVideo(audio as unknown as HTMLVideoElement);
-    };
-  }, [path]);
-
   const musicRef = useRef(music);
   musicRef.current = music;
+
+  // The song in memory (song-audio.ts): read and decoded once, never streamed on an <audio> element.
+  const [song, setSong] = useState<{ path: string; buffer: AudioBuffer | null } | null>(null);
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio || !musicRef.current) return;
-    if (!snapshot.playing) {
-      audio.pause();
-      return;
-    }
+    if (!path) return;
+    let live = true;
+    void loadSong(path, streamFileSrc(path)).then((buffer) => live && setSong({ path, buffer }));
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  const buffer = song && song.path === path ? song.buffer : null;
+
+  // While the preview plays: the song from where the video is, through a gain that fades as the export does, started
+  // again in place when the two drift apart (a cut's short wait, a held frame).
+  useEffect(() => {
+    const ctx = songContext();
+    if (!ctx || !buffer || !snapshot.playing) return;
+    void ctx.resume().catch(() => {});
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(ctx.destination);
+    let src: AudioBufferSourceNode | null = null;
+    let startedAt = 0;
+    let startedFrom = 0;
+    const stopSong = () => {
+      if (!src) return;
+      try {
+        src.stop();
+      } catch {
+        // Already stopped.
+      }
+      src.disconnect();
+      src = null;
+    };
     let raf = 0;
     const tick = () => {
       const m = musicRef.current;
-      if (!m) return;
-      // Seconds into the song's own stretch of the video: before it starts and after it's cut it's quiet.
-      const t = player.time() - (m.delaySeconds ?? 0);
-      const want = m.startSeconds + t;
-      if (t < 0 || t >= m.playSeconds) audio.pause();
-      else {
-        if (Math.abs(audio.currentTime - want) > DRIFT) audio.currentTime = want;
-        audio.volume = musicLevel(m, t);
-        if (audio.paused) void audio.play().catch(() => {});
+      if (m) {
+        // Seconds into the song's own stretch of the video: before it starts and after it's cut it's quiet.
+        const t = player.time() - (m.delaySeconds ?? 0);
+        if (t < 0 || t >= m.playSeconds) stopSong();
+        else {
+          const want = m.startSeconds + t;
+          const at = src ? startedFrom + (ctx.currentTime - startedAt) : null;
+          if (at === null || Math.abs(at - want) > DRIFT) {
+            stopSong();
+            if (want < buffer.duration) {
+              src = ctx.createBufferSource();
+              src.buffer = buffer;
+              src.connect(gain);
+              src.start(0, want);
+              startedAt = ctx.currentTime;
+              startedFrom = want;
+            }
+          }
+          gain.gain.setTargetAtTime(musicLevel(m, t), ctx.currentTime, 0.02);
+        }
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
-      audio.pause();
+      stopSong();
+      gain.disconnect();
     };
-  }, [player, snapshot.playing, path]);
+  }, [player, snapshot.playing, buffer]);
 }

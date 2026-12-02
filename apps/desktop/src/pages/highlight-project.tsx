@@ -51,6 +51,9 @@ import {
   setReplay,
   setSlows,
   setZoom,
+  duplicateEffect,
+  removeEffect,
+  type EffectKind,
   textCard,
   trimClip,
   upsertDrawing,
@@ -64,6 +67,7 @@ import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence"
 import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
 import { newZoom, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import { ZoomPoint } from "@/components/highlight/zoom-point";
+import { EffectInspector } from "@/components/highlight/effect-inspector";
 import type { EffectsLaneActions } from "@/components/highlight/effects-lane";
 import { segmentTimeline, slowAtPlayhead } from "@scoutable/shared/lib/clip-timeline";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
@@ -220,13 +224,21 @@ export function HighlightProjectPage() {
   );
   const musicSelected = selected === MUSIC_ID && !!doc?.music;
   // A zoom being changed: its clip is selected, and its point shows over the picture.
-  const [zoomSel, setZoomSel] = useState<{ clipId: string; zoomId: string } | null>(null);
+  // An effect selected on its own (a zoom, a slow motion, a held frame): its clip is the context, not the selection.
+  const [effectSel, setEffectSel] = useState<{ clipId: string; kind: EffectKind; id: string } | null>(null);
   /** How far the picture is out of the zoom being aimed, 0–1 (components/highlight/zoom-point.tsx). */
   const zoomPeek = useRef(0);
-  const selectedZoom = zoomSel && zoomSel.clipId === selected ? (clipById.get(zoomSel.clipId)?.zooms ?? []).find((z) => z.id === zoomSel.zoomId) ?? null : null;
+  const effectClip = effectSel && effectSel.clipId === selected ? clipById.get(effectSel.clipId) : undefined;
+  const effectExists =
+    !!effectSel &&
+    !!effectClip &&
+    (effectSel.kind === "zoom" ? effectClip.zooms : effectSel.kind === "slow" ? effectClip.slows : effectClip.drawings)?.some((x) => x.id === effectSel.id);
+  const selectedZoom = effectSel?.kind === "zoom" && effectExists ? (effectClip?.zooms?.find((z) => z.id === effectSel.id) ?? null) : null;
+  // Kept apart for the zoom point over the picture.
+  const zoomSel = selectedZoom && effectSel ? { clipId: effectSel.clipId, zoomId: effectSel.id } : null;
   useEffect(() => {
-    if (zoomSel && !selectedZoom) setZoomSel(null);
-  }, [zoomSel, selectedZoom]);
+    if (effectSel && !effectExists) setEffectSel(null);
+  }, [effectSel, effectExists]);
   useEffect(() => {
     if (selected && !(selected === MUSIC_ID ? doc?.music : doc?.items.some((i) => i.id === selected))) setSelected(null);
   }, [selected, doc]);
@@ -472,7 +484,7 @@ export function HighlightProjectPage() {
     player.pause();
     p.edit("Zoom in", (d) => setZoom(d, clip.id, z.id, z));
     setSelected(clip.id);
-    setZoomSel({ clipId: clip.id, zoomId: z.id });
+    setEffectSel({ clipId: clip.id, kind: "zoom", id: z.id });
     seekSource(clip, (z.from + z.to) / 2);
     trackEvent("highlight_zoom_added");
   };
@@ -486,15 +498,37 @@ export function HighlightProjectPage() {
     const pieces = segmentTimeline(clip.drawings ?? [], clip.slows ?? [], clip.in, clip.out).pieces;
     player.seek(range[0] + renderedTimeOf(pieces, clip.in, clip.out, Math.min(clip.out, Math.max(clip.in, t))));
   };
-  /** A zoom selected: its clip too, the playhead on its moment and its point over the picture. */
-  const selectZoom = (clipId: string, zoomId: string) => {
+  /** One effect selected on its own: its inspector, and the playhead on it (a zoom at its middle, fully in). */
+  const selectEffect = (clipId: string, kind: EffectKind, id: string) => {
     const clip = clipById.get(clipId);
-    const z = clip?.zooms?.find((x) => x.id === zoomId);
     setSelected(clipId);
-    setZoomSel({ clipId, zoomId });
+    setEffectSel({ clipId, kind, id });
     player.pause();
-    if (clip && z) seekSource(clip, (z.from + z.to) / 2);
-    requestAnimationFrame(() => document.querySelector(`[data-inspector-zoom="${zoomId}"]`)?.scrollIntoView({ block: "nearest" }));
+    if (!clip) return;
+    const z = kind === "zoom" ? clip.zooms?.find((x) => x.id === id) : undefined;
+    const sl = kind === "slow" ? clip.slows?.find((x) => x.id === id) : undefined;
+    const d = kind === "freeze" ? clip.drawings?.find((x) => x.id === id) : undefined;
+    const at = z ? (z.from + z.to) / 2 : sl ? sl.t : d ? d.t : null;
+    if (at !== null) seekSource(clip, at);
+  };
+  /** The selected effect copied next to it (and selected), or taken out. */
+  const duplicateSelectedEffect = () => {
+    if (!effectSel) return;
+    const copy = newId();
+    const { clipId, kind, id } = effectSel;
+    const before = doc;
+    p.edit(`Duplicate ${kind === "zoom" ? "zoom" : kind === "slow" ? "slow motion" : "freeze frame"}`, (d) => duplicateEffect(d, clipId, kind, id, copy));
+    if (before && duplicateEffect(before, clipId, kind, id, copy) === before) {
+      toast("No room for a copy here", { description: "Make room on the clip, or shorten this one." });
+      return;
+    }
+    setEffectSel({ clipId, kind, id: copy });
+  };
+  const removeSelectedEffect = () => {
+    if (!effectSel) return;
+    const { clipId, kind, id } = effectSel;
+    p.edit(kind === "zoom" ? "Remove zoom" : kind === "slow" ? "Remove slow motion" : "Remove freeze frame", (d) => removeEffect(d, clipId, kind, id));
+    setEffectSel(null);
   };
 
   /** The source second under the playhead, when the playhead is in this clip. */
@@ -605,7 +639,10 @@ export function HighlightProjectPage() {
       let done = false;
       if (k === "z") done = e.shiftKey ? p.redo() : p.undo();
       else if (k === "y" && !IS_MACOS && !e.shiftKey) done = p.redo();
-      else if (k === "d" && selected && !cutting) {
+      else if (k === "d" && effectSel && !cutting) {
+        duplicateSelectedEffect();
+        done = true;
+      } else if (k === "d" && selected && !cutting) {
         duplicate(selected);
         done = true;
       } else if (k === "b" && !cutting) {
@@ -671,9 +708,9 @@ export function HighlightProjectPage() {
         return;
       case "Backspace":
       case "Delete":
-        if (selectedZoom && zoomSel && !cutting) {
+        if (effectSel && !cutting) {
           e.preventDefault();
-          changeZoom(zoomSel.clipId, null, zoomSel.zoomId);
+          removeSelectedEffect();
         } else if (musicSelected && !cutting) {
           e.preventDefault();
           p.edit("Remove music", (d) => setMusic(d, null));
@@ -686,7 +723,7 @@ export function HighlightProjectPage() {
         }
         return;
       case "Escape":
-        if (selectedZoom) setZoomSel(null);
+        if (effectSel && !drawingClip) setEffectSel(null);
         else if (drawingClip) finishDraw();
         else if (cutting) setCutting(null);
         else if (fullFrame) setFullFrame(false);
@@ -795,16 +832,10 @@ export function HighlightProjectPage() {
   // The Effects lane under each clip on the timeline.
   const laneActions: EffectsLaneActions = {
     onSlows: (clipId, slows) => p.edit("Slow motion", (d) => setSlows(d, clipId, slows)),
-    onSlowClick: (clipId, slowId) => {
-      const clip = clipById.get(clipId);
-      const sl = clip?.slows?.find((x) => x.id === slowId);
-      setSelected(clipId);
-      setZoomSel(null);
-      if (clip && sl) seekSource(clip, sl.t);
-      requestAnimationFrame(() => document.querySelector(`[data-inspector-slow="${slowId}"]`)?.scrollIntoView({ block: "nearest" }));
-    },
+    onSlowClick: (clipId, slowId) => selectEffect(clipId, "slow", slowId),
     onFreezeMove: (clipId, drawing) => p.edit("Move freeze frame", (d) => upsertDrawing(d, clipId, drawing)),
-    onFreezeOpen: (clipId, drawing) => {
+    onFreezeOpen: (clipId, drawing) => selectEffect(clipId, "freeze", drawing.id),
+    onFreezeEdit: (clipId, drawing) => {
       const clip = clipById.get(clipId);
       if (clip) startDraw(clip, drawing);
     },
@@ -824,7 +855,7 @@ export function HighlightProjectPage() {
         if (clip) seekSource(clip, t);
       }, 0);
     },
-    onZoomSelect: selectZoom,
+    onZoomSelect: (clipId, zoomId) => selectEffect(clipId, "zoom", zoomId),
     onAdd: (clipId, kind, t) => {
       const clip = clipById.get(clipId);
       if (!clip) return;
@@ -838,7 +869,7 @@ export function HighlightProjectPage() {
         p.edit("Zoom in", (d) => setZoom(d, clipId, z.id, z));
         trackEvent("highlight_zoom_added");
         setSelected(clipId);
-        setZoomSel({ clipId, zoomId: z.id });
+        setEffectSel({ clipId, kind: "zoom", id: z.id });
         player.pause();
         // At its middle, fully in: what it does shows straight away.
         seekSource(clip, (z.from + z.to) / 2);
@@ -847,7 +878,10 @@ export function HighlightProjectPage() {
       const hit = slowAtPlayhead(clip.slows ?? [], t, clip.in, clip.out, newId);
       if (hit?.created) p.edit("Slow motion", (d) => setSlows(d, clipId, [...(clip.slows ?? []), hit.open]));
       setSelected(clipId);
-      if (hit) seekSource(clip, hit.open.t);
+      if (hit) {
+        setEffectSel({ clipId, kind: "slow", id: hit.open.id });
+        seekSource(clip, hit.open.t);
+      }
     },
   };
 
@@ -903,6 +937,25 @@ export function HighlightProjectPage() {
     const pl = selectedClip.source.playKey ? playByKey.get(selectedClip.source.playKey) : undefined;
     const match = matchById.get(selectedClip.source.matchId);
     const gameTitle = match ? `${match.homeTeam.name} – ${match.awayTeam.name}` : null;
+    const clipTitle = pl ? subjectPlayName(pl) : (match && cutClock(selectedClip, match.events)) || "Your cut";
+    if (effectSel && effectExists && effectSel.clipId === selectedClip.id) {
+      const clipId = selectedClip.id;
+      return (
+        <EffectInspector
+          clip={selectedClip}
+          clipTitle={clipTitle}
+          kind={effectSel.kind}
+          id={effectSel.id}
+          onBack={() => setEffectSel(null)}
+          onZoom={(z) => changeZoom(clipId, z)}
+          onSlows={(slows) => p.edit("Slow motion", (d) => setSlows(d, clipId, slows))}
+          onDrawing={(dr) => p.edit("Freeze frame", (d) => upsertDrawing(d, clipId, dr))}
+          onEditDrawing={(dr) => startDraw(selectedClip, dr)}
+          onDuplicate={duplicateSelectedEffect}
+          onRemove={removeSelectedEffect}
+        />
+      );
+    }
     return (
       <ClipInspector
         clip={selectedClip}
@@ -927,11 +980,8 @@ export function HighlightProjectPage() {
             p.edit(r ? "Slow-mo replay" : "Remove replay", (d) => setReplay(d, selectedClip.id, r && r.to <= r.from ? defaultReplay(selectedClip) : r))
           }
           onDraw={(existing) => startDraw(selectedClip, existing)}
-          onRemoveDrawing={(id) => p.edit("Remove freeze frame", (d) => removeDrawing(d, selectedClip.id, id))}
-          selectedZoom={selectedZoom?.id ?? null}
           onAddZoom={addZoom}
-          onZoom={(id, z) => changeZoom(selectedClip.id, z, id)}
-          onSelectZoom={(id) => setZoomSel(id ? { clipId: selectedClip.id, zoomId: id } : null)}
+          onSelectEffect={(kind, id) => selectEffect(selectedClip.id, kind, id)}
         />
         <TextSection
           clip={selectedClip}
@@ -983,7 +1033,7 @@ export function HighlightProjectPage() {
       return <div className="m-6 h-64 animate-pulse rounded-xl bg-fill-1" aria-busy="true" />;
     }
     return (
-      <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)_16rem] grid-rows-[minmax(0,1fr)_auto]">
+      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_16rem] grid-rows-[minmax(0,1fr)_auto]">
         <aside className="min-h-0 border-r border-separator">
           <PlaysPanel
             games={panelGames}
@@ -1102,7 +1152,8 @@ export function HighlightProjectPage() {
               items={doc.items}
               sequence={projectSequence}
               player={player}
-              selected={selected}
+              // An effect selected on its own: its clip shows as not selected.
+              selected={effectSel && effectExists ? null : selected}
               playing={!aside && snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
               vertical={vertical}
               matchById={matchById}
@@ -1118,11 +1169,11 @@ export function HighlightProjectPage() {
               onMusicPlace={(next, label) => p.edit(label, (d) => setMusicRange(d, plan?.seconds ?? 0, next))}
               onMusicFades={(f) => doc.music && p.edit("Song fades", (d) => (d.music ? setMusic(d, { ...d.music, ...f }) : d))}
               reveal={reveal}
-              zoomSelected={selectedZoom ? zoomSel : null}
+              effectSelected={effectSel && effectExists ? effectSel.id : null}
               effects={laneActions}
               onSelect={(id) => {
                 setSelected(id);
-                setZoomSel(null);
+                setEffectSel(null);
               }}
               onDeselect={() => setSelected(null)}
               onFraming={openFraming}

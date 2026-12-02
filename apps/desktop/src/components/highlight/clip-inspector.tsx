@@ -34,36 +34,51 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The selected item's title, under a way back to the whole video's settings. */
-export function ItemHeader({ title, subtitle, onBack }: { title: string; subtitle: string | null; onBack?: () => void }) {
+/** The selected item's title, under a way back: to the whole video's settings, or to the clip an effect is on. */
+export function ItemHeader({ title, subtitle, onBack, backLabel = "Video", trailing }: {
+  title: ReactNode;
+  subtitle: ReactNode;
+  onBack?: () => void;
+  backLabel?: string;
+  /** Beside the title: the clip's length and its fine trim. */
+  trailing?: ReactNode;
+}) {
   return (
     <div className="px-3 pt-2 pb-2">
       {onBack && (
         <button
           type="button"
           onClick={onBack}
-          className="-ml-1 mb-1 flex h-6 items-center gap-0.5 rounded-md px-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-100 hover:bg-fill-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-selection"
-          title="Back to the video's settings (Esc)"
+          className="-ml-1 mb-1 flex h-6 max-w-full items-center gap-0.5 rounded-md px-1 text-xs font-medium text-muted-foreground outline-none transition-colors duration-100 hover:bg-fill-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-selection"
+          title={backLabel === "Video" ? "Back to the video's settings (Esc)" : `Back to ${backLabel} (Esc)`}
         >
-          <ChevronLeft className="size-3.5" />
-          Video
+          <ChevronLeft className="size-3.5 shrink-0" />
+          <span className="truncate">{backLabel}</span>
         </button>
       )}
-      <p className="truncate text-sm font-medium">{title}</p>
-      {subtitle && <p className="truncate text-xs text-muted-foreground nums">{subtitle}</p>}
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{title}</div>
+          {subtitle && <p className="truncate text-xs text-muted-foreground nums">{subtitle}</p>}
+        </div>
+        {trailing}
+      </div>
     </div>
   );
 }
 
-function Nudge({ label, onEarlier, onLater }: { label: string; onEarlier: () => void; onLater: () => void }) {
+/**
+ * Fine trim for one end, beside the clip's length: + always makes the clip longer (the start earlier, the end
+ * later), − shorter. Dragging the ends on the timeline is the main way; this is for half a second at a time.
+ */
+function TrimEnd({ edge, onLonger, onShorter }: { edge: "Start" | "End"; onLonger: () => void; onShorter: () => void }) {
+  const [longer, shorter] = edge === "Start" ? ["Start earlier", "Start later"] : ["End later", "End earlier"];
   return (
-    <div className="flex items-center justify-between gap-2 text-sm">
-      <span>{label}</span>
-      <span className="flex gap-1">
-        <Button variant="ghost" size="icon-xs" aria-label={`${label} earlier`} onClick={onEarlier}><Minus /></Button>
-        <Button variant="ghost" size="icon-xs" aria-label={`${label} later`} onClick={onLater}><Plus /></Button>
-      </span>
-    </div>
+    <span className="flex items-center gap-0.5 text-xs text-muted-foreground">
+      <span className="mr-0.5">{edge}</span>
+      <Button variant="ghost" size="icon-xs" aria-label={shorter} title={`${shorter}: half a second shorter`} onClick={onShorter}><Minus /></Button>
+      <Button variant="ghost" size="icon-xs" aria-label={longer} title={`${longer}: half a second longer`} onClick={onLonger}><Plus /></Button>
+    </span>
   );
 }
 
@@ -120,11 +135,11 @@ export function ClipInspector({
   const auto = clip.crop.mode === "auto" ? clip.crop : null;
   return (
     <div className="flex flex-col" aria-label="Clip">
-      <ItemHeader title={title} subtitle={subtitle} onBack={onBack} />
-      <Section title={`Length · ${formatLength(clip.out - clip.in)}`}>
-        <Nudge label="Start" onEarlier={() => onTrim({ in: clip.in - NUDGE })} onLater={() => onTrim({ in: clip.in + NUDGE })} />
-        <Nudge label="End" onEarlier={() => onTrim({ out: clip.out - NUDGE })} onLater={() => onTrim({ out: clip.out + NUDGE })} />
-      </Section>
+      <ItemHeader title={title} subtitle={subtitle} onBack={onBack} trailing={<span className="pt-px text-sm font-medium nums">{formatLength(clip.out - clip.in)}</span>} />
+      <div className="-mt-1 flex items-center justify-between gap-2 px-3 pb-2.5" aria-label="Length">
+        <TrimEnd edge="Start" onLonger={() => onTrim({ in: clip.in - NUDGE })} onShorter={() => onTrim({ in: clip.in + NUDGE })} />
+        <TrimEnd edge="End" onLonger={() => onTrim({ out: clip.out + NUDGE })} onShorter={() => onTrim({ out: clip.out - NUDGE })} />
+      </div>
       {vertical && (
         <Section title="Framing">
           <p className="text-sm">{framingText(clip, framing)}</p>
