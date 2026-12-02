@@ -43,8 +43,9 @@ export async function sendHighlightToPhone(
   /**
    * The player's highlight video: cut straight from clip to clip instead of the short fades, and its own watermark
    * rule (a player who paid can turn it off). Everything else sent to a phone is always watermarked.
+   * `prerendered` is the same video, already saved this session: it's uploaded as it is instead of rendered again.
    */
-  highlight?: { hardCuts: boolean; watermark: boolean },
+  highlight?: { hardCuts: boolean; watermark: boolean; prerendered?: string },
 ): Promise<string> {
   const stopIfCancelled = () => {
     if (signal?.aborted) throw new DOMException("Send to phone cancelled", "AbortError");
@@ -61,20 +62,23 @@ export async function sendHighlightToPhone(
   const posterTempPath = `${tempDir}/sc_highlight_${stamp}.jpg`;
 
   try {
-    onStage?.("rendering");
-    // Watermark always on: send-to-phone clips land on Instagram/TikTok;
-    // this surface is public distribution regardless of the sender's plan.
-    // The signal stops the render itself, not only what comes after it.
-    await exportPlaylistToPath(segments, preRoll, postRoll, tempPath, highlight?.watermark ?? true, vertical, {
-      onProgress: onExportProgress,
-      signal,
-      ...(highlight?.hardCuts ? { hardCuts: true } : {}),
-    });
+    const videoPath = highlight?.prerendered ?? tempPath;
+    if (!highlight?.prerendered) {
+      onStage?.("rendering");
+      // Watermark always on: send-to-phone clips land on Instagram/TikTok;
+      // this surface is public distribution regardless of the sender's plan.
+      // The signal stops the render itself, not only what comes after it.
+      await exportPlaylistToPath(segments, preRoll, postRoll, tempPath, highlight?.watermark ?? true, vertical, {
+        onProgress: onExportProgress,
+        signal,
+        ...(highlight?.hardCuts ? { hardCuts: true } : {}),
+      });
+    }
     stopIfCancelled();
     onStage?.("uploading");
     // Per-user, uuid-keyed — unlike Clip & Ship's guessable clip keys.
     const keys = highlightShareKeys(user.id, shareId);
-    const r2Url = await uploadToR2(tempPath, keys.video, "video/mp4", signal);
+    const r2Url = await uploadToR2(videoPath, keys.video, "video/mp4", signal);
     stopIfCancelled();
 
     // Poster frame for the /h page's OG image and <video poster>.
@@ -82,7 +86,7 @@ export async function sendHighlightToPhone(
     // failed thumbnail, so any error just leaves poster_url null.
     let posterUrl: string | undefined;
     try {
-      await invoke("extract_poster_frame", { videoPath: tempPath, outputPath: posterTempPath });
+      await invoke("extract_poster_frame", { videoPath, outputPath: posterTempPath });
       posterUrl = await uploadToR2(posterTempPath, keys.poster, "image/jpeg", signal);
     } catch {
       posterUrl = undefined;
@@ -96,7 +100,7 @@ export async function sendHighlightToPhone(
       title: playlist.name,
       r2Url,
       r2Key: keys.video,
-      clipCount: segments.filter((s) => s.kind === "clip").length,
+      clipCount: segments.filter((s) => s.kind === "clip" || s.kind === "range").length,
       posterUrl,
       posterKey: posterUrl ? keys.poster : undefined,
       // Aspect + fingerprint make the row reusable ONLY for an identical

@@ -56,6 +56,17 @@ export type HighlightContentSegment =
       /** App-drawn PNGs over the clip (a player highlight's name and labels), keyed by their content. */
       overlays?: { pngBase64: string; from?: number; to?: number }[];
     }
+  /** A stretch of a video by its own seconds (a highlight project's clip): its ends position the cut. */
+  | {
+      kind: "range";
+      matchId: string;
+      start: number;
+      end: number;
+      cropKeyframes?: { t: number; cx: number }[];
+      drawings?: ClipDrawing[];
+      slowMotion?: SlowSection[];
+      overlays?: { pngBase64: string; from?: number; to?: number }[];
+    }
   | { kind: "text"; text: string; durationSeconds: number; card?: StatsCardSpec }
   /** An app-drawn still (a player highlight's end card), keyed by its content. */
   | { kind: "image"; pngBase64: string; durationSeconds: number };
@@ -119,6 +130,15 @@ export function highlightContentKey(
       return `${s.card ? "s" : "t"}|${s.durationSeconds}|${drawn}|r${CARD_RENDER_VERSION}`;
     }
     if (s.kind === "image") return `i|${s.durationSeconds}|${cyrb53(s.pngBase64)}`;
+    const overlayKey = (list: { pngBase64: string; from?: number; to?: number }[] | undefined) =>
+      (list ?? []).map((o) => `${o.from ?? ""}-${o.to ?? ""}:${cyrb53(o.pngBase64)}`).join(",");
+    const panKey = (kfs: { t: number; cx: number }[] | undefined) =>
+      aspect === "9:16" ? (kfs ?? []).map((k) => `${k.t.toFixed(3)}:${k.cx.toFixed(4)}`).join(",") : "";
+    if (s.kind === "range") {
+      const window = { start: s.start, end: s.end };
+      const overlays = overlayKey(s.overlays);
+      return `r|${s.matchId}|${s.start.toFixed(3)}|${s.end.toFixed(3)}|${panKey(s.cropKeyframes)}${effectsKey(s.drawings, s.slowMotion, window)}${overlays ? `|o:${overlays}` : ""}`;
+    }
     const videoTime = s.syncPoint ? computeVideoTime(s.event, s.syncPoint) : null;
     const note = s.note?.trim();
     // A clip without overlays keeps the key it always had.

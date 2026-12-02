@@ -1,16 +1,14 @@
 /**
- * What a player's highlight video contains, before anything is painted: the plays in the order the player set,
- * each clip's window in its game's video and its 9:16 framing, what is drawn over each clip, and the end card.
+ * What is drawn over a player's highlight clips, before anything is painted.
  *
  * The shape (2026-11-27, from the hand-made template in player-highlights/): the first play is the hook and
  * carries the player's line and name from frame 0; every other play carries a small label like its row in the app
- * ("Q1 05:43 · 2PT made · 13–15"); the video ends on a short end card. Hard cuts, no music.
+ * ("Q1 05:43 · 2PT made · 13–15"); the video ends on a short end card. A project's plan
+ * (highlight-export-plan.ts) decides which clip gets which.
  *
- * Pure: the desktop paints the overlays (lib/highlight-painter.ts) and renders with its export.
+ * Pure: the desktop paints the overlays (lib/highlight-painter.ts).
  */
-import type { PlayByPlayEvent, SyncPoint } from "../types/match";
-import { computeVideoTime } from "./clip-timing";
-import type { CropKeyframe } from "./crop-path";
+import type { PlayByPlayEvent } from "../types/match";
 import { formatGameClock, periodLabel, playerName } from "./events";
 import type { HighlightCandidate, HighlightKind } from "./highlight-picks";
 
@@ -18,36 +16,14 @@ export type HighlightOverlay =
   | { kind: "hook"; line: string; who: string }
   | { kind: "label"; clock: string; play: string; score: string | null; kindOf: HighlightKind };
 
-export interface HighlightClipPlan {
-  key: string;
-  matchId: string;
-  videoPath: string;
-  /** The play the clip is timed from; the window is set with offsets around it (preRoll and postRoll are 0). */
-  anchor: PlayByPlayEvent;
-  syncPoint: SyncPoint;
-  preRollOffset: number;
-  postRollOffset: number;
-  cropKeyframes: CropKeyframe[];
-  overlay: HighlightOverlay;
-}
-
-export interface HighlightPlanGame {
-  id: string;
+/** What the hook shows of the clip's game. */
+export interface HookGame {
   homeTeam: string;
   awayTeam: string;
-  videoPath: string;
-  syncPoint: SyncPoint;
   /** The player's line in the game: "22 pts · 6 reb". */
   line: string;
   /** The final score, "76–59", when the feed has one. */
   finalScore: string | null;
-}
-
-export interface HighlightPlanInput {
-  candidate: HighlightCandidate;
-  /** The clip's window in source seconds (the framing's tighter one when it has one). */
-  window: { start: number; end: number };
-  cropKeyframes: CropKeyframe[];
 }
 
 /** "Dunk", "3PT made", "Steal + layup": what a label says the play is. */
@@ -75,49 +51,22 @@ export function finalScore(events: PlayByPlayEvent[]): string | null {
 
 const firstWord = (team: string) => team.split(" ")[0];
 
-/**
- * The clips in the video's order. Plays without a window, or whose game has no sync point, are left out; the first
- * clip left is the hook.
- */
-export function highlightRenderPlan(
-  plays: HighlightPlanInput[],
-  games: Map<string, HighlightPlanGame>,
-  player: { name: string; number: string | null },
-): HighlightClipPlan[] {
-  const out: HighlightClipPlan[] = [];
-  for (const p of plays) {
-    const g = games.get(p.candidate.matchId);
-    if (!g) continue;
-    const anchor = p.candidate.anchor;
-    const t = computeVideoTime(anchor, g.syncPoint);
-    if (t == null || !(p.window.end > p.window.start)) continue;
-    const hook = out.length === 0;
-    const overlay: HighlightOverlay = hook
-      ? {
-          kind: "hook",
-          line: g.line,
-          who: [`${player.number ? `#${player.number} ` : ""}${player.name || playerName(anchor)}`, `${firstWord(g.homeTeam)} ${g.finalScore ?? "–"} ${firstWord(g.awayTeam)}`].join(" · "),
-        }
-      : {
-          kind: "label",
-          clock: `${periodLabel(anchor.period)} ${formatGameClock(anchor.gameClockTime ?? "")}`.trim(),
-          play: playLabel(p.candidate),
-          score: playScore(anchor),
-          kindOf: p.candidate.kind,
-        };
-    out.push({
-      key: p.candidate.key,
-      matchId: g.id,
-      videoPath: g.videoPath,
-      anchor,
-      syncPoint: g.syncPoint,
-      preRollOffset: t - p.window.start,
-      postRollOffset: p.window.end - t,
-      cropKeyframes: p.cropKeyframes,
-      overlay,
-    });
-  }
-  return out;
+/** The hook: the player's line, and who they are with the game's result. */
+export function hookOverlay(c: HighlightCandidate, game: HookGame, player: { name: string; number: string | null }): HighlightOverlay {
+  const who = `${player.number ? `#${player.number} ` : ""}${player.name || playerName(c.anchor)}`;
+  return { kind: "hook", line: game.line, who: [who, `${firstWord(game.homeTeam)} ${game.finalScore ?? "–"} ${firstWord(game.awayTeam)}`].join(" · ") };
+}
+
+/** A play's label, like its row in the app. */
+export function labelOverlay(c: HighlightCandidate): HighlightOverlay {
+  const anchor = c.anchor;
+  return {
+    kind: "label",
+    clock: `${periodLabel(anchor.period)} ${formatGameClock(anchor.gameClockTime ?? "")}`.trim(),
+    play: playLabel(c),
+    score: playScore(anchor),
+    kindOf: c.kind,
+  };
 }
 
 /** How long the end card shows. */

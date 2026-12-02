@@ -88,6 +88,17 @@ export type ExportSegment =
        */
       overlays?: { pngBase64: string; from?: number; to?: number }[];
     }
+  /**
+   * A stretch of a video by its own seconds (a highlight project's clip, lib/highlight-export.ts): no play, sync or
+   * rolls in between. Everything on it (pan, drawings, slow motion) is in absolute source seconds too.
+   */
+  | {
+      kind: 'range'; videoPath: string; matchId: string; start: number; end: number;
+      cropKeyframes?: CropKeyframe[];
+      drawings?: ClipDrawing[];
+      slowMotion?: SlowSection[];
+      overlays?: { pngBase64: string; from?: number; to?: number }[];
+    }
   | { kind: 'text'; text: string; durationSeconds: number; card?: StatsCardSpec }
   /** A still the app drew (base64 PNG, the export's size), shown for a while: a highlight's end card. */
   | { kind: 'image'; pngBase64: string; durationSeconds: number };
@@ -120,6 +131,17 @@ type RustSegment =
   | { kind: 'text'; text: string; duration_seconds: number }
   | { kind: 'image'; png_base64: string; duration_seconds: number };
 
+/** A segment that plays a video: a playlist's clip or a project's stretch. */
+type VideoSegment = Extract<ExportSegment, { kind: 'clip' | 'range' }>;
+const isVideo = (s: ExportSegment): s is VideoSegment => s.kind === 'clip' || s.kind === 'range';
+
+/** Where a video segment sits in its file, seconds; null for a clip its sync can't place. */
+function videoBounds(seg: VideoSegment, preRoll: number, postRoll: number): { start: number; end: number } | null {
+  if (seg.kind === 'range') return seg.end > seg.start ? { start: seg.start, end: seg.end } : null;
+  const t = computeVideoTime(seg.event, seg.syncPoint);
+  return t === null ? null : clipBounds(t, preRoll, postRoll, seg.preRollOffset, seg.postRollOffset);
+}
+
 /**
  * Cards are drawn by the app (card-painter), so the export shows exactly
  * what the stage did. If drawing fails, the card still renders through
@@ -145,7 +167,7 @@ async function cardSegment(
  */
 async function assertVideosPresent(segments: ExportSegment[]): Promise<void> {
   const paths = [...new Set(
-    segments.flatMap((s) => (s.kind === "clip" && isLocalPath(s.videoPath) ? [s.videoPath] : [])),
+    segments.flatMap((s) => (isVideo(s) && isLocalPath(s.videoPath) ? [s.videoPath] : [])),
   )];
   const results = await Promise.all(paths.map((p) => probeVideoPath(p)));
   const gone = paths.find((_, i) => results[i].status !== "ok");
@@ -191,7 +213,7 @@ export async function dropClipsOutsideVideos(
   postRoll: number,
 ): Promise<ClipRangeFilter> {
   const paths = [...new Set(
-    segments.flatMap((s) => (s.kind === "clip" && isLocalPath(s.videoPath) ? [s.videoPath] : [])),
+    segments.flatMap((s) => (isVideo(s) && isLocalPath(s.videoPath) ? [s.videoPath] : [])),
   )];
   const durations = new Map(
     await Promise.all(
@@ -202,13 +224,13 @@ export async function dropClipsOutsideVideos(
   let skipped = 0;
   const culprits: { path: string; duration: number }[] = [];
   const kept = segments.filter((seg) => {
-    if (seg.kind !== "clip") return true;
+    if (!isVideo(seg)) return true;
     const duration = durations.get(seg.videoPath);
     // Unknown duration → keep; the Rust-side size check backstops it.
     if (duration == null) return true;
-    const t = computeVideoTime(seg.event, seg.syncPoint);
-    if (t === null) return true; // buildRustSegments drops these anyway
-    const { start } = clipBounds(t, preRoll, postRoll, seg.preRollOffset, seg.postRollOffset);
+    const bounds = videoBounds(seg, preRoll, postRoll);
+    if (bounds === null) return true; // buildRustSegments drops these anyway
+    const { start } = bounds;
     // Same epsilon as assertClipsWithinVideos: a clip "starting" in the
     // final quarter-second has no footage beyond its own fade.
     if (start < duration - 0.25) return true;
@@ -266,7 +288,7 @@ async function buildRustSegments(
   vertical: boolean,
 ): Promise<RustSegment[]> {
   for (const seg of segments) {
-    if (seg.kind === 'clip' && !isLocalPath(seg.videoPath))
+    if (isVideo(seg) && !isLocalPath(seg.videoPath))
       throw new Error("Export requires a local video file for every session.");
   }
 
@@ -300,10 +322,10 @@ async function buildRustSegments(
   type Placed = { start: number; end: number; timeline: ReturnType<typeof segmentTimeline<ClipDrawing>>; pngs: string[] };
   const placed = new Map<ExportSegment, Placed>();
   for (const seg of segments) {
-    if (seg.kind !== 'clip') continue;
-    const t = computeVideoTime(seg.event, seg.syncPoint);
-    if (t === null) continue;
-    const { start, end } = clipBounds(t, preRoll, postRoll, seg.preRollOffset, seg.postRollOffset);
+    if (!isVideo(seg)) continue;
+    const bounds = videoBounds(seg, preRoll, postRoll);
+    if (bounds === null) continue;
+    const { start, end } = bounds;
     const timeline = segmentTimeline(seg.drawings ?? [], seg.slowMotion ?? [], start, end);
     const pngs: string[] = [];
     for (const w of timeline.windows) {
@@ -326,7 +348,7 @@ async function buildRustSegments(
       const at = placed.get(seg);
       if (!at) return null;
       const { start, end, timeline, pngs } = at;
-      const note = seg.note?.trim();
+      const note = seg.kind === 'clip' ? seg.note?.trim() : undefined;
       const png = note ? captions.get(note) : undefined;
       // Drawings while their frames hold, then the note for the whole
       // rendered clip (between() is inclusive, so the last frame is covered
@@ -406,7 +428,7 @@ export async function exportPlaylist(
   // Partial recordings are legitimate (first half only) — export what the
   // video covers and say what was left out; only zero coverage is an error.
   const { kept, skipped, note } = await dropClipsOutsideVideos(segments, preRoll, postRoll);
-  if (!kept.some((s) => s.kind === "clip")) {
+  if (!kept.some(isVideo)) {
     throw new Error(
       "None of the selected clips fall inside the linked video: it may be the wrong " +
         "file, or its tip-off may be off. Open the game to relink its video or set the tip-off again.",

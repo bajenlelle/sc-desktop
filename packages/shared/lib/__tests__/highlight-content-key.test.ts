@@ -198,3 +198,22 @@ describe("highlightContentKey and a clip's drawings and slow motion", () => {
     expect(key(synced({ drawings: [{ ...drawing, t: 190 }], slowMotion: [{ id: "s1", t: 150, length: 2, rate: 0.5 }] }))).toBe(key(synced()));
   });
 });
+
+describe("highlightContentKey for a project's stretches", () => {
+  const range = (start: number, end: number, extra: Partial<Extract<HighlightContentSegment, { kind: "range" }>> = {}): HighlightContentSegment => ({ kind: "range", matchId: "m1", start, end, ...extra });
+  const key = (segs: HighlightContentSegment[], aspect: "9:16" | "16:9" = "9:16") => highlightContentKey(segs, 0, 0, aspect);
+
+  it("follows the ends of each stretch", () => {
+    expect(key([range(10, 14)])).toBe(key([range(10, 14)]));
+    expect(key([range(10, 14)])).not.toBe(key([range(10, 14.5)]));
+    expect(key([range(10, 14), range(20, 22)])).not.toBe(key([range(20, 22), range(10, 14)]));
+  });
+
+  it("follows the pan in 9:16 only, and the effects and overlays", () => {
+    const panned = range(10, 14, { cropKeyframes: [{ t: 11, cx: 0.3 }] });
+    expect(key([panned])).not.toBe(key([range(10, 14)]));
+    expect(key([panned], "16:9")).toBe(key([range(10, 14)], "16:9"));
+    expect(key([range(10, 14, { slowMotion: [{ id: "s", t: 11, length: 1, rate: 0.5 }] })])).not.toBe(key([range(10, 14)]));
+    expect(key([range(10, 14, { overlays: [{ pngBase64: "AAAA" }] })])).not.toBe(key([range(10, 14)]));
+  });
+});
