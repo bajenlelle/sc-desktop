@@ -44,8 +44,10 @@ function scoreAfter(p: SubjectPlay): string | null {
   return e.scoreHome != null && e.scoreAway != null ? `${e.scoreHome}–${e.scoreAway}` : null;
 }
 
-export function PlaysPanel({ games, inProject, onAdd, onShow, onCut }: {
+export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, withPlayer = false }: {
   games: PlaysPanelGame[];
+  /** A team's video: each play says whose it is. */
+  withPlayer?: boolean;
   /** Play keys already in the video. */
   inProject: ReadonlySet<string>;
   onAdd: (p: SubjectPlay) => void;
@@ -109,7 +111,10 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut }: {
                         className="group flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-left outline-none transition-colors duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-50"
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm text-foreground">{subjectPlayName(p)}</span>
+                          <span className="block truncate text-sm text-foreground">
+                            {withPlayer && p.anchor.player ? <span className="text-muted-foreground">{p.anchor.player.pno ? `#${p.anchor.player.pno} ` : ""}{p.anchor.player.familyName} · </span> : null}
+                            {subjectPlayName(p)}
+                          </span>
                           <span className="block text-xs text-muted-foreground nums">{playClock(p.anchor)}{score ? ` · ${score}` : ""}</span>
                         </span>
                         <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-full", added ? "text-primary" : "text-muted-foreground group-hover:bg-fill-2 group-hover:text-foreground")}>

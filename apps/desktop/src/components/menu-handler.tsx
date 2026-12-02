@@ -381,8 +381,8 @@ export function MenuHandler() {
   useEffect(() => {
     for (const id of COACH_ADMIN_IDS) setEnabled(id, isCoachOrAdmin);
     setEnabled("go-my-playlists", !!user && !activeOrgIsPersonal);
-    // A player's own highlights live in their personal space (pages/highlights.tsx), in builds that release it.
-    setEnabled("go-highlights", HIGHLIGHTS_PAGE && !!user && activeOrgIsPersonal);
+    // Highlights (pages/highlights.tsx): a player's own in their personal space, a club's staff's for their team and players.
+    setEnabled("go-highlights", HIGHLIGHTS_PAGE && !!user && (activeOrgIsPersonal || isCoachOrAdmin));
     // Club staff only — role alone would enable it in personal spaces, where
     // there is no organization to manage.
     setEnabled("go-organization", activeOrgCanManage);

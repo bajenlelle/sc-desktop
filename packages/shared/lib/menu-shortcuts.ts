@@ -68,7 +68,7 @@ export function storedHidden(pages: readonly GoPage[]): string[] {
 /** The pages the space offers this person, shown or under More, in the sidebar's order. */
 function availablePages(who: SidebarFor): GoPage[] {
   return GO_PAGES.filter((id) =>
-    id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? who.personal && who.highlights === true : who.staff,
+    id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? (who.personal || who.staff) && who.highlights === true : who.staff,
   );
 }
 
@@ -81,9 +81,9 @@ function isHidden(who: SidebarFor, id: GoPage): boolean {
  * under its More row (empty when nothing is hidden, and then there is no More).
  * Playlists, Reports, the Library and Teams are the staff's; the playlists
  * shared in a club ("Shared playlists" to its staff, "My playlists" to a
- * player) are there in a club space only, and a player's own Highlights
- * (pages/highlights.tsx) in a personal space only, and only in a build where
- * that page is released.
+ * player) are there in a club space only, and Highlights (pages/highlights.tsx)
+ * in a personal space (a player's own) and to a club's staff (their team's and
+ * players'), only in a build where that page is released.
  */
 export function sidebarLayout(who: SidebarFor): { rows: GoPage[]; more: GoPage[] } {
   const pages = availablePages(who);

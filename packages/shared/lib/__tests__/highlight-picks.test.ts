@@ -126,8 +126,8 @@ describe("pickHighlights and highlightOrder", () => {
   const cs = highlightCandidates(game(plays), PLAYER);
 
   it("ticks the best plays until the target length, at least min", () => {
-    const picked = pickHighlights(cs, { targetSeconds: 10, min: 2 });
-    // 3.5 s each: dunk, then the later three, then the earlier three reaches 10.5 s
+    const picked = pickHighlights(cs, { targetSeconds: 20, min: 2 });
+    // 7.5 s each (a clip's window): dunk, then the later three, then the earlier three reaches 22.5 s
     expect([...picked]).toEqual([cs[2].key, cs[5].key, cs[1].key]);
   });
 

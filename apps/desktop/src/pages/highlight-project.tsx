@@ -18,7 +18,7 @@ import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { clipIdOf, planSequenceItems, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
-import { myGames, nearestPlay, subjectPlays, type SubjectPlay } from "@scoutable/shared/lib/highlight-games";
+import { nearestPlay, subjectGames, subjectPlays, type SubjectPlay, type Who } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
   clipFromPlay,
@@ -27,6 +27,8 @@ import {
   duplicateItem,
   fillToTarget,
   introCard,
+  potgCard,
+  resultCard,
   playKeysInProject,
   projectSeconds,
   defaultReplay,
@@ -47,6 +49,7 @@ import {
   textCard,
   trimClip,
   upsertDrawing,
+  whoOf,
   type ClipGraphic,
   type HighlightCardItem,
   type HighlightClipItem,
@@ -96,6 +99,7 @@ import { useProjectFraming } from "@/lib/use-project-framing";
 import { useSequencePlayer } from "@/lib/use-sequence-player";
 import { probeVideo } from "@/lib/video-frames";
 import { RenameDialog } from "@/pages/highlights";
+import { finalScore } from "@scoutable/shared/lib/highlight-render";
 
 const HIGHLIGHTS_FALLBACK = { label: "Highlights", path: "/highlights" };
 const IS_MACOS = navigator.userAgent.includes("Mac");
@@ -126,16 +130,18 @@ export function HighlightProjectPage() {
   usePageTitle(p.title || null);
 
   const matchById = useMemo(() => new Map(g.games.map((m) => [m.id, m])), [g.games]);
-  const personKey = doc?.subject.kind === "player" ? doc.subject.personKey : null;
+  // Whose plays: the project's player, or every player of its team.
+  const subjectKey = doc ? JSON.stringify(whoOf(doc.subject)) : null;
+  const who = useMemo(() => (subjectKey ? (JSON.parse(subjectKey) as Who) : null), [subjectKey]);
   const projectGames = useMemo(() => (doc ? doc.games.flatMap((pg) => matchById.get(pg.matchId) ?? []) : []), [doc, matchById]);
-  const subjectGames = useMemo(() => (personKey ? myGames(projectGames, personKey) : []), [projectGames, personKey]);
-  const playsByGame = useMemo(() => new Map(projectGames.map((m) => [m.id, personKey ? subjectPlays(m, personKey) : []])), [projectGames, personKey]);
+  const subjectGamesOf = useMemo(() => (who ? subjectGames(projectGames, who) : []), [projectGames, who]);
+  const playsByGame = useMemo(() => new Map(projectGames.map((m) => [m.id, who ? subjectPlays(m, who) : []])), [projectGames, who]);
   const playByKey = useMemo(() => new Map([...playsByGame.values()].flat().map((pl) => [pl.key, pl])), [playsByGame]);
   const candidateByKey = useMemo(
     () => new Map([...playByKey.values()].flatMap((pl) => (pl.candidate ? [[pl.key, pl.candidate] as const] : []))),
     [playByKey],
   );
-  const framing = useProjectFraming({ doc, personKey, matchById, candidateByKey, missingVideo: g.missingVideo, ready: p.settled && !g.loading, system: p.system });
+  const framing = useProjectFraming({ doc, matchById, candidateByKey, missingVideo: g.missingVideo, ready: p.settled && !g.loading, system: p.system });
 
   const clips = useMemo(() => (doc?.items ?? []).filter((i): i is HighlightClipItem => i.kind === "clip"), [doc]);
   const clipById = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);
@@ -144,7 +150,7 @@ export function HighlightProjectPage() {
   const vertical = doc?.format !== "16:9";
 
   // The video as it would render now, and as the preview plays it.
-  const lines = useMemo(() => new Map(subjectGames.map((sg) => [sg.id, sg.line])), [subjectGames]);
+  const lines = useMemo(() => new Map(subjectGamesOf.map((sg) => [sg.id, sg.line])), [subjectGamesOf]);
   const plan = useMemo(
     () => (doc ? projectPlan(doc, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }) : null),
     [doc, matchById, g.missingVideo, candidateByKey, lines],
@@ -359,20 +365,38 @@ export function HighlightProjectPage() {
   );
 
   /** A card put in: an intro first, a text card after the item at the playhead. */
-  const addCard = (kind: "intro" | "text") => {
+  /** The first game's teams and score, and the subject's line there: what a result or player-of-the-game card says. */
+  const firstGame = () => {
+    const m = doc?.games[0] ? matchById.get(doc.games[0].matchId) : undefined;
+    if (!m) return null;
+    return { line: lines.get(m.id) ?? "", result: { home: m.homeTeam.name, away: m.awayTeam.name, score: finalScore(m.events) } };
+  };
+
+  /** A card put in: an intro or a player-of-the-game card first, a result last, a text card after the item at the playhead. */
+  const addCard = (kind: "intro" | "text" | "potg" | "result") => {
     if (!doc) return;
-    if (kind === "intro") {
-      if (doc.subject.kind !== "player") return;
-      const card = introCard(doc.subject, newId());
-      p.edit("Add intro card", (d) => addClip(d, card, 0));
-      setSelected(card.id);
-    } else {
-      const card = textCard(newId());
-      const at = locate(projectSequence, player.time());
-      const under = at ? doc.items.findIndex((i) => i.id === clipIdOf(at.span.itemId)) : -1;
-      p.edit("Add text card", (d) => addClip(d, card, under >= 0 ? under + 1 : 0));
-      setSelected(card.id);
+    let card: HighlightCardItem | null = null;
+    let at: number | undefined;
+    if (kind === "intro" && doc.subject.kind === "player") [card, at] = [introCard(doc.subject, newId()), 0];
+    else if (kind === "potg" && doc.subject.kind === "player") {
+      const fg = firstGame();
+      if (fg) [card, at] = [potgCard(doc.subject, fg, newId()), 0];
+    } else if (kind === "result") {
+      const fg = firstGame();
+      if (fg?.result.score) card = resultCard(fg.result, doc.subject, newId());
+    } else if (kind === "text") {
+      card = textCard(newId());
+      const under = (() => {
+        const l = locate(projectSequence, player.time());
+        return l ? doc.items.findIndex((i) => i.id === clipIdOf(l.span.itemId)) : -1;
+      })();
+      at = under >= 0 ? under + 1 : 0;
     }
+    if (!card) return;
+    const label = kind === "intro" ? "Add intro card" : kind === "potg" ? "Add player of the game" : kind === "result" ? "Add result card" : "Add text card";
+    const item = card;
+    p.edit(label, (d) => addClip(d, item, at));
+    setSelected(item.id);
     trackEvent("highlight_card_added", { kind });
   };
 
@@ -712,6 +736,8 @@ export function HighlightProjectPage() {
             trackEvent("highlight_format_changed", { format: f });
           }}
           onAddIntro={doc.subject.kind === "player" && !hasIntro ? () => addCard("intro") : null}
+          onAddPotg={doc.subject.kind === "player" && !doc.items.some((i) => i.kind === "card" && i.card.type === "potg") ? () => addCard("potg") : null}
+          onAddResult={!doc.items.some((i) => i.kind === "card" && i.card.type === "result") ? () => addCard("result") : null}
           onAddText={() => addCard("text")}
         >
           <VideoSoundSection
@@ -799,6 +825,7 @@ export function HighlightProjectPage() {
         <aside className="min-h-0 border-r border-separator">
           <PlaysPanel
             games={panelGames}
+            withPlayer={doc.subject.kind === "team"}
             inProject={inProject}
             onAdd={add}
             onShow={(pl) => {

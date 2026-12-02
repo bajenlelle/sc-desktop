@@ -8,10 +8,12 @@
  *   - stills and video probes are answered in the page (grab_frames and probe_video).
  * Framing is off in headless runs (playwright.config.ts). The first test turns it on and answers the
  * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
- * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects, -sound.
+ * A coach's highlights (step 10) run in the helpers' made-up club (addSecondSpace), whose reads of its games are
+ * answered with the account's own (the club has none on staging).
+ * Screenshots: highlights-<browser>-club, -team-recap, -potg, -new, -framed, -project, -list, -editor, -cutting, -timeline, -drawing, -effects, -sound.
  */
 import type { Page } from "@playwright/test";
-import { expect, shot, test, waitForQuiet } from "../helpers";
+import { addSecondSpace, expect, OTHER_SPACE, selectRows, shot, switchSpace, test, waitForQuiet } from "../helpers";
 
 /** A small plain JPEG: every frame the page asks for. */
 const FRAME_JPEG = "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjExLjEwMAD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABMAAEBAAAAAAAAAAAAAAAAAAAABQEBAQAAAAAAAAAAAAAAAAAAAAQQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAA2AGADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCWAjUgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z";
@@ -614,4 +616,76 @@ test("highlights: framing a clip over the whole picture: click to place, Start, 
   await expect(overlay).toHaveCount(0);
   await expect(page.locator('[data-stage-format="9:16"]')).toBeVisible();
   expect(framed(), "nothing was sent to be framed").toBe(0);
+});
+
+test("highlights: a coach in a club makes a team recap ending on the result, and a player of the game", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  // The club's writes are answered by the helper; its games are the account's own (read with the club's filter swapped).
+  await addSecondSpace(page);
+  let personalOrg: string | null = null;
+  await page.route("**/rest/v1/matches*", async (route) => {
+    const url = route.request().url();
+    if (!url.includes(OTHER_SPACE.id) || !personalOrg) return route.fallback();
+    return route.fallback({ url: url.split(OTHER_SPACE.id).join(personalOrg) });
+  });
+  await page.route((url) => /\.(mp4|mov|mkv|m4v)$/i.test(url.pathname) && !url.pathname.includes("/headless/fixtures/"), (route) =>
+    route.fulfill({ status: 206, headers: { "Content-Range": "bytes 0-0/1000000", "Content-Type": "video/mp4" }, body: "0" }));
+  let framed = 0;
+  await page.route("**/functions/v1/highlight-frame", (route) => {
+    framed++;
+    return route.fulfill({ status: 500, body: "" });
+  });
+  const store = await projectStore(page);
+  await page.goto("/highlights");
+  await answerNative(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Highlights" })).toBeVisible({ timeout: 30_000 });
+  const [own] = await selectRows<{ id: string }>(page, "organizations", "id", { is_personal: "true" } as never);
+  personalOrg = own.id;
+  await switchSpace(page, OTHER_SPACE.name);
+
+  // No "Who are you?" in a club: whose plays is picked in the form, the whole team first.
+  await expect(page.getByRole("button", { name: "Plays of" })).toContainText("The whole team", { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /^Team recap/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Player of the game/ })).toHaveCount(0);
+  await shot(page, name("club"));
+
+  // A team recap: the team's plays in the game's order, labels naming the player, the result last.
+  await page.getByRole("button", { name: /^Team recap/ }).click();
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => page.locator("[data-clip-id]").count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Doc = { preset: string; subject: { kind: string }; items: Array<{ kind: string; in?: number; card?: { type: string; score?: string } }> };
+  const doc = () => [...store.rows.values()].at(-1)?.content as unknown as Doc;
+  expect(doc().preset).toBe("team_recap");
+  expect(doc().subject.kind).toBe("team");
+  expect(doc().items.at(-1)).toMatchObject({ kind: "card", card: { type: "result" } });
+  const ins = doc().items.filter((i) => i.kind === "clip").map((i) => i.in!);
+  expect(ins).toEqual([...ins].sort((a, b) => a - b));
+  await expect(page.locator('[data-card-type="result"]')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await shot(page, name("team-recap"));
+
+  // Back to the list, then one of the team's players: the kinds a coach makes of a player, Player of the game first.
+  await page.getByRole("button", { name: "Highlights", exact: true }).click();
+  await page.getByRole("button", { name: "New highlight" }).click();
+  const dialog = page.getByRole("dialog", { name: "New highlight" });
+  await dialog.getByRole("button", { name: "Plays of" }).click();
+  await page.getByRole("menuitemradio").nth(1).click();
+  await expect(dialog.getByRole("button", { name: /^Player of the game/ })).toBeVisible();
+  await dialog.getByRole("button", { name: /^Player of the game/ }).click();
+  const create = dialog.getByRole("button", { name: "Create highlight" });
+  if (await create.isDisabled()) {
+    // This player has no game with a play to suggest: try the next one.
+    await dialog.getByRole("button", { name: "Plays of" }).click();
+    await page.getByRole("menuitemradio").nth(2).click();
+  }
+  await create.click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => doc()?.preset, { timeout: 15_000 }).toBe("potg");
+  expect(doc().subject.kind).toBe("player");
+  expect(doc().items[0]).toMatchObject({ kind: "card", card: { type: "potg" } });
+  await expect(page.locator('[data-card-type="potg"]')).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await shot(page, name("potg"));
+  expect(framed, "nothing was sent to be framed").toBe(0);
 });

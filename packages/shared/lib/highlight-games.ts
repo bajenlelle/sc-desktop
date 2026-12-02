@@ -1,13 +1,15 @@
 /**
- * The Highlights page's data, from the games a player has imported: who played in them (for "Who are you?"),
- * which games the player played in and how (their line, how good their plays are), and where each suggested play
- * sits in the game's video. Pure; the page loads the games and their plays.
+ * The Highlights page's data, from the games a space has imported: who played in them (for "Who are you?" and a
+ * coach's choice of player), which teams, which games the subject (a player, or a whole team) played in and how
+ * (their line or the result, how good their plays are), and where each suggested play sits in the game's video.
+ * Players are told apart by `personKey` (events.ts): Genius and Profixio ids come from the same range. Pure; the
+ * page loads the games and their plays.
  */
 import type { PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
 import { computeVideoTime } from "./clip-timing";
-import { isBookkeepingEvent, playerName } from "./events";
+import { isBookkeepingEvent, personKey, playerName } from "./events";
 import { FRAME_MAX, FRAME_SAMPLE_FPS } from "./highlight-framing";
-import { highlightCandidates, type HighlightCandidate, type HighlightKind } from "./highlight-picks";
+import { highlightCandidates, type HighlightCandidate, type HighlightKind, type PlaysOf } from "./highlight-picks";
 import { pbpLine } from "./pbp-line";
 
 export interface GamePlayer {
@@ -27,8 +29,8 @@ export function playersInGames(games: GameWithEvents[]): GamePlayer[] {
   for (const g of games) {
     const seen = new Set<string>();
     for (const e of g.events) {
-      if (!e.player) continue;
-      const id = String(e.player.playerId);
+      const id = personKey(e);
+      if (!e.player || !id) continue;
       if (seen.has(id)) continue;
       seen.add(id);
       const teamName = e.eventTeam?.teamName || (e.player.teamNumber === 2 ? g.awayTeam.name : g.homeTeam.name);
@@ -55,30 +57,91 @@ export interface MyGame {
   synced: boolean;
 }
 
-/** The games the player has plays in, newest first. */
-export function myGames(games: GameWithEvents[], personId: string): MyGame[] {
+/** Whose highlight: one player (by `personKey`), or a whole team (by its name in the games). */
+export type Who = { kind: "player"; personKey: string } | { kind: "team"; teamName: string };
+
+/** The team's side in a game (1 home, 2 away), or null when it didn't play in it. */
+export function teamSide(game: Pick<GameWithEvents, "homeTeam" | "awayTeam">, teamName: string): 1 | 2 | null {
+  return game.homeTeam.name === teamName ? 1 : game.awayTeam.name === teamName ? 2 : null;
+}
+
+/** The test for the subject's plays in one game, or null when the subject has none there. */
+export function playsOfIn(game: Pick<GameWithEvents, "homeTeam" | "awayTeam" | "events">, who: Who): PlaysOf | null {
+  if (who.kind === "player") return game.events.some((e) => personKey(e) === who.personKey) ? who.personKey : null;
+  const side = teamSide(game, who.teamName);
+  return side === null ? null : (e: PlayByPlayEvent) => e.player?.teamNumber === side;
+}
+
+/** The final score from the team's side: "Won 78–60", "Lost 60–78", "78–78"; null without a score. */
+export function teamResult(game: Pick<GameWithEvents, "homeTeam" | "awayTeam" | "events">, teamName: string): { line: string; points: number } | null {
+  const side = teamSide(game, teamName);
+  if (side === null) return null;
+  for (let i = game.events.length - 1; i >= 0; i--) {
+    const e = game.events[i];
+    if (e.scoreHome == null || e.scoreAway == null || (e.scoreHome === 0 && e.scoreAway === 0)) continue;
+    const us = side === 1 ? e.scoreHome : e.scoreAway;
+    const them = side === 1 ? e.scoreAway : e.scoreHome;
+    return { line: `${us > them ? "Won " : us < them ? "Lost " : ""}${us}–${them}`, points: us };
+  }
+  return null;
+}
+
+/** The games the subject has plays in (a team: the games it played), newest first, with their line or result. */
+export function subjectGames(games: GameWithEvents[], who: Who): MyGame[] {
   const out: MyGame[] = [];
   for (const g of games) {
-    if (!g.events.some((e) => e.player && String(e.player.playerId) === personId)) continue;
-    const l = pbpLine(g.events, personId, "genius");
-    const parts = [`${l.pts} pts`];
-    const reb = (l.oreb ?? 0) + (l.dreb ?? 0);
-    if (reb >= 5) parts.push(`${reb} reb`);
-    if ((l.ast ?? 0) >= 4) parts.push(`${l.ast} ast`);
-    const candidates = highlightCandidates({ matchId: g.id, events: g.events }, personId);
+    const of = playsOfIn(g, who);
+    if (of === null) continue;
+    let line: string;
+    let points: number;
+    if (who.kind === "player") {
+      const l = pbpLine(g.events, who.personKey, "genius");
+      const parts = [`${l.pts} pts`];
+      const reb = (l.oreb ?? 0) + (l.dreb ?? 0);
+      if (reb >= 5) parts.push(`${reb} reb`);
+      if ((l.ast ?? 0) >= 4) parts.push(`${l.ast} ast`);
+      line = parts.join(" · ");
+      points = l.pts;
+    } else {
+      const r = teamResult(g, who.teamName);
+      line = r?.line ?? "";
+      points = r?.points ?? 0;
+    }
+    const candidates = highlightCandidates({ matchId: g.id, events: g.events }, of);
     out.push({
       id: g.id,
       date: g.date,
       homeTeam: g.homeTeam.name,
       awayTeam: g.awayTeam.name,
-      line: parts.join(" · "),
-      points: l.pts,
+      line,
+      points,
       candidates,
       score: candidates.reduce((s, c) => s + c.score, 0),
       synced: !!g.syncPoint,
     });
   }
   return out.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+/** The games the player has plays in, newest first. */
+export function myGames(games: GameWithEvents[], personId: string): MyGame[] {
+  return subjectGames(games, { kind: "player", personKey: personId });
+}
+
+/** The team's players in these games (by the side it played on in each), the most games first, then by name. */
+export function teamPlayers(games: GameWithEvents[], teamName: string): GamePlayer[] {
+  const theirs = games.flatMap((g) => {
+    const side = teamSide(g, teamName);
+    return side === null ? [] : [{ ...g, events: g.events.filter((e) => e.player?.teamNumber === side) }];
+  });
+  return playersInGames(theirs).map((p) => ({ ...p, teamName }));
+}
+
+/** The teams in these games, the most games first, then by name. */
+export function teamsInGames(games: readonly Pick<GameWithEvents, "homeTeam" | "awayTeam">[]): { name: string; games: number }[] {
+  const count = new Map<string, number>();
+  for (const g of games) for (const n of [g.homeTeam.name, g.awayTeam.name]) count.set(n, (count.get(n) ?? 0) + 1);
+  return [...count].map(([name, games]) => ({ name, games })).sort((a, b) => b.games - a.games || a.name.localeCompare(b.name));
 }
 
 /** The game to start with: the best one for highlights that can be found in its video. */
@@ -125,13 +188,17 @@ export interface SubjectPlay {
 
 const wall = (e: PlayByPlayEvent) => (e.realWorldTime ? Date.parse(e.realWorldTime) : Number.NaN);
 
-/** Every play of the player's in the game that a highlight can show, in game order. */
-export function subjectPlays(game: Pick<GameWithEvents, "id" | "events">, personId: string): SubjectPlay[] {
-  const candidates = highlightCandidates({ matchId: game.id, events: game.events }, personId);
+/** Every play of the subject's (a player by `personKey`, or a team) in the game that a highlight can show, in game order. */
+export function subjectPlays(game: Pick<GameWithEvents, "id" | "events"> & Partial<Pick<GameWithEvents, "homeTeam" | "awayTeam">>, who: string | Who): SubjectPlay[] {
+  const w: Who = typeof who === "string" ? { kind: "player", personKey: who } : who;
+  const of = w.kind === "player" ? w.personKey : game.homeTeam && game.awayTeam ? playsOfIn({ homeTeam: game.homeTeam, awayTeam: game.awayTeam, events: game.events }, w) : null;
+  if (of === null) return [];
+  const mine = typeof of === "function" ? (e: PlayByPlayEvent) => !!e.player && of(e) : (e: PlayByPlayEvent) => personKey(e) === String(of);
+  const candidates = highlightCandidates({ matchId: game.id, events: game.events }, of);
   const covered = new Set(candidates.flatMap((c) => c.events.map((e) => e.eventId)));
   const plays: SubjectPlay[] = candidates.map((c) => ({ key: c.key, matchId: game.id, kind: c.kind, anchor: c.anchor, candidate: c }));
   for (const e of game.events) {
-    if (!e.player || String(e.player.playerId) !== personId || covered.has(e.eventId) || isBookkeepingEvent(e) || !Number.isFinite(wall(e))) continue;
+    if (!mine(e) || covered.has(e.eventId) || isBookkeepingEvent(e) || !Number.isFinite(wall(e))) continue;
     if (e.type !== "assist" && e.type !== "rebound") continue;
     plays.push({ key: `${game.id}:${e.eventId}`, matchId: game.id, kind: e.type, anchor: e, candidate: null });
   }

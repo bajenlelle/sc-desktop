@@ -58,13 +58,15 @@ export function hookOverlay(c: HighlightCandidate | undefined, game: HookGame, p
 }
 
 /** A play's label, like its row in the app. */
-export function labelOverlay(c: HighlightCandidate): HighlightOverlay {
+export function labelOverlay(c: HighlightCandidate, opts: { withPlayer?: boolean } = {}): HighlightOverlay {
   const anchor = c.anchor;
+  const who = opts.withPlayer && anchor.player ? `${anchor.player.pno ? `#${anchor.player.pno} ` : ""}${anchor.player.familyName || playerName(anchor)}` : null;
   return {
     kind: "label",
     // "Q2 05:43", or just "Q2" when the protocol has no game clock.
     clock: playClock(anchor),
-    play: playLabel(c),
+    // A team's video says whose play it is: "#7 Ibo 2PT made".
+    play: who ? `${who} ${playLabel(c)}` : playLabel(c),
     score: playScore(anchor),
     kindOf: c.kind,
   };

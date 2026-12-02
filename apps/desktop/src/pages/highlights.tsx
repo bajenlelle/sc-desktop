@@ -1,26 +1,30 @@
 /**
- * Highlights: the videos a player is making from their games (2026-12-02, the highlight editor, step 2).
+ * Highlights: the videos made from a space's games (2026-12-02, the highlight editor, steps 2 and 10).
  *
- * The list of their highlights, each a saved project (lib/use-highlight-project.ts) opened in the editor
- * (pages/highlight-project.tsx), and New highlight: the kind of video, the games and, once, who the player is.
- * With no highlight yet, New highlight is the page.
+ * The list of the space's highlights, each a saved project (lib/use-highlight-project.ts) opened in the editor
+ * (pages/highlight-project.tsx), and New highlight: the kind of video, the games and whose plays. In a personal
+ * space that's the player the account is (asked once); in a club, the staff pick a team in its games (the space's
+ * own team first) and the whole team or one of its players. With no highlight yet, New highlight is the page.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Film, MoreHorizontal, Plus } from "lucide-react";
 import { cropWidthFrac, cxAt } from "@scoutable/shared/lib/crop-path";
+import { subjectGames, teamPlayers, teamsInGames, type MyGame, type Who } from "@scoutable/shared/lib/highlight-games";
+import { finalScore } from "@scoutable/shared/lib/highlight-render";
 import {
   clipKeyframes,
   createProject,
   defaultProjectTitle,
   projectSeconds,
   type HighlightClipItem,
+  type HighlightSubject,
   type ProjectGameInput,
 } from "@scoutable/shared/lib/highlight-project";
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { formatLength, PlayerPicker, playName } from "@/components/highlight/highlight-parts";
-import { NewHighlightForm, type NewHighlightChoice } from "@/components/highlight/new-highlight";
+import { CLUB_PLAYER_KINDS, ClubWho, NewHighlightForm, TEAM_KINDS, type NewHighlightChoice } from "@/components/highlight/new-highlight";
 import { EmptyState } from "@/components/empty-state";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
@@ -43,26 +47,40 @@ import { useHighlightStill } from "@/lib/highlight-stills";
 import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
 import { useHighlightGames } from "@/lib/use-highlight-games";
+import { useSpaceTeam } from "@/lib/use-my-team-ids";
 import { forgetHighlightProject } from "@/lib/use-highlight-project";
 
 const CROP_W = cropWidthFrac(1920, 1080);
 const newId = () => crypto.randomUUID();
 
-/** The project's games as its suggestions read them. */
-function gameInputs(ids: readonly string[], games: readonly StoredMatch[], candidatesOf: (id: string) => ProjectGameInput["candidates"]): ProjectGameInput[] {
+/** The project's games as its suggestions read them, with the subject's line and the result for its cards. */
+function gameInputs(ids: readonly string[], games: readonly StoredMatch[], subjectGame: (id: string) => MyGame | undefined): ProjectGameInput[] {
   return ids.flatMap((id) => {
     const m = games.find((g) => g.id === id);
     if (!m) return [];
+    const sg = subjectGame(id);
     return [{
       game: { matchId: m.id, sourceGameId: m.sourceGameId, title: `${m.homeTeam.name} – ${m.awayTeam.name}`, date: m.date },
       syncPoint: m.syncPoint,
-      candidates: candidatesOf(id),
+      candidates: sg?.candidates ?? [],
+      line: sg?.line,
+      result: { home: m.homeTeam.name, away: m.awayTeam.name, score: finalScore(m.events) },
     }];
   });
 }
 
+/** The team in the games that is the space's own ("Your team"): the same name, or the same first word. */
+function ownTeamIn(teams: readonly { name: string }[], own: string | null): string | null {
+  if (!own) return null;
+  const exact = teams.find((t) => t.name === own);
+  if (exact) return exact.name;
+  const word = own.split(" ")[0].toLowerCase();
+  return teams.find((t) => t.name.toLowerCase().split(" ")[0] === word)?.name ?? null;
+}
+
 export function HighlightsPage() {
-  const { activeOrgId } = useAuth();
+  const { activeOrgId, activeOrgIsPersonal } = useAuth();
+  const club = !activeOrgIsPersonal;
   const navigate = useNavigate();
   const g = useHighlightGames();
   const [projects, setProjects] = useState<HighlightProjectRow[] | null>(null);
@@ -86,25 +104,44 @@ export function HighlightsPage() {
 
   const videoOf = useMemo(() => new Map(g.games.map((m) => [m.id, m.videoUrl ?? null])), [g.games]);
 
+  // A club's choice of whose plays: a team in its games (its own first) and the whole team or one of its players.
+  const spaceTeam = useSpaceTeam();
+  const teams = useMemo(() => teamsInGames(g.games), [g.games]);
+  const [teamPick, setTeamPick] = useState<string | null>(null);
+  const team = teamPick && teams.some((t) => t.name === teamPick) ? teamPick : (ownTeamIn(teams, spaceTeam?.name ?? null) ?? teams[0]?.name ?? null);
+  const roster = useMemo(() => (club && team ? teamPlayers(g.games, team) : []), [club, team, g.games]);
+  const [playerPick, setPlayerPick] = useState<string | null>(null);
+  const clubPlayer = playerPick ? (roster.find((p) => p.personId === playerPick) ?? null) : null;
+  const clubWho: Who | null = !club || !team ? null : clubPlayer ? { kind: "player", personKey: clubPlayer.personId } : { kind: "team", teamName: team };
+  const whoKey = clubWho ? JSON.stringify(clubWho) : "";
+  const clubGames = useMemo(() => (whoKey ? subjectGames(g.games, JSON.parse(whoKey) as Who) : []), [g.games, whoKey]);
+  /** The subject's games: the club's choice, or the account's own player's. */
+  const subjectList = club ? clubGames : g.mine;
+
   const create = async (choice: NewHighlightChoice) => {
-    if (!activeOrgId || !g.player) return;
+    if (!activeOrgId) return;
+    let subject: HighlightSubject;
+    if (club) {
+      if (!team) return;
+      subject = clubPlayer
+        ? { kind: "player", personKey: clubPlayer.personId, name: clubPlayer.name, number: clubPlayer.number, teamName: team }
+        : { kind: "team", teamName: team, ...(spaceTeam && ownTeamIn(teams, spaceTeam.name) === team ? { leagueTeamId: spaceTeam.id } : {}) };
+    } else {
+      if (!g.player) return;
+      const teamName = g.players.find((p) => p.personId === g.player!.personId)?.teamName ?? null;
+      subject = { kind: "player", personKey: g.player.personId, name: g.player.name, number: g.player.number, teamName };
+    }
     setCreating(true);
     try {
-      const inputs = gameInputs(choice.gameIds, g.games, (id) => g.mine.find((m) => m.id === id)?.candidates ?? []);
-      const teamName = g.players.find((p) => p.personId === g.player!.personId)?.teamName ?? null;
+      const inputs = gameInputs(choice.gameIds, g.games, (id) => subjectList.find((m) => m.id === id));
       const framing = highlightFramingEnabled();
-      const content = createProject({
-        preset: choice.preset,
-        subject: { kind: "player", personKey: g.player.personId, name: g.player.name, number: g.player.number, teamName },
-        games: inputs,
-        framing,
-        newId,
-      });
-      const first = content.items[0]?.kind === "clip" ? (content.items[0] as HighlightClipItem).source.playKey : null;
-      const firstPlay = first ? g.mine.flatMap((m) => m.candidates).find((c) => c.key === first) : undefined;
+      const content = createProject({ preset: choice.preset, subject, games: inputs, framing, newId });
+      const firstClip = content.items.find((i): i is HighlightClipItem => i.kind === "clip");
+      const first = firstClip?.source.playKey ?? null;
+      const firstPlay = first ? subjectList.flatMap((m) => m.candidates).find((c) => c.key === first) : undefined;
       const title = defaultProjectTitle(choice.preset, content.games, firstPlay ? playName(firstPlay) : undefined);
       const row = await createHighlightProject({ orgId: activeOrgId, title, content });
-      trackEvent("highlight_project_created", { preset: choice.preset, clips: content.items.length, games: content.games.length, framing });
+      trackEvent("highlight_project_created", { preset: choice.preset, clips: content.items.length, games: content.games.length, framing, subject: subject.kind });
       navigate(`/highlights/${row.id}`);
     } catch (err) {
       Sentry.captureException(err, { tags: { feature: "highlights", step: "create" } });
@@ -164,6 +201,33 @@ export function HighlightsPage() {
   const empty = !loading && projects!.length === 0;
 
   const newHighlight = () => {
+    if (club) {
+      if (!team) return null;
+      const who = (
+        <ClubWho
+          teams={teams}
+          team={team}
+          onTeam={(t) => {
+            setTeamPick(t);
+            setPlayerPick(null);
+          }}
+          players={roster}
+          playerKey={clubPlayer?.personId ?? null}
+          onPlayer={setPlayerPick}
+        />
+      );
+      return (
+        <NewHighlightForm
+          who={who}
+          kinds={clubPlayer ? CLUB_PLAYER_KINDS : TEAM_KINDS}
+          mine={clubGames}
+          missingVideo={g.missingVideo}
+          creating={creating}
+          onCreate={(c) => void create(c)}
+          onCancel={empty ? undefined : () => setNewOpen(false)}
+        />
+      );
+    }
     if (!g.player || choosing) {
       return <PlayerPicker players={g.players} onPick={async (p) => { await g.choosePlayer(p); setChoosing(false); }} onCancel={g.player ? () => setChoosing(false) : undefined} />;
     }
@@ -203,7 +267,7 @@ export function HighlightsPage() {
         <EmptyState
           icon={<Film />}
           title="No games yet"
-          body="Import a game you played in to make a highlight from it."
+          body={club ? "Import one of your team's games to make a highlight from it." : "Import a game you played in to make a highlight from it."}
           action={<Button asChild><Link to="/upload">Import game</Link></Button>}
         />
       );
@@ -213,7 +277,7 @@ export function HighlightsPage() {
         <div className="flex flex-col gap-6">
           <div className="px-1">
             <h2 className="text-title-3">Make your first highlight</h2>
-            <p className="mt-1 text-sm text-muted-foreground">Your best plays land on a timeline. Move them, cut them and make the video.</p>
+            <p className="mt-1 text-sm text-muted-foreground">{club ? "The best plays land on a timeline. Move them, cut them and make the video." : "Your best plays land on a timeline. Move them, cut them and make the video."}</p>
           </div>
           {newHighlight()}
         </div>
@@ -232,7 +296,7 @@ export function HighlightsPage() {
     <Page>
       <Toolbar
         title="Highlights"
-        subtitle="Your best plays, cut for your phone"
+        subtitle={club ? "Your team's best plays, cut for social media" : "Your best plays, cut for your phone"}
         actions={
           <>
             {/* The way into the editor's measuring page (pages/highlight-sequence-lab.tsx), in a dev build only. */}
@@ -255,7 +319,7 @@ export function HighlightsPage() {
         <DialogContent className="max-h-[85vh] max-w-xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>New highlight</DialogTitle>
-            <DialogDescription>Pick what to make. Your best plays land on the timeline, ready to change.</DialogDescription>
+            <DialogDescription>{club ? "Pick whose plays and what to make. The best plays land on the timeline, ready to change." : "Pick what to make. Your best plays land on the timeline, ready to change."}</DialogDescription>
           </DialogHeader>
           {newHighlight()}
         </DialogContent>
