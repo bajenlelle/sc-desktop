@@ -1,9 +1,10 @@
 /**
- * Makes the player's highlight video from the Highlights page: the plan (shared highlight-render.ts), its graphics
- * (highlight-painter.ts), then the app's own export at 9:16 with hard cuts and no music. Returns the saved file's
- * path, or null when the save panel was cancelled.
+ * Makes a highlight project's video: the plan (shared highlight-render.ts), its graphics (highlight-painter.ts),
+ * then the app's own export at 9:16 with hard cuts and no music. Returns the saved file's path, or null when the
+ * save panel was cancelled.
  */
-import type { MyGame } from "@scoutable/shared/lib/highlight-games";
+import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import type { HighlightCandidate } from "@scoutable/shared/lib/highlight-picks";
 import {
   finalScore,
   HIGHLIGHT_END_CARD_SECONDS,
@@ -11,35 +12,37 @@ import {
   type HighlightPlanGame,
   type HighlightPlanInput,
 } from "@scoutable/shared/lib/highlight-render";
-import type { MyPlayer } from "@scoutable/shared/lib/my-player-db";
+import type { StoredMatch } from "@scoutable/shared/types/match";
 import { exportPlaylist, type ExportOptions, type ExportSegment } from "@/lib/export";
 import { highlightEndCardPng, highlightOverlayPng } from "@/lib/highlight-painter";
-import type { Framing, HighlightPlay } from "@/lib/use-highlights";
 
 /** The end card's line, read with the wordmark under it. */
 export const END_CARD_LINE = "Clipped automatically with";
 
+/** A clip of the video: the play it's cut around, the stretch of its game's video and its pan. */
+export interface HighlightClipInput {
+  candidate: HighlightCandidate;
+  match: StoredMatch;
+  /** Source seconds. */
+  window: { start: number; end: number };
+  keyframes: CropKeyframe[];
+}
+
 export interface CreateHighlightArgs {
-  plays: HighlightPlay[];
-  framing: Map<string, Framing>;
-  mine: MyGame[];
-  player: MyPlayer;
+  clips: HighlightClipInput[];
+  /** The player's line per game ("22 pts · 6 reb"), for the hook. */
+  lines: ReadonlyMap<string, string>;
+  player: { name: string; number: string | null };
   watermark: boolean;
   opts?: Pick<ExportOptions, "onProgress" | "signal" | "onPathChosen">;
 }
 
-/** The video's segments: every play with its graphics, then the end card. Throws when no play can be placed. */
-export async function buildHighlightSegments({ plays, framing, mine, player }: Omit<CreateHighlightArgs, "watermark" | "opts">): Promise<{ segments: ExportSegment[]; clips: number; seconds: number }> {
-  const inputs: HighlightPlanInput[] = plays.flatMap((p) => {
-    const f = framing.get(p.candidate.key);
-    const ready = f?.state === "ready" ? f.clip : null;
-    const window = ready?.window ?? p.window;
-    if (!window) return [];
-    return [{ candidate: p.candidate, window, cropKeyframes: ready?.keyframes ?? [] }];
-  });
+/** The video's segments: every clip with its graphics, then the end card. Throws when no clip can be placed. */
+export async function buildHighlightSegments({ clips, lines, player }: Omit<CreateHighlightArgs, "watermark" | "opts">): Promise<{ segments: ExportSegment[]; clips: number; seconds: number }> {
+  const inputs: HighlightPlanInput[] = clips.map((c) => ({ candidate: c.candidate, window: c.window, cropKeyframes: c.keyframes }));
   const games = new Map<string, HighlightPlanGame>();
-  for (const p of plays) {
-    const m = p.match;
+  for (const c of clips) {
+    const m = c.match;
     if (games.has(m.id) || !m.syncPoint || !m.videoUrl) continue;
     games.set(m.id, {
       id: m.id,
@@ -47,7 +50,7 @@ export async function buildHighlightSegments({ plays, framing, mine, player }: O
       awayTeam: m.awayTeam.name,
       videoPath: m.videoUrl,
       syncPoint: m.syncPoint,
-      line: mine.find((g) => g.id === m.id)?.line ?? "",
+      line: lines.get(m.id) ?? "",
       finalScore: finalScore(m.events),
     });
   }
@@ -74,11 +77,9 @@ export async function buildHighlightSegments({ plays, framing, mine, player }: O
   return { segments, clips: plan.length, seconds };
 }
 
-/** The file's name and the share's title. */
-export const highlightVideoName = (player: MyPlayer) => `${player.name} highlights`;
 
-export async function createHighlightVideo({ watermark, opts, ...args }: CreateHighlightArgs): Promise<{ path: string | null; clips: number; seconds: number }> {
+export async function createHighlightVideo({ watermark, opts, ...args }: CreateHighlightArgs & { title: string }): Promise<{ path: string | null; clips: number; seconds: number }> {
   const { segments, clips, seconds } = await buildHighlightSegments(args);
-  const path = await exportPlaylist(segments, 0, 0, highlightVideoName(args.player), watermark, true, { ...opts, hardCuts: true });
+  const path = await exportPlaylist(segments, 0, 0, args.title, watermark, true, { ...opts, hardCuts: true });
   return { path, clips, seconds };
 }

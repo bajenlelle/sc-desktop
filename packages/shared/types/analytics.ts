@@ -61,6 +61,10 @@ export type AnalyticsEvent =
   | "highlight_framing_failed" // error
   | "highlight_crop_adjusted" // kind
   | "highlight_rendered" // clips, seconds, watermark
+  | "highlight_project_created" // preset, clips, games, framing
+  | "highlight_project_opened" // preset, clips
+  | "highlight_project_deleted"
+  | "highlight_undo" // direction
   // Quarter-by-quarter sync, for a video that skips the breaks (desktop). surface: import | game_page | editor
   | "sync_cut_detected" // surface, overrun_s
   | "sync_cut_mode_toggled" // surface, on, detected

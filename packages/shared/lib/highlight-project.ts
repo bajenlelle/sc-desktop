@@ -1,0 +1,443 @@
+/**
+ * A highlight project: the video a player or coach is making, kept as one
+ * document (`highlight_projects.content`, migration 20261202100000) that the
+ * desktop's Highlights editor saves as it goes and opens again later.
+ *
+ * Its own model, not a playlist: a playlist holds a play once and cuts a clip
+ * around it, while a highlight cuts any stretch of a game, splits it and
+ * plays it twice. So every clip is a stretch of its game's video, `in` to
+ * `out` in absolute source seconds, and everything on it (the 9:16 pan, slow
+ * sections, held frames, text) is in source seconds too: a split is two
+ * copies with other ends, and a move changes nothing on the clip.
+ *
+ * Source seconds move when a game's sync is fixed. Each clip remembers the
+ * play it was cut around and where that play was (`anchorAt`), and
+ * `rebaseProject` moves the clip and all on it with the play.
+ *
+ * Suggestions are applied once, when the project is made (`createProject`);
+ * nothing later puts them back over what the user did.
+ *
+ * Pure. The desktop keeps the document, its history and its saves
+ * (apps/desktop/src/lib/use-highlight-project.ts).
+ */
+import type { PlayByPlayEvent, SyncPoint } from "../types/match";
+import type { ClipDrawing } from "./clip-drawing";
+import { computeVideoTime } from "./clip-timing";
+import type { SlowRate, SlowSection } from "./clip-timeline";
+import { shiftKeyframes, type CropKeyframe } from "./crop-path";
+import { candidateWindow } from "./highlight-games";
+import { highlightOrder, pickHighlights, type HighlightCandidate } from "./highlight-picks";
+import { buildSequence, type SequenceItem } from "./highlight-sequence";
+import type { StatsCardSpec } from "./stats-card";
+
+export const HIGHLIGHT_PROJECT_VERSION = 1;
+/** The table's checks (20261202100000): what a save may send. */
+export const HIGHLIGHT_PROJECT_MAX_BYTES = 524288;
+export const HIGHLIGHT_PROJECT_MAX_ITEMS = 200;
+
+export type HighlightFormat = "9:16" | "16:9";
+export type HighlightPreset = "game_recap" | "single_play" | "mix" | "recruiting" | "team_recap" | "potg";
+
+export type HighlightSubject =
+  | { kind: "player"; personKey: string; name: string; number: string | null; teamName: string | null }
+  | { kind: "team"; teamName: string; leagueTeamId?: string };
+
+/** A game the project cuts from. `sourceGameId` finds it again after a merge into a club or a re-import. */
+export interface ProjectGame {
+  matchId: string;
+  sourceGameId?: string;
+  title: string;
+  date: string;
+}
+
+export interface ClipSource {
+  matchId: string;
+  /** The suggestion it came from (`HighlightCandidate.key`); null for a stretch the user cut. */
+  playKey: string | null;
+  eventIds: number[];
+  /** The play the clip's times follow when the game's sync changes. */
+  anchorEventId: number | null;
+  /** Where that play was in the video when the clip's times were last set. */
+  anchorAt: number | null;
+}
+
+export type ClipCrop =
+  /** Waiting for the framing: shown and exported centred meanwhile. */
+  | { mode: "pending" }
+  | { mode: "auto"; keyframes: CropKeyframe[]; check?: boolean; shotMissing?: boolean }
+  | { mode: "manual"; keyframes: CropKeyframe[] }
+  /** The middle of the frame: framing switched off, failed, or the user's choice. */
+  | { mode: "centre"; reason?: "off" | "failed" };
+
+export interface ClipText {
+  id: string;
+  role: "hook" | "label" | "text";
+  text: string;
+  sub?: string;
+  /** Absolute source seconds; left out = the whole clip. */
+  from?: number;
+  to?: number;
+  pos: "top" | "middle" | "lower";
+}
+
+export interface HighlightClipItem {
+  kind: "clip";
+  id: string;
+  source: ClipSource;
+  in: number;
+  out: number;
+  /** The user set the ends: the framing never tightens them again. */
+  trimmed?: boolean;
+  crop: ClipCrop;
+  slows?: SlowSection[];
+  drawings?: ClipDrawing[];
+  replay?: { from: number; to: number; rate: SlowRate };
+  texts?: ClipText[];
+  /** 0..1, 1 when left out. */
+  volume?: number;
+  muted?: boolean;
+}
+
+export type HighlightCard =
+  | { type: "intro"; fields: { name: string; number?: string; position?: string; height?: string; year?: string; team?: string; contact?: string; photoKey?: string } }
+  | { type: "end"; line: string }
+  | { type: "text"; text: string }
+  | { type: "image"; path: string }
+  | { type: "stats"; spec: StatsCardSpec }
+  | { type: "potg"; name: string; result: string; line: string; logoUrl?: string; photoKey?: string };
+
+export interface HighlightCardItem {
+  kind: "card";
+  id: string;
+  seconds: number;
+  card: HighlightCard;
+}
+
+export type HighlightItem = HighlightClipItem | HighlightCardItem;
+
+export interface HighlightMusic {
+  path: string;
+  name: string;
+  durationMs: number;
+  offset: number;
+  volume: number;
+  fadeIn: number;
+  fadeOut: number;
+  duckGame: boolean;
+}
+
+export interface HighlightProjectDoc {
+  v: 1;
+  format: HighlightFormat;
+  preset: HighlightPreset;
+  subject: HighlightSubject;
+  games: ProjectGame[];
+  items: HighlightItem[];
+  music: HighlightMusic | null;
+  audio: { gameVolume: number };
+  transitions: "cut" | "fade";
+  /** What the length meter aims at, seconds. */
+  targetSeconds: number;
+}
+
+export interface PresetDefaults {
+  format: HighlightFormat;
+  targetSeconds: number;
+  /** How many plays the suggestion puts in. */
+  min: number;
+  max: number;
+  /** One game, or as many as the user picks. */
+  games: "one" | "many";
+}
+
+export const PRESETS: Record<HighlightPreset, PresetDefaults> = {
+  game_recap: { format: "9:16", targetSeconds: 30, min: 4, max: 10, games: "one" },
+  single_play: { format: "9:16", targetSeconds: 10, min: 1, max: 1, games: "one" },
+  mix: { format: "9:16", targetSeconds: 60, min: 6, max: 18, games: "many" },
+  recruiting: { format: "16:9", targetSeconds: 180, min: 12, max: 40, games: "many" },
+  team_recap: { format: "9:16", targetSeconds: 45, min: 5, max: 12, games: "one" },
+  potg: { format: "9:16", targetSeconds: 20, min: 3, max: 5, games: "one" },
+};
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+/** Smaller moves of a play than this are the sync's own rounding, not a change. */
+const REBASE_MIN = 0.05;
+
+// ── making one ──
+
+/** A game as the suggestions see it: the project's record of it, its sync, and its plays to suggest in game order. */
+export interface ProjectGameInput {
+  game: ProjectGame;
+  syncPoint: SyncPoint | undefined;
+  candidates: HighlightCandidate[];
+}
+
+/** A clip around a suggested play, or null when the game's sync can't place it. */
+export function clipFromCandidate(c: HighlightCandidate, sync: SyncPoint | undefined, framing: boolean, id: string): HighlightClipItem | null {
+  const window = candidateWindow(c, sync);
+  const at = sync ? computeVideoTime(c.anchor, sync) : null;
+  if (!window || at == null) return null;
+  return {
+    kind: "clip",
+    id,
+    source: { matchId: c.matchId, playKey: c.key, eventIds: c.events.map((e) => e.eventId), anchorEventId: c.anchor.eventId, anchorAt: r3(at) },
+    in: r3(window.start),
+    out: r3(window.end),
+    crop: framing ? { mode: "pending" } : { mode: "centre", reason: "off" },
+  };
+}
+
+/**
+ * A new project with the preset's suggestion on its timeline: the best plays
+ * of the games (oldest game first), best first and the second best last.
+ * `framing` false starts every clip centred instead of waiting for framing.
+ */
+export function createProject(args: {
+  preset: HighlightPreset;
+  subject: HighlightSubject;
+  games: ProjectGameInput[];
+  framing: boolean;
+  newId: () => string;
+}): HighlightProjectDoc {
+  const defaults = PRESETS[args.preset];
+  const games = [...args.games].sort((a, b) => (a.game.date < b.game.date ? -1 : a.game.date > b.game.date ? 1 : 0));
+  const syncOf = new Map(games.map((g) => [g.game.matchId, g.syncPoint]));
+  const placeable = games.flatMap((g) => g.candidates.filter((c) => candidateWindow(c, g.syncPoint)));
+  const keys = pickHighlights(placeable, { targetSeconds: defaults.targetSeconds, min: defaults.min, max: defaults.max });
+  const ordered = highlightOrder(placeable.filter((c) => keys.has(c.key)));
+  const items = ordered.flatMap((c) => clipFromCandidate(c, syncOf.get(c.matchId), args.framing, args.newId()) ?? []);
+  return {
+    v: HIGHLIGHT_PROJECT_VERSION,
+    format: defaults.format,
+    preset: args.preset,
+    subject: args.subject,
+    games: games.map((g) => g.game),
+    items,
+    music: null,
+    audio: { gameVolume: 1 },
+    transitions: "cut",
+    targetSeconds: defaults.targetSeconds,
+  };
+}
+
+// ── edits ──
+
+function mapClip(doc: HighlightProjectDoc, id: string, change: (clip: HighlightClipItem) => HighlightClipItem): HighlightProjectDoc {
+  let changed = false;
+  const items = doc.items.map((i) => {
+    if (i.id !== id || i.kind !== "clip") return i;
+    const next = change(i);
+    if (next !== i) changed = true;
+    return next;
+  });
+  return changed ? { ...doc, items } : doc;
+}
+
+/** The clip put in at `index` (the end when left out). */
+export function addClip(doc: HighlightProjectDoc, clip: HighlightItem, index?: number): HighlightProjectDoc {
+  const items = [...doc.items];
+  items.splice(index === undefined ? items.length : Math.max(0, Math.min(index, items.length)), 0, clip);
+  return { ...doc, items };
+}
+
+export function removeItem(doc: HighlightProjectDoc, id: string): HighlightProjectDoc {
+  const items = doc.items.filter((i) => i.id !== id);
+  return items.length === doc.items.length ? doc : { ...doc, items };
+}
+
+/** The item moved to `index`. */
+export function moveItem(doc: HighlightProjectDoc, id: string, index: number): HighlightProjectDoc {
+  const from = doc.items.findIndex((i) => i.id === id);
+  if (from < 0) return doc;
+  const to = Math.max(0, Math.min(index, doc.items.length - 1));
+  if (to === from) return doc;
+  const items = [...doc.items];
+  const [moved] = items.splice(from, 1);
+  items.splice(to, 0, moved);
+  return { ...doc, items };
+}
+
+/** The items in this order (ids not in the project are ignored, items left out keep their place at the end). */
+export function reorderItems(doc: HighlightProjectDoc, ids: readonly string[]): HighlightProjectDoc {
+  const byId = new Map(doc.items.map((i) => [i.id, i]));
+  const named = ids.flatMap((id) => byId.get(id) ?? []);
+  const rest = doc.items.filter((i) => !ids.includes(i.id));
+  const items = [...named, ...rest];
+  return items.every((i, k) => i === doc.items[k]) ? doc : { ...doc, items };
+}
+
+export function setCrop(doc: HighlightProjectDoc, id: string, crop: ClipCrop): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => ({ ...c, crop }));
+}
+
+export interface FramingResult {
+  keyframes: CropKeyframe[];
+  /** The tighter window the framing suggests; null to keep the clip's. */
+  window: { start: number; end: number } | null;
+  check: boolean;
+  /** A made basket whose release the framing didn't see: the game's sync may be off. */
+  shotMissing: boolean;
+}
+
+/**
+ * The framing's answer on a clip still waiting for it: the pan, and the
+ * tighter ends unless the user set the ends. A clip framed or set by hand
+ * since is left as it is.
+ */
+export function applyFraming(doc: HighlightProjectDoc, id: string, result: FramingResult): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => {
+    if (c.crop.mode !== "pending") return c;
+    const tighten = !c.trimmed && result.window && result.window.end > result.window.start;
+    return {
+      ...c,
+      ...(tighten ? { in: r3(result.window!.start), out: r3(result.window!.end) } : {}),
+      crop: { mode: "auto", keyframes: result.keyframes, check: result.check, shotMissing: result.shotMissing },
+    };
+  });
+}
+
+/** A clip the framing couldn't do: centred until it's tried again. */
+export function framingFailed(doc: HighlightProjectDoc, id: string): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => (c.crop.mode === "pending" ? { ...c, crop: { mode: "centre", reason: "failed" } } : c));
+}
+
+export function retryFraming(doc: HighlightProjectDoc, id: string): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => (c.crop.mode === "centre" ? { ...c, crop: { mode: "pending" } } : c));
+}
+
+/** The pan a clip shows: its keyframes, none (the middle) while centred or waiting. */
+export function clipKeyframes(clip: HighlightClipItem): CropKeyframe[] {
+  return clip.crop.mode === "auto" || clip.crop.mode === "manual" ? clip.crop.keyframes : [];
+}
+
+/** The suggestions already on the timeline. */
+export function playKeysInProject(doc: HighlightProjectDoc): Set<string> {
+  return new Set(doc.items.flatMap((i) => (i.kind === "clip" && i.source.playKey ? [i.source.playKey] : [])));
+}
+
+// ── keeping it true to its games ──
+
+/** The clip and everything on it `delta` seconds later in the video. */
+export function shiftClip(clip: HighlightClipItem, delta: number): HighlightClipItem {
+  const at = (t: number) => r3(t + delta);
+  const crop: ClipCrop = clip.crop.mode === "auto" || clip.crop.mode === "manual" ? { ...clip.crop, keyframes: shiftKeyframes(clip.crop.keyframes, delta) } : clip.crop;
+  return {
+    ...clip,
+    source: { ...clip.source, anchorAt: clip.source.anchorAt == null ? null : at(clip.source.anchorAt) },
+    in: at(clip.in),
+    out: at(clip.out),
+    crop,
+    ...(clip.slows ? { slows: clip.slows.map((s) => ({ ...s, t: at(s.t) })) } : {}),
+    ...(clip.drawings ? { drawings: clip.drawings.map((d) => ({ ...d, t: at(d.t) })) } : {}),
+    ...(clip.replay ? { replay: { ...clip.replay, from: at(clip.replay.from), to: at(clip.replay.to) } } : {}),
+    ...(clip.texts ? { texts: clip.texts.map((x) => ({ ...x, ...(x.from != null ? { from: at(x.from) } : {}), ...(x.to != null ? { to: at(x.to) } : {}) })) } : {}),
+  };
+}
+
+/**
+ * Every clip moved with its play where the play's place in the video has
+ * changed since the clip was set (a fixed sync). Clips whose game or play
+ * isn't there stay as they are. The same document when nothing moved.
+ */
+export function rebaseProject(
+  doc: HighlightProjectDoc,
+  games: ReadonlyMap<string, { syncPoint?: SyncPoint; events: readonly PlayByPlayEvent[] }>,
+): { doc: HighlightProjectDoc; changed: number } {
+  let changed = 0;
+  const items = doc.items.map((item) => {
+    if (item.kind !== "clip") return item;
+    const { anchorEventId, anchorAt, matchId } = item.source;
+    const g = games.get(matchId);
+    if (anchorEventId == null || anchorAt == null || !g?.syncPoint) return item;
+    const event = g.events.find((e) => e.eventId === anchorEventId);
+    const now = event ? computeVideoTime(event, g.syncPoint) : null;
+    if (now == null || Math.abs(now - anchorAt) < REBASE_MIN) return item;
+    changed++;
+    return shiftClip(item, now - anchorAt);
+  });
+  return changed === 0 ? { doc, changed } : { doc: { ...doc, items }, changed };
+}
+
+/**
+ * A project whose game is gone (merged into a club's copy, imported again)
+ * pointed at the game in the space with the same league game. The same
+ * document when every game is there or none can be found.
+ */
+export function healGames(doc: HighlightProjectDoc, available: readonly { id: string; sourceGameId?: string }[]): { doc: HighlightProjectDoc; healed: number } {
+  const ids = new Set(available.map((a) => a.id));
+  const moves = new Map<string, string>();
+  for (const g of doc.games) {
+    if (ids.has(g.matchId) || !g.sourceGameId) continue;
+    const found = available.find((a) => a.sourceGameId === g.sourceGameId);
+    if (found) moves.set(g.matchId, found.id);
+  }
+  if (moves.size === 0) return { doc, healed: 0 };
+  const games = doc.games.map((g) => (moves.has(g.matchId) ? { ...g, matchId: moves.get(g.matchId)! } : g));
+  const items = doc.items.map((i) => {
+    if (i.kind !== "clip" || !moves.has(i.source.matchId)) return i;
+    const to = moves.get(i.source.matchId)!;
+    const playKey = i.source.playKey ? `${to}${i.source.playKey.slice(i.source.matchId.length)}` : null;
+    return { ...i, source: { ...i.source, matchId: to, playKey } };
+  });
+  return { doc: { ...doc, games, items }, healed: moves.size };
+}
+
+// ── reading and measuring ──
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+function readItem(raw: unknown): HighlightItem | null {
+  if (!isObj(raw) || typeof raw.id !== "string") return null;
+  if (raw.kind === "card") {
+    return isNum(raw.seconds) && isObj(raw.card) && typeof raw.card.type === "string" ? (raw as unknown as HighlightCardItem) : null;
+  }
+  if (raw.kind !== "clip" || !isNum(raw.in) || !isNum(raw.out) || !isObj(raw.source) || typeof raw.source.matchId !== "string") return null;
+  const crop = isObj(raw.crop) && ["pending", "auto", "manual", "centre"].includes(raw.crop.mode as string) ? raw.crop : { mode: "centre" };
+  return { ...(raw as unknown as HighlightClipItem), crop: crop as ClipCrop };
+}
+
+/** The stored document, or null when it isn't one this build reads. An item it can't read is left out. */
+export function parseProject(raw: unknown): HighlightProjectDoc | null {
+  if (!isObj(raw) || raw.v !== HIGHLIGHT_PROJECT_VERSION || !Array.isArray(raw.items) || !Array.isArray(raw.games) || !isObj(raw.subject)) return null;
+  const format: HighlightFormat = raw.format === "16:9" ? "16:9" : "9:16";
+  const preset = (Object.keys(PRESETS) as HighlightPreset[]).includes(raw.preset as HighlightPreset) ? (raw.preset as HighlightPreset) : "game_recap";
+  return {
+    v: HIGHLIGHT_PROJECT_VERSION,
+    format,
+    preset,
+    subject: raw.subject as unknown as HighlightSubject,
+    games: (raw.games as unknown[]).filter((g): g is ProjectGame => isObj(g) && typeof g.matchId === "string"),
+    items: raw.items.flatMap((i) => readItem(i) ?? []),
+    music: isObj(raw.music) ? (raw.music as unknown as HighlightMusic) : null,
+    audio: isObj(raw.audio) && isNum(raw.audio.gameVolume) ? { gameVolume: raw.audio.gameVolume } : { gameVolume: 1 },
+    transitions: raw.transitions === "fade" ? "fade" : "cut",
+    targetSeconds: isNum(raw.targetSeconds) ? raw.targetSeconds : PRESETS[preset].targetSeconds,
+  };
+}
+
+export function projectBytes(doc: HighlightProjectDoc): number {
+  return new TextEncoder().encode(JSON.stringify(doc)).length;
+}
+
+/** The items as a player's sequence; a clip's file is its game's id unless `fileOf` names its video. */
+export function sequenceItems(doc: HighlightProjectDoc, fileOf: (matchId: string) => string = (id) => id): SequenceItem[] {
+  return doc.items.map((i): SequenceItem =>
+    i.kind === "card"
+      ? { kind: "card", id: i.id, seconds: i.seconds }
+      : { kind: "clip", id: i.id, file: fileOf(i.source.matchId), in: i.in, out: i.out, slows: i.slows, drawings: i.drawings },
+  );
+}
+
+/** How long the video is, seconds: the same cut the preview and the export make. */
+export function projectSeconds(doc: HighlightProjectDoc): number {
+  return buildSequence(sequenceItems(doc)).duration;
+}
+
+/** A project's name from what it is: "Huddinge – Fryshuset", "3PT · Huddinge – Fryshuset", "Season mix". */
+export function defaultProjectTitle(preset: HighlightPreset, games: readonly ProjectGame[], firstPlay?: string): string {
+  const game = games[0]?.title ?? "Highlight";
+  if (preset === "single_play") return firstPlay ? `${firstPlay} · ${game}` : game;
+  if (preset === "mix") return games.length > 1 ? `Season mix · ${games.length} games` : `Season mix · ${game}`;
+  return game;
+}

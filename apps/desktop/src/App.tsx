@@ -20,6 +20,7 @@ import { TeamPage } from "@/pages/team";
 import { TeamFindPage } from "@/pages/team-find";
 import { HighlightsPage } from "@/pages/highlights";
 import { HighlightSequenceLabPage } from "@/pages/highlight-sequence-lab";
+import { HighlightProjectPage } from "@/pages/highlight-project";
 import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 import { GamePage } from "@/pages/game";
 import { UploadPage } from "@/pages/upload";
@@ -267,6 +268,7 @@ export default function App() {
               <Route path="/teams/:competitionId/:teamId" element={<ProtectedRoute><TeamPage /></ProtectedRoute>} />
               {HIGHLIGHTS_PAGE && <Route path="/highlights" element={<ProtectedRoute><HighlightsPage /></ProtectedRoute>} />}
               {HIGHLIGHTS_PAGE && <Route path="/highlights/sequence-lab" element={<ProtectedRoute><HighlightSequenceLabPage /></ProtectedRoute>} />}
+              {HIGHLIGHTS_PAGE && <Route path="/highlights/:projectId" element={<ProtectedRoute><HighlightProjectPage /></ProtectedRoute>} />}
               <Route
                 path="/matches"
                 element={

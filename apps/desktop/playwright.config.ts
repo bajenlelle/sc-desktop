@@ -40,7 +40,8 @@ export default defineConfig({
     url: BASE_URL,
     reuseExistingServer: true,
     // Unreleased pages are on here so their specs run (src/lib/release-flags.ts).
-    env: { HEADLESS_PORT: String(PORT), VITE_HIGHLIGHTS_PAGE: "on" },
+    // Highlight framing (a paid model call) is off: a spec that tests it turns it on itself (__headlessFraming).
+    env: { HEADLESS_PORT: String(PORT), VITE_HIGHLIGHTS_PAGE: "on", VITE_HIGHLIGHT_FRAMING: "off" },
     timeout: 60_000,
   },
   projects: [

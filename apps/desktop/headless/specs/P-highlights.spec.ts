@@ -1,14 +1,17 @@
 /**
- * The Highlights page (pages/highlights.tsx) against the test account's real games on staging, with nothing
- * written and no model called:
+ * Highlights (pages/highlights.tsx, pages/highlight-project.tsx) against the test account's real games on staging,
+ * with nothing written and no model called unless a test asks for the framing:
  *   - "Who are you?" lists the players of the account's games; picking one is intercepted (no my_players write);
- *   - the games' videos read as present (their Range probes answered 206), so the best game is picked and its
- *     plays are suggested;
- *   - framing runs on plain stills (grab_frames and probe_video answered in the page) with the positions of a
- *     real Claude answer from the 2026-11-27 staging run (the highlight-frame call answered here).
- * Screenshots: highlights-<browser>-picker, -games, -tiles.
+ *   - the games' videos read as present (their Range probes answered 206), so their plays can be suggested;
+ *   - highlight projects live in a store in this spec (the highlight_projects requests answered here), so a
+ *     project is made, saved, read back and deleted without touching staging;
+ *   - stills and video probes are answered in the page (grab_frames and probe_video).
+ * Framing is off in headless runs (playwright.config.ts). The first test turns it on and answers the
+ * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
+ * Screenshots: highlights-<browser>-new, -framed, -project, -list.
  */
-import { expect, shot, test } from "../helpers";
+import type { Page } from "@playwright/test";
+import { expect, shot, test, waitForQuiet } from "../helpers";
 
 /** A small plain JPEG: every frame the page asks for. */
 const FRAME_JPEG = "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjExLjEwMAD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABMAAEBAAAAAAAAAAAAAAAAAAAABQEBAQAAAAAAAAAAAAAAAAAAAAQQAQAAAAAAAAAAAAAAAAAAAAARAQAAAAAAAAAAAAAAAAAAAAD/wAARCAA2AGADASIAAhEAAxEA/9oADAMBAAIRAxEAPwCWAjUgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/Z";
@@ -24,31 +27,55 @@ const ANSWER = {
   usage: { model: "claude-opus-5-5", inputTokens: 10764, outputTokens: 1232, latencyMs: 14297, fallback: false },
 };
 
-test("highlights: pick yourself, your games, framed tiles", async ({ page, browserName }) => {
-  const name = (step: string) => `highlights-${browserName}-${step}`;
-  const frames = [FRAME_JPEG];
+type Row = { id: string; title: string; revision: number; content: { items: Array<{ id: string; crop: { mode: string } }> }; updated_at: string } & Record<string, unknown>;
 
-  let savedPlayer = false;
-  await page.route("**/rest/v1/my_players*", async (route) => {
-    if (route.request().method() === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: "null" });
-    savedPlayer = true;
-    return route.fulfill({ status: 201, contentType: "application/json", body: "[]" });
+/** highlight_projects as a store in this spec: list, read, insert, save over a revision, rename, delete. */
+async function projectStore(page: Page) {
+  const rows = new Map<string, Row>();
+  let saves = 0;
+  await page.route("**/rest/v1/highlight_projects*", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const one = (req.headers()["accept"] ?? "").includes("vnd.pgrst.object");
+    const eq = (k: string) => url.searchParams.get(k)?.replace(/^eq\./, "");
+    const reply = (status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    const now = () => new Date(Date.now() + rows.size).toISOString();
+    switch (req.method()) {
+      case "GET": {
+        const id = eq("id");
+        const list = [...rows.values()].filter((r) => !id || r.id === id).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        return reply(200, one ? (list[0] ?? null) : list);
+      }
+      case "POST": {
+        const body = req.postDataJSON() as Partial<Row>;
+        const row = { revision: 1, created_at: now(), ...body, id: (body.id as string) ?? crypto.randomUUID(), updated_at: now() } as Row;
+        rows.set(row.id, row);
+        return reply(201, one ? row : [row]);
+      }
+      case "PATCH": {
+        const row = rows.get(eq("id") ?? "");
+        const revision = eq("revision");
+        if (!row || (revision && String(row.revision) !== revision)) return reply(200, []);
+        Object.assign(row, req.postDataJSON(), { updated_at: now() });
+        if (revision) saves++;
+        return reply(200, one ? row : [row]);
+      }
+      case "DELETE":
+        rows.delete(eq("id") ?? "");
+        return route.fulfill({ status: 204, body: "" });
+      default:
+        return route.continue();
+    }
   });
-  // The games' own videos aren't on this machine: answer their Range probes as present.
-  await page.route((url) => /\.(mp4|mov|mkv|m4v)$/i.test(url.pathname) && !url.pathname.includes("/headless/fixtures/"), (route) =>
-    route.fulfill({ status: 206, headers: { "Content-Range": "bytes 0-0/1000000", "Content-Type": "video/mp4" }, body: "0" }));
-  let framed = 0;
-  await page.route("**/functions/v1/highlight-frame", (route) => {
-    framed++;
-    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ANSWER) });
-  });
+  return { rows, saves: () => saves };
+}
 
-  await page.goto("/highlights");
-  // Frames and video probes for the stubbed videos, answered in the page instead of the sidecar.
-  await page.evaluate((jpegs) => {
+/** Frames and video probes for the stubbed videos, answered in the page instead of the sidecar; again after every page load. */
+async function answerNative(page: Page) {
+  await page.evaluate((jpeg) => {
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (cmd: string, args?: Record<string, unknown>, opts?: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__;
     const original = internals.invoke.bind(internals);
-    internals.invoke = (cmd, args, opts) => {
+    internals.invoke = (cmd, args, o) => {
       if (cmd === "probe_video") return Promise.resolve({ durationMs: 7_200_000, width: 1920, height: 1080, fps: 25 });
       if (cmd === "export_playlist") {
         // Record what the render was asked for, and keep it running: the dialog's working state is what's checked.
@@ -57,32 +84,65 @@ test("highlights: pick yourself, your games, framed tiles", async ({ page, brows
       }
       if (cmd === "grab_frames") {
         const req = (args?.req ?? {}) as { at?: { kind: string; times?: number[] } };
-        const times = req.at?.times ?? [0];
-        return Promise.resolve(times.map((t, i) => ({ t, dataBase64: jpegs[i % jpegs.length], width: 960, height: 540 })));
+        return Promise.resolve((req.at?.times ?? [0]).map((t) => ({ t, dataBase64: jpeg, width: 960, height: 540 })));
       }
-      return original(cmd, args, opts);
+      return original(cmd, args, o);
     };
-  }, frames);
+  }, FRAME_JPEG);
+}
+
+/** Everything the pages read that this spec answers: who the account is, the videos, framing, the projects. */
+async function setUp(page: Page, opts: { framing: boolean }) {
+  let savedPlayer = false;
+  await page.route("**/rest/v1/my_players*", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ status: 200, contentType: "application/json", body: "null" });
+    savedPlayer = true;
+    return route.fulfill({ status: 201, contentType: "application/json", body: "[]" });
+  });
+  // The games' own videos aren't on this computer: answer their Range probes as present.
+  await page.route((url) => /\.(mp4|mov|mkv|m4v)$/i.test(url.pathname) && !url.pathname.includes("/headless/fixtures/"), (route) =>
+    route.fulfill({ status: 206, headers: { "Content-Range": "bytes 0-0/1000000", "Content-Type": "video/mp4" }, body: "0" }));
+  let framed = 0;
+  await page.route("**/functions/v1/highlight-frame", (route) => {
+    framed++;
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ANSWER) });
+  });
+  const store = await projectStore(page);
+  if (opts.framing) await page.addInitScript(() => { (globalThis as { __headlessFraming?: boolean }).__headlessFraming = true; });
+
+  await page.goto("/highlights");
+  await answerNative(page);
 
   await expect(page.getByRole("heading", { level: 1, name: "Highlights" })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Who are you?" })).toBeVisible({ timeout: 30_000 });
-  await shot(page, name("picker"));
-
   // The player with the most games is first.
   await page.locator("section").filter({ has: page.getByRole("heading") }).getByRole("button").first().click();
   await expect.poll(() => savedPlayer, { message: "picking a player saves it", timeout: 15_000 }).toBe(true);
-  await expect(page.getByRole("heading", { name: "Your video" })).toBeVisible({ timeout: 30_000 });
-  await shot(page, name("games"));
+  await expect(page.getByRole("heading", { name: "Make your first highlight" })).toBeVisible({ timeout: 30_000 });
+  return { store, framed: () => framed };
+}
 
-  const strip = page.getByRole("region", { name: "Your video" });
-  await expect(strip.getByText("Framing…")).toHaveCount(0, { timeout: 30_000 });
-  expect(framed, "the plays in the video were framed").toBeGreaterThan(0);
-  await page.waitForTimeout(800); // the stills settle in
-  await shot(page, name("tiles"));
+const tiles = (page: Page) => page.locator("[data-clip-id]");
+
+test("highlights: a new game recap, its plays framed and saved, sent to the phone", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: true });
+  await shot(page, name("new"));
+
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { message: "the suggested plays are on the video", timeout: 30_000 }).toBeGreaterThan(0);
+
+  // Framing lands on every clip and is saved into the project.
+  await expect(page.locator('[data-crop="pending"]')).toHaveCount(0, { timeout: 30_000 });
+  expect(await page.locator('[data-crop="auto"]').count(), "the clips were framed").toBeGreaterThan(0);
+  expect(framed(), "the plays were framed").toBeGreaterThan(0);
+  await expect.poll(() => [...store.rows.values()][0]?.content.items.every((i) => i.crop.mode === "auto"), { message: "the framing is saved", timeout: 10_000 }).toBe(true);
+  await page.waitForTimeout(600); // the stills settle in
+  await shot(page, name("framed"));
 
   // Send to phone: no earlier link for these plays, so it renders at once, 9:16, with hard cuts and the watermark.
-  await page.route("**/rest/v1/highlight_shares*", (route) =>
-    route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
+  await page.route("**/rest/v1/highlight_shares*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
   await page.getByRole("button", { name: "Send to phone" }).click();
   const dialog = page.getByRole("dialog", { name: "Send to your phone" });
   await expect(dialog.getByText("Rendering your highlight…")).toBeVisible({ timeout: 15_000 });
@@ -92,7 +152,60 @@ test("highlights: pick yourself, your games, framed tiles", async ({ page, brows
   expect(asked[0]).toMatchObject({ vertical: true, watermark: true, hardCuts: true });
   const segs = asked[0].segments as Array<Record<string, unknown>>;
   expect(segs.at(-1), "the video ends on the end card").toMatchObject({ kind: "image" });
-  await shot(page, name("send"));
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
+});
+
+test("highlights: a highlight is saved as it's edited, comes back, undoes and is deleted", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: false });
+
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(1);
+  const n = await tiles(page).count();
+  // With framing off every clip is centred at once, and the video can be made straight away.
+  expect(await page.locator('[data-crop="centre"]').count()).toBe(n);
+  await expect(page.getByRole("button", { name: "Create video" })).toBeEnabled();
+
+  // Remove one, add one from More plays: two steps.
+  const first = tiles(page).first();
+  await first.hover();
+  await first.getByRole("button", { name: "Remove from the video" }).click();
+  await expect(tiles(page)).toHaveCount(n - 1);
+  await page.getByRole("region", { name: "More plays" }).getByRole("button").first().click();
+  await expect(tiles(page)).toHaveCount(n);
+
+  // ⌘Z twice goes back to before both, ⇧⌘Z puts the removal back.
+  await page.keyboard.press("Meta+z");
+  await expect(tiles(page)).toHaveCount(n - 1);
+  await page.keyboard.press("Meta+z");
+  await expect(tiles(page)).toHaveCount(n);
+  await page.getByRole("button", { name: "Redo" }).click();
+  await expect(tiles(page)).toHaveCount(n - 1);
+  await shot(page, name("project"));
+
+  // Saved: the store holds what's on the page, and a reload reads it back.
+  await expect.poll(() => [...store.rows.values()][0]?.content.items.length, { message: "the edits are saved", timeout: 10_000 }).toBe(n - 1);
+  expect(store.saves(), "saved over its revision").toBeGreaterThan(0);
+  const title = (await page.getByRole("heading", { level: 1 }).textContent()) ?? "";
+  await waitForQuiet(page);
+  await page.reload();
+  await answerNative(page);
+  await expect.poll(() => tiles(page).count(), { message: "the project comes back", timeout: 30_000 }).toBe(n - 1);
+
+  // The list shows it; deleting it can be undone.
+  await page.goto("/highlights");
+  await answerNative(page);
+  const card = page.getByRole("link", { name: title });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await shot(page, name("list"));
+  await page.getByRole("button", { name: `More for ${title}` }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(card).toHaveCount(0);
+  expect(store.rows.size).toBe(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  expect(store.rows.size).toBe(1);
+  expect(framed(), "nothing was sent to be framed").toBe(0);
 });
