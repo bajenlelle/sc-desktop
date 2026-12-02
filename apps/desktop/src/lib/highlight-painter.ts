@@ -227,7 +227,7 @@ function paintTextCard(ctx: CanvasRenderingContext2D, f: Frame, text: string) {
   lines.forEach((l, i) => ctx.fillText(l, f.W / 2, f.H / 2 + (i - (lines.length - 1) / 2) * step));
 }
 
-/** The intro card: the player's name large, the number, and the details recruiters ask for, one per line. */
+/** The intro card: the player's name large, the number, and the details recruiters ask for, one per line, centred. */
 function paintIntro(ctx: CanvasRenderingContext2D, f: Frame, fields: Extract<HighlightCard, { type: "intro" }>["fields"]) {
   ctx.fillStyle = CARD_BG;
   ctx.fillRect(0, 0, f.W, f.H);
@@ -235,27 +235,34 @@ function paintIntro(ctx: CanvasRenderingContext2D, f: Frame, fields: Extract<Hig
   ctx.textBaseline = "alphabetic";
   const max = f.W * 0.84;
   const name = fields.name.trim() || "Your name";
-  let y = f.tall ? f.H * 0.36 : f.H * 0.3;
-  if (fields.number?.trim()) {
-    ctx.fillStyle = "#22d3ee";
-    font(ctx, 700, 64 * f.k);
-    ctx.fillText(`#${fields.number.trim().replace(/^#/, "")}`, f.W / 2, y);
-    y += 96 * f.k;
-  }
-  ctx.fillStyle = INK;
-  fit(ctx, name, 700, 104 * f.k, max);
-  ctx.fillText(name, f.W / 2, y);
-  y += 90 * f.k;
+  const number = fields.number?.trim().replace(/^#/, "");
   const rows = [
     [fields.position, fields.height].filter((x) => x?.trim()).join(" · "),
     [fields.team, fields.year ? `Class of ${fields.year.trim()}` : ""].filter((x) => x?.trim()).join(" · "),
     fields.contact?.trim() ?? "",
   ].filter(Boolean);
-  ctx.fillStyle = "#c7d0d8";
-  for (const row of rows) {
-    fit(ctx, row, 400, 44 * f.k, max);
-    ctx.fillText(row, f.W / 2, y);
-    y += 66 * f.k;
+  // Baselines from the first line's, then the block moved so its middle is the card's (cap height ≈ 0.72 em).
+  const NUM = 64 * f.k;
+  const NAME = 104 * f.k;
+  const ROW = 44 * f.k;
+  const lines: { text: string; y: number; px: number; weight: 400 | 700; color: string }[] = [];
+  let y = 0;
+  if (number) {
+    lines.push({ text: `#${number}`, y, px: NUM, weight: 700, color: "#22d3ee" });
+    y += 96 * f.k;
+  }
+  lines.push({ text: name, y, px: NAME, weight: 700, color: INK });
+  y += 90 * f.k;
+  rows.forEach((row, i) => lines.push({ text: row, y: y + i * 66 * f.k, px: ROW, weight: 400, color: "#c7d0d8" }));
+  const top = -lines[0].px * 0.72;
+  const bottom = lines[lines.length - 1].y + lines[lines.length - 1].px * 0.22;
+  const shift = f.H / 2 - (top + bottom) / 2;
+  for (const l of lines) {
+    ctx.fillStyle = l.color;
+    if (l.weight === 700 && l.text === name) fit(ctx, l.text, 700, l.px, max);
+    else if (l.weight === 400) fit(ctx, l.text, 400, l.px, max);
+    else font(ctx, l.weight, l.px);
+    ctx.fillText(l.text, f.W / 2, l.y + shift);
   }
 }
 

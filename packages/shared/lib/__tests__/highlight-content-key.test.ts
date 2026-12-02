@@ -25,6 +25,11 @@ describe("highlightContentKey", () => {
     );
   });
 
+  it("tells an end card without the watermark from one with it", () => {
+    const card = { kind: "image" as const, pngBase64: "AAAA", durationSeconds: 2 };
+    expect(highlightContentKey([clip(1), { ...card, unmarked: true }], 0, 0, "9:16")).not.toBe(highlightContentKey([clip(1), card], 0, 0, "9:16"));
+  });
+
   it("changes when clip order changes", () => {
     const reordered = [BASE[2], BASE[1], BASE[0]];
     expect(highlightContentKey(reordered, 10, 3, "16:9")).not.toBe(

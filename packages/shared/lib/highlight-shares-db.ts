@@ -70,7 +70,7 @@ export type HighlightContentSegment =
     }
   | { kind: "text"; text: string; durationSeconds: number; card?: StatsCardSpec }
   /** An app-drawn still (a player highlight's end card), keyed by its content. */
-  | { kind: "image"; pngBase64: string; durationSeconds: number };
+  | { kind: "image"; pngBase64: string; durationSeconds: number; unmarked?: boolean };
 
 /** cyrb53 — small, fast, deterministic 53-bit string hash (public domain). */
 export function cyrb53(str: string, seed = 0): string {
@@ -130,7 +130,7 @@ export function highlightContentKey(
       const drawn = s.card ? JSON.stringify(cardContent(s.card)) : s.text;
       return `${s.card ? "s" : "t"}|${s.durationSeconds}|${drawn}|r${CARD_RENDER_VERSION}`;
     }
-    if (s.kind === "image") return `i|${s.durationSeconds}|${cyrb53(s.pngBase64)}`;
+    if (s.kind === "image") return `i|${s.durationSeconds}|${cyrb53(s.pngBase64)}${s.unmarked ? "|u" : ""}`;
     const overlayKey = (list: { pngBase64: string; from?: number; to?: number }[] | undefined) =>
       (list ?? []).map((o) => `${o.from ?? ""}-${o.to ?? ""}:${cyrb53(o.pngBase64)}`).join(",");
     const panKey = (kfs: { t: number; cx: number }[] | undefined) =>

@@ -180,7 +180,8 @@ export function ProjectPreview({
             <div className="absolute inset-x-0 bottom-[35%] border-t border-dashed border-white/25" />
           </>
         )}
-        {watermark && !fullFrame && (
+        {/* The end card shows the brand itself: no watermark over it, as in the export. */}
+        {watermark && !fullFrame && !(card && id === END_CARD_ID) && (
           <div className={cn("absolute left-1/2 w-[21%] -translate-x-1/2 opacity-80", vertical ? "bottom-[36.5%]" : "bottom-[7%] left-auto right-[2%] translate-x-0")}>
             <Wordmark className="h-auto w-full" />
           </div>

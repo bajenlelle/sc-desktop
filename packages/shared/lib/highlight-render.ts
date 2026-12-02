@@ -9,7 +9,7 @@
  * Pure: the desktop paints the overlays (lib/highlight-painter.ts).
  */
 import type { PlayByPlayEvent } from "../types/match";
-import { formatGameClock, periodLabel, playerName } from "./events";
+import { playClock, playerName } from "./events";
 import type { HighlightCandidate, HighlightKind } from "./highlight-picks";
 
 export type HighlightOverlay =
@@ -62,7 +62,8 @@ export function labelOverlay(c: HighlightCandidate): HighlightOverlay {
   const anchor = c.anchor;
   return {
     kind: "label",
-    clock: `${periodLabel(anchor.period)} ${formatGameClock(anchor.gameClockTime ?? "")}`.trim(),
+    // "Q2 05:43", or just "Q2" when the protocol has no game clock.
+    clock: playClock(anchor),
     play: playLabel(c),
     score: playScore(anchor),
     kindOf: c.kind,

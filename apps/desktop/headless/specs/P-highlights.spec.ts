@@ -370,6 +370,23 @@ test("highlights: the timeline trims a clip by its end and splits it at the play
   // ⌘Z puts it back in one piece.
   await page.keyboard.press("Meta+z");
   await expect(tiles(page)).toHaveCount(n);
+
+  // Drag the last clip to the front: the others make room, and the new order is saved.
+  const order = () => stored().items.map((i) => i.id);
+  await expect.poll(() => stored().items.length, { message: "the undo is saved", timeout: 10_000 }).toBe(n);
+  const was = order();
+  const last = tiles(page).last().getByRole("button").first();
+  const lb = (await last.boundingBox())!;
+  const fb = (await tiles(page).first().boundingBox())!;
+  await page.mouse.move(lb.x + lb.width / 2, lb.y + lb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(fb.x + 4, lb.y + lb.height / 2, { steps: 24 });
+  await page.waitForTimeout(250);
+  await page.mouse.up();
+  await expect.poll(() => order()[0], { message: "the moved clip is first", timeout: 10_000 }).toBe(was.at(-1));
+  expect(order().slice(1)).toEqual(was.slice(0, -1));
+  // A text selection must not follow the drag.
+  expect(await page.evaluate(() => window.getSelection()?.toString() ?? "")).toBe("");
 });
 
 test("highlights: slow motion, a frame held with a spotlight, a slowed replay and text reach the video", async ({ page, browserName }) => {

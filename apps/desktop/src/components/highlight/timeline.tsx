@@ -246,7 +246,7 @@ export function Timeline({
   };
 
   return (
-    <div className={cn("flex flex-col", inactive && "pointer-events-none opacity-50")} aria-label="Timeline" role="region">
+    <div className={cn("flex flex-col select-none", inactive && "pointer-events-none opacity-50")} aria-label="Timeline" role="region">
       <div className="flex h-9 items-center gap-1 px-3">
         <Tooltip>
           <TooltipTrigger asChild>

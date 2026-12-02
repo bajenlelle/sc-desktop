@@ -63,7 +63,7 @@ export async function planSegments(plan: HighlightPlan): Promise<ExportSegment[]
     plan.segments.map(async (s): Promise<ExportSegment> => {
       const f = plan.format;
       if (s.kind === "card") return { kind: "image", pngBase64: await paint(`card|${f}|${JSON.stringify(s.card)}`, () => highlightCardPng(s.card, f)), durationSeconds: s.seconds };
-      if (s.kind === "end") return { kind: "image", pngBase64: await paint(`end|${f}|${s.line}`, () => highlightEndCardPng(s.line, f)), durationSeconds: s.seconds };
+      if (s.kind === "end") return { kind: "image", pngBase64: await paint(`end|${f}|${s.line}`, () => highlightEndCardPng(s.line, f)), durationSeconds: s.seconds, unmarked: true };
       const overlay = s.overlay;
       const png = overlay ? await paint(`${f}|${JSON.stringify(overlay)}`, () => highlightOverlayPng(overlay, f)) : null;
       const texts = await Promise.all(
