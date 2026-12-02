@@ -16,6 +16,7 @@ import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
 import { clipKeyframes, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
+import type { SequenceItem } from "./highlight-sequence";
 
 /** A game the plan can cut from: its video on this computer (null when it isn't here) and what the hook shows. */
 export interface PlanGame extends HookGame {
@@ -120,4 +121,15 @@ export function resolveProject(
     seconds += ctx.endCard.seconds;
   }
   return { format: doc.format, hardCuts: doc.transitions === "cut", segments, missing, seconds: r3(seconds) };
+}
+
+/** The id the end card has in the preview's sequence. */
+export const END_CARD_ID = "end-card";
+
+/** The plan as the preview plays it: the same clips, cards and end card, in the same order and length. */
+export function planSequenceItems(plan: HighlightPlan): SequenceItem[] {
+  return plan.segments.map((s): SequenceItem => {
+    if (s.kind === "clip") return { kind: "clip", id: s.itemId, file: s.videoPath, in: s.start, out: s.end, slows: s.slows, drawings: s.drawings };
+    return { kind: "card", id: s.kind === "text" ? s.itemId : END_CARD_ID, seconds: s.seconds };
+  });
 }

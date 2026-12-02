@@ -8,7 +8,7 @@
  *   - stills and video probes are answered in the page (grab_frames and probe_video).
  * Framing is off in headless runs (playwright.config.ts). The first test turns it on and answers the
  * highlight-frame call with the positions of a real Claude answer from the 2026-11-27 staging run.
- * Screenshots: highlights-<browser>-new, -framed, -project, -list.
+ * Screenshots: highlights-<browser>-new, -framed, -project, -list, -editor, -cutting.
  */
 import type { Page } from "@playwright/test";
 import { expect, shot, test, waitForQuiet } from "../helpers";
@@ -195,7 +195,7 @@ test("highlights: a highlight is saved as it's edited, comes back, undoes and is
   await first.hover();
   await first.getByRole("button", { name: "Remove from the video" }).click();
   await expect(tiles(page)).toHaveCount(n - 1);
-  await page.getByRole("region", { name: "More plays" }).getByRole("button").first().click();
+  await page.getByRole("region", { name: "Plays" }).getByRole("button", { name: /^Add / }).first().click();
   await expect(tiles(page)).toHaveCount(n);
 
   // ⌘Z twice goes back to before both, ⇧⌘Z puts the removal back.
@@ -229,5 +229,61 @@ test("highlights: a highlight is saved as it's edited, comes back, undoes and is
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(card).toBeVisible({ timeout: 10_000 });
   expect(store.rows.size).toBe(1);
+  expect(framed(), "nothing was sent to be framed").toBe(0);
+});
+
+test("highlights: the editor selects, trims, reframes by dragging the picture, duplicates and cuts from a game", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  const n = await tiles(page).count();
+  const stored = () => [...store.rows.values()][0]?.content as unknown as { items: Array<{ id: string; in: number; out: number; trimmed?: boolean; crop: { mode: string; keyframes?: unknown[] } }> };
+
+  // Select the first clip: the inspector shows it, and its start moves half a second earlier.
+  await tiles(page).first().getByRole("button").first().click();
+  await expect(tiles(page).first()).toHaveAttribute("data-selected", "true");
+  const firstId = (await tiles(page).first().getAttribute("data-clip-id"))!;
+  const before = stored().items.find((i) => i.id === firstId)!;
+  await page.getByRole("button", { name: "Start earlier" }).click();
+  await expect.poll(() => stored().items.find((i) => i.id === firstId)?.in, { message: "the start is saved earlier", timeout: 10_000 }).toBeCloseTo(before.in - 0.5, 3);
+
+  // Drag the picture sideways: the window moves there, set by hand.
+  const stage = page.locator('[data-stage-format="9:16"]');
+  const box = (await stage.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(tiles(page).first()).toHaveAttribute("data-crop", "manual");
+  await expect.poll(() => stored().items.find((i) => i.id === firstId)?.crop.mode, { timeout: 10_000 }).toBe("manual");
+
+  // ⌘D duplicates, Delete takes the copy out again, ⌘Z brings it back.
+  await page.keyboard.press("Meta+d");
+  await expect(tiles(page)).toHaveCount(n + 1);
+  await page.keyboard.press("Delete");
+  await expect(tiles(page)).toHaveCount(n);
+  await page.keyboard.press("Meta+z");
+  await expect(tiles(page)).toHaveCount(n + 1);
+  await shot(page, name("editor"));
+
+  // Cut a stretch of the game by hand: start and end where the playhead is, added after the selected clip.
+  await page.getByRole("button", { name: /^Cut from / }).first().click();
+  const cut = page.getByRole("group", { name: "Cut from the game" });
+  await expect(cut).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-stage-format="16:9"]')).toBeVisible();
+  await page.keyboard.press("i");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("o");
+  await shot(page, name("cutting"));
+  await cut.getByRole("button", { name: "Add clip" }).click();
+  await expect(cut).toHaveCount(0);
+  await expect(tiles(page)).toHaveCount(n + 2);
+  await expect.poll(() => stored().items.filter((i) => i.trimmed && i.crop.mode === "centre").length, { message: "the cut clip is saved", timeout: 10_000 }).toBeGreaterThan(0);
+  const cutClip = stored().items.find((i) => i.trimmed && i.crop.mode === "centre")!;
+  expect(cutClip.out - cutClip.in).toBeCloseTo(3, 1);
   expect(framed(), "nothing was sent to be framed").toBe(0);
 });

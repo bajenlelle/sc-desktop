@@ -5,9 +5,9 @@
  */
 import type { PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
 import { computeVideoTime } from "./clip-timing";
-import { playerName } from "./events";
+import { isBookkeepingEvent, playerName } from "./events";
 import { FRAME_MAX, FRAME_SAMPLE_FPS } from "./highlight-framing";
-import { highlightCandidates, type HighlightCandidate } from "./highlight-picks";
+import { highlightCandidates, type HighlightCandidate, type HighlightKind } from "./highlight-picks";
 import { pbpLine } from "./pbp-line";
 
 export interface GamePlayer {
@@ -107,4 +107,55 @@ export function candidateWindow(c: HighlightCandidate, sync: SyncPoint | undefin
   const end = anchor + AFTER_S;
   const start = Math.max(0, first - BEFORE_S, end - MAX_WINDOW_S);
   return { start, end };
+}
+
+/** What a play in the Plays panel is: a suggestion's kind, or an assist or a rebound of the player's. */
+export type SubjectPlayKind = HighlightKind | "assist" | "rebound";
+
+/** A play of the subject's that can go in a highlight: every suggestion, plus their assists and rebounds. */
+export interface SubjectPlay {
+  /** The suggestion's key, or `${matchId}:${eventId}`: stable across rebuilds. */
+  key: string;
+  matchId: string;
+  kind: SubjectPlayKind;
+  anchor: PlayByPlayEvent;
+  /** The suggestion it is, with its score; null for an assist or a rebound. */
+  candidate: HighlightCandidate | null;
+}
+
+const wall = (e: PlayByPlayEvent) => (e.realWorldTime ? Date.parse(e.realWorldTime) : Number.NaN);
+
+/** Every play of the player's in the game that a highlight can show, in game order. */
+export function subjectPlays(game: Pick<GameWithEvents, "id" | "events">, personId: string): SubjectPlay[] {
+  const candidates = highlightCandidates({ matchId: game.id, events: game.events }, personId);
+  const covered = new Set(candidates.flatMap((c) => c.events.map((e) => e.eventId)));
+  const plays: SubjectPlay[] = candidates.map((c) => ({ key: c.key, matchId: game.id, kind: c.kind, anchor: c.anchor, candidate: c }));
+  for (const e of game.events) {
+    if (!e.player || String(e.player.playerId) !== personId || covered.has(e.eventId) || isBookkeepingEvent(e) || !Number.isFinite(wall(e))) continue;
+    if (e.type !== "assist" && e.type !== "rebound") continue;
+    plays.push({ key: `${game.id}:${e.eventId}`, matchId: game.id, kind: e.type, anchor: e, candidate: null });
+  }
+  return plays.sort((a, b) => a.anchor.period - b.anchor.period || wall(a.anchor) - wall(b.anchor) || a.anchor.eventId - b.anchor.eventId);
+}
+
+/** Where a single play sits in the video: the same window a suggestion gets, around that one play. */
+export function eventWindow(e: PlayByPlayEvent, sync: SyncPoint | undefined): { start: number; end: number } | null {
+  if (!sync) return null;
+  const at = computeVideoTime(e, sync);
+  if (at == null) return null;
+  const end = at + AFTER_S;
+  return { start: Math.max(0, at - BEFORE_S, end - MAX_WINDOW_S), end };
+}
+
+/** The play nearest a second of the video, and its second: what a clip cut by hand follows when the sync changes. */
+export function nearestPlay(events: readonly PlayByPlayEvent[], sync: SyncPoint | undefined, t: number): { eventId: number; at: number } | null {
+  if (!sync) return null;
+  let best: { eventId: number; at: number } | null = null;
+  for (const e of events) {
+    if (isBookkeepingEvent(e)) continue;
+    const at = computeVideoTime(e, sync);
+    if (at == null) continue;
+    if (!best || Math.abs(at - t) < Math.abs(best.at - t)) best = { eventId: e.eventId, at };
+  }
+  return best;
 }

@@ -65,6 +65,7 @@ export type AnalyticsEvent =
   | "highlight_project_opened" // preset, clips
   | "highlight_project_deleted"
   | "highlight_undo" // direction
+  | "highlight_clip_cut" // seconds
   // Quarter-by-quarter sync, for a video that skips the breaks (desktop). surface: import | game_page | editor
   | "sync_cut_detected" // surface, overrun_s
   | "sync_cut_mode_toggled" // surface, on, detected

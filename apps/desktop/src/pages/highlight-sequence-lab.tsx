@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, RotateCcw } from "lucide-react";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { candidateWindow, myGames, playersInGames } from "@scoutable/shared/lib/highlight-games";
-import { buildSequence, isSeamless, type SequenceItem } from "@scoutable/shared/lib/highlight-sequence";
+import { buildSequence, type SequenceItem } from "@scoutable/shared/lib/highlight-sequence";
 import { getMyPlayer } from "@scoutable/shared/lib/my-player-db";
 import { PreviewStage, type StageFormat } from "@/components/highlight/preview-stage";
 import { Page } from "@/components/shell/page";
@@ -26,9 +26,9 @@ import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { listEventsForMatches, listMatchesLight } from "@/lib/matches-db";
 import type { Measure, SequencePlayer } from "@/lib/sequence-player";
 import { createClient } from "@/lib/supabase/client";
+import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useSequencePlayer } from "@/lib/use-sequence-player";
 import { cn } from "@/lib/utils";
-import { grabFrames } from "@/lib/video-frames";
 import { probeMatches } from "@/lib/video-probe";
 
 interface LabData {
@@ -116,36 +116,6 @@ async function loadLab(orgId: string): Promise<Load> {
   return { state: "ready", data: { ...labItems(a, b ?? null), who: pick.p.name, games: [a.title, ...(b ? [b.title] : [])] } };
 }
 
-const stillKey = (file: string, at: number) => `${file}|${at.toFixed(3)}`;
-
-/** A still of the first frame after every cut, so the stage has something to show while the video gets there. */
-function useBridgeStills(sequence: ReturnType<typeof buildSequence>, enabled: boolean): Map<string, string> {
-  const [stills, setStills] = useState<Map<string, string>>(new Map());
-  useEffect(() => {
-    if (!enabled) return;
-    let cancelled = false;
-    const wanted = sequence.spans.flatMap((s, i) => {
-      const before = sequence.spans[i - 1];
-      return s.kind === "play" && before?.kind !== "hold" && !isSeamless(before, s) ? [{ file: s.file, at: s.srcFrom }] : [];
-    });
-    (async () => {
-      for (const w of wanted) {
-        try {
-          const [frame] = await grabFrames(w.file, { kind: "times", times: [w.at] }, { kind: "jpeg", width: 960, quality: 4 });
-          if (cancelled) return;
-          if (frame) setStills((m) => new Map(m).set(stillKey(w.file, w.at), `data:image/jpeg;base64,${frame.dataBase64}`));
-        } catch {
-          // No still: the stage shows the video as it is during that cut.
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [sequence, enabled]);
-  return stills;
-}
-
 const median = (xs: number[]) => {
   if (xs.length === 0) return null;
   const s = [...xs].sort((p, q) => p - q);
@@ -229,13 +199,13 @@ export function HighlightSequenceLabPage() {
   const data = load.state === "ready" ? load.data : null;
   const sequence = useMemo(() => buildSequence(data?.items ?? []), [data]);
   const { player, videos, snapshot } = useSequencePlayer(sequence, elements);
-  const stills = useBridgeStills(sequence, useStills);
+  const stillAt = useBridgeStills(sequence, useStills);
   useEffect(() => {
     const handed = labHook();
     if (handed) handed.player = player;
   }, [player]);
   const keyframesOf = useCallback((id: string) => data?.pans.get(id), [data]);
-  const bridgeStill = useStills && snapshot.bridge ? (stills.get(stillKey(snapshot.bridge.file, snapshot.bridge.at)) ?? null) : null;
+  const bridgeStill = snapshot.bridge ? stillAt(snapshot.bridge.file, snapshot.bridge.at) : null;
 
   // The scrubber and the clock follow the player every display frame, outside React.
   const rangeRef = useRef<HTMLInputElement>(null);

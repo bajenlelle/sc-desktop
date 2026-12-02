@@ -25,7 +25,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { computeVideoTime } from "./clip-timing";
 import type { SlowRate, SlowSection } from "./clip-timeline";
 import { shiftKeyframes, type CropKeyframe } from "./crop-path";
-import { candidateWindow } from "./highlight-games";
+import { candidateWindow, eventWindow, type SubjectPlay } from "./highlight-games";
 import { highlightOrder, pickHighlights, type HighlightCandidate } from "./highlight-picks";
 import { buildSequence, type SequenceItem } from "./highlight-sequence";
 import type { StatsCardSpec } from "./stats-card";
@@ -188,6 +188,44 @@ export function clipFromCandidate(c: HighlightCandidate, sync: SyncPoint | undef
 }
 
 /**
+ * A clip around any play of the subject's: a suggestion is framed (when `framing`), an assist or a rebound starts
+ * centred (the framing follows a shooter).
+ */
+export function clipFromPlay(p: SubjectPlay, sync: SyncPoint | undefined, framing: boolean, id: string): HighlightClipItem | null {
+  if (p.candidate) return clipFromCandidate(p.candidate, sync, framing, id);
+  const window = eventWindow(p.anchor, sync);
+  const at = sync ? computeVideoTime(p.anchor, sync) : null;
+  if (!window || at == null) return null;
+  return {
+    kind: "clip",
+    id,
+    source: { matchId: p.matchId, playKey: p.key, eventIds: [p.anchor.eventId], anchorEventId: p.anchor.eventId, anchorAt: r3(at) },
+    in: r3(window.start),
+    out: r3(window.end),
+    crop: { mode: "centre" },
+  };
+}
+
+/** A stretch of a game the user cut by hand, following the play nearest it when the game's sync changes. */
+export function customClip(
+  matchId: string,
+  start: number,
+  end: number,
+  nearest: { eventId: number; at: number } | null,
+  id: string,
+): HighlightClipItem {
+  return {
+    kind: "clip",
+    id,
+    source: { matchId, playKey: null, eventIds: [], anchorEventId: nearest?.eventId ?? null, anchorAt: nearest ? r3(nearest.at) : null },
+    in: r3(Math.min(start, end)),
+    out: r3(Math.max(start, end)),
+    trimmed: true,
+    crop: { mode: "centre" },
+  };
+}
+
+/**
  * A new project with the preset's suggestion on its timeline: the best plays
  * of the games (oldest game first), best first and the second best last.
  * `framing` false starts every clip centred instead of waiting for framing.
@@ -243,6 +281,57 @@ export function addClip(doc: HighlightProjectDoc, clip: HighlightItem, index?: n
 export function removeItem(doc: HighlightProjectDoc, id: string): HighlightProjectDoc {
   const items = doc.items.filter((i) => i.id !== id);
   return items.length === doc.items.length ? doc : { ...doc, items };
+}
+
+/** The shortest a clip may be, seconds. */
+export const MIN_CLIP_SECONDS = 1;
+
+/** The clip's ends moved by the user: kept at least MIN_CLIP_SECONDS apart and not before the video's start. */
+export function trimClip(doc: HighlightProjectDoc, id: string, ends: { in?: number; out?: number }): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => {
+    let start = Math.max(0, ends.in ?? c.in);
+    let end = ends.out ?? c.out;
+    if (end - start < MIN_CLIP_SECONDS) {
+      if (ends.in !== undefined && ends.out === undefined) start = end - MIN_CLIP_SECONDS;
+      else end = start + MIN_CLIP_SECONDS;
+    }
+    start = r3(Math.max(0, start));
+    end = r3(Math.max(end, start + MIN_CLIP_SECONDS));
+    return start === c.in && end === c.out ? c : { ...c, in: start, out: end, trimmed: true };
+  });
+}
+
+/** A copy of the item right after it. */
+export function duplicateItem(doc: HighlightProjectDoc, id: string, newId: string): HighlightProjectDoc {
+  const at = doc.items.findIndex((i) => i.id === id);
+  if (at < 0) return doc;
+  return addClip(doc, { ...doc.items[at], id: newId }, at + 1);
+}
+
+/**
+ * The next best suggestions of these games added at the end, best first, until the video is about
+ * `doc.targetSeconds` long. Suggestions already in the project aren't added again. The same document when none is
+ * added.
+ */
+export function fillToTarget(
+  doc: HighlightProjectDoc,
+  candidates: readonly HighlightCandidate[],
+  syncOf: (matchId: string) => SyncPoint | undefined,
+  framing: boolean,
+  newId: () => string,
+): HighlightProjectDoc {
+  const have = playKeysInProject(doc);
+  const ranked = candidates.filter((c) => !have.has(c.key)).sort((a, b) => b.score - a.score);
+  let next = doc;
+  let seconds = projectSeconds(doc);
+  for (const c of ranked) {
+    if (seconds >= doc.targetSeconds) break;
+    const clip = clipFromCandidate(c, syncOf(c.matchId), framing, newId());
+    if (!clip) continue;
+    next = addClip(next, clip);
+    seconds += clip.out - clip.in;
+  }
+  return next;
 }
 
 /** The item moved to `index`. */

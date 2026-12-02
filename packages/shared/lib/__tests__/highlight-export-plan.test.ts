@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
-import { resolveProject, type PlanGame } from "../highlight-export-plan";
+import { END_CARD_ID, planSequenceItems, resolveProject, type PlanGame } from "../highlight-export-plan";
 import { createProject, sequenceItems, setCrop, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
@@ -66,6 +66,13 @@ describe("resolveProject", () => {
     };
     const plan = resolveProject(doc, ctx());
     expect(plan.seconds).toBeCloseTo(buildSequence(sequenceItems(doc)).duration + 2, 3);
+  });
+
+  it("plays in the preview as long as it renders, ending on the end card", () => {
+    const plan = resolveProject(project("game_recap"), ctx());
+    const seq = buildSequence(planSequenceItems(plan));
+    expect(seq.duration).toBeCloseTo(plan.seconds, 3);
+    expect(seq.spans.at(-1)).toMatchObject({ kind: "card", itemId: END_CARD_ID });
   });
 
   it("pans in 9:16 only", () => {

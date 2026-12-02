@@ -1,71 +1,92 @@
 /**
- * One highlight, open (2026-12-02, the highlight editor, step 2): its clips as a row of tiles in the video's
- * order, the other plays of its games to add, and the video made from it.
+ * One highlight, open in the editor (2026-12-02, the highlight editor, step 4).
  *
- * Everything here edits the saved project (lib/use-highlight-project.ts): add, remove, move and frame a clip, each
- * a step of ⌘Z / ⇧⌘Z, saved a moment later. Clips are framed with Claude as they come (lib/use-project-framing.ts)
- * and are centred until then; nothing waits for the framing. The timeline editor replaces the row in step 5.
+ * Plays on the left (every play of the subject's in the project's games, and a way to cut any stretch of a game),
+ * the preview in the middle in the video's own shape (lib/sequence-player.ts, one video element, the export's own
+ * graphics), the inspector on the right (the selected clip, or the whole video), the clips in order below.
+ *
+ * Everything edits the saved project (lib/use-highlight-project.ts), each change a step of ⌘Z / ⇧⌘Z, saved a moment
+ * later. Clips are framed with Claude as they come (lib/use-project-framing.ts) and centred until then. The
+ * timeline with trim handles replaces the row of clips in step 5.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Reorder } from "framer-motion";
-import { AlertTriangle, MoreHorizontal, Pause, Play, Plus, Redo2, RotateCcw, Smartphone, Sparkles, Undo2, X } from "lucide-react";
-import { cropWidthFrac, cxAt, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { MoreHorizontal, Redo2, Smartphone, Sparkles, Undo2 } from "lucide-react";
+import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
-import { myGames } from "@scoutable/shared/lib/highlight-games";
-import type { HighlightCandidate } from "@scoutable/shared/lib/highlight-picks";
+import { planSequenceItems } from "@scoutable/shared/lib/highlight-export-plan";
+import { myGames, nearestPlay, subjectPlays, type SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
-  clipFromCandidate,
+  clipFromPlay,
   clipKeyframes,
+  customClip,
+  duplicateItem,
+  fillToTarget,
   playKeysInProject,
   projectSeconds,
   removeItem,
   reorderItems,
-  retryFraming,
   setCrop,
+  trimClip,
   type HighlightClipItem,
 } from "@scoutable/shared/lib/highlight-project";
+import { buildSequence } from "@scoutable/shared/lib/highlight-sequence";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
-import type { StoredMatch } from "@scoutable/shared/types/match";
-import { CropOverlay, upsertKeyframe } from "@/components/crop-editor";
+import { upsertKeyframe } from "@/components/crop-editor";
 import { EmptyState } from "@/components/empty-state";
-import { formatLength, MadeDialog, playName, scoreLine } from "@/components/highlight/highlight-parts";
+import { ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
+import { ClipStrip } from "@/components/highlight/clip-strip";
+import { MadeDialog } from "@/components/highlight/highlight-parts";
+import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
+import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
-import { Page, PageContent } from "@/components/shell/page";
+import { Page } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Kbd } from "@/components/ui/kbd";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { VideoPlayer } from "@/components/video-player";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import type { ExportSegment } from "@/lib/export";
 import { planSegments, projectPlan, savedRender, saveHighlightVideo } from "@/lib/highlight-export";
 import { createHighlightProject, deleteHighlightProject } from "@/lib/highlight-projects-db";
-import { useHighlightStill } from "@/lib/highlight-stills";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { usePageTitle } from "@/lib/nav-history";
-import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { getExportWatermarkDisabled } from "@/lib/prefs";
+import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
-import { streamFileSrc } from "@/lib/stream";
+import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
 import { forgetHighlightProject, useHighlightProject } from "@/lib/use-highlight-project";
+import { usePlanImages } from "@/lib/use-plan-images";
 import { useProjectFraming } from "@/lib/use-project-framing";
-import { cn } from "@/lib/utils";
+import { useSequencePlayer } from "@/lib/use-sequence-player";
+import { probeVideo } from "@/lib/video-frames";
 import { RenameDialog } from "@/pages/highlights";
 
-const CROP_W = cropWidthFrac(1920, 1080);
 const HIGHLIGHTS_FALLBACK = { label: "Highlights", path: "/highlights" };
 const IS_MACOS = navigator.userAgent.includes("Mac");
+/** One frame of a 25 fps game: what the arrow keys step while paused. */
+const FRAME = 1 / 25;
+const newId = () => crypto.randomUUID();
+const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 
-/** Where a clip's tile still is taken: just before its play, inside the clip. */
-const stillAt = (c: HighlightClipItem) => Math.min(c.out - 0.05, Math.max(c.in, (c.source.anchorAt ?? (c.in + c.out) / 2) - 0.8));
+/** Cutting a stretch of one game by hand: the whole game in the preview, with the marks set so far. */
+interface Cutting {
+  matchId: string;
+  title: string;
+  file: string;
+  duration: number;
+  start: number;
+  from: number | null;
+  to: number | null;
+}
 
 export function HighlightProjectPage() {
   const { projectId = "" } = useParams();
@@ -78,53 +99,269 @@ export function HighlightProjectPage() {
 
   const matchById = useMemo(() => new Map(g.games.map((m) => [m.id, m])), [g.games]);
   const personKey = doc?.subject.kind === "player" ? doc.subject.personKey : null;
-  const subjectGames = useMemo(
-    () => (doc && personKey ? myGames(doc.games.flatMap((pg) => matchById.get(pg.matchId) ?? []), personKey) : []),
-    [doc, personKey, matchById],
+  const projectGames = useMemo(() => (doc ? doc.games.flatMap((pg) => matchById.get(pg.matchId) ?? []) : []), [doc, matchById]);
+  const subjectGames = useMemo(() => (personKey ? myGames(projectGames, personKey) : []), [projectGames, personKey]);
+  const playsByGame = useMemo(() => new Map(projectGames.map((m) => [m.id, personKey ? subjectPlays(m, personKey) : []])), [projectGames, personKey]);
+  const playByKey = useMemo(() => new Map([...playsByGame.values()].flat().map((pl) => [pl.key, pl])), [playsByGame]);
+  const candidateByKey = useMemo(
+    () => new Map([...playByKey.values()].flatMap((pl) => (pl.candidate ? [[pl.key, pl.candidate] as const] : []))),
+    [playByKey],
   );
-  const candidateByKey = useMemo(() => new Map(subjectGames.flatMap((sg) => sg.candidates.map((c) => [c.key, c] as const))), [subjectGames]);
   const framing = useProjectFraming({ doc, matchById, candidateByKey, missingVideo: g.missingVideo, ready: p.settled && !g.loading, system: p.system });
 
-  const [editing, setEditing] = useState<string | null>(null);
+  const clips = useMemo(() => (doc?.items ?? []).filter((i): i is HighlightClipItem => i.kind === "clip"), [doc]);
+  const clipById = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);
+  const inProject = useMemo(() => (doc ? playKeysInProject(doc) : new Set<string>()), [doc]);
+  const seconds = doc ? projectSeconds(doc) : 0;
+  const vertical = doc?.format !== "16:9";
+
+  // The video as it would render now, and as the preview plays it.
+  const lines = useMemo(() => new Map(subjectGames.map((sg) => [sg.id, sg.line])), [subjectGames]);
+  const plan = useMemo(
+    () => (doc ? projectPlan(doc, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }) : null),
+    [doc, matchById, g.missingVideo, candidateByKey, lines],
+  );
+  const images = usePlanImages(plan);
+  const texts = useMemo(() => new Map((plan?.segments ?? []).flatMap((s) => (s.kind === "text" ? [[s.itemId, s.text] as const] : []))), [plan]);
+  // Rebuilt only when what plays changes: a new pan or label doesn't stop the preview.
+  const itemsKey = JSON.stringify(plan ? planSequenceItems(plan) : []);
+  const projectSequence = useMemo(() => buildSequence(JSON.parse(itemsKey)), [itemsKey]);
+
+  const [cutting, setCutting] = useState<Cutting | null>(null);
+  const cutFile = cutting?.file;
+  const cutDuration = cutting?.duration;
+  const cutSequence = useMemo(
+    () => (cutFile && cutDuration ? buildSequence([{ kind: "clip", id: "source", file: cutFile, in: 0, out: cutDuration }]) : null),
+    [cutFile, cutDuration],
+  );
+  const sequence = cutSequence ?? projectSequence;
+  const { player, videos, snapshot } = useSequencePlayer(sequence);
+  const stillOf = useBridgeStills(projectSequence, !cutting);
+  const bridgeStill = snapshot.bridge && !cutting ? stillOf(snapshot.bridge.file, snapshot.bridge.at) : null;
+
+  // Into a game to cut from it: at the chosen second, once its sequence is the player's.
+  const cutStart = cutting?.start;
+  useEffect(() => {
+    if (cutStart !== undefined && cutSequence) player.seek(cutStart);
+  }, [player, cutSequence, cutStart]);
+
+  const [selected, setSelected] = useState<string | null>(null);
+  const selectedClip = selected ? clipById.get(selected) : undefined;
+  useEffect(() => {
+    if (selected && !clipById.has(selected)) setSelected(null);
+  }, [selected, clipById]);
+  const [fullFrame, setFullFrame] = useState(false);
+
   const [renaming, setRenaming] = useState(false);
   const [making, setMaking] = useState<{ progress: ExportProgress | null; saving: boolean } | null>(null);
   const [made, setMade] = useState<string | null>(null);
   const [sending, setSending] = useState<{ name: string; segments: ExportSegment[]; watermark: boolean } | null>(null);
   const stopRef = useRef<AbortController | null>(null);
 
+  // A drag of the picture moves the window here first; it's one step of the history when it's let go.
+  const live = useRef<{ itemId: string; t: number; base: CropKeyframe[]; kfs: CropKeyframe[] } | null>(null);
+  const keyframesOf = useCallback(
+    (id: string) => {
+      if (live.current?.itemId === id) return live.current.kfs;
+      const clip = clipById.get(id);
+      return clip ? clipKeyframes(clip) : undefined;
+    },
+    [clipById],
+  );
+  const onReframe = useCallback(
+    (phase: "start" | "move" | "end", cx: number) => {
+      if (phase === "start") {
+        player.pause();
+        const id = player.getSnapshot().itemId;
+        const t = player.pictureTime();
+        const clip = id ? clipById.get(id) : undefined;
+        live.current = clip && t !== null ? { itemId: clip.id, t, base: clipKeyframes(clip), kfs: upsertKeyframe(clipKeyframes(clip), t, cx) } : null;
+        if (clip) setSelected(clip.id);
+        return;
+      }
+      const l = live.current;
+      if (!l) return;
+      l.kfs = upsertKeyframe(l.base, l.t, cx);
+      if (phase === "end") {
+        const kfs = l.kfs;
+        p.edit("Move the window", (d) => setCrop(d, l.itemId, { mode: "manual", keyframes: kfs }));
+        trackEvent("highlight_crop_adjusted", { how: "drag" });
+        live.current = null;
+      }
+    },
+    [player, clipById, p],
+  );
+  const commitKeyframe = useCallback(
+    (t: number, cx: number) => {
+      const id = player.getSnapshot().itemId;
+      const clip = id ? clipById.get(id) : undefined;
+      if (!clip) return;
+      p.edit("Move the window", (d) => setCrop(d, clip.id, { mode: "manual", keyframes: upsertKeyframe(clipKeyframes(clip), t, cx) }));
+      trackEvent("highlight_crop_adjusted", { how: "full_frame" });
+    },
+    [player, clipById, p],
+  );
+
+  const select = useCallback(
+    (id: string) => {
+      setSelected(id);
+      const range = projectSequence.itemRange.get(id);
+      if (range && !cutting) player.seek(range[0]);
+    },
+    [projectSequence, player, cutting],
+  );
+
+  const add = useCallback(
+    (pl: SubjectPlay) => {
+      const match = matchById.get(pl.matchId);
+      const clip = match ? clipFromPlay(pl, match.syncPoint, highlightFramingEnabled(), newId()) : null;
+      if (!clip) return;
+      p.edit(`Add ${subjectPlayName(pl)}`, (d) => addClip(d, clip));
+      setSelected(clip.id);
+      trackEvent("highlight_clip_toggled", { on: true, kind: pl.kind });
+    },
+    [p, matchById],
+  );
+
+  const remove = useCallback(
+    (clip: HighlightClipItem) => {
+      const pl = clip.source.playKey ? playByKey.get(clip.source.playKey) : undefined;
+      p.edit(`Remove ${pl ? subjectPlayName(pl) : "clip"}`, (d) => removeItem(d, clip.id));
+      trackEvent("highlight_clip_toggled", { on: false, kind: pl?.kind });
+    },
+    [p, playByKey],
+  );
+
+  const duplicate = useCallback(
+    (id: string) => {
+      const copy = newId();
+      p.edit("Duplicate clip", (d) => duplicateItem(d, id, copy));
+      setSelected(copy);
+    },
+    [p],
+  );
+
+  const startCutting = async (gameId: string) => {
+    const match = matchById.get(gameId);
+    if (!match?.videoUrl) return;
+    try {
+      const probe = await probeVideo(match.videoUrl);
+      const from = selectedClip?.source.matchId === gameId ? selectedClip.in : (match.syncPoint?.syncVideoTime ?? 0);
+      setFullFrame(false);
+      player.pause();
+      setCutting({ matchId: gameId, title: `${match.homeTeam.name} – ${match.awayTeam.name}`, file: match.videoUrl, duration: probe.durationMs / 1000, start: from, from: null, to: null });
+    } catch (err) {
+      Sentry.captureException(err, { tags: { feature: "highlights", step: "cut" } });
+      toast.error("Couldn't open the game's video");
+    }
+  };
+
+  const addCut = () => {
+    if (!cutting) return;
+    const match = matchById.get(cutting.matchId);
+    const now = player.time();
+    const from = cutting.from ?? Math.max(0, (cutting.to ?? now) - 6);
+    const to = cutting.to ?? (cutting.from !== null ? Math.max(cutting.from + 1, now) : now);
+    const clip = customClip(cutting.matchId, from, Math.max(to, from + 1), match ? nearestPlay(match.events, match.syncPoint, (from + to) / 2) : null, newId());
+    const after = selected ? (doc?.items.findIndex((i) => i.id === selected) ?? -1) : -1;
+    p.edit("Cut a clip", (d) => addClip(d, clip, after >= 0 ? after + 1 : undefined));
+    trackEvent("highlight_clip_cut", { seconds: Math.round(clip.out - clip.in) });
+    setCutting(null);
+    setSelected(clip.id);
+  };
+
+  const fill = () => {
+    const all = [...candidateByKey.values()];
+    p.edit("Add your next best plays", (d) => fillToTarget(d, all, (id) => matchById.get(id)?.syncPoint, highlightFramingEnabled(), newId));
+  };
+  const canFill = [...candidateByKey.keys()].some((k) => !inProject.has(k));
+
   useKeyScope("highlight-project");
   useHotkeys("highlight-project", (e) => {
-    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
-    const k = e.key.toLowerCase();
-    const done = k === "z" ? (e.shiftKey ? p.redo() : p.undo()) : k === "y" && !IS_MACOS && !e.shiftKey ? p.redo() : false;
-    if (done) e.preventDefault();
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey) {
+      const k = e.key.toLowerCase();
+      let done = false;
+      if (k === "z") done = e.shiftKey ? p.redo() : p.undo();
+      else if (k === "y" && !IS_MACOS && !e.shiftKey) done = p.redo();
+      else if (k === "d" && selected && !cutting) {
+        duplicate(selected);
+        done = true;
+      }
+      if (done) e.preventDefault();
+      return;
+    }
+    if (e.altKey || mod) return;
+    const t = player.time();
+    switch (e.key) {
+      case " ":
+        e.preventDefault();
+        player.toggle();
+        return;
+      case "k":
+      case "K":
+        player.pause();
+        return;
+      case "l":
+      case "L":
+        player.play();
+        return;
+      case "j":
+      case "J":
+        // WebKit can't play backwards: J steps back a second.
+        player.pause();
+        player.seek(t - 1);
+        return;
+      case "ArrowLeft":
+      case "ArrowRight": {
+        e.preventDefault();
+        player.pause();
+        player.seek(t + (e.shiftKey ? 1 : FRAME) * (e.key === "ArrowLeft" ? -1 : 1));
+        return;
+      }
+      case "ArrowUp":
+      case "ArrowDown": {
+        if (cutting || clips.length === 0) return;
+        e.preventDefault();
+        const at = selected ? clips.findIndex((c) => c.id === selected) : -1;
+        const next = e.key === "ArrowUp" ? Math.max(0, at - 1) : Math.min(clips.length - 1, at + 1);
+        select(clips[next].id);
+        return;
+      }
+      case "i":
+      case "I":
+        if (cutting) setCutting({ ...cutting, from: t, to: cutting.to !== null && cutting.to <= t ? null : cutting.to });
+        return;
+      case "o":
+      case "O":
+        if (cutting) setCutting({ ...cutting, to: t, from: cutting.from !== null && cutting.from >= t ? null : cutting.from });
+        return;
+      case "Backspace":
+      case "Delete":
+        if (selectedClip && !cutting) {
+          e.preventDefault();
+          remove(selectedClip);
+        }
+        return;
+      case "Escape":
+        if (cutting) setCutting(null);
+        else if (fullFrame) setFullFrame(false);
+        else setSelected(null);
+        return;
+    }
   });
 
-  const clips = useMemo(() => (doc?.items ?? []).filter((i): i is HighlightClipItem => i.kind === "clip"), [doc]);
-  const inProject = useMemo(() => (doc ? playKeysInProject(doc) : new Set<string>()), [doc]);
-  const more = useMemo(
-    () => subjectGames.flatMap((sg) => sg.candidates.filter((c) => !inProject.has(c.key)).map((c) => ({ candidate: c, match: matchById.get(sg.id)! }))),
-    [subjectGames, inProject, matchById],
-  );
-  const seconds = doc ? projectSeconds(doc) : 0;
-
-  // The video as it would render now: the clips whose game video is here, with their pans and graphics.
-  const lines = useMemo(() => new Map(subjectGames.map((sg) => [sg.id, sg.line])), [subjectGames]);
-  const plan = useMemo(
-    () => (doc ? projectPlan(doc, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }) : null),
-    [doc, matchById, g.missingVideo, candidateByKey, lines],
-  );
   const renderable = plan?.segments.filter((s) => s.kind === "clip").length ?? 0;
-  const vertical = doc?.format !== "16:9";
   const canCreate = renderable > 0 && !making;
   const blockedBy = renderable === 0 ? (clips.length === 0 ? "Add plays to the video first" : "The games' videos aren't on this computer") : undefined;
-  const watermarkOn = () => highlightWatermark(activeOrgPlan, getExportWatermarkDisabled());
+  const watermark = highlightWatermark(activeOrgPlan, getExportWatermarkDisabled());
 
   const sendToPhone = async () => {
     if (!canCreate || !plan) return;
+    player.pause();
     try {
       const segments = await planSegments(plan);
-      setSending({ name: p.title, segments, watermark: watermarkOn() });
+      setSending({ name: p.title, segments, watermark });
     } catch (e) {
       Sentry.captureException(e, { tags: { feature: "highlights", step: "send" } });
       toast.error("Couldn't send the video", { description: e instanceof Error ? e.message : String(e) });
@@ -133,7 +370,7 @@ export function HighlightProjectPage() {
 
   const create = async () => {
     if (!canCreate || !plan) return;
-    const watermark = watermarkOn();
+    player.pause();
     const stop = new AbortController();
     stopRef.current = stop;
     setMaking({ progress: null, saving: false });
@@ -167,39 +404,20 @@ export function HighlightProjectPage() {
     }
   };
 
-  const add = useCallback(
-    (c: HighlightCandidate, match: StoredMatch) => {
-      const clip = clipFromCandidate(c, match.syncPoint, true, crypto.randomUUID());
-      if (!clip) return;
-      p.edit(`Add ${playName(c)}`, (d) => addClip(d, clip));
-      trackEvent("highlight_clip_toggled", { on: true, kind: c.kind });
-    },
-    [p],
-  );
-
-  const remove = useCallback(
-    (clip: HighlightClipItem) => {
-      const c = clip.source.playKey ? candidateByKey.get(clip.source.playKey) : undefined;
-      p.edit(`Remove ${c ? playName(c) : "clip"}`, (d) => removeItem(d, clip.id));
-      trackEvent("highlight_clip_toggled", { on: false, kind: c?.kind });
-    },
-    [p, candidateByKey],
-  );
-
   const deleteProject = async () => {
     if (!doc || !activeOrgId) return;
-    const snapshot = { title: p.title, content: doc };
+    const kept = { title: p.title, content: doc };
     try {
       await deleteHighlightProject(projectId);
       forgetHighlightProject(projectId);
       trackEvent("highlight_project_deleted");
       navigate("/highlights");
-      toast(`Deleted “${snapshot.title}”`, {
+      toast(`Deleted “${kept.title}”`, {
         action: {
           label: "Undo",
           onClick: async () => {
             try {
-              await createHighlightProject({ id: projectId, orgId: activeOrgId, title: snapshot.title, content: snapshot.content });
+              await createHighlightProject({ id: projectId, orgId: activeOrgId, title: kept.title, content: kept.content });
               navigate(`/highlights/${projectId}`);
             } catch (err) {
               Sentry.captureException(err, { tags: { feature: "highlights", step: "undelete" } });
@@ -214,9 +432,59 @@ export function HighlightProjectPage() {
     }
   };
 
-  const editingClip = editing ? clips.find((c) => c.id === editing) : undefined;
-  const editingMatch = editingClip ? matchById.get(editingClip.source.matchId) : undefined;
-  const framingCount = clips.filter((c) => c.source.playKey && framing.framing.has(c.source.playKey)).length;
+  const panelGames: PlaysPanelGame[] = useMemo(
+    () =>
+      projectGames.map((m) => ({
+        id: m.id,
+        title: `${m.homeTeam.name} – ${m.awayTeam.name}`,
+        plays: playsByGame.get(m.id) ?? [],
+        usable: !!m.videoUrl && !!m.syncPoint && !g.missingVideo.has(m.id),
+      })),
+    [projectGames, playsByGame, g.missingVideo],
+  );
+
+  const inspector = () => {
+    if (!doc) return null;
+    if (!selectedClip) return <VideoInspector doc={doc} seconds={seconds} clips={clips.length} onFill={fill} canFill={canFill} />;
+    const pl = selectedClip.source.playKey ? playByKey.get(selectedClip.source.playKey) : undefined;
+    const match = matchById.get(selectedClip.source.matchId);
+    const gameTitle = match ? `${match.homeTeam.name} – ${match.awayTeam.name}` : null;
+    return (
+      <ClipInspector
+        clip={selectedClip}
+        title={pl ? subjectPlayName(pl) : "Clip you cut"}
+        subtitle={[pl ? playClock(pl.anchor) : null, gameTitle].filter(Boolean).join(" · ") || null}
+        framing={!!selectedClip.source.playKey && framing.framing.has(selectedClip.source.playKey)}
+        canFrame={!!pl?.candidate && highlightFramingEnabled()}
+        vertical={vertical}
+        onTrim={(ends) => p.edit("Change the length", (d) => trimClip(d, selectedClip.id, ends))}
+        onFullFrame={() => {
+          select(selectedClip.id);
+          setFullFrame(true);
+        }}
+        onCentre={() => p.edit("Centre the window", (d) => setCrop(d, selectedClip.id, { mode: "centre" }))}
+        onFrameAgain={() => p.edit("Follow the player", (d) => setCrop(d, selectedClip.id, { mode: "pending" }))}
+        onDuplicate={() => duplicate(selectedClip.id)}
+        onRemove={() => remove(selectedClip)}
+      />
+    );
+  };
+
+  const cutBar = cutting && (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg bg-fill-1 px-3 py-2 text-sm" role="group" aria-label="Cut from the game">
+      <span className="min-w-0 flex-1 truncate">
+        Cutting from <span className="font-medium">{cutting.title}</span>
+        <span className="text-muted-foreground nums">
+          {cutting.from !== null ? ` · from ${clockText(cutting.from)}` : ""}
+          {cutting.to !== null ? ` to ${clockText(cutting.to)}` : ""}
+        </span>
+      </span>
+      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, from: player.time() })}>Start here <Kbd>I</Kbd></Button>
+      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, to: player.time() })}>End here <Kbd>O</Kbd></Button>
+      <Button size="sm" onClick={addCut}>Add clip</Button>
+      <Button variant="outline" size="sm" onClick={() => setCutting(null)}>Done</Button>
+    </div>
+  );
 
   const body = () => {
     if (p.status === "missing") {
@@ -226,50 +494,62 @@ export function HighlightProjectPage() {
       return <EmptyState title="Couldn't open the highlight" body="Check your connection and try again." action={<Button variant="outline" onClick={() => window.location.reload()}>Try again</Button>} />;
     }
     if (!doc || g.loading) {
-      return (
-        <div className="flex gap-3" aria-busy="true">
-          {[0, 1, 2, 3].map((i) => <div key={i} className="aspect-[9/16] w-[150px] animate-pulse rounded-xl bg-fill-1" />)}
-        </div>
-      );
+      return <div className="m-6 h-64 animate-pulse rounded-xl bg-fill-1" aria-busy="true" />;
     }
     return (
-      <div className="flex flex-col gap-8">
-        <section aria-label="Your video">
-          <div className="mb-2 flex items-baseline justify-between px-1">
-            <h2 className="text-headline">Your video</h2>
-            <p className="text-subheadline text-muted-foreground nums">
-              {clips.length === 1 ? "1 play" : `${clips.length} plays`} · {formatLength(seconds)} of about {formatLength(doc.targetSeconds)}
-              {framingCount > 0 && ` · Framing ${framingCount}…`}
-            </p>
-          </div>
+      <div className="grid min-h-0 flex-1 grid-cols-[16rem_minmax(0,1fr)_16rem] grid-rows-[minmax(0,1fr)_auto]">
+        <aside className="min-h-0 border-r border-separator">
+          <PlaysPanel
+            games={panelGames}
+            inProject={inProject}
+            onAdd={add}
+            onShow={(pl) => {
+              const clip = clips.find((c) => c.source.playKey === pl.key);
+              if (clip) select(clip.id);
+            }}
+            onCut={(id) => void startCutting(id)}
+          />
+        </aside>
+        <main className="min-h-0 min-w-0 p-3" aria-label="Preview">
+          <ProjectPreview
+            player={player}
+            videos={videos}
+            snapshot={snapshot}
+            sequence={sequence}
+            format={cutting ? "16:9" : doc.format === "16:9" ? "16:9" : "9:16"}
+            fullFrame={fullFrame && !cutting}
+            onFullFrame={cutting ? undefined : setFullFrame}
+            keyframesOf={keyframesOf}
+            bridgeStill={bridgeStill}
+            images={cutting ? NO_IMAGES : images}
+            texts={texts}
+            watermark={!cutting && watermark}
+            onReframe={cutting ? undefined : onReframe}
+            onCommitKeyframe={commitKeyframe}
+            marks={cutting ? { from: cutting.from, to: cutting.to } : undefined}
+            below={cutBar}
+          />
+        </main>
+        <aside className="min-h-0 overflow-y-auto border-l border-separator">{inspector()}</aside>
+        <div className="col-span-3 border-t border-separator">
           {clips.length === 0 ? (
-            <p className="rounded-lg bg-fill-1 px-4 py-6 text-center text-sm text-muted-foreground">
-              {more.length > 0 ? "No plays in the video. Add plays from below." : "No made baskets, blocks or steals in these games."}
-            </p>
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No clips in the video. Add plays from the list on the left.</p>
           ) : (
             <ClipStrip
               clips={clips}
-              candidateByKey={candidateByKey}
+              playOf={(k) => (k ? playByKey.get(k) : undefined)}
               matchById={matchById}
               missingVideo={g.missingVideo}
               framing={framing.framing}
-              failure={framing.failure}
-              onReorder={(ids) => p.edit("Move play", (d) => reorderItems(d, ids))}
+              selected={selected}
+              playing={!cutting && snapshot.spanKind !== "card" ? snapshot.itemId : null}
+              vertical={vertical}
+              onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
+              onSelect={select}
               onRemove={remove}
-              onOpen={setEditing}
-              onRetry={(id) => p.system((d) => retryFraming(d, id))}
             />
           )}
-        </section>
-
-        {more.length > 0 && (
-          <section aria-label="More plays">
-            <h2 className="mb-2 px-1 text-headline">More plays</h2>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3">
-              {more.map((m) => <MoreTile key={m.candidate.key} candidate={m.candidate} match={m.match} onAdd={() => add(m.candidate, m.match)} />)}
-            </div>
-          </section>
-        )}
+        </div>
       </div>
     );
   };
@@ -278,6 +558,7 @@ export function HighlightProjectPage() {
   return (
     <Page>
       <Toolbar
+        variant="static"
         back={HIGHLIGHTS_FALLBACK}
         title={p.title || "Highlight"}
         subtitle={unsaved ? "Not saved" : undefined}
@@ -289,7 +570,7 @@ export function HighlightProjectPage() {
                   <Undo2 />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">{p.undoLabel ? `Undo ${p.undoLabel.charAt(0).toLowerCase()}${p.undoLabel.slice(1)}` : "Undo"}</TooltipContent>
+              <TooltipContent side="bottom">{p.undoLabel ? `Undo: ${p.undoLabel}` : "Undo"}</TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -297,7 +578,7 @@ export function HighlightProjectPage() {
                   <Redo2 />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">{p.redoLabel ? `Redo ${p.redoLabel.charAt(0).toLowerCase()}${p.redoLabel.slice(1)}` : "Redo"}</TooltipContent>
+              <TooltipContent side="bottom">{p.redoLabel ? `Redo: ${p.redoLabel}` : "Redo"}</TooltipContent>
             </Tooltip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -322,7 +603,7 @@ export function HighlightProjectPage() {
           </>
         }
       />
-      <PageContent width="wide">{body()}</PageContent>
+      {body()}
       {making?.saving && (
         <Dialog open onOpenChange={() => {}}>
           <DialogContent className="max-w-sm" onInteractOutside={(e) => e.preventDefault()}>
@@ -355,273 +636,7 @@ export function HighlightProjectPage() {
         vertical={vertical}
         highlight={sending ? { watermark: sending.watermark, savedRender } : undefined}
       />
-      {editingClip && editingMatch?.videoUrl && (
-        <CropDialog
-          clip={editingClip}
-          title={(() => {
-            const c = editingClip.source.playKey ? candidateByKey.get(editingClip.source.playKey) : undefined;
-            return c ? `${playName(c)} · ${playClock(c.anchor)}` : "Clip";
-          })()}
-          videoPath={editingMatch.videoUrl}
-          onClose={() => setEditing(null)}
-          onSave={(kfs) => {
-            p.edit("Adjust framing", (d) => setCrop(d, editingClip.id, { mode: "manual", keyframes: kfs }));
-            trackEvent("highlight_crop_adjusted", { kind: editingClip.crop.mode });
-            setEditing(null);
-          }}
-        />
-      )}
       {renaming && <RenameDialog title={p.title} onClose={() => setRenaming(false)} onSave={(t) => { setRenaming(false); void p.rename(t); }} />}
     </Page>
   );
-}
-
-function ClipStrip({ clips, candidateByKey, matchById, missingVideo, framing, failure, onReorder, onRemove, onOpen, onRetry }: {
-  clips: HighlightClipItem[];
-  candidateByKey: ReadonlyMap<string, HighlightCandidate>;
-  matchById: ReadonlyMap<string, StoredMatch>;
-  missingVideo: ReadonlySet<string>;
-  framing: ReadonlySet<string>;
-  failure: (playKey: string | null) => string | null;
-  onReorder: (ids: string[]) => void;
-  onRemove: (clip: HighlightClipItem) => void;
-  onOpen: (id: string) => void;
-  onRetry: (id: string) => void;
-}) {
-  const reduced = useReducedMotionSafe();
-  // The order while a tile is dragged; it becomes one step of the history when the tile is let go.
-  const [dragOrder, setDragOrder] = useState<string[] | null>(null);
-  const dragOrderRef = useRef<string[] | null>(null);
-  const byId = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);
-  const ids = dragOrder ?? clips.map((c) => c.id);
-  // A drop ends with a click on the tile under the pointer: ignore the click that comes right after a drag.
-  const dragging = useRef(false);
-  useEffect(() => {
-    setDragOrder(null);
-    dragOrderRef.current = null;
-  }, [clips]);
-  return (
-    <Reorder.Group
-      axis="x"
-      values={ids}
-      onReorder={(next) => {
-        dragOrderRef.current = next;
-        setDragOrder(next);
-      }}
-      className="flex gap-3 overflow-x-auto pb-2"
-    >
-      {ids.flatMap((id, i) => {
-        const clip = byId.get(id);
-        if (!clip) return [];
-        const key = clip.source.playKey;
-        return [
-          <Reorder.Item
-            key={id}
-            value={id}
-            transition={reduced ? { duration: 0 } : springs.standard}
-            whileDrag={{ scale: 1.03 }}
-            onDragStart={() => { dragging.current = true; }}
-            onDragEnd={() => {
-              window.setTimeout(() => { dragging.current = false; }, 100);
-              const next = dragOrderRef.current;
-              if (next && next.some((x, k) => x !== clips[k]?.id)) onReorder(next);
-              else setDragOrder(null);
-            }}
-            className="shrink-0 cursor-grab active:cursor-grabbing"
-          >
-            <ClipTile
-              clip={clip}
-              index={i}
-              candidate={key ? candidateByKey.get(key) : undefined}
-              match={matchById.get(clip.source.matchId)}
-              missing={missingVideo.has(clip.source.matchId)}
-              framing={!!key && framing.has(key)}
-              failure={failure(key)}
-              onRemove={() => onRemove(clip)}
-              onOpen={() => { if (!dragging.current) onOpen(clip.id); }}
-              onRetry={() => onRetry(clip.id)}
-            />
-          </Reorder.Item>,
-        ];
-      })}
-    </Reorder.Group>
-  );
-}
-
-function ClipTile({ clip, index, candidate, match, missing, framing, failure, onRemove, onOpen, onRetry }: {
-  clip: HighlightClipItem;
-  index: number;
-  candidate: HighlightCandidate | undefined;
-  match: StoredMatch | undefined;
-  missing: boolean;
-  framing: boolean;
-  failure: string | null;
-  onRemove: () => void;
-  onOpen: () => void;
-  onRetry: () => void;
-}) {
-  const at = stillAt(clip);
-  const path = match?.videoUrl && !missing ? match.videoUrl : null;
-  const still = useHighlightStill(path ? { path, at, crop: { cx: cxAt(clipKeyframes(clip), at), w: CROP_W } } : null);
-  const auto = clip.crop.mode === "auto" ? clip.crop : null;
-  const failed = clip.crop.mode === "centre" && clip.crop.reason === "failed";
-  const name = candidate ? playName(candidate) : "Clip";
-  return (
-    <div className="group relative flex w-[150px] flex-col gap-1.5" data-clip-id={clip.id} data-crop={clip.crop.mode}>
-      <button
-        type="button"
-        onClick={path ? onOpen : undefined}
-        aria-label={candidate ? `${name}, ${playClock(candidate.anchor)}` : name}
-        className="relative aspect-[9/16] w-full overflow-hidden rounded-xl bg-fill-1 outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection"
-      >
-        {still ? (
-          <img src={still} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />
-        ) : (
-          <div className={cn("absolute inset-0", path && "animate-pulse bg-fill-2")} />
-        )}
-        <span className="absolute top-1.5 left-1.5 flex size-5 items-center justify-center rounded-full bg-black/55 text-[11px] font-semibold text-white nums">{index + 1}</span>
-        {framing && (
-          <span className="absolute inset-x-2 bottom-2 rounded-md bg-black/55 py-0.5 text-center text-[11px] font-medium text-white">Framing…</span>
-        )}
-        {missing && (
-          <span className="absolute inset-0 flex items-center justify-center px-3 text-center text-xs text-muted-foreground">The game's video isn't on this computer</span>
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label="Remove from the video"
-        className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity duration-100 group-hover:opacity-100 focus-visible:opacity-100"
-      >
-        <X className="size-3.5" />
-      </button>
-      <div className="px-0.5 text-xs leading-tight">
-        <p className="font-medium text-foreground">{name}</p>
-        {candidate && <p className="text-muted-foreground nums">{playClock(candidate.anchor)}{scoreLine(candidate) ? ` · ${scoreLine(candidate)}` : ""}</p>}
-        {failed ? (
-          <button type="button" onClick={onRetry} className="mt-1 inline-flex items-center gap-1 text-left font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-selection">
-            <RotateCcw className="size-3 shrink-0" />
-            {failure === "too_many_requests" ? "Centred. Framing's daily limit is reached." : "Centred. Frame again"}
-          </button>
-        ) : auto?.shotMissing ? (
-          <p className="mt-1 flex items-start gap-1 font-medium text-warning" title="The play may happen outside this clip. Fix sync in the game view, then come back.">
-            <AlertTriangle className="mt-px size-3 shrink-0" />
-            Shot not found. The game's sync may be off.
-          </p>
-        ) : auto?.check ? (
-          <button type="button" onClick={onOpen} className="mt-1 inline-flex items-center gap-1 font-medium text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-selection">
-            <AlertTriangle className="size-3" />
-            Check framing
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function MoreTile({ candidate, match, onAdd }: { candidate: HighlightCandidate; match: StoredMatch; onAdd: () => void }) {
-  const clip = useMemo(() => clipFromCandidate(candidate, match.syncPoint, false, "preview"), [candidate, match]);
-  const still = useHighlightStill(clip && match.videoUrl ? { path: match.videoUrl, at: stillAt(clip), crop: null } : null);
-  return (
-    <button
-      type="button"
-      onClick={onAdd}
-      disabled={!clip}
-      className="group flex flex-col gap-1.5 rounded-xl text-left outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-50"
-    >
-      <span className="relative aspect-video w-full overflow-hidden rounded-xl bg-fill-1">
-        {still && <img src={still} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />}
-        <span className="absolute right-1.5 bottom-1.5 flex size-7 items-center justify-center rounded-full bg-black/55 text-white transition-colors group-hover:bg-primary"><Plus className="size-4" /></span>
-      </span>
-      <span className="px-0.5 text-xs leading-tight">
-        <span className="block font-medium text-foreground">{playName(candidate)}</span>
-        <span className="block text-muted-foreground nums">{playClock(candidate.anchor)}{scoreLine(candidate) ? ` · ${scoreLine(candidate)}` : ""}</span>
-      </span>
-    </button>
-  );
-}
-
-/** The clip with the 9:16 window over it, playing on a loop; dragging the window sets the frame at that moment. */
-function CropDialog({ clip, title, videoPath, onClose, onSave }: {
-  clip: HighlightClipItem;
-  title: string;
-  videoPath: string;
-  onClose: () => void;
-  onSave: (keyframes: CropKeyframe[]) => void;
-}) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [kfs, setKfs] = useState<CropKeyframe[]>(clipKeyframes(clip));
-  const [playing, setPlaying] = useState(false);
-  return (
-    <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-3xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>Drag the window to keep yourself in the frame. Each drag sets the window at that moment.</DialogDescription>
-        </DialogHeader>
-        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-black">
-          <LoopingClip src={streamFileSrc(videoPath)} videoRef={videoRef} start={clip.in} end={clip.out} onPlaying={setPlaying} />
-          <CropOverlay videoRef={videoRef} keyframes={kfs} dimmed={false} onCommit={(t, cx) => setKfs((k) => upsertKeyframe(k, t, cx))} />
-        </div>
-        <DialogFooter className="sm:justify-between">
-          <Button
-            variant="ghost"
-            onClick={() => {
-              const v = videoRef.current;
-              if (!v) return;
-              if (v.paused) void v.play().catch(() => {});
-              else v.pause();
-            }}
-          >
-            {playing ? <Pause /> : <Play />}
-            {playing ? "Pause" : "Play"}
-          </Button>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button onClick={() => onSave(kfs)}>Save framing</Button>
-          </div>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/**
- * The clip on a loop, muted, from its start. Its own component so the effect runs once the video exists: the
- * dialog's content mounts after the dialog itself (Radix portal). Media events don't bubble, so they're on the video.
- * A second decoder next to none: the editor's own stage (step 4) replaces it.
- */
-function LoopingClip({ src, videoRef, start, end, onPlaying }: {
-  src: string;
-  videoRef: React.RefObject<HTMLVideoElement | null>;
-  start: number;
-  end: number;
-  onPlaying: (playing: boolean) => void;
-}) {
-  useEffect(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const begin = () => {
-      v.currentTime = start;
-      v.muted = true;
-      void v.play().catch(() => {});
-    };
-    const loop = () => {
-      if (v.currentTime >= end || v.currentTime < start - 0.5) v.currentTime = start;
-    };
-    const onPlay = () => onPlaying(true);
-    const onPause = () => onPlaying(false);
-    if (v.readyState >= HTMLMediaElement.HAVE_METADATA) begin();
-    else v.addEventListener("loadedmetadata", begin, { once: true });
-    v.addEventListener("timeupdate", loop);
-    v.addEventListener("play", onPlay);
-    v.addEventListener("pause", onPause);
-    return () => {
-      v.removeEventListener("loadedmetadata", begin);
-      v.removeEventListener("timeupdate", loop);
-      v.removeEventListener("play", onPlay);
-      v.removeEventListener("pause", onPause);
-    };
-  }, [videoRef, start, end, onPlaying]);
-  return <VideoPlayer src={src} videoRef={videoRef} />;
 }
