@@ -182,6 +182,11 @@ export function shiftKeyframes(kfs: CropKeyframe[], deltaSeconds: number): CropK
 export const BAKE_STEP = 0.1;
 /** How far the export's straight lines may stray from the smooth path, of the frame's width. */
 export const BAKE_TOLERANCE = 0.002;
+/**
+ * The most points the export gets for one clip: its crop expression nests one if() per point, and ffmpeg's
+ * expression parser gives up past about 100 levels (measured 2026-12-02: 80 fine, 100 refused).
+ */
+export const BAKE_MAX_POINTS = 64;
 
 /** Ramer–Douglas–Peucker: the fewest points whose straight lines stay within `tolerance` of these. */
 export function thinPoints(points: CropKeyframe[], tolerance: number): CropKeyframe[] {
@@ -224,7 +229,14 @@ export function bakePath(keyframes: CropKeyframe[] | undefined, start: number, e
   for (let t = start + BAKE_STEP; t < end; t += BAKE_STEP) times.add(r3(t));
   for (const k of keyframes ?? []) if (k.t > start && k.t < end) times.add(k.t);
   const points = [...times].sort((a, b) => a - b).map((t) => ({ t: r3(t), cx: r4(path.at(t)) }));
-  return thinPoints(points, BAKE_TOLERANCE);
+  // A long, busy path is drawn a little looser rather than not at all.
+  let tolerance = BAKE_TOLERANCE;
+  let thinned = thinPoints(points, tolerance);
+  while (thinned.length > BAKE_MAX_POINTS) {
+    tolerance *= 1.5;
+    thinned = thinPoints(points, tolerance);
+  }
+  return thinned;
 }
 
 // ── edits ──
