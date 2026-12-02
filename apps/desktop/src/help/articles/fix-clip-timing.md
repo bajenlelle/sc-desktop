@@ -15,14 +15,19 @@ Plays are placed in your video from the league's timestamps and your tip-off. Wh
 
 ## Fix it in the game view
 
+**Fix sync** is between the video and the timeline, on the play you have selected.
+
+![Fix sync between the video and the timeline](fix-sync.jpg)
+
 1. Open the game and play a play that looks off.
 2. Click **Fix sync** under the video.
-3. Follow the steps on screen to move the plays to where they happen in the video.
+3. Find the moment the play happens, then click **The play is here**. The arrow keys step a second.
+4. If the play had moved, choose **Only this play**, or move the plays around it too. Then click **Done**.
 
-![The game view with Fix sync under the timeline]()
+![Fixing sync: find the play, then click The play is here](fixing-sync.jpg)
 
 > Tip: When one play near the end of a quarter is in the right place, the plays before it in that stretch are too. You don't need to check every play.
 
 ## Set the tip-off again
 
-If the whole game is off, open the game's **Details** and set the tip-off again. Every play moves with it.
+If the whole game is off, open the game's **Details**, click **Adjust…** under **Sync** and set the tip-off again. Every play moves with it.

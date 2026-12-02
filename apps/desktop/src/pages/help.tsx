@@ -16,8 +16,10 @@ import { GroupedList, GroupHeader, GroupRow } from "@/components/ui/group";
 import { SearchField } from "@/components/ui/search-field";
 import { EmptyState } from "@/components/empty-state";
 import { HelpArticleBody } from "@/components/help/help-article-body";
-import { HELP_ARTICLES, helpArticle, helpArticlesIn, helpIndex } from "@/help";
-import { HELP_CATEGORIES, POPULAR_HELP_ARTICLES, helpCategory, type HelpCategory } from "@/help/categories";
+import { helpLibrary } from "@/help";
+import { POPULAR_HELP_ARTICLES, type HelpCategory } from "@/help/categories";
+import { useAuth } from "@/lib/auth-context";
+import { isStaffRole } from "@scoutable/shared/lib/orgs";
 import { IS_MACOS } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
@@ -44,6 +46,12 @@ export function HelpPage() {
 }
 
 // -- Shared pieces ------------------------------------------------------------
+
+/** The topics and articles for this user: a coach in any Franchise club also gets Franchise, whichever space is open. */
+function useHelp() {
+  const { myOrgs } = useAuth();
+  return helpLibrary(myOrgs.some((o) => !o.isPersonal && o.planTier === "franchise" && isStaffRole(o.role)));
+}
 
 const BACK_TO_HELP = { label: "Help", path: "/help" };
 
@@ -129,6 +137,7 @@ function Highlighted({ text, terms }: { text: string; terms: string[] }) {
 // -- Home ---------------------------------------------------------------------
 
 function HomeView() {
+  const help = useHelp();
   const [params, setParams] = useSearchParams();
   const query = params.get("q") ?? "";
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -136,7 +145,7 @@ function HomeView() {
   const [active, setActive] = React.useState(0);
   useFindShortcut(inputRef);
 
-  const results = React.useMemo(() => (query.trim() ? searchHelp(helpIndex(), query) : []), [query]);
+  const results = React.useMemo(() => (query.trim() ? searchHelp(help.index(), query) : []), [help, query]);
   const searching = query.trim().length > 0;
 
   // Typing starts over at the best result.
@@ -175,7 +184,7 @@ function HomeView() {
     }
   };
 
-  const popular = POPULAR_HELP_ARTICLES.map(helpArticle).filter((a): a is HelpArticle => !!a);
+  const popular = POPULAR_HELP_ARTICLES.map(help.article).filter((a): a is HelpArticle => !!a);
 
   return (
     <Page>
@@ -222,7 +231,7 @@ function HomeView() {
           ) : (
             <div className="flex flex-col gap-10">
               <section aria-label="Topics" className="grid grid-cols-2 gap-3 xl:grid-cols-3">
-                {HELP_CATEGORIES.map((c) => (
+                {help.categories.map((c) => (
                   <TopicCard key={c.id} category={c} />
                 ))}
               </section>
@@ -244,7 +253,8 @@ function HomeView() {
 }
 
 function TopicCard({ category }: { category: HelpCategory }) {
-  const n = helpArticlesIn(category.id).length;
+  const help = useHelp();
+  const n = help.articlesIn(category.id).length;
   const Icon = category.icon;
   return (
     <Link
@@ -264,6 +274,7 @@ function TopicCard({ category }: { category: HelpCategory }) {
 }
 
 function ArticleList({ articles, showCategory }: { articles: HelpArticle[]; showCategory?: boolean }) {
+  const help = useHelp();
   const navigate = useNavigate();
   return (
     <GroupedList>
@@ -271,7 +282,7 @@ function ArticleList({ articles, showCategory }: { articles: HelpArticle[]; show
         <GroupRow
           key={a.slug}
           label={a.title}
-          description={showCategory ? helpCategory(a.category)?.title : a.summary || undefined}
+          description={showCategory ? help.category(a.category)?.title : a.summary || undefined}
           chevron
           onClick={() => navigate(`/help/${a.slug}`)}
         />
@@ -295,6 +306,7 @@ function SearchResults({
   onOpen: (r: HelpSearchResult) => void;
   popular: HelpArticle[];
 }) {
+  const help = useHelp();
   const activeRef = React.useRef<HTMLLIElement>(null);
   React.useEffect(() => {
     activeRef.current?.scrollIntoView({ block: "nearest" });
@@ -320,7 +332,7 @@ function SearchResults({
         <GroupHeader title={results.length === 1 ? "1 article" : `${results.length} articles`} />
         <ul id="help-results" role="listbox" aria-label="Results" className="divide-y divide-separator overflow-hidden rounded-window bg-card ring-1 ring-separator">
           {results.map((r, i) => {
-            const category = helpCategory(r.article.category);
+            const category = help.category(r.article.category);
             const selected = i === active;
             return (
               <li
@@ -370,6 +382,7 @@ function SearchResults({
 
 /** The topics down the side of a topic or an article, the current one open to its articles. */
 function HelpNav({ categoryId, slug }: { categoryId: string; slug?: string }) {
+  const help = useHelp();
   return (
     <nav aria-label="Help topics" className="sticky top-[calc(var(--toolbar-height)+0.75rem)] hidden w-52 shrink-0 flex-col gap-0.5 self-start lg:flex">
       <Link
@@ -379,9 +392,9 @@ function HelpNav({ categoryId, slug }: { categoryId: string; slug?: string }) {
         <LifeBuoy className="size-4 text-primary" />
         All topics
       </Link>
-      {HELP_CATEGORIES.map((c) => {
+      {help.categories.map((c) => {
         const open = c.id === categoryId;
-        const articles = open ? helpArticlesIn(c.id) : [];
+        const articles = open ? help.articlesIn(c.id) : [];
         return (
           <div key={c.id} className="flex flex-col">
             <Link
@@ -439,8 +452,9 @@ function Breadcrumb({ category }: { category?: HelpCategory }) {
 }
 
 function TopicView({ categoryId }: { categoryId: string }) {
-  const category = helpCategory(categoryId);
-  const articles = helpArticlesIn(categoryId);
+  const help = useHelp();
+  const category = help.category(categoryId);
+  const articles = help.articlesIn(categoryId);
   return (
     <Page>
       <Toolbar title={category?.title ?? "Help"} back={BACK_TO_HELP} search={<ToolbarSearch />} />
@@ -489,9 +503,10 @@ function TopicView({ categoryId }: { categoryId: string }) {
 }
 
 function ArticleView({ slug }: { slug: string }) {
-  const article = helpArticle(slug);
-  const category = article ? helpCategory(article.category) : undefined;
-  const related = article ? relatedHelpArticles(HELP_ARTICLES, article) : [];
+  const help = useHelp();
+  const article = help.article(slug);
+  const category = article ? help.category(article.category) : undefined;
+  const related = article ? relatedHelpArticles(help.articles, article) : [];
   return (
     <Page>
       <Toolbar title={category?.title ?? "Help"} back={BACK_TO_HELP} search={<ToolbarSearch />} />

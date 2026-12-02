@@ -14,11 +14,11 @@ Click **Add clips** to browse the plays from your games and add the ones you wan
 ## Change a clip
 
 - **Trim** (`T`): change how much plays before and after the play.
-- **Note** (`N`): write what players should look for. They see it while they watch.
+- **Note** (`N`): write what to look for. It shows while the clip plays, and in the exported video.
 - **Draw** (`D`): draw arrows and circles on the video.
 - **Slow motion**: slow down the moment that matters.
 
-![A clip selected in the playlist editor]()
+![A clip selected in the playlist editor](edit-clip.jpg)
 
 ## Put clips in order
 

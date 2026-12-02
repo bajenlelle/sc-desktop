@@ -15,16 +15,16 @@ Importing pairs a league game's play-by-play with your own video, so every play 
 ## Import the game
 
 1. Click **Import game** in the sidebar.
-2. Under **Which games**, pick the game in your recording. **Your games** lists your team's games first.
-3. Click **Choose the recording** and select the video file.
+2. Under **Pick a game**, choose the game in your recording. Once your team is set, its games come first.
+3. Under **Video and tip-off**, click **Choose the game's video** and select the file.
 4. **Set the tip-off**: play the video to the opening tip and set it. Scoutable often suggests the moment for you.
-5. Click **Import the game**.
+5. Click **Import game**.
 
-![The Import game page with a game picked and the tip-off set]()
+![The Import game page: pick a game, then its video](import-game.jpg)
 
 The game opens when it's ready. Each play in the list now plays from the right spot in your video.
 
-> Tip: The first time you import, the **Import guide** walks you through each step on the page. You can open it again from the page's toolbar.
+> Tip: The first time you import, the **Import guide** walks you through each step on the page. You can open it again with **Show guide** in the toolbar.
 
 ## If your imports have run out
 

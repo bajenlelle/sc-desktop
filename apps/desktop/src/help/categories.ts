@@ -5,7 +5,7 @@ import {
   Film,
   ListVideo,
   Rocket,
-  Send,
+  Share,
   Tag,
   Timer,
   UserRound,
@@ -22,32 +22,30 @@ export interface HelpCategory {
   title: string;
   description: string;
   icon: ComponentType<{ className?: string }>;
+  /** Only for coaches in a club on Franchise: hidden from everyone else, search included. */
+  franchiseOnly?: boolean;
 }
 
 export const HELP_CATEGORIES: readonly HelpCategory[] = [
-  { id: "getting-started", title: "Getting started", description: "Your first game, from import to a shared playlist", icon: Rocket },
+  { id: "getting-started", title: "Getting started", description: "Your first game, from import to a finished video", icon: Rocket },
   { id: "importing", title: "Import a game", description: "League games, your recording and the tip-off", icon: Download },
   { id: "sync", title: "Sync video", description: "When clips start too early or too late", icon: Timer },
   { id: "game-view", title: "The game view", description: "Watch the whole game and collect plays", icon: Film },
   { id: "playlists", title: "Clips & playlists", description: "Trim, note, draw and order your clips", icon: ListVideo },
   { id: "labels", title: "Labels", description: "Your own tags on clips, one key away", icon: Tag },
   { id: "reports", title: "Scouting reports", description: "A report on an opponent, built from clips", icon: FileText },
-  { id: "sharing", title: "Share & export", description: "Send playlists to players or save a video", icon: Send },
-  { id: "teams", title: "Teams & invites", description: "Bring your coaches and players in", icon: Users },
+  { id: "export", title: "Export", description: "Save a playlist as a video", icon: Share },
   { id: "account", title: "Account & plans", description: "Imports left, plans and your profile", icon: UserRound },
+  { id: "franchise", title: "Franchise", description: "Invite your club and share with your players", icon: Users, franchiseOnly: true },
 ];
 
 export const HELP_CATEGORY_ORDER = HELP_CATEGORIES.map((c) => c.id);
-
-export function helpCategory(id: string): HelpCategory | undefined {
-  return HELP_CATEGORIES.find((c) => c.id === id);
-}
 
 /** The articles the Help home lists under "Popular articles", by slug. */
 export const POPULAR_HELP_ARTICLES: readonly string[] = [
   "import-a-game",
   "fix-clip-timing",
   "collect-plays",
-  "share-a-playlist",
+  "export-a-playlist",
   "label-clips",
 ];

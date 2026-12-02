@@ -13,7 +13,7 @@ The game view shows your video with the game's timeline under it and every play 
 - Timeouts and quarter starts are marked on the timeline.
 - Use the filters above the list to show only some plays, like one player's shots.
 
-![The game view: play list, video and timeline]()
+![The game view: play list, video and timeline](game-view.jpg)
 
 ## Switch views
 

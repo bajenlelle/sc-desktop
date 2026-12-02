@@ -13,7 +13,7 @@ While you watch a game, every play you add goes into one playlist. You choose it
 2. Click **Choose playlist…** under **Add plays to**. Pick a playlist, or type a name to create a new one.
 3. Click a play, then add it with the add button on its row.
 
-![Add plays to, with a playlist chosen]()
+![Add plays to, with a playlist chosen](add-plays-to.jpg)
 
 Every play you add goes into that playlist until you choose another.
 
@@ -24,5 +24,3 @@ Filter the list, for example to one player's three-pointers, then click **Add al
 ## Add to a different playlist once
 
 Right-click a play and choose **Add to another playlist**. The playlist under **Add plays to** stays the same.
-
-> Note: Adding to a playlist your players already have puts the play in it for them too.

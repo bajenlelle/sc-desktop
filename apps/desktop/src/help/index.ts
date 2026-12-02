@@ -4,7 +4,7 @@ import {
   type HelpArticle,
   type HelpIndex,
 } from "@scoutable/shared/lib/help-center";
-import { HELP_CATEGORY_ORDER } from "./categories";
+import { HELP_CATEGORIES, HELP_CATEGORY_ORDER, type HelpCategory } from "./categories";
 
 /**
  * The help articles, bundled with the app: every `articles/*.md` file read at
@@ -25,20 +25,38 @@ const imageUrls = import.meta.glob("./images/*.{png,jpg,jpeg,webp,gif}", {
 
 export const HELP_ARTICLES: readonly HelpArticle[] = loadHelpArticles(files, HELP_CATEGORY_ORDER);
 
-let index: HelpIndex | null = null;
-
-/** The search index, built the first time Help is searched. */
-export function helpIndex(): HelpIndex {
-  index ??= buildHelpIndex(HELP_ARTICLES);
-  return index;
+/** Help as one reader sees it: the topics open to them, and only those topics' articles. */
+export interface HelpLibrary {
+  categories: readonly HelpCategory[];
+  articles: readonly HelpArticle[];
+  /** The search index, built the first time Help is searched. */
+  index(): HelpIndex;
+  category(id: string): HelpCategory | undefined;
+  article(slug: string): HelpArticle | undefined;
+  articlesIn(category: string): HelpArticle[];
 }
 
-export function helpArticle(slug: string): HelpArticle | undefined {
-  return HELP_ARTICLES.find((a) => a.slug === slug);
+function library(franchise: boolean): HelpLibrary {
+  const categories = HELP_CATEGORIES.filter((c) => franchise || !c.franchiseOnly);
+  const ids = new Set(categories.map((c) => c.id));
+  const articles = HELP_ARTICLES.filter((a) => ids.has(a.category));
+  let index: HelpIndex | null = null;
+  return {
+    categories,
+    articles,
+    index: () => (index ??= buildHelpIndex(articles)),
+    category: (id) => categories.find((c) => c.id === id),
+    article: (slug) => articles.find((a) => a.slug === slug),
+    articlesIn: (category) => articles.filter((a) => a.category === category),
+  };
 }
 
-export function helpArticlesIn(category: string): HelpArticle[] {
-  return HELP_ARTICLES.filter((a) => a.category === category);
+const STANDARD = library(false);
+const FRANCHISE = library(true);
+
+/** Sharing with players needs a club on Franchise, so only its coaches get the Franchise topic. */
+export function helpLibrary(franchise: boolean): HelpLibrary {
+  return franchise ? FRANCHISE : STANDARD;
 }
 
 /** A screenshot's URL by the file name an article gives, or null when the file isn't there (yet). */

@@ -96,7 +96,7 @@ function Screenshot({ alt, src }: { alt: string; src: string | null }) {
   if (url) {
     return (
       <figure className="flex flex-col gap-2">
-        <img src={url} alt={alt} className="w-full rounded-window ring-1 ring-separator" loading="lazy" draggable={false} />
+        <img src={url} alt={alt} className="max-h-[38rem] max-w-full self-start rounded-window ring-1 ring-separator" loading="lazy" draggable={false} />
         {alt && <figcaption className="text-footnote text-muted-foreground">{alt}</figcaption>}
       </figure>
     );

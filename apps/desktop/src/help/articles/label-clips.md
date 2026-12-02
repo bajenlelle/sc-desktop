@@ -5,7 +5,7 @@ summary: Tag clips with your own words, and give your favourite labels a key.
 order: 1
 keywords: tag, tags, label, labels, hotkey, shortcut, category, mark, option key
 ---
-Labels are your own words for plays, like "Pick and roll" or "Transition D". A label stays on the clip wherever it shows up: in the game view, the editor and Add clips. Players don't see them.
+Labels are your own words for plays, like "Pick and roll" or "Transition D". A label stays on the clip wherever it shows up: in the game view, the editor and Add clips.
 
 ## Put a label on a clip
 
@@ -15,7 +15,7 @@ Labels are your own words for plays, like "Pick and roll" or "Transition D". A l
 
 The labels you used last are at the top, and `Enter` picks the last one, so the same label again is `G` then `Enter`.
 
-![The label picker with Recent labels at the top]()
+![The label picker with Recent labels at the top](label-picker.jpg)
 
 ## The same label again
 

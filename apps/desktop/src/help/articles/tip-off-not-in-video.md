@@ -11,7 +11,7 @@ Some recordings start after the game has begun, or jump past the tip during a st
 2. Find a basket in the video and set it with **Set a basket you can see**.
 3. Import as usual. The rest of the game lines up from that basket.
 
-![The tip-off step with "Tip-off not in the video?"]()
+![The tip-off step with "Tip-off not in the video?"](set-tip-off.jpg)
 
 > Note: Changed your mind? Click **Use the tip-off** in the same place to go back.
 

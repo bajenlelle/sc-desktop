@@ -13,12 +13,10 @@ A scouting report is a document about an opponent: an intro, then a section per 
 2. Click **New report**.
 3. Write your intro and a note for each player. Clips are placed under the players who are in the play.
 
-![A scouting report with player sections]()
+![A scouting report with player sections](report-sections.jpg)
 
-## Share it
+## Make a link
 
-Click **Share** to make a web page your staff and players open from a link. The clips play right in the page, and it can be saved as a PDF.
-
-In a club space you can also send it to players' phones and see who has read it.
+Click **Share** to make a web page that anyone with the link can open. The clips play right in the page, and it can be saved as a PDF.
 
 > Tip: When a team already has a report, the button reads **Open report** instead.
