@@ -259,6 +259,12 @@ export function HighlightsPage() {
         subtitle="Your best plays, framed for your phone"
         actions={
           <>
+            {/* The way into the editor's measuring page (pages/highlight-sequence-lab.tsx), in a dev build only. */}
+            {import.meta.env.DEV && (
+              <Button variant="ghost" asChild>
+                <Link to="/highlights/sequence-lab">Sequence lab</Link>
+              </Button>
+            )}
             <Button variant="ghost" disabled={!canCreate} onClick={() => void sendToPhone()} title={blockedBy}>
               <Smartphone />
               Send to phone
