@@ -176,6 +176,10 @@ playlists, and share them with teams; players watch on web/mobile.
 
 ## Docs
 
+- Feature rules live in `.claude/rules/` and load on their own when a feature's files are
+  read or edited (`paths:` in each rule): a short list of invariants and gotchas that points
+  into the feature's doc. Put durable "how it works" knowledge there, not in personal memory.
+  So far: `scouting-reports.md`.
 - `docs/scouting-reports.md`: the scouting report: its draft, the desktop view and the public page.
 - `docs/game-view.md`: the desktop game page: the whole game on one timeline, what it
   reads from the stats, game marks, collecting plays into a playlist, and the
