@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
 import { clipIdOf, END_CARD_ID, planSequenceItems, renderedTimeOf, replayId, resolveProject, type PlanGame } from "../highlight-export-plan";
-import { addClip, clipLevel, createProject, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
+import { addClip, clipLevel, createProject, customClip, setGraphic, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
@@ -36,6 +36,38 @@ const ctx = (games: Map<string, PlanGame> = new Map([["m1", game]])) => ({
   candidateOf: (k: string) => candidates.find((c) => c.key === k),
   player: { name: "Probe Player", number: "7" },
   endCard: { line: "Clipped automatically with", seconds: 2 },
+});
+
+describe("the graphic on each clip", () => {
+  const overlays = (doc: HighlightProjectDoc) =>
+    resolveProject(doc, ctx()).segments.flatMap((s) => (s.kind === "clip" ? [s.overlay?.kind ?? "none"] : []));
+
+  it("follows the kind until the user picks one, clip by clip", () => {
+    let doc = project("game_recap");
+    const ids = doc.items.map((i) => i.id);
+    expect(overlays(doc)).toEqual(["hook", ...Array(ids.length - 1).fill("label")]);
+    // Name and stats on the third clip as well, nothing on the first: the second keeps its label.
+    doc = setGraphic(setGraphic(doc, ids[2], "hook"), ids[0], "none");
+    expect(overlays(doc).slice(0, 3)).toEqual(["none", "label", "hook"]);
+    // Back to the kind's choice.
+    expect(overlays(setGraphic(doc, ids[0], null))[0]).toBe("hook");
+  });
+
+  it("puts name and stats on a clip cut by hand, never a play label (it has no play)", () => {
+    const base = project("single_play");
+    const cut = customClip("m1", 130, 136, null, "cut1");
+    const doc = addClip(base, cut);
+    expect(overlays(setGraphic(doc, "cut1", "label")).at(-1)).toBe("none");
+    const hooked = resolveProject(setGraphic(doc, "cut1", "hook"), ctx()).segments.find((s) => s.kind === "clip" && s.itemId === "cut1");
+    expect(hooked).toMatchObject({ overlay: { kind: "hook", line: "9 pts" } });
+    expect(hooked?.kind === "clip" && hooked.overlay?.kind === "hook" && hooked.overlay.who).toMatch(/^#7 Probe Player/);
+  });
+
+  it("reads an older document's hidden label as none", () => {
+    const doc = project("game_recap");
+    const first = doc.items[0] as HighlightClipItem;
+    expect(overlays({ ...doc, items: [{ ...first, hideAuto: true }, ...doc.items.slice(1)] })[0]).toBe("none");
+  });
 });
 
 describe("cards in the plan", () => {

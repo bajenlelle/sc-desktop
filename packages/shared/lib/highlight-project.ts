@@ -80,6 +80,9 @@ export interface ClipText {
   pos: "top" | "middle" | "lower";
 }
 
+/** The graphic over a clip: the play's label ("Q1 05:43 ● 2PT made 13–15"), the hook (name and stats), or none. */
+export type ClipGraphic = "none" | "label" | "hook";
+
 export interface HighlightClipItem {
   kind: "clip";
   id: string;
@@ -93,8 +96,10 @@ export interface HighlightClipItem {
   drawings?: ClipDrawing[];
   replay?: { from: number; to: number; rate: SlowRate };
   texts?: ClipText[];
-  /** The kind's own hook or label left off this clip. */
+  /** The kind's own hook or label left off this clip (older documents; `graphic` "none" now). */
   hideAuto?: boolean;
+  /** What's drawn over the clip: the play's label, the player's name and stats, or nothing. Left out: the kind's choice. */
+  graphic?: ClipGraphic;
   /** 0..1, 1 when left out. */
   volume?: number;
   muted?: boolean;
@@ -356,6 +361,15 @@ export function setHideAuto(doc: HighlightProjectDoc, id: string, hide: boolean)
 }
 
 /** How much of the game's sound is left under a song when the user lowers it. */
+/** The clip's graphic chosen by the user (null: back to the kind's choice). */
+export function setGraphic(doc: HighlightProjectDoc, id: string, graphic: ClipGraphic | null): HighlightProjectDoc {
+  return mapClip(doc, id, (c) => {
+    if ((c.graphic ?? null) === graphic && !c.hideAuto) return c;
+    const { hideAuto: _h, graphic: _g, ...rest } = c;
+    return graphic ? { ...rest, graphic } : rest;
+  });
+}
+
 export const DUCKED_GAME = 0.35;
 
 /** A clip's sound in the video: muted, or the game's level times its own, lowered under a song when asked. */

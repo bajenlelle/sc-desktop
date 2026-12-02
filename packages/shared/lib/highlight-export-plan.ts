@@ -14,7 +14,7 @@ import type { ClipDrawing } from "./clip-drawing";
 import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
-import { clipKeyframes, clipLevel, type ClipText, type HighlightCard, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
+import { clipKeyframes, clipLevel, type ClipGraphic, type ClipText, type HighlightCard, type HighlightClipItem, type HighlightFormat, type HighlightPreset, type HighlightProjectDoc } from "./highlight-project";
 import { hookOverlay, labelOverlay, type HighlightOverlay, type HookGame } from "./highlight-render";
 import type { SequenceItem } from "./highlight-sequence";
 
@@ -164,14 +164,17 @@ export function resolveProject(
     }
     if (!(item.out > item.in)) continue;
     const candidate = item.source.playKey ? ctx.candidateOf(item.source.playKey) : undefined;
-    let overlay: HighlightOverlay | null = null;
+    // The kind's choice: the hook on its first play, labels on the rest (by the kind's rules); the user's own wins.
+    let byKind: ClipGraphic = "none";
     if (candidate) {
-      if (rules.hook && !hooked) overlay = hookOverlay(candidate, game, ctx.player);
-      else if (rules.labels) overlay = labelOverlay(candidate);
+      byKind = rules.hook && !hooked ? "hook" : rules.labels ? "label" : "none";
       hooked = true;
     }
-    // The user's own words for the hook or the label, or neither on this clip.
-    if (overlay && item.hideAuto) overlay = null;
+    const graphic: ClipGraphic = item.graphic ?? (item.hideAuto ? "none" : byKind);
+    let overlay: HighlightOverlay | null = null;
+    if (graphic === "hook") overlay = hookOverlay(candidate, game, ctx.player);
+    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate);
+    // The user's own words for the hook or the label.
     const own = (item.texts ?? []).find((x) => (overlay?.kind === "hook" ? x.role === "hook" : x.role === "label"));
     if (overlay && own?.text.trim()) {
       overlay = overlay.kind === "hook" ? { ...overlay, line: own.text.trim(), who: own.sub?.trim() || overlay.who } : { ...overlay, play: own.text.trim() };

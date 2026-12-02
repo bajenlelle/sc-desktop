@@ -52,8 +52,8 @@ export function finalScore(events: PlayByPlayEvent[]): string | null {
 const firstWord = (team: string) => team.split(" ")[0];
 
 /** The hook: the player's line, and who they are with the game's result. */
-export function hookOverlay(c: HighlightCandidate, game: HookGame, player: { name: string; number: string | null }): HighlightOverlay {
-  const who = `${player.number ? `#${player.number} ` : ""}${player.name || playerName(c.anchor)}`;
+export function hookOverlay(c: HighlightCandidate | undefined, game: HookGame, player: { name: string; number: string | null }): HighlightOverlay {
+  const who = `${player.number ? `#${player.number} ` : ""}${player.name || (c ? playerName(c.anchor) : "")}`;
   return { kind: "hook", line: game.line, who: [who, `${firstWord(game.homeTeam)} ${game.finalScore ?? "–"} ${firstWord(game.awayTeam)}`].join(" · ") };
 }
 

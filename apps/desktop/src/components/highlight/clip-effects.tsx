@@ -10,10 +10,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { clampSlowLength, slowAtPlayhead, SLOW_STEP, type SlowRate, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
-import type { ClipText, HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
+import type { ClipGraphic, ClipText, HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
 import type { HighlightOverlay } from "@scoutable/shared/lib/highlight-render";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PopUpButton, type PopUpOption } from "@/components/ui/pop-up-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
 import { Switch } from "@/components/ui/switch";
@@ -140,18 +141,23 @@ const POSITIONS: { value: ClipText["pos"]; label: string }[] = [
   { value: "lower", label: "Lower" },
 ];
 
+
 export function TextSection({
   clip,
-  auto,
+  graphics,
   playheadAt,
-  onHideAuto,
+  onGraphic,
   onTexts,
 }: {
   clip: HighlightClipItem;
-  /** The kind's own hook or label on this clip, as it would show; null when the kind puts none here. */
-  auto: HighlightOverlay | null;
+  /** The clip's graphic now, and how the label and the name and stats would read; the label is null without a play. */
+  graphics: {
+    graphic: ClipGraphic;
+    hook: Extract<HighlightOverlay, { kind: "hook" }> | null;
+    label: Extract<HighlightOverlay, { kind: "label" }> | null;
+  } | null;
   playheadAt: () => number | null;
-  onHideAuto: (hide: boolean) => void;
+  onGraphic: (graphic: ClipGraphic) => void;
   onTexts: (texts: ClipText[]) => void;
 }) {
   const texts = clip.texts ?? [];
@@ -163,22 +169,32 @@ export function TextSection({
   };
   const free = texts.filter((x) => x.role === "text");
   const change = (t: ClipText, patch: Partial<ClipText>) => onTexts(texts.map((x) => (x.id === t.id ? { ...x, ...patch } : x)));
+  const choices: PopUpOption<ClipGraphic>[] = [
+    { value: "none", label: "None", description: "Only your own text" },
+    {
+      value: "label",
+      label: "Play label",
+      description: graphics?.label ? [graphics.label.clock, graphics.label.play, graphics.label.score].filter(Boolean).join(" · ") : "This clip has no play",
+      disabled: !graphics?.label,
+    },
+    { value: "hook", label: "Name and stats", description: graphics?.hook?.line || "The player and the game" },
+  ];
   return (
     <Section title="Text">
-      {auto && (
+      {graphics && (
         <>
-          <label className="flex items-center justify-between gap-2 text-sm">
-            {auto.kind === "hook" ? "Name and stats" : "Play label"}
-            <Switch checked={!clip.hideAuto} onCheckedChange={(on) => onHideAuto(!on)} aria-label={auto.kind === "hook" ? "Show name and stats" : "Show play label"} />
-          </label>
-          {!clip.hideAuto && auto.kind === "hook" && (
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <span>On the clip</span>
+            <PopUpButton aria-label="Graphic on the clip" value={graphics.graphic} onValueChange={onGraphic} options={choices} variant="field" size="sm" align="end" />
+          </div>
+          {graphics.graphic === "hook" && graphics.hook && (
             <>
-              <CommitInput label="Big line" value={own("hook")?.text ?? ""} placeholder={auto.line} onCommit={(v) => setOwn("hook", { text: v })} />
-              <CommitInput label="Small line" value={own("hook")?.sub ?? ""} placeholder={auto.who} onCommit={(v) => setOwn("hook", { sub: v })} />
+              <CommitInput label="Big line" value={own("hook")?.text ?? ""} placeholder={graphics.hook.line} onCommit={(v) => setOwn("hook", { text: v })} />
+              <CommitInput label="Small line" value={own("hook")?.sub ?? ""} placeholder={graphics.hook.who} onCommit={(v) => setOwn("hook", { sub: v })} />
             </>
           )}
-          {!clip.hideAuto && auto.kind === "label" && (
-            <CommitInput label="Play" value={own("label")?.text ?? ""} placeholder={auto.play} onCommit={(v) => setOwn("label", { text: v })} />
+          {graphics.graphic === "label" && graphics.label && (
+            <CommitInput label="Play" value={own("label")?.text ?? ""} placeholder={graphics.label.play} onCommit={(v) => setOwn("label", { text: v })} />
           )}
         </>
       )}
