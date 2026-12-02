@@ -3,8 +3,9 @@
  *
  * A press anywhere on the picture puts the window's centre there: it glides there (a short spring, none with reduced
  * motion) and keeps following the pointer until it's let go, which saves it at the playhead. A press on the window
- * itself drags it from where it was grabbed. While recording, the window follows the pointer while the button is
- * held and shows the path otherwise.
+ * itself drags it from where it was grabbed. Recording works the same way while the button is held: a press on the
+ * window drags it from where it was grabbed (no jump), a press beside it glides it there and drags on from there; let
+ * go and it shows the path again.
  *
  * Positions are written outside React every display frame (timeupdate is ~4 Hz in WKWebView); everything is plain
  * divs, nothing canvas-backed over the video.
@@ -24,6 +25,10 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
   const shown = useRef(0.5);
   const glide = useRef<AnimationPlaybackControls | null>(null);
   const grab = useRef<{ pointerId: number; x: number; cx: number; moved: boolean } | null>(null);
+  /** While recording: the window's centre the drag starts from (gliding when pressed beside it), and the pointer's move since. */
+  const recBase = useRef(0.5);
+  const recX = useRef(0);
+  const recDx = useRef(0);
   const editorRef = useRef(editor);
   editorRef.current = editor;
 
@@ -71,16 +76,35 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
     const ed = editorRef.current;
-    if (ed.recording) {
-      ed.pointer.current = { held: true, cx: fracOf(e.clientX) };
-      return;
-    }
-    if (ed.clock.playing()) ed.clock.pause();
     glide.current?.stop();
     const w = containerRef.current!.clientWidth;
     const winW = ed.windowFrac() * w;
     const at = fracOf(e.clientX);
     const inside = Math.abs(at - shown.current) * w <= winW / 2;
+    if (ed.recording) {
+      // Grabbed: the window moves from where it is. Beside it: it glides there, and the drag goes on from there.
+      recX.current = e.clientX;
+      recDx.current = 0;
+      recBase.current = shown.current;
+      ed.pointer.current = { held: true, cx: shown.current };
+      if (!inside) {
+        const target = ed.clamp(at);
+        if (reduced) {
+          recBase.current = target;
+          ed.pointer.current.cx = target;
+        } else {
+          glide.current = animate(shown.current, target, {
+            ...springs.snappy,
+            onUpdate: (v) => {
+              recBase.current = v;
+              if (ed.pointer.current.held) ed.pointer.current.cx = v + recDx.current;
+            },
+          });
+        }
+      }
+      return;
+    }
+    if (ed.clock.playing()) ed.clock.pause();
     if (inside) {
       grab.current = { pointerId: e.pointerId, x: e.clientX, cx: shown.current, moved: false };
       ed.live.current = shown.current;
@@ -106,7 +130,9 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const ed = editorRef.current;
     if (ed.recording) {
-      if (ed.pointer.current.held) ed.pointer.current.cx = fracOf(e.clientX);
+      if (!ed.pointer.current.held) return;
+      recDx.current = (e.clientX - recX.current) / Math.max(1, containerRef.current!.clientWidth);
+      ed.pointer.current.cx = recBase.current + recDx.current;
       return;
     }
     const g = grab.current;
@@ -122,6 +148,7 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
     const ed = editorRef.current;
     if (ed.recording) {
       ed.pointer.current.held = false;
+      glide.current?.stop();
       return;
     }
     const g = grab.current;
@@ -147,7 +174,7 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
   return (
     <div
       ref={containerRef}
-      className={cn("absolute inset-0 z-[5] cursor-crosshair touch-none overflow-hidden select-none", editor.recording && "cursor-none")}
+      className="absolute inset-0 z-[5] cursor-crosshair touch-none overflow-hidden select-none"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -159,10 +186,7 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
       <div ref={rightRef} className={cn("pointer-events-none absolute inset-y-0 right-0", mask)} />
       <div
         ref={windowRef}
-        className={cn(
-          "group/window absolute inset-y-0 cursor-grab active:cursor-grabbing",
-          editor.recording && "cursor-none",
-        )}
+        className="group/window absolute inset-y-0 cursor-grab active:cursor-grabbing"
         data-framing-window
       >
         {!dimmed && (

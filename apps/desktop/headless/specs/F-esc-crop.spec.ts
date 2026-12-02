@@ -119,10 +119,18 @@ test("Esc leaves the vertical crop and only that", { tag: "@alone" }, async ({ p
   // Record: hold the button over the picture and move; the pass is saved as points.
   await page.keyboard.press("r");
   await expect(overlay).toHaveAttribute("data-recording", "true");
-  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+  // Grabbed near its left edge: the window moves with the pointer from there, it doesn't jump to it.
+  const win = page.locator("[data-framing-window]");
+  const before = (await win.boundingBox())!;
+  const grabX = before.x + 8;
+  await page.mouse.move(grabX, box.y + box.height * 0.5);
   await page.mouse.down();
+  await page.mouse.move(grabX + 4, box.y + box.height * 0.5);
+  await page.waitForTimeout(120);
+  const grabbed = (await win.boundingBox())!;
+  expect(Math.abs(grabbed.x - (before.x + 4)), "no jump on grabbing").toBeLessThan(6);
   for (let i = 0; i <= 20; i++) {
-    await page.mouse.move(box.x + box.width * (0.3 + i * 0.02), box.y + box.height * 0.5);
+    await page.mouse.move(grabX - i * box.width * 0.015, box.y + box.height * 0.5);
     await page.waitForTimeout(60);
   }
   // Still held: the stretch being written shows on the lane, with the points it is making.
