@@ -374,6 +374,12 @@ export function useFramingEditor({
           e.preventDefault();
           toggleRecord();
           return;
+        case "Enter":
+          // Every change is saved as it's made: Enter is Done (and ends a recording, keeping it).
+          e.preventDefault();
+          if (recordingRef.current) finish(true);
+          else onExit?.();
+          return;
         case "Escape":
           e.preventDefault();
           if (recordingRef.current) cancelRecord();

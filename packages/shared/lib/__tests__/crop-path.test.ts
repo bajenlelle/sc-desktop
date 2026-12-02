@@ -260,6 +260,19 @@ describe("recordPass", () => {
     expect(out.length).toBeLessThanOrEqual(17);
   });
 
+  it("latch: where the window is let go it stays, until a point set before (then it eases there)", () => {
+    // Dragged from 0.5 to 0.8 between 12 and 14, let go: nothing set later, so 0.8 to the end.
+    const out = recordPass([kf(10, 0.5)], pass(10, 20, (t) => t >= 12 && t <= 14, (t) => 0.5 + 0.15 * (t - 12)), clip);
+    expect(cxAt(out, 14)).toBeCloseTo(0.8, 2);
+    expect(cxAt(out, 16)).toBeCloseTo(0.8, 2);
+    expect(cxAt(out, 20)).toBeCloseTo(0.8, 2);
+    // A point set before at 18 is kept: from the drop it eases there, never past either.
+    const later = recordPass([kf(10, 0.5), kf(18, 0.3)], pass(10, 20, (t) => t >= 12 && t <= 14, () => 0.8), clip);
+    expect(cxAt(later, 14.05)).toBeCloseTo(0.8, 2);
+    expect(later).toContainEqual(kf(18, 0.3));
+    for (let t = 14; t <= 18; t += 0.25) expect(cxAt(later, t)).toBeLessThanOrEqual(0.8 + 1e-6);
+  });
+
   it("does nothing when nothing was held", () => {
     const old = [kf(10, 0.3), kf(20, 0.6)];
     expect(recordPass(old, pass(10, 20, () => false, () => 0.9), clip)).toEqual(old);
