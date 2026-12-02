@@ -251,6 +251,9 @@ export function MenuHandler() {
         case "show-clip-in-game":
           window.dispatchEvent(new CustomEvent("menu-show-clip-in-game"));
           break;
+        case "open-help":
+          navigate("/help");
+          break;
         case "send-feedback":
           window.dispatchEvent(new CustomEvent("menu-send-feedback"));
           break;

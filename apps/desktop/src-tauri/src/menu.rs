@@ -316,10 +316,15 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     window_menu.set_as_windows_menu_for_nsapp()?;
 
     // -- Help ---------------------------------------------------------------
+    // The help center (pages/help.tsx) first, as a Mac app's own help is. No
+    // key: ⇧⌘/ is the system's, it searches this menu.
+    let open_help = item("open-help", "Scoutable Help", None)?;
     let send_feedback = item("send-feedback", "Send Feedback…", None)?;
     let whats_new = item("whats-new", "What’s New in Scoutable", None)?;
     let open_website = item("open-website", "Scoutable Website", None)?;
     let help_menu = SubmenuBuilder::new(app, "Help")
+        .item(&open_help)
+        .separator()
         .item(&send_feedback)
         .separator()
         .item(&whats_new)
