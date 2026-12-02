@@ -111,9 +111,9 @@ export function ClipInspector({
               The shot may be outside this clip. Check the game's sync.
             </p>
           )}
-          <p className="text-xs text-muted-foreground">Drag the picture to move the window at that moment.</p>
+          <p className="text-xs text-muted-foreground">Drag the picture to move the window at that moment, or edit the framing over the whole picture.</p>
           <div className="flex flex-wrap gap-1.5">
-            <Button variant="outline" size="xs" onClick={onFullFrame}><Maximize2 />Full frame</Button>
+            <Button variant="outline" size="xs" onClick={onFullFrame}><Maximize2 />Edit framing</Button>
             {clip.crop.mode !== "centre" && clip.crop.mode !== "pending" && <Button variant="outline" size="xs" onClick={onCentre}>Centre</Button>}
             {canFrame && !framing && clip.crop.mode !== "auto" && clip.crop.mode !== "pending" && (
               <Button variant="outline" size="xs" onClick={onFrameAgain}><RotateCcw />Follow me</Button>

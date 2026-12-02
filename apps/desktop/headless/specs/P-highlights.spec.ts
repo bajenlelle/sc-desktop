@@ -549,3 +549,52 @@ test("highlights: a recruiting tape opens on an intro card, takes a text card, r
   await expect.poll(() => doc().format, { timeout: 10_000 }).toBe("16:9");
   expect(framed(), "no framing calls").toBe(0);
 });
+
+test("highlights: framing a clip over the whole picture: click to place, Start, a point removed and undone", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  type Item = { id: string; in: number; out: number; crop: { mode: string; keyframes?: Array<{ t: number; cx: number }> } };
+  const stored = () => ([...store.rows.values()][0]?.content as unknown as { items: Item[] }).items;
+  const first = tiles(page).first();
+  const id = (await first.getAttribute("data-clip-id"))!;
+  const item = () => stored().find((i) => i.id === id)!;
+
+  // The Follow lane opens the clip's framing over the whole picture.
+  await first.locator("[data-follow]").click();
+  const overlay = page.locator("[data-framing-overlay]");
+  await expect(overlay).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('[data-stage-format="16:9"]')).toBeVisible();
+
+  // End, then a click on the left: one point, at the clip's end, for the whole clip.
+  const box = (await overlay.boundingBox())!;
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.15, box.y + box.height * 0.5);
+  await expect.poll(() => item().crop.keyframes?.length ?? 0, { message: "the window is saved", timeout: 10_000 }).toBe(1);
+  expect(item().crop.mode).toBe("manual");
+  expect(item().crop.keyframes![0].cx).toBeLessThan(0.4);
+
+  // Start, then a click on the right: a pan from the clip's first frame.
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.85, box.y + box.height * 0.5);
+  await expect.poll(() => item().crop.keyframes?.length ?? 0, { timeout: 10_000 }).toBe(2);
+  expect(item().crop.keyframes![0].t).toBeCloseTo(item().in, 3);
+  await expect(page.locator("[data-framing-point]")).toHaveCount(2);
+  await page.waitForTimeout(400);
+  await shot(page, name("framing"));
+
+  // A point selected on the lane and removed; ⌘Z (the project's own undo) brings it back.
+  await page.locator("[data-framing-point]").first().click();
+  await page.keyboard.press("Delete");
+  await expect.poll(() => item().crop.keyframes?.length ?? 0, { timeout: 10_000 }).toBe(1);
+  await page.keyboard.press("Meta+z");
+  await expect.poll(() => item().crop.keyframes?.length ?? 0, { timeout: 10_000 }).toBe(2);
+
+  // Done: back to the 9:16 video.
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(overlay).toHaveCount(0);
+  await expect(page.locator('[data-stage-format="9:16"]')).toBeVisible();
+  expect(framed(), "nothing was sent to be framed").toBe(0);
+});

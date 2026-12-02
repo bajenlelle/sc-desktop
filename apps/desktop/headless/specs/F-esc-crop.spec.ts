@@ -1,6 +1,8 @@
 /**
  * Fix round, change 3: Esc leaves the vertical (9:16) crop in the editor and
- * does nothing else. Makes "headless-<port>-<slot> crop" with one clip from the
+ * does nothing else. Easy framing (2026-12-02): a click on the picture puts the
+ * window there, the Start button and a point on the lane are edited, and a
+ * pass recorded by hand is saved. Makes "headless-<port>-<slot> crop" with one clip from the
  * first minute and a half of a game's footage, links that game to the test
  * video through the player's Locate file… (the crop sits on a playing clip),
  * and puts both back afterwards.
@@ -81,6 +83,52 @@ test("Esc leaves the vertical crop and only that", { tag: "@alone" }, async ({ p
   const preview = page.getByRole("button", { name: "Preview", exact: true });
   await expect(preview).toBeVisible();
   await shot(page, name("crop-on"));
+
+  // At the clip's end, a click on the left of the picture: the window goes there, for the whole clip.
+  const eventIdStr = keys[0].slice(keys[0].lastIndexOf(":") + 1);
+  type ClipRow = { crop_keyframes: Array<{ t: number; cx: number }> | null };
+  const stored = async () =>
+    (await selectRows<ClipRow>(page, "playlist_clips", "crop_keyframes", { match_id: matchId, event_id: Number(eventIdStr) }))
+      .map((r) => r.crop_keyframes ?? [])
+      .find((k) => k.length > 0) ?? [];
+  const overlay = page.locator("[data-framing-overlay]");
+  await expect(overlay).toBeVisible();
+  const box = (await overlay.boundingBox())!;
+  await page.getByRole("button", { name: "End", exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.2, box.y + box.height * 0.5);
+  await expect.poll(async () => (await stored()).length, { message: "the window is saved", timeout: 10_000 }).toBe(1);
+  expect((await stored())[0].cx).toBeLessThan(0.4);
+
+  // Start: the playhead on the clip's first frame; a click on the right there makes a pan from the clip's start.
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  await page.mouse.click(box.x + box.width * 0.85, box.y + box.height * 0.5);
+  await expect.poll(async () => (await stored()).length, { timeout: 10_000 }).toBe(2);
+  const pan = await stored();
+  expect(pan[0].cx).toBeGreaterThan(0.6);
+  await expect(page.locator("[data-framing-point]")).toHaveCount(2);
+  await shot(page, name("framing"));
+
+  // Select the first point on the lane and remove it with Delete.
+  await page.locator("[data-framing-point]").first().click();
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => (await stored()).length, { timeout: 10_000 }).toBe(1);
+  // ⌘Z brings it back.
+  await page.keyboard.press("Meta+z");
+  await expect.poll(async () => (await stored()).length, { timeout: 10_000 }).toBe(2);
+
+  // Record: hold the button over the picture and move; the pass is saved as points.
+  await page.keyboard.press("r");
+  await expect(overlay).toHaveAttribute("data-recording", "true");
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+  await page.mouse.down();
+  for (let i = 0; i <= 20; i++) {
+    await page.mouse.move(box.x + box.width * (0.3 + i * 0.02), box.y + box.height * 0.5);
+    await page.waitForTimeout(60);
+  }
+  await page.mouse.up();
+  await page.keyboard.press("r");
+  await expect(overlay).not.toHaveAttribute("data-recording", "true");
+  await expect.poll(async () => (await stored()).length, { message: "the recorded pass is saved", timeout: 10_000 }).toBeGreaterThan(2);
 
   // Esc: the normal stage is back; the clip stays on the stage, the bar stays.
   await page.keyboard.press("Escape");

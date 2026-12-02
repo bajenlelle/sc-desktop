@@ -70,6 +70,7 @@ export function Timeline({
   inactive = false,
   music = null,
   onSelect,
+  onFraming,
   onReorder,
   onTrim,
   onSplit,
@@ -93,6 +94,8 @@ export function Timeline({
   /** The song under the video: a row of its own under the clips. */
   music?: { name: string; seconds: number } | null;
   onSelect: (id: string) => void;
+  /** Open a clip's framing (its Follow lane was clicked). */
+  onFraming?: (id: string) => void;
   onReorder: (ids: string[]) => void;
   onTrim: (id: string, ends: { in?: number; out?: number }) => void;
   onSplit: () => void;
@@ -332,6 +335,7 @@ export function Timeline({
                     }}
                     onDragStart={() => { dragging.current = true; }}
                     onDragEnd={dragEnd}
+                    onFraming={onFraming ? () => onFraming(id) : undefined}
                     onClick={(offsetSeconds) => {
                       if (dragging.current) return;
                       onSelect(id);
@@ -397,6 +401,7 @@ export function Timeline({
 }
 
 function TimelineClip({
+  onFraming,
   clip,
   replaySeconds,
   pps,
@@ -439,6 +444,7 @@ function TimelineClip({
   onDoubleClick: () => void;
   onTrimMove: (t: Trim) => void;
   onTrimEnd: (t: Trim | null) => void;
+  onFraming?: () => void;
 }) {
   const controls = useDragControls();
   const file = match?.videoUrl && !missing ? match.videoUrl : null;
@@ -587,7 +593,7 @@ function TimelineClip({
             </div>
           ))}
         </div>
-        {vertical && <FollowLane clip={clip} framing={framing} xOf={xOf} onClick={() => onClick(0)} />}
+        {vertical && <FollowLane clip={clip} framing={framing} xOf={xOf} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
       </div>
       {replayW > 0 && (
         <div
@@ -697,6 +703,7 @@ function FollowLane({ clip, framing, xOf, onClick }: {
       tabIndex={-1}
       onClick={onClick}
       aria-label={`Window: ${label}`}
+      title="Edit framing"
       className={cn("relative shrink-0 overflow-hidden rounded text-left text-[10px] font-medium leading-[18px]", tone)}
       style={{ height: LANE_H, marginTop: LANE_GAP }}
       data-follow={crop.mode}

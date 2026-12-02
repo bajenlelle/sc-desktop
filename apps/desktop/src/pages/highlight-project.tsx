@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 import { MoreHorizontal, Redo2, Smartphone, Sparkles, Undo2 } from "lucide-react";
-import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { placeAt, thinPoints, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
@@ -53,7 +53,9 @@ import {
 import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
 import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
 import { highlightWatermark } from "@scoutable/shared/lib/player-access";
-import { upsertKeyframe } from "@/components/crop-editor";
+import { FramingBar } from "@/components/framing/framing-bar";
+import { FramingOverlay } from "@/components/framing/framing-overlay";
+import { useFramingEditor, type FramingClock } from "@/components/framing/use-framing-editor";
 import { EmptyState } from "@/components/empty-state";
 import { DrawBar } from "@/components/editor/draw-bar";
 import { DrawOverlay } from "@/components/editor/draw-overlay";
@@ -159,11 +161,25 @@ export function HighlightProjectPage() {
     () => (cutFile && cutDuration ? buildSequence([{ kind: "clip", id: "source", file: cutFile, in: 0, out: cutDuration }]) : null),
     [cutFile, cutDuration],
   );
-  const sequence = cutSequence ?? projectSequence;
+  // Framing one clip: its own stretch of its game, nothing slowed or held, so the picture's second is the clip's.
+  const [framingId, setFramingId] = useState<string | null>(null);
+  const framingClip = framingId ? clipById.get(framingId) : undefined;
+  const framingFile = framingClip ? (matchById.get(framingClip.source.matchId)?.videoUrl ?? null) : null;
+  const framingIn = framingClip?.in;
+  const framingOut = framingClip?.out;
+  const framingSequence = useMemo(
+    () =>
+      framingId && framingFile && framingIn !== undefined && framingOut !== undefined
+        ? buildSequence([{ kind: "clip", id: framingId, file: framingFile, in: framingIn, out: framingOut }])
+        : null,
+    [framingId, framingFile, framingIn, framingOut],
+  );
+  const sequence = cutSequence ?? framingSequence ?? projectSequence;
   const { player, videos, snapshot } = useSequencePlayer(sequence);
-  const stillOf = useBridgeStills(projectSequence, !cutting);
-  usePreviewSound(player, snapshot, plan, !cutting);
-  const bridgeStill = snapshot.bridge && !cutting ? stillOf(snapshot.bridge.file, snapshot.bridge.at) : null;
+  const aside = !!cutting || !!framingSequence;
+  const stillOf = useBridgeStills(projectSequence, !aside);
+  usePreviewSound(player, snapshot, plan, !aside);
+  const bridgeStill = snapshot.bridge && !aside ? stillOf(snapshot.bridge.file, snapshot.bridge.at) : null;
 
   // Into a game to cut from it: at the chosen second, once its sequence is the player's.
   const cutStart = cutting?.start;
@@ -206,13 +222,13 @@ export function HighlightProjectPage() {
         const id = player.getSnapshot().itemId;
         const t = player.pictureTime();
         const clip = id ? clipById.get(clipIdOf(id)) : undefined;
-        live.current = clip && t !== null ? { itemId: clip.id, t, base: clipKeyframes(clip), kfs: upsertKeyframe(clipKeyframes(clip), t, cx) } : null;
+        live.current = clip && t !== null ? { itemId: clip.id, t, base: clipKeyframes(clip), kfs: placeAt(clipKeyframes(clip), t, cx).keyframes } : null;
         if (clip) setSelected(clip.id);
         return;
       }
       const l = live.current;
       if (!l) return;
-      l.kfs = upsertKeyframe(l.base, l.t, cx);
+      l.kfs = placeAt(l.base, l.t, cx).keyframes;
       if (phase === "end") {
         const kfs = l.kfs;
         p.edit("Move the window", (d) => setCrop(d, l.itemId, { mode: "manual", keyframes: kfs }));
@@ -222,16 +238,78 @@ export function HighlightProjectPage() {
     },
     [player, clipById, p],
   );
-  const commitKeyframe = useCallback(
-    (t: number, cx: number) => {
-      const id = player.getSnapshot().itemId;
-      const clip = id ? clipById.get(clipIdOf(id)) : undefined;
-      if (!clip) return;
-      p.edit("Move the window", (d) => setCrop(d, clip.id, { mode: "manual", keyframes: upsertKeyframe(clipKeyframes(clip), t, cx) }));
-      trackEvent("highlight_crop_adjusted", { how: "full_frame" });
-    },
-    [player, clipById, p],
+  // The framing editor (components/framing) on the clip being framed, in its own stretch of the game.
+  const framingAt = useRef<number | null>(null);
+  const framingClock = useMemo<FramingClock>(
+    () => ({
+      video: () => player.video(),
+      time: () => player.pictureTime() ?? (framingIn ?? 0) + player.time(),
+      seek: (t) => player.seek(t - (framingIn ?? 0)),
+      play: () => player.play(),
+      pause: () => player.pause(),
+      playing: () => player.getSnapshot().playing,
+      setRate: (r) => player.setRateScale(r),
+    }),
+    [player, framingIn],
   );
+  // An automatic path is shown (and edited) as its few points that matter.
+  const framingKeyframes = useMemo(() => {
+    if (!framingClip) return undefined;
+    const kfs = clipKeyframes(framingClip);
+    return framingClip.crop.mode === "auto" ? thinPoints(kfs, 0.008) : kfs;
+  }, [framingClip]);
+  const closeFraming = useCallback(() => {
+    const id = framingId;
+    setFramingId(null);
+    setFullFrame(false);
+    player.setRateScale(1);
+    if (id) {
+      const range = projectSequence.itemRange.get(id);
+      if (range) window.setTimeout(() => player.seek(range[0]), 0);
+    }
+  }, [framingId, player, projectSequence]);
+  const framer = useFramingEditor({
+    keyframes: framingKeyframes,
+    clip: { start: framingIn ?? 0, end: framingOut ?? 0 },
+    clock: framingClock,
+    onChange: (kfs, label) => {
+      if (!framingId) return;
+      p.edit(label, (d) => setCrop(d, framingId, kfs ? { mode: "manual", keyframes: kfs } : { mode: "centre" }));
+      trackEvent("highlight_crop_adjusted", { how: label === "Record the window" ? "record" : "framing" });
+    },
+    undo: () => p.undo(),
+    redo: () => p.redo(),
+    onExit: closeFraming,
+    active: !!framingSequence,
+  });
+  /** Frame a clip over the whole picture, at the second on screen when it's in that clip. */
+  const openFraming = useCallback(
+    (id: string) => {
+      const clip = clipById.get(id);
+      if (!clip || !matchById.get(clip.source.matchId)?.videoUrl) return;
+      const t = player.getSnapshot().itemId && clipIdOf(player.getSnapshot().itemId!) === id ? player.pictureTime() : null;
+      framingAt.current = t !== null && t >= clip.in && t <= clip.out ? t : clip.in;
+      player.pause();
+      setCutting(null);
+      setSelected(id);
+      setFullFrame(true);
+      setFramingId(id);
+    },
+    [clipById, matchById, player],
+  );
+  // Into the clip's stretch: at the second it was opened on, once its sequence is the player's.
+  useEffect(() => {
+    if (!framingSequence || framingAt.current === null || framingIn === undefined) return;
+    player.seek(framingAt.current - framingIn);
+    framingAt.current = null;
+  }, [player, framingSequence, framingIn]);
+  // The clip went away (undone, removed): leave.
+  useEffect(() => {
+    if (framingId && !framingClip) {
+      setFramingId(null);
+      setFullFrame(false);
+    }
+  }, [framingId, framingClip]);
 
   const select = useCallback(
     (id: string) => {
@@ -648,10 +726,7 @@ export function HighlightProjectPage() {
         canFrame={!!pl?.candidate && highlightFramingEnabled()}
         vertical={vertical}
         onTrim={(ends) => p.edit("Change the length", (d) => trimClip(d, selectedClip.id, ends))}
-        onFullFrame={() => {
-          select(selectedClip.id);
-          setFullFrame(true);
-        }}
+        onFullFrame={() => openFraming(selectedClip.id)}
         onCentre={() => p.edit("Centre the window", (d) => setCrop(d, selectedClip.id, { mode: "centre" }))}
         onFrameAgain={() => p.edit("Follow the player", (d) => setCrop(d, selectedClip.id, { mode: "pending" }))}
         onDuplicate={() => duplicate(selectedClip.id)}
@@ -727,14 +802,27 @@ export function HighlightProjectPage() {
             sequence={sequence}
             format={cutting ? "16:9" : doc.format === "16:9" ? "16:9" : "9:16"}
             fullFrame={fullFrame && !cutting}
-            onFullFrame={cutting ? undefined : setFullFrame}
+            onFullFrame={
+              cutting || draw.session
+                ? undefined
+                : (on) => {
+                    if (!on) closeFraming();
+                    else {
+                      const at = snapshot.itemId ? clipIdOf(snapshot.itemId) : selected;
+                      const clip = (at && clipById.get(at)) || (selected && clipById.get(selected)) || clips[0];
+                      if (clip) openFraming(clip.id);
+                    }
+                  }
+            }
             keyframesOf={keyframesOf}
             bridgeStill={bridgeStill}
-            images={cutting ? NO_IMAGES : images}
-            textImages={cutting ? NO_TEXTS : textImages}
-            holdShapes={cutting ? null : holdShapes}
+            images={aside ? NO_IMAGES : images}
+            textImages={aside ? NO_TEXTS : textImages}
+            holdShapes={aside ? null : holdShapes}
             drawOverlay={
-              draw.session ? (
+              framingSequence ? (
+                <FramingOverlay editor={framer} />
+              ) : draw.session ? (
                 <DrawOverlay
                   session={draw.session}
                   onAdd={draw.addShape}
@@ -750,12 +838,13 @@ export function HighlightProjectPage() {
                 />
               ) : undefined
             }
-            watermark={!cutting && watermark}
-            onReframe={cutting ? undefined : onReframe}
-            onCommitKeyframe={commitKeyframe}
+            watermark={!aside && watermark}
+            onReframe={aside ? undefined : onReframe}
             marks={cutting ? { from: cutting.from, to: cutting.to } : undefined}
             below={
-              draw.session ? (
+              framingSequence ? (
+                <FramingBar editor={framer} onDone={closeFraming} />
+              ) : draw.session ? (
                 <DrawBar
                   session={draw.session}
                   canUndo={draw.canUndo}
@@ -785,16 +874,17 @@ export function HighlightProjectPage() {
               sequence={projectSequence}
               player={player}
               selected={selected}
-              playing={!cutting && snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
+              playing={!aside && snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
               vertical={vertical}
               matchById={matchById}
               missingVideo={g.missingVideo}
               playOf={(k) => (k ? playByKey.get(k) : undefined)}
               framing={framing.framing}
               sourceDuration={(id) => durations.get(id)}
-              inactive={!!cutting}
+              inactive={aside}
               music={doc.music ? { name: doc.music.name, seconds: plan?.seconds ?? 0 } : null}
               onSelect={setSelected}
+              onFraming={openFraming}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
               onTrim={(id, ends) => p.edit("Trim clip", (d) => trimClip(d, id, ends))}
               onSplit={split}
