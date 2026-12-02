@@ -108,7 +108,7 @@ export function HighlightProjectPage() {
     () => new Map([...playByKey.values()].flatMap((pl) => (pl.candidate ? [[pl.key, pl.candidate] as const] : []))),
     [playByKey],
   );
-  const framing = useProjectFraming({ doc, matchById, candidateByKey, missingVideo: g.missingVideo, ready: p.settled && !g.loading, system: p.system });
+  const framing = useProjectFraming({ doc, personKey, matchById, candidateByKey, missingVideo: g.missingVideo, ready: p.settled && !g.loading, system: p.system });
 
   const clips = useMemo(() => (doc?.items ?? []).filter((i): i is HighlightClipItem => i.kind === "clip"), [doc]);
   const clipById = useMemo(() => new Map(clips.map((c) => [c.id, c])), [clips]);

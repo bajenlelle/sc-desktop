@@ -10,6 +10,8 @@
  *   and the edge snaps to the playhead and to the play's own moment.
  * - Click a block to select it with the playhead where it was clicked; double-click to zoom to it.
  * - The ruler and the empty track scrub. ⌘ or pinch zooms around the pointer; Fit shows the whole video.
+ * - In 9:16 a Follow lane under each clip says how its window moves (following the player, set by hand, centred),
+ *   with a dot where the window was set by hand. It belongs to its clip and moves with it.
  *
  * Positions are written outside React while things move (the playhead every frame); React lays out the blocks.
  */
@@ -34,6 +36,9 @@ import { cn } from "@/lib/utils";
 
 const TRACK_H = 72;
 const RULER_H = 20;
+/** The Follow lane under each clip in 9:16: how its window moves. */
+const LANE_H = 18;
+const LANE_GAP = 4;
 const PAD = 12;
 /** Footage shown beyond a clip's edges while one moves, seconds. */
 const BEYOND = 8;
@@ -216,6 +221,7 @@ export function Timeline({
   };
 
   const ticks = useMemo(() => rulerTicks(pps, duration), [pps, duration]);
+  const trackH = vertical ? TRACK_H + LANE_GAP + LANE_H : TRACK_H;
   const width = PAD * 2 + duration * pps + 80;
   const endCard = [...sequence.itemRange.entries()].find(([id]) => !byId.has(id));
   const playheadSource = () => {
@@ -250,7 +256,7 @@ export function Timeline({
               </span>
             ))}
           </div>
-          <div className="relative flex" style={{ height: TRACK_H, paddingLeft: PAD }} {...scrubHandlers}>
+          <div className="relative flex" style={{ height: trackH, paddingLeft: PAD }} {...scrubHandlers}>
             <Reorder.Group
               as="div"
               axis="x"
@@ -329,12 +335,12 @@ export function Timeline({
               })}
             </Reorder.Group>
             {endCard && (
-              <div className="ml-px flex h-full shrink-0 items-center justify-center rounded-md bg-fill-2 text-[11px] text-muted-foreground" style={{ width: (endCard[1][1] - endCard[1][0]) * pps }} title="End card">
+              <div className="ml-px flex shrink-0 items-center justify-center rounded-md bg-fill-2 text-[11px] text-muted-foreground" style={{ width: (endCard[1][1] - endCard[1][0]) * pps, height: TRACK_H }} title="End card">
                 {(endCard[1][1] - endCard[1][0]) * pps > 50 ? "End card" : ""}
               </div>
             )}
           </div>
-          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + TRACK_H }} aria-hidden>
+          <div ref={playheadRef} className={cn("pointer-events-none absolute top-0 left-0 z-20", inactive && "hidden")} style={{ height: RULER_H + trackH }} aria-hidden>
             <div className="absolute -left-[5px] top-0 size-2.5 rounded-full bg-destructive" />
             <div className="absolute left-0 top-0 h-full w-px -translate-x-1/2 bg-destructive" />
           </div>
@@ -434,7 +440,7 @@ function TimelineClip({
       whileDrag={{ scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={cn("relative h-full shrink-0 px-px", trim && "z-10")}
+      className={cn("relative flex h-full shrink-0 flex-col px-px", trim && "z-10")}
       style={{ width: w + 2, marginLeft: -shift }}
       data-clip-id={clip.id}
       data-crop={clip.crop.mode}
@@ -453,8 +459,9 @@ function TimelineClip({
           onClick((e.clientX - rect.left) / pps);
         }}
         onDoubleClick={onDoubleClick}
+        style={{ height: TRACK_H }}
         className={cn(
-          "group/clip relative h-full cursor-grab touch-none rounded-md bg-fill-2 active:cursor-grabbing",
+          "group/clip relative shrink-0 cursor-grab touch-none rounded-md bg-fill-2 active:cursor-grabbing",
           trim ? "overflow-visible" : "overflow-hidden",
           selected && "ring-2 ring-primary",
         )}
@@ -503,6 +510,49 @@ function TimelineClip({
           </div>
         ))}
       </div>
+      {vertical && <FollowLane clip={clip} framing={framing} from={a} stretch={stretch} pps={pps} onClick={() => onClick(0)} />}
     </Reorder.Item>
+  );
+}
+
+/** How the clip's window moves, in a word, and a dot where it was set by hand. */
+function FollowLane({ clip, framing, from, stretch, pps, onClick }: {
+  clip: HighlightClipItem;
+  framing: boolean;
+  from: number;
+  stretch: number;
+  pps: number;
+  onClick: () => void;
+}) {
+  const crop = clip.crop;
+  const [label, tone] = framing
+    ? ["Following…", "bg-fill-1 text-muted-foreground"]
+    : crop.mode === "auto"
+      ? crop.check || crop.shotMissing
+        ? ["Check", "bg-warning/15 text-warning"]
+        : ["Follows", "bg-primary/12 text-primary"]
+      : crop.mode === "manual"
+        ? ["Set by you", "bg-fill-2 text-foreground"]
+        : crop.mode === "pending"
+          ? ["Waiting", "bg-fill-1 text-muted-foreground"]
+          : ["Centred", "bg-fill-1 text-muted-foreground"];
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      onClick={onClick}
+      aria-label={`Window: ${label}`}
+      className={cn("relative shrink-0 overflow-hidden rounded text-left text-[10px] font-medium leading-[18px]", tone)}
+      style={{ height: LANE_H, marginTop: LANE_GAP }}
+      data-follow={crop.mode}
+    >
+      <span className="relative z-10 px-1.5">{label}</span>
+      {crop.mode === "manual" &&
+        crop.keyframes
+          .filter((k) => k.t >= from && k.t <= clip.out)
+          .map((k) => (
+            <span key={k.t} className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground/60" style={{ left: (k.t - from) * stretch * pps }} />
+          ))}
+    </button>
   );
 }

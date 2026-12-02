@@ -90,7 +90,11 @@ async function answerNative(page: Page) {
         return Promise.reject(`read_file: no such file ${String(args?.path)}`);
       }
       if (cmd === "grab_frames") {
-        const req = (args?.req ?? {}) as { at?: { kind: string; times?: number[] } };
+        const req = (args?.req ?? {}) as { at?: { kind: string; times?: number[] }; output?: { kind: string } };
+        // The fingerprint's 9×8 grey thumbnails: 72 bytes each, a different one per time.
+        if (req.output?.kind === "gray_thumb") {
+          return Promise.resolve((req.at?.times ?? []).map((t, i) => ({ t, dataBase64: btoa(String.fromCharCode(...Array.from({ length: 72 }, (_, k) => (k * 7 + i * 31) % 256))), width: 9, height: 8 })));
+        }
         return Promise.resolve((req.at?.times ?? [0]).map((t) => ({ t, dataBase64: jpeg, width: 960, height: 540 })));
       }
       return original(cmd, args, o);
@@ -115,6 +119,15 @@ async function setUp(page: Page, opts: { framing: boolean }) {
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(ANSWER) });
   });
   const store = await projectStore(page);
+  // Kept framings (find_highlight_framings, save_highlight_framing) live here too: none until one is saved.
+  const keptRows: Array<Record<string, unknown>> = [];
+  const keptSaves: Array<Record<string, unknown>> = [];
+  await page.route("**/rest/v1/rpc/find_highlight_framings", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(keptRows) }));
+  await page.route("**/rest/v1/rpc/save_highlight_framing", (route) => {
+    keptSaves.push(route.request().postDataJSON() as Record<string, unknown>);
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify("00000000-0000-4000-8000-000000000001") });
+  });
   if (opts.framing) await page.addInitScript(() => { (globalThis as { __headlessFraming?: boolean }).__headlessFraming = true; });
 
   await page.goto("/highlights");
@@ -126,14 +139,14 @@ async function setUp(page: Page, opts: { framing: boolean }) {
   await page.locator("section").filter({ has: page.getByRole("heading") }).getByRole("button").first().click();
   await expect.poll(() => savedPlayer, { message: "picking a player saves it", timeout: 15_000 }).toBe(true);
   await expect(page.getByRole("heading", { name: "Make your first highlight" })).toBeVisible({ timeout: 30_000 });
-  return { store, framed: () => framed };
+  return { store, framed: () => framed, keptRows, keptSaves };
 }
 
 const tiles = (page: Page) => page.locator("[data-clip-id]");
 
 test("highlights: a new game recap, its plays framed and saved, sent to the phone", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
-  const { store, framed } = await setUp(page, { framing: true });
+  const { store, framed, keptRows, keptSaves } = await setUp(page, { framing: true });
   await shot(page, name("new"));
 
   await page.getByRole("button", { name: "Create highlight" }).click();
@@ -176,6 +189,27 @@ test("highlights: a new game recap, its plays framed and saved, sent to the phon
   await expect.poll(reads, { message: "the saved file is what's uploaded", timeout: 15_000 }).toContain("/tmp/Probe highlight.mp4");
   expect((await exports()).length, "no second render").toBe(2);
   await page.keyboard.press("Escape");
+
+  // Every framing was kept for the recording; a new highlight after a restart takes them without a model call.
+  expect(keptSaves.length, "each framed play is kept").toBe(framed());
+  expect(keptSaves[0]).toMatchObject({ p_person_id: expect.stringMatching(/^[0-9]+$/), p_observation: { identity: "likely" } });
+  for (const k of keptSaves) {
+    keptRows.push({ event_id: k.p_event_id, window_start: k.p_window_start, window_end: k.p_window_end, observation: k.p_observation, is_mine: true, distances: [0, 0, 0, 0, 0, 0, 0, 0], duration_delta_ms: 0 });
+  }
+  const calls = framed();
+  await waitForQuiet(page);
+  await page.goto("/highlights");
+  await answerNative(page);
+  await page.getByRole("button", { name: "New highlight" }).click();
+  const dialog2 = page.getByRole("dialog", { name: "New highlight" });
+  await dialog2.locator("section").filter({ has: page.getByRole("heading") }).getByRole("button").first().click();
+  await dialog2.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  await expect(page.locator('[data-crop="pending"]')).toHaveCount(0, { timeout: 30_000 });
+  expect(await page.locator('[data-crop="auto"]').count(), "the kept framings apply").toBe(await tiles(page).count());
+  expect(framed(), "no new model call").toBe(calls);
+  await expect(page.locator('[data-follow="auto"]').first()).toHaveText(/Follows|Check/);
 });
 
 test("highlights: a highlight is saved as it's edited, comes back, undoes and is deleted", async ({ page, browserName }) => {
@@ -265,6 +299,7 @@ test("highlights: the editor selects, trims, reframes by dragging the picture, d
   await expect(tiles(page)).toHaveCount(n);
   await page.keyboard.press("Meta+z");
   await expect(tiles(page)).toHaveCount(n + 1);
+  await page.waitForTimeout(700); // the blocks settle
   await shot(page, name("editor"));
 
   // Cut a stretch of the game by hand: start and end where the playhead is, added after the selected clip.
