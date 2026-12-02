@@ -88,6 +88,8 @@ export class SequencePlayer {
   private listeners = new Set<() => void>();
   private snapshot: SequenceSnapshot;
   private readonly watchesFrames: boolean;
+  /** Everything plays this much slower or faster (recording a framing by hand at ½×); times stay true. */
+  private rateScale = 1;
 
   constructor(
     private readonly videos: HTMLVideoElement[],
@@ -123,6 +125,16 @@ export class SequencePlayer {
   };
 
   getSnapshot = () => this.snapshot;
+
+  /** Plays everything at `k` times its own speed (1 = as cut). The sequence's times are unchanged. */
+  setRateScale(k: number) {
+    if (k === this.rateScale) return;
+    const v = this.videos[this.active];
+    const own = v.playbackRate / this.rateScale;
+    this.rateScale = k;
+    v.defaultPlaybackRate = own * k;
+    v.playbackRate = own * k;
+  }
 
   /** Seconds into the whole. */
   time(): number {
@@ -319,8 +331,8 @@ export class SequencePlayer {
     const target = span.srcFrom + offset * span.rate;
     if (advancing && this.mode === "play" && offset === 0 && isSeamless(prev, span)) {
       // Straight on in the same file: only the rate may change.
-      v.defaultPlaybackRate = span.rate;
-      v.playbackRate = span.rate;
+      v.defaultPlaybackRate = span.rate * this.rateScale;
+      v.playbackRate = span.rate * this.rateScale;
       if (prev?.itemId !== span.itemId) this.measures.push({ kind: "cut", how: "seamless", itemId: span.itemId, ms: 0, firstFrameOffsetMs: null });
       this.emit();
       return;
@@ -344,8 +356,8 @@ export class SequencePlayer {
     this.prepared[this.active] = null;
 
     const el = this.videos[this.active];
-    el.defaultPlaybackRate = span.rate;
-    el.playbackRate = span.rate;
+    el.defaultPlaybackRate = span.rate * this.rateScale;
+    el.playbackRate = span.rate * this.rateScale;
     this.mode = "bridge";
     this.bridge = { target, file: span.file, since: now, how };
     this.lastFrame = null;

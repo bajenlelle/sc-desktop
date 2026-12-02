@@ -4,7 +4,7 @@
  * watermark when the video gets one, and a scrubber over the whole video under it.
  *
  * In 9:16 the picture can be dragged sideways to move the window at that moment. Full frame shows the whole game
- * frame with the window over it instead (crop-editor.tsx's CropOverlay), the precise way to adjust it.
+ * frame instead, with whatever the page puts over it: the framing editor (components/framing) or the drawing tools.
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
@@ -12,7 +12,6 @@ import type { DrawingShape } from "@scoutable/shared/lib/clip-drawing";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { END_CARD_ID } from "@scoutable/shared/lib/highlight-export-plan";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
-import { CropOverlay } from "@/components/crop-editor";
 import { PreviewStage, type StageFormat } from "@/components/highlight/preview-stage";
 import { Wordmark } from "@/components/logo";
 import { DrawingLayer } from "@/components/player/drawing-layer";
@@ -116,7 +115,6 @@ export function ProjectPreview({
   drawOverlay,
   watermark,
   onReframe,
-  onCommitKeyframe,
   marks,
   below,
 }: {
@@ -142,19 +140,15 @@ export function ProjectPreview({
   watermark: boolean;
   onReframe?: (phase: "start" | "move" | "end", cx: number) => void;
   /** Full frame: the window dragged to `cx` at source second `t`. */
-  onCommitKeyframe?: (t: number, cx: number) => void;
   marks?: { from: number | null; to: number | null };
   /** Controls in the bar under the scrubber's row, on the right (cutting from a game). */
   below?: ReactNode;
 }) {
   const vertical = format === "9:16";
   const stageFormat: StageFormat = vertical && !fullFrame ? "9:16" : "16:9";
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  videoRef.current = player.video();
   const id = snapshot.itemId;
   const card = snapshot.spanKind === "card";
   const image = id ? images.get(id) : undefined;
-  const itemKfs = id && !card ? keyframesOf(id) : undefined;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
@@ -187,11 +181,6 @@ export function ProjectPreview({
           </div>
         )}
         {fullFrame && !card && drawOverlay && <div className="pointer-events-auto absolute inset-0">{drawOverlay}</div>}
-        {fullFrame && !card && !drawOverlay && onCommitKeyframe && (
-          <div className="pointer-events-auto absolute inset-0">
-            <CropOverlay videoRef={videoRef} keyframes={itemKfs ?? []} dimmed={false} onCommit={onCommitKeyframe} />
-          </div>
-        )}
       </PreviewStage>
       <div className="flex items-center gap-2 px-1">
         <Button variant="ghost" size="icon-sm" aria-label={snapshot.playing ? "Pause" : "Play"} onClick={() => player.toggle()}>
@@ -202,11 +191,11 @@ export function ProjectPreview({
         {vertical && onFullFrame && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={fullFrame ? "Show the video" : "Full frame"} aria-pressed={fullFrame} onClick={() => onFullFrame(!fullFrame)}>
+              <Button variant="ghost" size="icon-sm" aria-label={fullFrame ? "Show the video" : "Edit framing"} aria-pressed={fullFrame} onClick={() => onFullFrame(!fullFrame)}>
                 {fullFrame ? <Minimize2 /> : <Maximize2 />}
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">{fullFrame ? "Show the video" : "Full frame: move the window over the whole picture"}</TooltipContent>
+            <TooltipContent side="top">{fullFrame ? "Show the video" : "Edit framing: the whole picture with the window over it"}</TooltipContent>
           </Tooltip>
         )}
       </div>

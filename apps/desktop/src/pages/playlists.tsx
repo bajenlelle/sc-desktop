@@ -93,7 +93,9 @@ import type { Label, LabelColor, ClipKey } from "@scoutable/shared/types/labels"
 import { eventColors, eventLabel, formatGameClock, parseGameClock, periodLabel, playerName } from "@scoutable/shared/lib/events";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
-import { CropEditorBar, CropOverlay, upsertKeyframe } from "@/components/crop-editor";
+import { FramingBar, VerticalCropButton } from "@/components/framing/framing-bar";
+import { FramingOverlay } from "@/components/framing/framing-overlay";
+import { useFramingEditor, type FramingClock } from "@/components/framing/use-framing-editor";
 import { ExportFormatDialog, type ExportAction } from "@/components/export-format-dialog";
 import {
   moveBlock,
@@ -2319,26 +2321,10 @@ export function PlaylistsPage() {
     setActiveClipSlowMotion((activeClipCrop.slowMotion ?? []).map((s) => (s.id === id ? { ...s, ...patch } : s)));
   }
 
-  function handleCropCommit(t: number, cx: number) {
-    setActiveClipCropKeyframes(upsertKeyframe(activeClipCrop.keyframes, t, cx));
-  }
-
-  function handleCropRemoveAtPlayhead() {
-    const kfs = activeClipCrop.keyframes;
-    const video = videoRef.current;
-    if (!kfs?.length || !video) return;
-    const t = video.currentTime;
-    let nearest = 0;
-    for (let i = 1; i < kfs.length; i++) {
-      if (Math.abs(kfs[i].t - t) < Math.abs(kfs[nearest].t - t)) nearest = i;
-    }
-    if (Math.abs(kfs[nearest].t - t) > 1.5) {
-      toast.info("Jump to a keyframe dot first, then remove it");
-      return;
-    }
-    const next = kfs.filter((_, i) => i !== nearest);
-    setActiveClipCropKeyframes(next.length ? next : null);
-  }
+  const handleCropSeekRef = useRef<(t: number) => void>(() => {});
+  handleCropSeekRef.current = handleCropSeek;
+  const playbackSpeedRef = useRef(playbackSpeed);
+  playbackSpeedRef.current = playbackSpeed;
 
   function handleCropSeek(t: number) {
     const video = videoRef.current;
@@ -2352,6 +2338,31 @@ export function PlaylistsPage() {
         ? Math.min(Math.max(t, start), Math.max(start, end - 0.05))
         : t;
   }
+
+  // The framing editor for vertical exports (components/framing): the playlist's own video, kept inside the clip.
+  const framingOpen = cropMode && !!activeClipKey && !activeTextCard && !draw.session && activeClipCrop.start !== null && activeClipCrop.end !== null;
+  const framingClock = useMemo<FramingClock>(
+    () => ({
+      video: () => videoRef.current,
+      time: () => videoRef.current?.currentTime ?? 0,
+      seek: (t) => handleCropSeekRef.current(t),
+      play: () => void videoRef.current?.play().catch(() => {}),
+      pause: () => videoRef.current?.pause(),
+      playing: () => !!videoRef.current && !videoRef.current.paused,
+      setRate: (r) => {
+        if (videoRef.current) videoRef.current.playbackRate = r === 1 ? playbackSpeedRef.current : r;
+      },
+    }),
+    [],
+  );
+  const framing = useFramingEditor({
+    keyframes: activeClipCrop.keyframes,
+    clip: { start: activeClipCrop.start ?? 0, end: activeClipCrop.end ?? 0 },
+    clock: framingClock,
+    onChange: (kfs) => setActiveClipCropKeyframes(kfs),
+    onExit: () => setCropMode(false),
+    active: framingOpen,
+  });
 
   function getClipOffsets(matchId: string, eventId: number) {
     const clip = selectedRef.current?.items.filter(isClipItem).find(
@@ -5889,7 +5900,6 @@ export function PlaylistsPage() {
                 ? { start: activeClipCrop.start, end: activeClipCrop.end }
                 : null
             }
-            markers={cropMode ? activeClipCrop.keyframes : undefined}
             drawings={draw.session ? undefined : effectDrawings.map((d) => ({ id: d.id, t: d.at, hold: d.hold }))}
             onDrawingClick={(id) => enterDraw(activeClipCrop.drawings?.find((d) => d.id === id))}
             hold={{ active: !!clipEffects.holding, cancel: clipEffects.cancel }}
@@ -5935,14 +5945,7 @@ export function PlaylistsPage() {
               ) : undefined
             }
           >
-            {cropMode && activeClipKey && !activeTextCard && (
-              <CropOverlay
-                videoRef={videoRef}
-                keyframes={activeClipCrop.keyframes}
-                dimmed={cropDimmed}
-                onCommit={handleCropCommit}
-              />
-            )}
+            {framingOpen && <FramingOverlay editor={framing} dimmed={cropDimmed} />}
             {activeMatchId &&
               videoStatusByMatch.get(activeMatchId) !== undefined &&
               videoStatusByMatch.get(activeMatchId) !== "ok" &&
@@ -6024,15 +6027,16 @@ export function PlaylistsPage() {
                 onDone={() => finishDraw()}
               />
             )}
-            {activeClipKey && !draw.session && (
-              <CropEditorBar
-                active={cropMode}
-                onToggle={() => setCropMode((v) => !v)}
-                dimmed={cropDimmed}
-                onToggleDimmed={() => setCropDimmed((v) => !v)}
-                keyframeCount={activeClipCrop.keyframes?.length ?? 0}
-                onRemoveAtPlayhead={handleCropRemoveAtPlayhead}
-                onReset={() => setActiveClipCropKeyframes(null)}
+            {activeClipKey && !draw.session && !framingOpen && (
+              <div className="flex items-center px-1">
+                <VerticalCropButton active={cropMode} onToggle={() => setCropMode((v) => !v)} />
+              </div>
+            )}
+            {framingOpen && (
+              <FramingBar
+                editor={framing}
+                preview={{ on: cropDimmed, toggle: () => setCropDimmed((v) => !v) }}
+                onDone={() => setCropMode(false)}
               />
             )}
             {slowSection && !draw.session && activeClipCrop.start !== null && (
