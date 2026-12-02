@@ -406,6 +406,7 @@ impl SegmentAudio {
 }
 
 /// clip_segment_args_zoomed, with no zoom.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn clip_segment_args_full(
     video_path: &str,
