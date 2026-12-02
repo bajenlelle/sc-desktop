@@ -107,6 +107,7 @@ import { usePlanImages, usePlanTexts } from "@/lib/use-plan-images";
 import { usePreviewSound } from "@/lib/use-preview-sound";
 import { useProjectFraming } from "@/lib/use-project-framing";
 import { useSequencePlayer } from "@/lib/use-sequence-player";
+import { useUnstickClicks } from "@/lib/use-unstick-clicks";
 import { probeVideo } from "@/lib/video-frames";
 import { RenameDialog } from "@/pages/highlights";
 import { finalScore } from "@scoutable/shared/lib/highlight-render";
@@ -595,6 +596,7 @@ export function HighlightProjectPage() {
     trackEvent("highlight_clip_split");
   }, [projectSequence, player, p]);
 
+  useUnstickClicks();
   useKeyScope("highlight-project");
   useHotkeys("highlight-project", (e) => {
     const mod = e.metaKey || e.ctrlKey;
@@ -806,11 +808,21 @@ export function HighlightProjectPage() {
       const clip = clipById.get(clipId);
       if (clip) startDraw(clip, drawing);
     },
-    onZoom: (clipId, z) => {
-      changeZoom(clipId, z);
-      // Where it is now, at full zoom: the result shows at once.
+    onZoom: (clipId, z) => changeZoom(clipId, z),
+    onPeek: (clipId, t) => {
       const clip = clipById.get(clipId);
-      if (clip) window.setTimeout(() => seekSource(clip, (z.from + z.to) / 2), 0);
+      const file = clip ? matchById.get(clip.source.matchId)?.videoUrl : undefined;
+      if (clip && file) {
+        player.pause();
+        player.peek(clip.id, file, Math.min(clip.out - 0.04, Math.max(clip.in, t)));
+      }
+    },
+    // Let go: the playhead on the frame that was showing (after the edit lands, so slowed stretches count).
+    onPeekEnd: (clipId, t) => {
+      window.setTimeout(() => {
+        const clip = clipById.get(clipId);
+        if (clip) seekSource(clip, t);
+      }, 0);
     },
     onZoomSelect: selectZoom,
     onAdd: (clipId, kind, t) => {

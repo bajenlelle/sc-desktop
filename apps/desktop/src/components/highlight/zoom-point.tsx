@@ -4,7 +4,7 @@
  * follows the pointer 1:1 while it's held; letting go saves it (one step of the history) and the picture eases back
  * into the zoom, so the result shows at once.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { animate, motion, type AnimationPlaybackControls } from "framer-motion";
 import { zoomOffset, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
@@ -22,6 +22,14 @@ export function ZoomPoint({ zoom, peek, onCommit }: { zoom: ZoomSection; peek: {
     }
     anim.current = animate(peek.current, to, { ...springs.standard, onUpdate: (v) => (peek.current = v) });
   };
+  // Gone mid-aim (the playhead left the clip, the zoom was removed): the picture goes back into the zoom at once.
+  useEffect(
+    () => () => {
+      anim.current?.stop();
+      peek.current = 0;
+    },
+    [peek],
+  );
   const at = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     return {
@@ -58,6 +66,10 @@ export function ZoomPoint({ zoom, peek, onCommit }: { zoom: ZoomSection; peek: {
         if (held.current === e.pointerId) release(e);
       }}
       onPointerCancel={() => release(null)}
+      // The pointer was taken away (the window lost focus mid-aim): end the aim as if it was let go where it was.
+      onLostPointerCapture={() => {
+        if (held.current !== null) release(null);
+      }}
       data-zoom-point
       data-aiming={aiming || undefined}
     >

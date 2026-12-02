@@ -687,6 +687,12 @@ test("highlights: the Effects lane adds slow motion and a zoom where it's presse
   };
   await addAtX(lb.x + lb.width * 0.3, "Slow motion here");
   await expect.poll(() => item().slows?.length ?? 0, { message: "the slow motion is saved", timeout: 10_000 }).toBe(1);
+  // The menu gone, the page still takes clicks (an open menu unmounted once left it ignoring every click).
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => getComputedStyle(document.body).pointerEvents)).not.toBe("none");
+  await tiles(page).nth(1).getByRole("button").first().click();
+  await expect(tiles(page).nth(1)).toHaveAttribute("data-selected", "true");
+  await first.getByRole("button").first().click();
   const sl = item().slows![0];
   expect(sl.t - item().in).toBeGreaterThan((item().out - item().in) * 0.15);
   await expect(lane.locator('[data-effect="slow"]')).toHaveCount(1);
@@ -723,6 +729,10 @@ test("highlights: the Effects lane adds slow motion and a zoom where it's presse
   await expect.poll(rowGap, { message: "the zoom moves to a row of its own", timeout: 10_000 }).toBeGreaterThan(8);
   await page.waitForTimeout(300);
   await shot(page, name("effects-lane"));
+  // A page left ignoring clicks (as a menu taken away while open can leave it) takes them again on a scroll.
+  await page.evaluate(() => { document.body.style.pointerEvents = "none"; });
+  await page.mouse.wheel(0, 40);
+  await expect.poll(() => page.evaluate(() => document.body.style.pointerEvents)).toBe("");
   // Nothing is drawn over the clip's own picture any more.
   await expect(first.locator('[role="button"][aria-pressed] [data-effect]')).toHaveCount(0);
 });
