@@ -120,6 +120,12 @@ export interface HighlightPlan {
 }
 
 /** Which overlays each kind of video carries. */
+/** The kind's graphics, with the user's own choice of labels over its. */
+export function labelRules(doc: HighlightProjectDoc): { hook: boolean; labels: boolean } {
+  const rules = KIND_OVERLAYS[doc.preset];
+  return doc.labels === undefined ? rules : { ...rules, labels: doc.labels };
+}
+
 export const KIND_OVERLAYS: Record<HighlightPreset, { hook: boolean; labels: boolean }> = {
   game_recap: { hook: true, labels: true },
   single_play: { hook: false, labels: true },
@@ -144,7 +150,7 @@ export function resolveProject(
     endCard: { line: string; seconds: number };
   },
 ): HighlightPlan {
-  const rules = KIND_OVERLAYS[doc.preset];
+  const rules = labelRules(doc);
   const vertical = doc.format === "9:16";
   const segments: PlannedSegment[] = [];
   let missing = 0;

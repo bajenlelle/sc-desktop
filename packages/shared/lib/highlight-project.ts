@@ -23,6 +23,7 @@
 import type { PlayByPlayEvent, SyncPoint } from "../types/match";
 import type { ClipDrawing } from "./clip-drawing";
 import { computeVideoTime } from "./clip-timing";
+import { playClock } from "./events";
 import type { SlowRate, SlowSection } from "./clip-timeline";
 import { shiftKeyframes, type CropKeyframe } from "./crop-path";
 import { candidateWindow, eventWindow, type SubjectPlay, type Who } from "./highlight-games";
@@ -147,6 +148,8 @@ export interface HighlightProjectDoc {
   transitions: "cut" | "fade";
   /** What the length meter aims at, seconds. */
   targetSeconds: number;
+  /** Labels on the plays after the first, when the user chose; otherwise the kind of video decides. */
+  labels?: boolean;
 }
 
 export interface PresetDefaults {
@@ -475,6 +478,11 @@ export function setCardSeconds(doc: HighlightProjectDoc, id: string, seconds: nu
 }
 
 /** The video's shape. Each clip keeps its window, so going back to 9:16 frames it as before. */
+/** Labels on every play or none, for the whole video. */
+export function setLabels(doc: HighlightProjectDoc, on: boolean): HighlightProjectDoc {
+  return doc.labels === on ? doc : { ...doc, labels: on };
+}
+
 export function setFormat(doc: HighlightProjectDoc, format: HighlightFormat): HighlightProjectDoc {
   return doc.format === format ? doc : { ...doc, format };
 }
@@ -582,6 +590,38 @@ export function playKeysInProject(doc: HighlightProjectDoc): Set<string> {
   return new Set(doc.items.flatMap((i) => (i.kind === "clip" && i.source.playKey ? [i.source.playKey] : [])));
 }
 
+/** The stretches the user cut by hand from each game, in the video's order. */
+export function cutsByGame(doc: HighlightProjectDoc): Map<string, HighlightClipItem[]> {
+  const out = new Map<string, HighlightClipItem[]>();
+  for (const i of doc.items) {
+    if (i.kind !== "clip" || i.source.playKey) continue;
+    out.set(i.source.matchId, [...(out.get(i.source.matchId) ?? []), i]);
+  }
+  return out;
+}
+
+/** Every stretch of one game already in the video, sorted and merged where they overlap. */
+export function usedStretches(doc: HighlightProjectDoc, matchId: string): [number, number][] {
+  const spans = doc.items
+    .flatMap((i) => (i.kind === "clip" && i.source.matchId === matchId ? [[i.in, i.out] as [number, number]] : []))
+    .sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const s of spans) {
+    const last = merged[merged.length - 1];
+    if (last && s[0] <= last[1]) last[1] = Math.max(last[1], s[1]);
+    else merged.push([s[0], s[1]]);
+  }
+  return merged;
+}
+
+/** Where a clip the user cut is in its game, as the game clock of the play nearest it ("Q3 4:12"). */
+export function cutClock(clip: HighlightClipItem, events: readonly PlayByPlayEvent[]): string | null {
+  const id = clip.source.anchorEventId;
+  if (id === null) return null;
+  const e = events.find((x) => x.eventId === id);
+  return e ? playClock(e) : null;
+}
+
 // ── keeping it true to its games ──
 
 /** The clip and everything on it `delta` seconds later in the video. */
@@ -680,6 +720,7 @@ export function parseProject(raw: unknown): HighlightProjectDoc | null {
     audio: isObj(raw.audio) && isNum(raw.audio.gameVolume) ? { gameVolume: raw.audio.gameVolume } : { gameVolume: 1 },
     transitions: raw.transitions === "fade" ? "fade" : "cut",
     targetSeconds: isNum(raw.targetSeconds) ? raw.targetSeconds : PRESETS[preset].targetSeconds,
+    ...(typeof raw.labels === "boolean" ? { labels: raw.labels } : {}),
   };
 }
 

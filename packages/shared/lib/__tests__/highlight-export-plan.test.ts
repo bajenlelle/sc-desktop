@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { highlightCandidates } from "../highlight-picks";
 import { clipIdOf, END_CARD_ID, planSequenceItems, renderedTimeOf, replayId, resolveProject, type PlanGame } from "../highlight-export-plan";
-import { addClip, clipLevel, createProject, customClip, setGraphic, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
+import { addClip, clipLevel, createProject, customClip, setGraphic, setLabels, textCard, defaultReplay, sequenceItems, setClipSound, setClipTexts, setCrop, setGameVolume, setHideAuto, setMusic, setReplay, setSlows, type HighlightClipItem, type HighlightProjectDoc, type HighlightPreset } from "../highlight-project";
 import { buildSequence } from "../highlight-sequence";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
@@ -61,6 +61,16 @@ describe("the graphic on each clip", () => {
     const hooked = resolveProject(setGraphic(doc, "cut1", "hook"), ctx()).segments.find((s) => s.kind === "clip" && s.itemId === "cut1");
     expect(hooked).toMatchObject({ overlay: { kind: "hook", line: "9 pts" } });
     expect(hooked?.kind === "clip" && hooked.overlay?.kind === "hook" && hooked.overlay.who).toMatch(/^#7 Probe Player/);
+  });
+
+  it("labels every play or none when the user says so for the whole video, and a clip's own choice still wins", () => {
+    const doc = project("game_recap");
+    const ids = doc.items.map((i) => i.id);
+    expect(overlays(setLabels(doc, false))).toEqual(["hook", ...Array(ids.length - 1).fill("none")]);
+    const mix = { ...doc, preset: "mix" as const };
+    expect(overlays(setLabels(mix, true))).toEqual(["hook", ...Array(ids.length - 1).fill("label")]);
+    expect(overlays(setGraphic(setLabels(doc, false), ids[1], "label"))[1]).toBe("label");
+    expect(setLabels(setLabels(doc, true), true).labels).toBe(true);
   });
 
   it("reads an older document's hidden label as none", () => {

@@ -24,6 +24,8 @@ import {
   clipFromPlay,
   clipKeyframes,
   customClip,
+  cutClock,
+  cutsByGame,
   duplicateItem,
   fillToTarget,
   introCard,
@@ -44,11 +46,13 @@ import {
   setGameVolume,
   setMusic,
   setGraphic,
+  setLabels,
   setReplay,
   setSlows,
   textCard,
   trimClip,
   upsertDrawing,
+  usedStretches,
   whoOf,
   type ClipGraphic,
   type HighlightCardItem,
@@ -67,7 +71,7 @@ import { useDrawSession } from "@/components/editor/use-draw-session";
 import { EffectsSection, TextSection } from "@/components/highlight/clip-effects";
 import { ClipSoundSection, VideoSoundSection } from "@/components/highlight/sound-controls";
 import { CardInspector, ClipInspector, VideoInspector } from "@/components/highlight/clip-inspector";
-import { MadeDialog } from "@/components/highlight/highlight-parts";
+import { formatLength, MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
 import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
 import { cardName, Timeline } from "@/components/highlight/timeline";
@@ -118,6 +122,8 @@ interface Cutting {
   start: number;
   from: number | null;
   to: number | null;
+  /** The last clip added from here, said in the bar until the next mark. */
+  added?: { label: string; seconds: number } | null;
 }
 
 export function HighlightProjectPage() {
@@ -195,6 +201,9 @@ export function HighlightProjectPage() {
   }, [player, cutSequence, cutStart]);
 
   const [selected, setSelected] = useState<string | null>(null);
+  // A clip that just came in, for the timeline to bring into view and make glow.
+  const [reveal, setReveal] = useState<{ id: string; n: number } | null>(null);
+  const revealItem = useCallback((id: string) => setReveal((r) => ({ id, n: (r?.n ?? 0) + 1 })), []);
   const selectedClip = selected ? clipById.get(selected) : undefined;
   const selectedCard = useMemo(
     () => (selected ? doc?.items.find((i): i is HighlightCardItem => i.kind === "card" && i.id === selected) : undefined),
@@ -334,9 +343,10 @@ export function HighlightProjectPage() {
       if (!clip) return;
       p.edit(`Add ${subjectPlayName(pl)}`, (d) => addClip(d, clip));
       setSelected(clip.id);
+      revealItem(clip.id);
       trackEvent("highlight_clip_toggled", { on: true, kind: pl.kind });
     },
-    [p, matchById],
+    [p, matchById, revealItem],
   );
 
   const remove = useCallback(
@@ -425,8 +435,10 @@ export function HighlightProjectPage() {
     const after = selected ? (doc?.items.findIndex((i) => i.id === selected) ?? -1) : -1;
     p.edit("Cut a clip", (d) => addClip(d, clip, after >= 0 ? after + 1 : undefined));
     trackEvent("highlight_clip_cut", { seconds: Math.round(clip.out - clip.in) });
-    setCutting(null);
+    // Still cutting: the next one goes after this one, and the bar says it's in.
+    setCutting({ ...cutting, start: clip.out, from: null, to: null, added: { label: (match && cutClock(clip, match.events)) || "Your cut", seconds: clip.out - clip.in } });
     setSelected(clip.id);
+    revealItem(clip.id);
   };
 
   /** The source second under the playhead, when the playhead is in this clip. */
@@ -590,11 +602,11 @@ export function HighlightProjectPage() {
       }
       case "i":
       case "I":
-        if (cutting) setCutting({ ...cutting, from: t, to: cutting.to !== null && cutting.to <= t ? null : cutting.to });
+        if (cutting) setCutting({ ...cutting, added: null, from: t, to: cutting.to !== null && cutting.to <= t ? null : cutting.to });
         return;
       case "o":
       case "O":
-        if (cutting) setCutting({ ...cutting, to: t, from: cutting.from !== null && cutting.from >= t ? null : cutting.from });
+        if (cutting) setCutting({ ...cutting, added: null, to: t, from: cutting.from !== null && cutting.from >= t ? null : cutting.from });
         return;
       case "Backspace":
       case "Delete":
@@ -697,16 +709,20 @@ export function HighlightProjectPage() {
     }
   };
 
+  const cuts = useMemo(() => (doc ? cutsByGame(doc) : new Map<string, HighlightClipItem[]>()), [doc]);
   const panelGames: PlaysPanelGame[] = useMemo(
     () =>
       projectGames.map((m) => ({
         id: m.id,
         title: `${m.homeTeam.name} – ${m.awayTeam.name}`,
         plays: playsByGame.get(m.id) ?? [],
+        cuts: (cuts.get(m.id) ?? []).map((c) => ({ id: c.id, at: cutClock(c, m.events), seconds: c.out - c.in })),
         usable: !!m.videoUrl && !!m.syncPoint && !g.missingVideo.has(m.id),
       })),
-    [projectGames, playsByGame, g.missingVideo],
+    [projectGames, playsByGame, cuts, g.missingVideo],
   );
+  // What of the game being cut from is in the video already: marked on its scrubber.
+  const cutUsed = useMemo(() => (doc && cutting ? usedStretches(doc, cutting.matchId) : undefined), [doc, cutting]);
 
   const inspector = () => {
     if (!doc) return null;
@@ -718,6 +734,7 @@ export function HighlightProjectPage() {
           onSeconds={(s) => p.edit("Card length", (d) => setCardSeconds(d, selectedCard.id, s))}
           onDuplicate={() => duplicate(selectedCard.id)}
           onRemove={() => removeCard(selectedCard)}
+          onBack={() => setSelected(null)}
         />
       );
     }
@@ -739,6 +756,7 @@ export function HighlightProjectPage() {
           onAddPotg={doc.subject.kind === "player" && !doc.items.some((i) => i.kind === "card" && i.card.type === "potg") ? () => addCard("potg") : null}
           onAddResult={!doc.items.some((i) => i.kind === "card" && i.card.type === "result") ? () => addCard("result") : null}
           onAddText={() => addCard("text")}
+          onLabels={(on) => p.edit(on ? "Labels on" : "Labels off", (d) => setLabels(d, on))}
         >
           <VideoSoundSection
             gameVolume={doc.audio.gameVolume}
@@ -758,8 +776,8 @@ export function HighlightProjectPage() {
     return (
       <ClipInspector
         clip={selectedClip}
-        title={pl ? subjectPlayName(pl) : "Clip you cut"}
-        subtitle={[pl ? playClock(pl.anchor) : null, gameTitle].filter(Boolean).join(" · ") || null}
+        title={pl ? subjectPlayName(pl) : "Your cut"}
+        subtitle={[pl ? playClock(pl.anchor) : match ? cutClock(selectedClip, match.events) : null, gameTitle].filter(Boolean).join(" · ") || null}
         framing={!!selectedClip.source.playKey && framing.framing.has(selectedClip.source.playKey)}
         canFrame={!!pl?.candidate && highlightFramingEnabled()}
         vertical={vertical}
@@ -769,6 +787,7 @@ export function HighlightProjectPage() {
         onFrameAgain={() => p.edit("Follow the player", (d) => setCrop(d, selectedClip.id, { mode: "pending" }))}
         onDuplicate={() => duplicate(selectedClip.id)}
         onRemove={() => remove(selectedClip)}
+        onBack={() => setSelected(null)}
       >
         <EffectsSection
           clip={selectedClip}
@@ -796,15 +815,24 @@ export function HighlightProjectPage() {
 
   const cutBar = cutting && (
     <div className="flex flex-wrap items-center gap-2 rounded-lg bg-fill-1 px-3 py-2 text-sm" role="group" aria-label="Cut from the game">
-      <span className="min-w-0 flex-1 truncate">
-        Cutting from <span className="font-medium">{cutting.title}</span>
-        <span className="text-muted-foreground nums">
-          {cutting.from !== null ? ` · from ${clockText(cutting.from)}` : ""}
-          {cutting.to !== null ? ` to ${clockText(cutting.to)}` : ""}
-        </span>
+      <span className="min-w-0 flex-1 truncate" aria-live="polite">
+        {cutting.added ? (
+          <>
+            <span className="font-medium">Added {cutting.added.label}</span>
+            <span className="text-muted-foreground nums"> · {formatLength(cutting.added.seconds)}</span>
+          </>
+        ) : (
+          <>
+            Cutting from <span className="font-medium">{cutting.title}</span>
+            <span className="text-muted-foreground nums">
+              {cutting.from !== null ? ` · from ${clockText(cutting.from)}` : ""}
+              {cutting.to !== null ? ` to ${clockText(cutting.to)}` : ""}
+            </span>
+          </>
+        )}
       </span>
-      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, from: player.time() })}>Start here <Kbd>I</Kbd></Button>
-      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, to: player.time() })}>End here <Kbd>O</Kbd></Button>
+      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, added: null, from: player.time() })}>Start here <Kbd>I</Kbd></Button>
+      <Button variant="ghost" size="sm" onClick={() => setCutting({ ...cutting, added: null, to: player.time() })}>End here <Kbd>O</Kbd></Button>
       <Button size="sm" onClick={addCut}>Add clip</Button>
       <Button variant="outline" size="sm" onClick={() => setCutting(null)}>Done</Button>
     </div>
@@ -833,9 +861,21 @@ export function HighlightProjectPage() {
               if (clip) select(clip.id);
             }}
             onCut={(id) => void startCutting(id)}
+            onShowCut={(id) => {
+              setCutting(null);
+              select(id);
+              revealItem(id);
+            }}
           />
         </aside>
-        <main className="min-h-0 min-w-0 p-3" aria-label="Preview">
+        <main
+          className="min-h-0 min-w-0 p-3"
+          aria-label="Preview"
+          // The space around the picture is empty space too: a click there shows the whole video's settings.
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget && !aside) setSelected(null);
+          }}
+        >
           <ProjectPreview
             player={player}
             videos={videos}
@@ -881,7 +921,7 @@ export function HighlightProjectPage() {
             }
             watermark={!aside && watermark}
             onReframe={aside ? undefined : onReframe}
-            marks={cutting ? { from: cutting.from, to: cutting.to } : undefined}
+            marks={cutting ? { from: cutting.from, to: cutting.to, used: cutUsed } : undefined}
             below={
               framingSequence ? (
                 <FramingBar editor={framer} onDone={closeFraming} />
@@ -924,7 +964,9 @@ export function HighlightProjectPage() {
               sourceDuration={(id) => durations.get(id)}
               inactive={aside}
               music={doc.music ? { name: doc.music.name, seconds: plan?.seconds ?? 0 } : null}
+              reveal={reveal}
               onSelect={setSelected}
+              onDeselect={() => setSelected(null)}
               onFraming={openFraming}
               onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
               onTrim={(id, ends) => p.edit("Trim clip", (d) => trimClip(d, id, ends))}
