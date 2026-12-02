@@ -44,6 +44,13 @@ export interface FramingClock {
 }
 
 export type RecordRate = 0.25 | 0.5 | 1;
+
+export interface LivePass {
+  keyframes: CropKeyframe[];
+  stretches: [number, number][];
+  /** Bumped on every change, so a reader knows when to draw again. */
+  version: number;
+}
 const FRAME = 1 / 25;
 /** Recording starts this long before the playhead, so the hand is moving when it matters. */
 const PRE_ROLL = 1;
@@ -76,6 +83,11 @@ export interface FramingEditor {
   cancelRecord: () => void;
   /** The pointer while recording: held (writing) and where (0..1 of the frame's width). */
   pointer: React.MutableRefObject<{ held: boolean; cx: number }>;
+  /**
+   * The pass so far, while recording: the path as it would be if it stopped now, and the stretches being written.
+   * Read every display frame by the lane (no page renders); null when not recording.
+   */
+  livePass: React.MutableRefObject<LivePass | null>;
   /** The window's width as a fraction of the frame's (from the video's shape). */
   windowFrac: () => number;
   /** Clamp a centre so the window stays inside the frame. */
@@ -236,6 +248,7 @@ export function useFramingEditor({
   }, []);
   const samples = useRef<RecordSample[]>([]);
   const recordingRef = useRef(false);
+  const livePass = useRef<LivePass | null>(null);
 
   const finish = useCallback(
     (keep: boolean) => {
@@ -246,6 +259,7 @@ export function useFramingEditor({
       clock.setRate(1);
       pointer.current.held = false;
       live.current = null;
+      livePass.current = null;
       const pass = samples.current;
       samples.current = [];
       const firstHeld = pass.find((s) => s.held);
@@ -267,6 +281,7 @@ export function useFramingEditor({
     if (from >= end - 0.3) from = start;
     samples.current = [];
     pointer.current.held = false;
+    livePass.current = { keyframes: kfsRef.current, stretches: [], version: 0 };
     recordingRef.current = true;
     setRecording(true);
     setSelected(null);
@@ -281,12 +296,37 @@ export function useFramingEditor({
     if (!recording) return;
     let raf = 0;
     let started = performance.now();
+    let lastLive = 0;
+    let wasHeld = false;
     const tick = () => {
       if (!recordingRef.current) return;
       const t = clock.time();
       const { end } = clipRef.current;
       const held = pointer.current.held;
       samples.current.push({ t, cx: held ? clamp(pointer.current.cx) : path.at(t), held });
+      // The pass as it stands, a few times a second while the button is held, and once more when it's let go.
+      const now = performance.now();
+      if (livePass.current && (held || wasHeld) && (now - lastLive > 90 || !held)) {
+        lastLive = now;
+        const stretches: [number, number][] = [];
+        let from: number | null = null;
+        let prev = 0;
+        for (const x of samples.current) {
+          if (x.held && from === null) from = x.t;
+          if (!x.held && from !== null) {
+            stretches.push([from, prev]);
+            from = null;
+          }
+          prev = x.t;
+        }
+        if (from !== null) stretches.push([from, prev]);
+        livePass.current = {
+          keyframes: recordPass(kfsRef.current, samples.current, clipRef.current),
+          stretches,
+          version: livePass.current.version + 1,
+        };
+      }
+      wasHeld = held;
       const stalled = !clock.playing() && performance.now() - started > 400;
       if (t >= end - 0.02 || stalled) {
         finish(true);
@@ -396,6 +436,7 @@ export function useFramingEditor({
     toggleRecord,
     cancelRecord,
     pointer,
+    livePass,
     windowFrac,
     clamp,
   };
