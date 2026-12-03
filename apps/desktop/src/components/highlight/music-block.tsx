@@ -15,6 +15,7 @@ import { formatLength } from "@/components/highlight/highlight-parts";
 import { useBlockDrag } from "@/components/highlight/use-block-drag";
 import { PEAKS_PER_SECOND, useMusicPeaks } from "@/lib/music-waveform";
 import { cn } from "@/lib/utils";
+import { ALT_KEY_NAME } from "@/lib/platform";
 
 export const MUSIC_H = 30;
 
@@ -139,7 +140,7 @@ export function MusicBlock({
         tabIndex={-1}
         aria-label={`Music: ${music.name}, ${formatLength(b - a)}`}
         aria-pressed={selected}
-        title="Drag to move the song. Drag an end to cut it. Option-drag to pick the part of the song."
+        title={`Drag to move the song. Drag an end to cut it. ${ALT_KEY_NAME}-drag to pick the part of the song.`}
         onPointerDown={bodyDown}
         onPointerMove={bodyMove}
         onPointerUp={bodyUp}

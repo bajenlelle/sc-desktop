@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
+import { modKey } from "@/lib/platform";
 
 const seconds = (s: number) => `${(Math.round(s * 10) / 10).toFixed(1)} s`;
 const RATES: { value: string; label: string }[] = [
@@ -126,7 +127,7 @@ export function EffectInspector({
       )}
       <Section title={EFFECT_NAMES[kind]}>
         <div className="flex flex-wrap gap-1.5">
-          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>⌘D</Kbd></Button>
+          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>{modKey("D")}</Kbd></Button>
           <Button variant="outline" size="xs" onClick={onRemove} className="text-destructive hover:text-destructive"><Trash2 />Remove</Button>
         </div>
       </Section>

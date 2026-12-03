@@ -15,6 +15,7 @@ import {
   moveItem,
   parseProject,
   projectBytes,
+  projectUsage,
   projectSeconds,
   rebaseProject,
   removeItem,
@@ -291,5 +292,26 @@ describe("clips cut by hand", () => {
     expect(used.slice(0, 1)).toEqual([[10, 25]]);
     expect(used).toContainEqual([40, 45]);
     expect(used.every(([a, b], k) => a < b && (k === 0 || a > used[k - 1][1]))).toBe(true);
+  });
+
+  it("counts what a video is made of for analytics, without any names or text", () => {
+    let doc = addClip(base(), customClip("m1", 10, 20, null, "cut"));
+    doc = {
+      ...doc,
+      music: { path: "/x/song.mp3", name: "Song", durationMs: 120_000, offset: 0, at: 4, volume: 1, fadeIn: 0, fadeOut: 0, duckGame: false },
+      items: doc.items.map((i) =>
+        i.id === "cut" && i.kind === "clip"
+          ? { ...i, zooms: [{ id: "z", from: 11, to: 12, scale: 1.5, x: 0.5, y: 0.5 }], replay: { from: 12, to: 14, rate: 0.5 as const } }
+          : i,
+      ),
+    };
+    const u = projectUsage(doc);
+    expect(u.cuts).toBe(1);
+    expect(u.zooms).toBe(1);
+    expect(u.replays).toBe(1);
+    expect(u.music).toBe(true);
+    expect(u.music_placed).toBe(true);
+    expect(u.clips).toBe(doc.items.filter((i) => i.kind === "clip").length);
+    expect(JSON.stringify(u)).not.toContain("Song");
   });
 });

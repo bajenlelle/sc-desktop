@@ -696,6 +696,27 @@ export function playKeysInProject(doc: HighlightProjectDoc): Set<string> {
 }
 
 /** The stretches the user cut by hand from each game, in the video's order. */
+/** What a video is made of, for analytics: counts of each tool used, no names or text. */
+export function projectUsage(doc: HighlightProjectDoc) {
+  const clips = doc.items.filter((i): i is HighlightClipItem => i.kind === "clip");
+  const count = (f: (c: HighlightClipItem) => number) => clips.reduce((n, c) => n + f(c), 0);
+  return {
+    format: doc.format,
+    clips: clips.length,
+    cuts: clips.filter((c) => !c.source.playKey).length,
+    trimmed: clips.filter((c) => c.trimmed).length,
+    cards: doc.items.length - clips.length,
+    slows: count((c) => c.slows?.length ?? 0),
+    freezes: count((c) => c.drawings?.length ?? 0),
+    replays: count((c) => (c.replay ? 1 : 0)),
+    zooms: count((c) => c.zooms?.length ?? 0),
+    texts: count((c) => c.texts?.filter((t) => t.role === "text").length ?? 0),
+    framed_by_hand: clips.filter((c) => c.crop.mode === "manual").length,
+    music: !!doc.music,
+    music_placed: !!doc.music && (doc.music.at !== undefined || doc.music.until !== undefined),
+  };
+}
+
 export function cutsByGame(doc: HighlightProjectDoc): Map<string, HighlightClipItem[]> {
   const out = new Map<string, HighlightClipItem[]>();
   for (const i of doc.items) {

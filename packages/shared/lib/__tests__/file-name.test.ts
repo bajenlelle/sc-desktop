@@ -11,4 +11,11 @@ describe("videoFileName", () => {
     expect(videoFileName("···")).toBe("Video.mp4");
     expect(videoFileName("", { fallback: "Highlight" })).toBe("Highlight.mp4");
   });
+
+  it("keeps clear of the names Windows saves no file under", () => {
+    expect(videoFileName("Con")).toBe("Con video.mp4");
+    expect(videoFileName("nul")).toBe("nul video.mp4");
+    expect(videoFileName("LPT1", { vertical: true })).toBe("LPT1 video (vertical).mp4");
+    expect(videoFileName("Conor")).toBe("Conor.mp4");
+  });
 });

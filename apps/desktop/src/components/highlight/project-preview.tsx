@@ -107,7 +107,7 @@ export function SequenceScrubber({ player, sequence, marks, label = "Position" }
       {ticks.map((t) => (
         <span key={t} className="pointer-events-none absolute top-1/2 h-2.5 w-px -translate-y-1/2 bg-separator" style={{ left: pct(t) }} />
       ))}
-      <div ref={thumbRef} className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground shadow-sm transition-transform group-active:scale-125" style={{ left: 0 }} />
+      <div ref={thumbRef} className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground shadow-sm transition-transform group-active:scale-125 motion-reduce:transition-none" style={{ left: 0 }} />
     </div>
   );
 }

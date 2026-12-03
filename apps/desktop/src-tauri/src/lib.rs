@@ -215,6 +215,26 @@ fn build_zoom_filter(zooms: &[ZoomKf], w: u32, h: u32, rate: &str) -> Option<Str
     ))
 }
 
+/// A filter longer than this goes to ffmpeg in a file instead of on the command line, chars. Windows caps a whole
+/// command line at 32,767 characters; a clip with many zooms (each repeats its sums in eight corner expressions) or
+/// a long framing path can pass that, and ffmpeg then never starts (os error 206).
+const FILTER_ARG_LIMIT: usize = 8_000;
+
+/// `args` with every `-vf` or `-filter_complex` longer than `limit` written to `file` and read back by ffmpeg
+/// (`-/vf file`, ffmpeg 7.1 and later; the bundled builds are 8). The graph's text is the same either way.
+fn spill_long_filters(mut args: Vec<String>, file: &std::path::Path, limit: usize) -> std::io::Result<Vec<String>> {
+    for k in 0..args.len().saturating_sub(1) {
+        if (args[k] == "-vf" || args[k] == "-filter_complex") && args[k + 1].len() > limit {
+            std::fs::write(file, &args[k + 1])?;
+            args[k] = format!("-/{}", &args[k][1..]);
+            args[k + 1] = file.to_string_lossy().into_owned();
+            // One graph per segment: -vf and -filter_complex never come together.
+            break;
+        }
+    }
+    Ok(args)
+}
+
 /// Build the ffmpeg `crop` x-expression for a moving 9:16 window.
 ///
 /// The crop filter re-evaluates `x` every output frame, so a piecewise-linear
@@ -1017,6 +1037,9 @@ async fn export_playlist(
                     SegmentAudio { volume: *volume, silent },
                     zooms,
                 );
+                let graph_path = temp.track(std::env::temp_dir().join(format!("sc_graph_{}_{}.txt", timestamp, i)));
+                let args = spill_long_filters(args, &graph_path, FILTER_ARG_LIMIT)
+                    .map_err(|e| format!("Couldn't write the video's filter: {e}"))?;
 
                 let result = run_ffmpeg(&app, &args, job).await;
                 for (path, _, _) in &overlay_files {
@@ -2546,6 +2569,27 @@ mod tests {
     }
 
     #[test]
+    fn a_long_filter_goes_in_a_file_so_windows_can_start_ffmpeg() {
+        let zooms: Vec<ZoomKf> = (0..16)
+            .map(|k| ZoomKf { from: k as f64 * 2.0, to: k as f64 * 2.0 + 1.5, scale: 1.5, x: 0.3, y: 0.6 })
+            .collect();
+        let args = clip_segment_args_zoomed("/v.mp4", 0.0, 34.0, None, &[], &[], true, "30000/1001", "/o.mp4", false, SegmentAudio::default(), &zooms);
+        let graph = args[args.iter().position(|a| a == "-vf").unwrap() + 1].clone();
+        assert!(graph.len() > FILTER_ARG_LIMIT);
+        let file = std::env::temp_dir().join(format!("sc_graph_test_{}.txt", std::process::id()));
+        let spilled = spill_long_filters(args.clone(), &file, FILTER_ARG_LIMIT).unwrap();
+        let k = spilled.iter().position(|a| a == "-/vf").expect("the graph moved to a file");
+        assert_eq!(spilled[k + 1], file.to_string_lossy());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), graph);
+        assert!(spilled.iter().map(|a| a.len() + 1).sum::<usize>() < 8_000, "the command line stays short");
+        let _ = std::fs::remove_file(&file);
+        // A short graph stays where it was: the argv of an ordinary export doesn't change.
+        let short = clip_segment_args("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4");
+        assert_eq!(spill_long_filters(short.clone(), &file, FILTER_ARG_LIMIT).unwrap(), short);
+        assert!(!file.exists());
+    }
+
+    #[test]
     fn a_zoom_stretches_its_part_of_the_picture_over_the_frame() {
         assert_eq!(build_zoom_filter(&[], 1080, 1920, "25"), None);
         // A zoom that isn't one (no larger, or no length) is left out.
@@ -2959,7 +3003,11 @@ mod tests {
             ClipPiece { from_seconds: 3.5, to_seconds: 4.5, speed: 0.5, hold_seconds: 0.0 },
             ClipPiece { from_seconds: 4.5, to_seconds: 6.0, speed: 1.0, hold_seconds: 0.0 },
         ];
-        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&p("src.mp4"), 0.0, 6.0, Some(&kfs), &[], &pieces, true, "25", &p("out.mp4"), false, SegmentAudio::default(), &[zoom, slow_zoom]));
+        // Through a filter file, as a long graph goes on Windows (spill_long_filters); the pixels must match the preview.
+        let args = clip_segment_args_zoomed(&p("src.mp4"), 0.0, 6.0, Some(&kfs), &[], &pieces, true, "25", &p("out.mp4"), false, SegmentAudio::default(), &[zoom, slow_zoom]);
+        let args = spill_long_filters(args, &dir.join("graph.txt"), 0).unwrap();
+        assert!(args.iter().any(|a| a == "-/filter_complex"));
+        run_ffmpeg_blocking(&ffmpeg, &args);
         // The source point at output fraction (u, v), rendered second `at`.
         let probe = |at: f64, u: f64, v: f64| -> (f64, f64) {
             let x = (u * 1080.0).round() as i64;
@@ -3008,7 +3056,11 @@ mod tests {
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", "4", &p("halves.mp4"),
         ].map(String::from));
         let zoom = [ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.25, y: 0.5 }];
-        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&p("halves.mp4"), 0.0, 4.0, None, &[], &[], false, "25", &p("z.mp4"), false, SegmentAudio::default(), &zoom));
+        // The -vf form through a filter file (spill_long_filters), as on Windows.
+        let args = clip_segment_args_zoomed(&p("halves.mp4"), 0.0, 4.0, None, &[], &[], false, "25", &p("z.mp4"), false, SegmentAudio::default(), &zoom);
+        let args = spill_long_filters(args, &dir.join("graph.txt"), 0).unwrap();
+        assert!(args.iter().any(|a| a == "-/vf"));
+        run_ffmpeg_blocking(&ffmpeg, &args);
         // The right edge's colour, as one averaged pixel (r, g, b), at a time.
         let right_edge = |at: f64| -> (u8, u8, u8) {
             let out = run_ffmpeg_blocking(&ffmpeg, &[
