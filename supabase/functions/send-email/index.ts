@@ -11,6 +11,7 @@ const FROM = "Scoutable <noreply@scoutable.se>";
 
 type TemplateId =
   | "playlist_shared"
+  | "playlists_shared"
   | "playlist_reminder"
   | "license_expiry"
   | "license_expired"
@@ -197,6 +198,44 @@ ${ctaButton(playlistUrl, "Watch Clips")}`,
           isDirect
             ? "You received this because your coach shared a playlist with you."
             : "You received this because you are a member of this team.",
+        ),
+      };
+    }
+
+    // Several playlists shared with one person within a few minutes, sent as
+    // one email by send_queued_share_notifications (20261203100000).
+    case "playlists_shared": {
+      const raw = data as unknown as Record<string, unknown>;
+      const count = Number(raw.count) || 0;
+      const names = Array.isArray(raw.playlist_names)
+        ? (raw.playlist_names as unknown[]).map(String)
+        : [];
+      const more = Math.max(0, count - names.length);
+      const sharerName = typeof raw.sharer_name === "string" ? raw.sharer_name : "";
+      const teamName = typeof raw.team_name === "string" ? raw.team_name : "";
+      const playlistUrl = d("playlist_url", appUrl + "/my-playlists");
+      const subject = sharerName
+        ? `${sharerName} shared ${count} playlists with ${teamName || "you"}`
+        : `${count} new playlists to watch`;
+      const list = names
+        .map((n) => `<li style="margin:0 0 6px 0;">${esc(n)}</li>`)
+        .join("");
+      return {
+        subject,
+        html: wrapEmail(
+          `${count} new playlists`,
+          `<h1 style="margin:0 0 12px 0;font-size:20px;font-weight:700;color:#111827;letter-spacing:-0.3px;">${count} new playlists for ${
+            teamName ? esc(teamName) : "you"
+          }</h1>
+<p style="margin:0 0 12px 0;font-size:14px;line-height:1.65;color:#6b7280;">
+  ${sharerName ? `<strong>${esc(sharerName)}</strong> shared` : "Shared with you"}:
+</p>
+<ul style="margin:0 0 ${more ? "8px" : "32px"} 0;padding-left:20px;font-size:14px;line-height:1.5;color:#111827;">${list}</ul>
+${more ? `<p style="margin:0 0 32px 0;font-size:14px;line-height:1.65;color:#6b7280;">and ${more} more.</p>` : ""}
+${ctaButton(playlistUrl, "Watch Clips")}`,
+          teamName
+            ? "You received this because you are a member of this team."
+            : "You received this because your coach shared playlists with you.",
         ),
       };
     }
