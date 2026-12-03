@@ -442,6 +442,21 @@ test("highlights: the editor selects, trims, reframes by dragging the picture, d
   expect(framed(), "nothing was sent to be framed").toBe(0);
 });
 
+test("highlights: every block sits at its time, so the playhead lands where a late clip is clicked", async ({ page }) => {
+  await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(2);
+  // The last clip: once, each block before it added 3 px, and its picture came before its block on the timeline.
+  const last = tiles(page).last();
+  await last.scrollIntoViewIfNeeded();
+  const box = (await last.getByRole("button").first().boundingBox())!;
+  const x = box.x + box.width / 2;
+  await page.mouse.click(x, box.y + box.height / 2);
+  const head = page.locator("[data-playhead]");
+  await expect.poll(async () => Math.abs((await head.boundingBox())!.x - x), { message: "the playhead is where the clip was clicked", timeout: 10_000 }).toBeLessThan(2);
+});
+
 test("highlights: the timeline trims a clip by its end and splits it at the playhead", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
   const { store } = await setUp(page, { framing: false });

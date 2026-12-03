@@ -19,7 +19,7 @@
  * Out points follow the frames on screen (requestVideoFrameCallback), never
  * timeupdate, which comes about four times a second in WKWebView.
  */
-import { isSeamless, locate, nextPlaySpan, sourceAt, type Sequence, type Span } from "@scoutable/shared/lib/highlight-sequence";
+import { cutGain, isSeamless, locate, nextPlaySpan, sourceAt, type Sequence, type Span } from "@scoutable/shared/lib/highlight-sequence";
 import { PlayheadClock } from "@scoutable/shared/lib/playhead-clock";
 
 export type SequenceMode = "paused" | "play" | "bridge" | "hold" | "card";
@@ -100,6 +100,10 @@ export class SequencePlayer {
   private readonly watchesFrames: boolean;
   /** Everything plays this much slower or faster (recording a framing by hand at ½×); times stay true. */
   private rateScale = 1;
+  /** The game sound's level for the clip showing (use-preview-sound.ts), and the fade around jumps (cutGain). */
+  private level = 1;
+  private gain = 1;
+  private landedAt: number | null = null;
 
   constructor(
     private readonly videos: HTMLVideoElement[],
@@ -167,6 +171,18 @@ export class SequencePlayer {
   /** The video that is showing. */
   video(): HTMLVideoElement {
     return this.videos[this.active];
+  }
+
+  /** The game sound's level for the clip showing, 0–1: the player fades it out and in around jumps. */
+  setLevel(level: number) {
+    this.level = level;
+    this.applyVolume();
+  }
+
+  private applyVolume() {
+    const v = this.videos[this.active];
+    const vol = Math.min(1, Math.max(0, this.level * this.gain));
+    if (Math.abs(v.volume - vol) > 0.004) v.volume = vol;
   }
 
   // ── driving ──
@@ -248,6 +264,9 @@ export class SequencePlayer {
   // ── inside ──
 
   private stop() {
+    this.gain = 1;
+    this.landedAt = null;
+    this.applyVolume();
     this.wantPlaying = false;
     this.mode = "paused";
     this.bridge = null;
@@ -364,6 +383,10 @@ export class SequencePlayer {
       return;
     }
 
+    // A jump: silent before the seek (a seek while sound plays crackles), back once the new place shows (landed).
+    this.gain = 0;
+    this.landedAt = null;
+    this.applyVolume();
     let how: CutHow;
     const other = this.videos.findIndex((el, i) => {
       const p = this.prepared[i];
@@ -380,6 +403,7 @@ export class SequencePlayer {
       how = this.load(this.active, span.file, target) ? "other-file" : "same-file";
     }
     this.prepared[this.active] = null;
+    this.applyVolume();
 
     const el = this.videos[this.active];
     this.mode = "bridge";
@@ -426,6 +450,7 @@ export class SequencePlayer {
     this.measures.push({ kind: "cut", how: b.how, itemId: span.itemId, ms: Math.round(now - b.since), firstFrameOffsetMs: Math.round((mediaTime - b.target) * 1000) });
     this.bridge = null;
     this.mode = "play";
+    this.landedAt = now;
     this.picture = mediaTime;
     this.clock.reset(mediaTime, now);
     this.clock.observe(mediaTime, now);
@@ -508,6 +533,9 @@ export class SequencePlayer {
       const shown = Math.min(Math.max(this.clock.advance(now, v.playbackRate), span.srcFrom), span.srcTo);
       this.picture = shown;
       this.t = span.seqStart + (shown - span.srcFrom) / span.rate;
+      // Measured to where the cut happens: a frame and a half before the end (onFrame).
+      this.gain = cutGain(this.seq, this.index, (span.srcTo - 1.5 * this.frameDur - shown) / span.rate, this.landedAt === null ? null : (now - this.landedAt) / 1000);
+      this.applyVolume();
       // Without frames the clock decides; with them, it only catches a stall.
       const late = silent ? span.srcTo - this.frameDur : span.srcTo + 0.25;
       if (v.currentTime >= late || v.ended) this.advance("clock");

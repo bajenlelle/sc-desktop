@@ -46,6 +46,8 @@ const TRACK_H = 72;
 const RULER_H = 20;
 
 const LANE_GAP = 4;
+/** Half the gap between two blocks on the track, px: drawn inside each block, so it never moves one off its time. */
+const GAP = 1.5;
 const PAD = 12;
 /** Footage shown beyond a clip's edges while one moves, seconds. */
 const BEYOND = 8;
@@ -519,7 +521,7 @@ export function Timeline({
               })}
             </Reorder.Group>
             {endCard && (
-              <div className="ml-[3px] flex shrink-0 items-center justify-center rounded-lg bg-fill-2 text-[11px] text-muted-foreground ring-1 ring-inset ring-black/5 dark:ring-white/5" style={{ width: (endCard[1][1] - endCard[1][0]) * pps, height: TRACK_H }} title="End card">
+              <div className="flex shrink-0 items-center justify-center rounded-lg bg-fill-2 text-[11px] text-muted-foreground ring-1 ring-inset ring-black/5 dark:ring-white/5" style={{ width: Math.max(2, (endCard[1][1] - endCard[1][0]) * pps - 2 * GAP), marginLeft: GAP, height: TRACK_H }} title="End card">
                 {(endCard[1][1] - endCard[1][0]) * pps > 50 ? "End card" : ""}
               </div>
             )}
@@ -683,8 +685,10 @@ function TimelineClip({
       whileDrag={reduced ? { zIndex: 30 } : { scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className={cn("relative flex h-full shrink-0 px-[1.5px]", trim && "z-10")}
-      style={{ width: w + replayW + 3, marginLeft: -shift }}
+      className={cn("relative flex h-full shrink-0", trim && "z-10")}
+      // Exactly as wide as it plays: the gap between blocks is drawn inside (GAP), never added, so every block and its
+      // effects sit at their time under the ruler and the playhead (3 px a block once added up to over a second).
+      style={{ width: w + replayW, marginLeft: -shift }}
       data-clip-id={clip.id}
       data-crop={clip.crop.mode}
       data-selected={selected || undefined}
@@ -700,10 +704,10 @@ function TimelineClip({
           }}
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
-            onClick((e.clientX - rect.left) / pps);
+            onClick((e.clientX - rect.left + GAP) / pps);
           }}
           onDoubleClick={onDoubleClick}
-          style={{ height: TRACK_H }}
+          style={{ height: TRACK_H, marginLeft: GAP, width: Math.max(2, w - GAP - (replayW > 0 ? 0 : GAP)) }}
           className={cn(
             "group/clip relative shrink-0 cursor-grab touch-none rounded-lg bg-fill-2 active:cursor-grabbing",
             replayW > 0 && "rounded-r-none",
@@ -713,7 +717,8 @@ function TimelineClip({
           {strip.map((f) => {
             const outside = f.t + 1 <= a || f.t >= b;
             if (!trim && outside) return null;
-            const left = xOf(f.t);
+            // Frames at their time: the block starts GAP after the clip does.
+            const left = xOf(f.t) - GAP;
             return (
               <img
                 key={f.t}
@@ -739,7 +744,7 @@ function TimelineClip({
             <span className="ml-1 shrink-0 font-normal text-white/70 nums">{formatLength(b - a)}</span>
           </span>
           {hasText && <span className="pointer-events-none absolute top-1.5 right-3 z-[2] rounded-md bg-black/45 px-1.5 text-[11px] leading-[18px] font-semibold text-white backdrop-blur-sm" title="Has text">T</span>}
-          {vertical && <FollowBadge clip={clip} framing={framing} xOf={xOf} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
+          {vertical && <FollowBadge clip={clip} framing={framing} xOf={(t) => xOf(t) - GAP} onClick={() => (onFraming ? onFraming() : onClick(0))} />}
           {playing && <span className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-primary" />}
           {glow !== null && (
             <motion.span
@@ -792,7 +797,7 @@ function TimelineClip({
             "group/replay relative flex shrink-0 cursor-grab touch-none items-center justify-center overflow-hidden rounded-r-lg border-l border-dashed border-foreground/25 bg-fill-3 text-[10.5px] font-medium text-muted-foreground transition-colors duration-100 hover:bg-fill-2 active:cursor-grabbing",
             replay.live && "ring-2 ring-inset ring-primary/60",
           )}
-          style={{ width: replayW, height: TRACK_H }}
+          style={{ width: Math.max(2, replayW - GAP), height: TRACK_H }}
           data-effect="replay"
           title="Slow-mo replay: drag to pick the moment, drag an end to make it longer or shorter"
         >
@@ -853,7 +858,8 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
   onClick: () => void;
 }) {
   const controls = useDragControls();
-  const w = Math.max(24, (seconds || item.seconds) * pps);
+  // As wide as it plays, like a clip: a wider card would push everything after it off its time.
+  const w = (seconds || item.seconds) * pps;
   const name = cardName(item);
   return (
     <Reorder.Item
@@ -865,8 +871,8 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
       whileDrag={reduced ? { zIndex: 30 } : { scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
-      className="relative flex h-full shrink-0 px-[1.5px]"
-      style={{ width: w + 3 }}
+      className="relative flex h-full shrink-0"
+      style={{ width: w }}
       data-card-id={item.id}
       data-card-type={item.card.type}
       data-selected={selected || undefined}
@@ -880,7 +886,7 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
           if (e.button === 0) controls.start(e);
         }}
         onClick={onClick}
-        style={{ height, width: w }}
+        style={{ height, width: Math.max(2, w - 2 * GAP), marginLeft: GAP }}
         className={cn(
           "relative flex shrink-0 cursor-grab touch-none items-center overflow-hidden rounded-lg bg-[#161b24] px-2 transition-shadow duration-100 active:cursor-grabbing",
           selected ? "ring-2 ring-inset ring-primary" : "ring-1 ring-inset ring-white/10 hover:ring-white/25",
