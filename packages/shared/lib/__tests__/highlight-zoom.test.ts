@@ -1,10 +1,37 @@
 import { describe, expect, it } from "vitest";
 import { addClip, createProject, customClip, duplicateEffect, removeEffect, setSlows, setZoom, shiftClip, upsertDrawing, type HighlightClipItem } from "../highlight-project";
-import { ease, fitZoom, newZoom, segmentZooms, zoomAmount, zoomAt, zoomOffset, ZOOM_EASE, type ZoomSection } from "../highlight-zoom";
+import { ease, fitZoom, heldZooms, newZoom, segmentZooms, zoomAmount, zoomAt, zoomOffset, ZOOM_EASE, type ZoomSection } from "../highlight-zoom";
 
 const Z = (over: Partial<ZoomSection> = {}): ZoomSection => ({ id: "z", from: 10, to: 12, scale: 1.5, x: 0.7, y: 0.4, ...over });
 
 describe("a zoom's in and out", () => {
+  it("stays in to the cut when it runs to the clip's end, and starts in from the clip's first frame", () => {
+    // Clip 8–12: a zoom dragged to its end holds there instead of easing out in the last moment.
+    const [end] = heldZooms([Z({ from: 10, to: 12 })], 8, 12);
+    expect(end.holdOut).toBe(true);
+    expect(end.holdIn).toBeUndefined();
+    expect(zoomAt([end], 10).z).toBe(1);
+    expect(zoomAt([end], 11.99).z).toBe(1.5);
+    expect(zoomAt([end], 12).z).toBe(1.5);
+    // Not quite at the end (more than a frame short): it still eases out.
+    expect(heldZooms([Z({ from: 10, to: 11.9 })], 8, 12)[0].holdOut).toBeUndefined();
+    // Over the whole clip: in for all of it.
+    const [whole] = heldZooms([Z({ from: 8, to: 12 })], 8, 12);
+    expect([8, 10, 12].map((t) => zoomAt([whole], t).z)).toEqual([1.5, 1.5, 1.5]);
+    // From the first frame only: in at once, eases out at its end.
+    const [start] = heldZooms([Z({ from: 8, to: 10 })], 8, 12);
+    expect(zoomAt([start], 8).z).toBe(1.5);
+    expect(zoomAt([start], 10).z).toBe(1);
+    // The export gets the same, and nothing new for a zoom that touches no edge.
+    expect(segmentZooms([Z({ from: 10, to: 12 })], 8, 12)).toEqual([{ from: 2, to: 4, scale: 1.5, x: 0.7, y: 0.4, holdOut: true }]);
+    expect(segmentZooms([Z({ from: 9, to: 11 })], 8, 12)).toEqual([{ from: 1, to: 3, scale: 1.5, x: 0.7, y: 0.4 }]);
+    // A zoom held at one end eases over its whole length at the other when it's short.
+    const short = { ...Z({ from: 11.6, to: 12 }), holdOut: true };
+    expect(zoomAmount(short, 11.6 + 0.2)).toBeLessThan(1);
+    expect(zoomAmount(short, 11.6 + 0.35)).toBe(1);
+  });
+
+
   it("eases from 1× to its scale and back, with no speed at the ends and never past its scale", () => {
     const z = Z();
     expect(zoomAt([z], 9.99).z).toBe(1);

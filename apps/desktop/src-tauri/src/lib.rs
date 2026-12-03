@@ -153,16 +153,23 @@ struct CropKf {
 
 /// A stretch of a clip zoomed in on a point: segment-relative seconds, how much larger, and the point as 0..1 of
 /// the visible picture (packages/shared/lib/highlight-zoom.ts, which the preview draws with the same numbers).
-#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 struct ZoomKf {
     from: f64,
     to: f64,
     scale: f64,
     x: f64,
     y: f64,
+    /// Starts on the segment's first frame: already in, no ease in (highlight-zoom.ts heldZooms).
+    #[serde(default, rename = "holdIn")]
+    hold_in: bool,
+    /// Runs to the segment's last frame: stays in to the cut, no ease out.
+    #[serde(default, rename = "holdOut")]
+    hold_out: bool,
 }
 
-/// The same in and out as highlight-zoom.ts: a smoothstep over ZOOM_EASE (half the zoom when it's shorter).
+/// The same in and out as highlight-zoom.ts: a smoothstep over ZOOM_EASE (half the zoom when it's shorter, all of
+/// it when one end is held), and no ease at a held end.
 const ZOOM_EASE: f64 = 0.35;
 
 /// The filter that zooms a `w`×`h` picture: on each frame inside a zoom, the part of the picture the zoom fills
@@ -190,10 +197,16 @@ fn build_zoom_filter(zooms: &[ZoomKf], w: u32, h: u32, rate: &str) -> Option<Str
     let mut x_expr = "0.5".to_string();
     let mut y_expr = "0.5".to_string();
     for z in zs.iter().rev() {
-        let d = ZOOM_EASE.min((z.to - z.from) / 2.0).max(0.001);
+        let eases = u8::from(!z.hold_in) + u8::from(!z.hold_out);
+        let d = ZOOM_EASE.min((z.to - z.from) / f64::from(eases.max(1))).max(0.001);
         let ein = format!("clip(({t}-{:.3})/{d:.3}\\,0\\,1)", z.from);
         let eout = format!("clip(({:.3}-{t})/{d:.3}\\,0\\,1)", z.to);
-        let k = format!("min({ein}*{ein}*(3-2*{ein})\\,{eout}*{eout}*(3-2*{eout}))");
+        let k = match (z.hold_in, z.hold_out) {
+            (true, true) => "1".to_string(),
+            (true, false) => format!("{eout}*{eout}*(3-2*{eout})"),
+            (false, true) => format!("{ein}*{ein}*(3-2*{ein})"),
+            (false, false) => format!("min({ein}*{ein}*(3-2*{ein})\\,{eout}*{eout}*(3-2*{eout}))"),
+        };
         let within = format!("between({t}\\,{:.3}\\,{:.3})", z.from, z.to);
         z_expr = format!("if({within}\\,1+{:.4}*{k}\\,{z_expr})", z.scale.min(3.0) - 1.0);
         x_expr = format!("if({within}\\,{:.4}\\,{x_expr})", z.x.clamp(0.0, 1.0));
@@ -2571,7 +2584,7 @@ mod tests {
     #[test]
     fn a_long_filter_goes_in_a_file_so_windows_can_start_ffmpeg() {
         let zooms: Vec<ZoomKf> = (0..16)
-            .map(|k| ZoomKf { from: k as f64 * 2.0, to: k as f64 * 2.0 + 1.5, scale: 1.5, x: 0.3, y: 0.6 })
+            .map(|k| ZoomKf { from: k as f64 * 2.0, to: k as f64 * 2.0 + 1.5, scale: 1.5, x: 0.3, y: 0.6, ..Default::default() })
             .collect();
         let args = clip_segment_args_zoomed("/v.mp4", 0.0, 34.0, None, &[], &[], true, "30000/1001", "/o.mp4", false, SegmentAudio::default(), &zooms);
         let graph = args[args.iter().position(|a| a == "-vf").unwrap() + 1].clone();
@@ -2590,16 +2603,33 @@ mod tests {
     }
 
     #[test]
+    fn a_held_zoom_end_has_no_ease() {
+        let base = ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.5, y: 0.5, ..Default::default() };
+        let eased = build_zoom_filter(&[base], 1080, 1920, "25").unwrap();
+        let held = build_zoom_filter(&[ZoomKf { hold_out: true, ..base }], 1080, 1920, "25").unwrap();
+        let whole = build_zoom_filter(&[ZoomKf { hold_in: true, hold_out: true, ..base }], 1080, 1920, "25").unwrap();
+        assert!(eased.contains("(3.000-(in/(25)))"), "eases out before 3 s");
+        assert!(!held.contains("(3.000-(in/(25)))"), "a held end doesn't ease out");
+        assert!(held.contains("((in/(25))-1.000)"), "but it still eases in");
+        assert!(!whole.contains("((in/(25))-1.000)") && whole.contains("1+1.0000*1"), "a zoom held at both ends is simply in");
+        // An export that holds nothing sends no new fields and gets the same filter.
+        let parsed: ZoomKf = serde_json::from_str(r#"{"from":1,"to":3,"scale":2,"x":0.5,"y":0.5}"#).unwrap();
+        assert_eq!(parsed, base);
+        let parsed: ZoomKf = serde_json::from_str(r#"{"from":1,"to":3,"scale":2,"x":0.5,"y":0.5,"holdOut":true}"#).unwrap();
+        assert!(parsed.hold_out && !parsed.hold_in);
+    }
+
+    #[test]
     fn a_zoom_stretches_its_part_of_the_picture_over_the_frame() {
         assert_eq!(build_zoom_filter(&[], 1080, 1920, "25"), None);
         // A zoom that isn't one (no larger, or no length) is left out.
-        assert_eq!(build_zoom_filter(&[ZoomKf { from: 1.0, to: 1.0, scale: 2.0, x: 0.5, y: 0.5 }], 1080, 1920, "25"), None);
-        let f = build_zoom_filter(&[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }], 1080, 1920, "30000/1001").unwrap();
+        assert_eq!(build_zoom_filter(&[ZoomKf { from: 1.0, to: 1.0, scale: 2.0, x: 0.5, y: 0.5, ..Default::default() }], 1080, 1920, "25"), None);
+        let f = build_zoom_filter(&[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4, ..Default::default() }], 1080, 1920, "30000/1001").unwrap();
         assert!(f.starts_with("perspective=x0=st(0\\,if(between((in/(30000/1001))\\,1.000\\,2.500)\\,1+0.5000*min("), "{f}");
         assert!(f.contains("+1080*clip(if(between((in/(30000/1001))\\,1.000\\,2.500)\\,0.7000\\,0.5)*ld(0)-0.5\\,0\\,ld(0)-1)/ld(0)"), "{f}");
         assert!(f.ends_with(":interpolation=cubic:eval=frame:enable=between(t\\,1.000\\,2.500)"), "{f}");
         // In the clip's graph it follows the 9:16 crop and scale; without zooms the graph is as it always was.
-        let zoomed = clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4 }]);
+        let zoomed = clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[ZoomKf { from: 1.0, to: 2.5, scale: 1.5, x: 0.7, y: 0.4, ..Default::default() }]);
         assert!(arg_after(&zoomed, "-vf").contains("scale=1080:1920:flags=lanczos,setsar=1,perspective=x0="));
         assert_eq!(
             clip_segment_args_zoomed("/v.mp4", 0.0, 3.0, None, &[], &[], true, "25", "/o.mp4", false, SegmentAudio::default(), &[]),
@@ -2995,9 +3025,9 @@ mod tests {
         ].map(String::from));
         let cx = 0.3;
         let kfs = [CropKf { t: 0.0, cx }];
-        let zoom = ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.7, y: 0.25 };
+        let zoom = ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.7, y: 0.25, ..Default::default() };
         // Slow motion over 3.5–4.5 s at ½×: the zoom is done by then; a second zoom inside it checks the clock there.
-        let slow_zoom = ZoomKf { from: 3.6, to: 4.4, scale: 1.5, x: 0.2, y: 0.8 };
+        let slow_zoom = ZoomKf { from: 3.6, to: 4.4, scale: 1.5, x: 0.2, y: 0.8, ..Default::default() };
         let pieces = [
             ClipPiece { from_seconds: 0.0, to_seconds: 3.5, speed: 1.0, hold_seconds: 0.0 },
             ClipPiece { from_seconds: 3.5, to_seconds: 4.5, speed: 0.5, hold_seconds: 0.0 },
@@ -3055,7 +3085,7 @@ mod tests {
             "-filter_complex", "[0:v][1:v]hstack[v]", "-map", "[v]", "-map", "2:a",
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-t", "4", &p("halves.mp4"),
         ].map(String::from));
-        let zoom = [ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.25, y: 0.5 }];
+        let zoom = [ZoomKf { from: 1.0, to: 3.0, scale: 2.0, x: 0.25, y: 0.5, ..Default::default() }];
         // The -vf form through a filter file (spill_long_filters), as on Windows.
         let args = clip_segment_args_zoomed(&p("halves.mp4"), 0.0, 4.0, None, &[], &[], false, "25", &p("z.mp4"), false, SegmentAudio::default(), &zoom);
         let args = spill_long_filters(args, &dir.join("graph.txt"), 0).unwrap();
@@ -3076,6 +3106,18 @@ mod tests {
         assert!(during.0 > 180 && during.2 < 80, "only the red half while zoomed in on it: {during:?}");
         assert!(after.2 > 180, "blue again after it: {after:?}");
         assert_eq!(probe_blocking(&ffmpeg, &dir.join("z.mp4")).width, 1280);
+
+        // A zoom dragged to the clip's end holds to the cut: still in on the last frame (eased, it would be about 1×
+        // there and show the blue half). One over the whole clip is in from the first frame.
+        let held = [ZoomKf { from: 2.0, to: 4.0, scale: 2.0, x: 0.25, y: 0.5, hold_out: true, ..Default::default() }];
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&p("halves.mp4"), 0.0, 4.0, None, &[], &[], false, "25", &p("z.mp4"), false, SegmentAudio::default(), &held));
+        let last = right_edge(3.96);
+        assert!(last.0 > 180 && last.2 < 80, "still zoomed in on the last frame: {last:?}");
+        let whole = [ZoomKf { from: 0.0, to: 4.0, scale: 2.0, x: 0.25, y: 0.5, hold_in: true, hold_out: true }];
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&p("halves.mp4"), 0.0, 4.0, None, &[], &[], false, "25", &p("z.mp4"), false, SegmentAudio::default(), &whole));
+        let (first, last) = (right_edge(0.0), right_edge(3.96));
+        assert!(first.0 > 180 && first.2 < 80, "zoomed in from the first frame: {first:?}");
+        assert!(last.0 > 180 && last.2 < 80, "and to the last: {last:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

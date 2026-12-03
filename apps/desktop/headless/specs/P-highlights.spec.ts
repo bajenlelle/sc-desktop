@@ -668,6 +668,31 @@ test("highlights: a zoom on the player, its point put on the picture, moved on t
   const seg = asked.segments.find((sg) => sg.kind === "clip" && Math.abs((sg.start ?? -1) - item.in) < 0.01)!;
   const z = zooms()[0];
   expect(seg.zooms).toEqual([{ from: Math.round((z.from - item.in) * 1000) / 1000, to: Math.round((z.to - item.in) * 1000) / 1000, scale: 2, x: z.x, y: z.y }]);
+
+  // Dragged to the clip's end, it holds to the cut: the preview is still zoomed in on the clip's last frame.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).pointerEvents)).not.toBe("none");
+  const zb2 = (await first.locator('[data-effect="zoom"]').boundingBox())!;
+  const clipBox = (await first.boundingBox())!;
+  await page.mouse.move(zb2.x + zb2.width / 2, zb2.y + zb2.height / 2);
+  await page.mouse.down();
+  // Past the clip's end (it stops there), inside the window.
+  const vw = page.viewportSize()!.width;
+  await page.mouse.move(Math.min(vw - 4, clipBox.x + clipBox.width + 60), zb2.y + zb2.height / 2, { steps: 12 });
+  await page.mouse.up();
+  await expect.poll(() => zooms()[0]?.to ?? 0, { message: "the zoom reaches the clip's end", timeout: 10_000 }).toBeCloseTo(item.out, 2);
+  await page.keyboard.press("Escape");
+  const ruler = (await page.getByLabel("Ruler").boundingBox())!;
+  // A quarter second before the cut: eased out, it would be well under 2× there (about 1.7×).
+  const pxPerSecond = clipBox.width / (item.out - item.in);
+  await page.mouse.click(clipBox.x + clipBox.width - 0.25 * pxPerSecond, ruler.y + ruler.height / 2);
+  const stageScale = () =>
+    page.locator("[data-stage-zoom]").evaluate((el) => {
+      const m = /scale\(([\d.]+)\)/.exec((el as HTMLElement).style.transform);
+      return m ? Number(m[1]) : 1;
+    });
+  await expect.poll(stageScale, { message: "still zoomed in at the clip's end", timeout: 10_000 }).toBeGreaterThan(1.9);
 });
 
 test("highlights: the Effects lane adds slow motion and a zoom where it's pressed, and stretches them by their ends", async ({ page, browserName }) => {
