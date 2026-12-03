@@ -66,7 +66,7 @@ import {
 } from "@scoutable/shared/lib/highlight-project";
 import { buildSequence, locate } from "@scoutable/shared/lib/highlight-sequence";
 import { splitClip } from "@scoutable/shared/lib/highlight-timeline";
-import { newZoom, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
+import { heldZooms, newZoom, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import { ZoomPoint } from "@/components/highlight/zoom-point";
 import { EffectInspector } from "@/components/highlight/effect-inspector";
 import type { EffectsLaneActions } from "@/components/highlight/effects-lane";
@@ -1085,8 +1085,11 @@ export function HighlightProjectPage() {
               aside
                 ? undefined
                 : (seqId) => {
-                    const id = clipIdOf(seqId);
-                    return clipById.get(id)?.zooms;
+                    const clip = clipById.get(clipIdOf(seqId));
+                    if (!clip?.zooms?.length) return undefined;
+                    // Held at the edges of what plays: the clip, or its replay (as the export's segmentZooms).
+                    const replay = seqId !== clip.id ? clip.replay : undefined;
+                    return heldZooms(clip.zooms, replay?.from ?? clip.in, replay?.to ?? clip.out);
                   }
             }
             zoomPeek={zoomPeek}

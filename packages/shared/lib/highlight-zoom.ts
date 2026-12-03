@@ -1,8 +1,8 @@
 /**
  * Zooming in on the player for a moment (the highlight editor, 2026-12-02): a stretch of a clip where the picture
- * is enlarged around a point, easing in and out. The same numbers drive the preview (a transform on the stage) and
- * the export (apps/desktop/src-tauri/src/lib.rs, `build_zoom_filter`: the frame scaled every frame, then cut back
- * to its size around the point).
+ * is enlarged around a point, easing in and out, but not at an end that meets the clip's edge (heldZooms). The same
+ * numbers drive the preview (a transform on the stage) and the export (apps/desktop/src-tauri/src/lib.rs,
+ * `build_zoom_filter`: the part of the frame the zoom fills, stretched over the frame by `perspective`).
  *
  * A zoom's times are source seconds of its clip, like everything on a clip; its point is a fraction of the visible
  * picture (the 9:16 window, or the 16:9 frame). Zoomed, the point is brought to the middle as far as the picture
@@ -19,6 +19,10 @@ export interface ZoomSection {
   /** The point zoomed in on, 0–1 of the visible picture's width and height. */
   x: number;
   y: number;
+  /** Starts on the first frame of what's playing (the clip, or its replay): already in, no ease in. Set by heldZooms. */
+  holdIn?: boolean;
+  /** Runs to the last frame of what's playing: stays in to the cut, no ease out. Set by heldZooms. */
+  holdOut?: boolean;
 }
 
 export const ZOOM_SCALES = [1.25, 1.5, 2] as const;
@@ -39,12 +43,30 @@ export const ease = (u: number) => {
   return c * c * (3 - 2 * c);
 };
 
-/** How far into a zoom's in-and-out it is at `t`: 0 outside it, 1 once fully in. */
-export function zoomAmount(z: Pick<ZoomSection, "from" | "to">, t: number): number {
+/** How far into a zoom's in-and-out it is at `t`: 0 outside it, 1 once fully in. A held end doesn't ease. */
+export function zoomAmount(z: Pick<ZoomSection, "from" | "to" | "holdIn" | "holdOut">, t: number): number {
   if (t < z.from || t > z.to) return 0;
-  const d = Math.min(ZOOM_EASE, (z.to - z.from) / 2);
+  const eases = (z.holdIn ? 0 : 1) + (z.holdOut ? 0 : 1);
+  if (eases === 0) return 1;
+  const d = Math.min(ZOOM_EASE, (z.to - z.from) / eases);
   if (d <= 0) return 1;
-  return Math.min(ease((t - z.from) / d), ease((z.to - t) / d));
+  return Math.min(z.holdIn ? 1 : ease((t - z.from) / d), z.holdOut ? 1 : ease((z.to - t) / d));
+}
+
+/** How near an edge of what's playing a zoom's end must be to hold there, seconds: about a frame. */
+const HOLD_SLACK = 0.05;
+
+/**
+ * The zooms of a stretch that plays source seconds `[start, end]` (a clip, or its replay), with an end that meets
+ * the stretch's edge held: a zoom dragged to the end of a clip stays in until the cut instead of easing out in its
+ * last moment, and one from the clip's first frame starts in. A zoom over the whole clip is in for all of it.
+ */
+export function heldZooms(zooms: readonly ZoomSection[] | undefined, start: number, end: number): ZoomSection[] {
+  return (zooms ?? []).map((z) => {
+    const holdIn = z.from <= start + HOLD_SLACK;
+    const holdOut = z.to >= end - HOLD_SLACK;
+    return holdIn || holdOut ? { ...z, holdIn: holdIn || undefined, holdOut: holdOut || undefined } : z;
+  });
 }
 
 /** The zoom at source second `t`: how much larger, and around which point. 1× around the middle outside any zoom. */
@@ -98,7 +120,16 @@ export function fitZoom(zooms: readonly ZoomSection[], next: ZoomSection, clip: 
  * export is sent (a clip, or its replay).
  */
 export function segmentZooms(zooms: readonly ZoomSection[] | undefined, start: number, end: number): Omit<ZoomSection, "id">[] {
-  return (zooms ?? [])
+  return heldZooms(zooms, start, end)
     .filter((z) => z.to > start && z.from < end)
-    .map((z) => ({ from: r3(z.from - start), to: r3(z.to - start), scale: z.scale, x: z.x, y: z.y }));
+    .map((z) => ({
+      from: r3(z.from - start),
+      to: r3(z.to - start),
+      scale: z.scale,
+      x: z.x,
+      y: z.y,
+      // Sent only when set: an export without held ends sends what it always did.
+      ...(z.holdIn ? { holdIn: true } : {}),
+      ...(z.holdOut ? { holdOut: true } : {}),
+    }));
 }
