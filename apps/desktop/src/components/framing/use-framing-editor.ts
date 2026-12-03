@@ -28,7 +28,7 @@ import {
   type CropKeyframe,
   type RecordSample,
 } from "@scoutable/shared/lib/crop-path";
-import { useHotkeys, useKeyScope } from "@/lib/key-scope";
+import { useHotkeys, useKeyScope, useSpaceToPlay } from "@/lib/key-scope";
 
 /** The time the editor works in: source-video seconds of the clip, and the transport. */
 export interface FramingClock {
@@ -348,6 +348,19 @@ export function useFramingEditor({
   }, [clock]);
 
   useKeyScope("framing", active);
+  // Space, wherever focus is (key-scope.ts): ends a recording and keeps it, or plays and pauses the clip.
+  useSpaceToPlay(
+    "framing",
+    () => {
+      if (recordingRef.current) finish(true);
+      else if (clock.playing()) clock.pause();
+      else {
+        if (clock.time() >= clipRef.current.end - 0.05) clock.seek(clipRef.current.start);
+        clock.play();
+      }
+    },
+    active,
+  );
   useHotkeys(
     "framing",
     (e) => {
@@ -360,15 +373,6 @@ export function useFramingEditor({
       }
       if (mod || e.altKey) return;
       switch (e.key) {
-        case " ":
-          e.preventDefault();
-          if (recordingRef.current) finish(true);
-          else if (clock.playing()) clock.pause();
-          else {
-            if (clock.time() >= clipRef.current.end - 0.05) clock.seek(clipRef.current.start);
-            clock.play();
-          }
-          return;
         case "r":
         case "R":
           e.preventDefault();
