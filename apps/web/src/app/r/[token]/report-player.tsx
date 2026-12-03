@@ -14,6 +14,7 @@
  * providers along (its tooltips and motion), as the watch view has them.
  */
 import { useCallback, useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import type { ReportClip } from "@scoutable/shared/lib/scouting-report";
 import { AppProviders } from "@/components/providers";
 import { DrawingLayer } from "@/components/player/drawing-layer";
@@ -165,7 +166,7 @@ export function ReportClipPlayer({
         speed={speed}
         onSpeedChange={setViewerSpeed}
       >
-        {effects.shown && <DrawingLayer key={effects.shown.id} shapes={effects.shown.shapes} />}
+        {effects.shown && <DrawingLayer key={effects.shown.id} shapes={effects.shown.shapes} step={drawingStep(effects.shown)} />}
       </PlayerStage>
     </AppProviders>
   );

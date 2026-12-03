@@ -1,7 +1,8 @@
 /**
  * Drawing on the frame: the layer over the footage while the editor is in
  * draw mode. A click with Spotlight places one, a drag with Arrow draws one,
- * a click with Text opens a field; a click on a shape selects it (drag to
+ * clicks with Zone tie players together one by one, a drag with Wall puts
+ * one up, a click with Text opens a field and one with Name the game's players; a click on a shape selects it (drag to
  * move, drag a handle to resize, move an end or bend), Delete removes it.
  * Points are fractions of the 16:9 frame inside the stage, like every
  * player's. Divs and inline SVG only: nothing canvas-backed may sit over
@@ -14,26 +15,39 @@ import {
   hitTest,
   labelText,
   LABEL_MAX_CHARS,
+  floorEllipse,
+  mapPoints,
+  plateText,
+  standingAt,
+  standingRadius,
   SPOTLIGHT_ASPECT,
   SPOTLIGHT_DEFAULT_R,
   spotlightEllipse,
+  WALL_DEFAULT_H,
+  ZONE_MAX_POINTS,
+  zonePoints,
   type ArrowKind,
   type DrawingPoint,
   type DrawingShape,
 } from "@scoutable/shared/lib/clip-drawing";
+import type { League } from "@scoutable/shared/types/league";
+import type { StoredMatch } from "@/types/match";
 import { loadCardFonts } from "@/lib/card-painter";
+import { useReducedMotionSafe } from "@/lib/motion";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { DrawingLabels, DrawingShapes, type Frame } from "@/components/player/drawing-svg";
 import { useFrameBox } from "@/components/player/frame-box";
+import { NamePicker } from "./name-picker";
 import type { DrawSession, DrawTool } from "./use-draw-session";
 
-type Handle = "r" | "from" | "to" | "bend";
+type Handle = "size" | "r" | "flat" | "h" | `p${number}` | "from" | "to" | "bend";
 type Drag =
   | { mode: "move"; id: string; start: DrawingPoint; orig: DrawingShape; snapshot: DrawingShape[] }
-  | { mode: "handle"; id: string; handle: Handle; snapshot: DrawingShape[] }
+  | { mode: "handle"; id: string; handle: Handle; start: DrawingPoint; snapshot: DrawingShape[] }
+  | { mode: "new-wall"; from: DrawingPoint; to: DrawingPoint }
   | { mode: "new-arrow"; from: DrawingPoint; to: DrawingPoint };
 
-const TOOL_KEYS: Record<string, DrawTool> = { KeyS: "spotlight", KeyA: "arrow", KeyT: "text" };
+const TOOL_KEYS: Record<string, DrawTool> = { KeyS: "spotlight", KeyA: "arrow", KeyZ: "zone", KeyW: "wall", KeyT: "text", KeyN: "name" };
 const ARROW_KEYS: Record<string, ArrowKind> = { Digit1: "cut", Digit2: "pass", Digit3: "screen", Digit4: "dribble" };
 /** Pixels of slack around thin shapes when picking them. */
 const PICK = 4;
@@ -50,7 +64,7 @@ function Selection({ shape, frame }: { shape: DrawingShape; frame: Frame }) {
       fill={hollow ? "rgba(255,255,255,0.35)" : "#fff"}
       stroke={hollow ? "#fff" : "rgba(0,0,0,0.6)"}
       strokeWidth={1.5}
-      style={{ pointerEvents: "all", cursor: name === "r" ? "nwse-resize" : "grab" }}
+      style={{ pointerEvents: "all", cursor: name === "r" ? "nwse-resize" : name === "flat" || name === "h" ? "ns-resize" : "grab" }}
     />
   );
   return (
@@ -63,6 +77,16 @@ function Selection({ shape, frame }: { shape: DrawingShape; frame: Frame }) {
     >
       {shape.kind === "spotlight" &&
         (() => {
+          if (shape.look) {
+            const pool = floorEllipse(shape, frame);
+            return (
+              <>
+                <ellipse cx={pool.cx} cy={pool.cy} rx={pool.rx + 4} ry={pool.ry + 4} fill="none" stroke="#fff" strokeWidth={1.5} strokeDasharray="5 4" />
+                {handle("r", pool.cx + pool.rx, pool.cy)}
+                {shape.look === "ring" && handle("flat", pool.cx, pool.cy + pool.ry, true)}
+              </>
+            );
+          }
           const e = spotlightEllipse(shape, frame);
           return (
             <>
@@ -71,6 +95,14 @@ function Selection({ shape, frame }: { shape: DrawingShape; frame: Frame }) {
             </>
           );
         })()}
+      {shape.kind === "zone" && zonePoints(shape).map((q, i) => handle(`p${i}`, q.x * frame.width, q.y * frame.height))}
+      {shape.kind === "wall" && (
+        <>
+          {handle("h", ((shape.at.x + shape.to.x) / 2) * frame.width, ((shape.at.y + shape.to.y) / 2 - shape.h) * frame.height, true)}
+          {handle("from", shape.at.x * frame.width, shape.at.y * frame.height)}
+          {handle("to", shape.to.x * frame.width, shape.to.y * frame.height)}
+        </>
+      )}
       {shape.kind === "arrow" &&
         (() => {
           const pts = arrowPolyline(shape, frame);
@@ -91,6 +123,9 @@ function Selection({ shape, frame }: { shape: DrawingShape; frame: Frame }) {
 
 export function DrawOverlay({
   session,
+  match,
+  eventId,
+  leagues,
   onAdd,
   onUpdate,
   onRecord,
@@ -103,6 +138,10 @@ export function DrawOverlay({
   onDone,
 }: {
   session: DrawSession;
+  /** The clip's game and play: whose names there are to pick from. */
+  match: StoredMatch | undefined;
+  eventId: number | null;
+  leagues: League[];
   onAdd: (shape: DrawingShape) => void;
   onUpdate: (id: string, patch: Partial<DrawingShape>, opts?: { record?: boolean }) => void;
   onRecord: (snapshot: DrawingShape[]) => void;
@@ -117,16 +156,51 @@ export function DrawOverlay({
   const [ref, frame] = useFrameBox();
   const boxRef = useRef<HTMLDivElement>(null);
   const id = useId();
+  const reduced = useReducedMotionSafe();
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const [text, setText] = useState<{ at: DrawingPoint; value: string; editId?: string } | null>(null);
   const textRef = useRef(text);
+  // A name plate waiting for its player: a new one at the point, or the one being changed.
+  const [naming, setNaming] = useState<{ at: DrawingPoint; editId?: string } | null>(null);
   const [hover, setHover] = useState(false);
   const shapes = session.drawing.shapes;
   const selected = shapes.find((s) => s.id === session.selectedId) ?? null;
-  // A spotlight is picked only with its own tool: with Arrow or Text the
-  // press starts on the spotlighted player (its handle still resizes it).
-  const pick = (p: DrawingPoint, f: Frame) => hitTest(shapes, p, f, PICK, { spotlights: session.tool === "spotlight" });
+  // A spotlight, a zone and a wall are picked only with their own tool: with
+  // another the press starts on the player under them (their handles still work).
+  const pick = (p: DrawingPoint, f: Frame) =>
+    hitTest(shapes, p, f, PICK, { spotlights: session.tool === "spotlight", zones: session.tool === "zone", walls: session.tool === "wall" });
+
+  // The zone being clicked together: its first player waits here, and from
+  // the second on it is a shape of the drawing (so Done or ⌘Z never lose it)
+  // that takes the next clicks until it is finished.
+  const [zoneStart, setZoneStart] = useState<DrawingPoint | null>(null);
+  const [openZoneId, setOpenZoneId] = useState<string | null>(null);
+  const [pointer, setPointer] = useState<DrawingPoint | null>(null);
+  const openZone = shapes.find((s): s is Extract<DrawingShape, { kind: "zone" }> => s.kind === "zone" && s.id === openZoneId) ?? null;
+  const zoneOpen = session.tool === "zone" && (!!zoneStart || !!openZone);
+  const finishZone = () => {
+    setZoneStart(null);
+    setOpenZoneId(null);
+    setPointer(null);
+  };
+  useEffect(finishZone, [session.tool]);
+
+  /** A press while a zone is open: its next player, or its end when it lands on one it has. */
+  function zonePress(p: DrawingPoint, f: Frame) {
+    const has = openZone ? zonePoints(openZone) : zoneStart ? [zoneStart] : [];
+    if (has.some((q) => Math.hypot((q.x - p.x) * f.width, (q.y - p.y) * f.height) <= 0.03 * f.height + PICK)) {
+      finishZone();
+    } else if (openZone) {
+      onUpdate(openZone.id, { more: [...openZone.more, p] });
+      if (has.length + 1 >= ZONE_MAX_POINTS) finishZone();
+    } else if (zoneStart) {
+      const id = crypto.randomUUID();
+      onAdd({ kind: "zone", id, at: zoneStart, more: [p], color: session.color });
+      setZoneStart(null);
+      setOpenZoneId(id);
+    }
+  }
 
   useEffect(() => {
     void loadCardFonts().catch(() => {});
@@ -154,10 +228,16 @@ export function DrawOverlay({
     switch (e.code) {
       case "Escape":
         e.preventDefault();
-        onDone();
+        if (zoneOpen) finishZone();
+        else onDone();
         return;
       case "Enter":
       case "NumpadEnter":
+        if (zoneOpen) {
+          e.preventDefault();
+          finishZone();
+          return;
+        }
         if (onButton) return;
         e.preventDefault();
         onDone();
@@ -208,10 +288,18 @@ export function DrawOverlay({
       commitText();
       return;
     }
+    if (naming) {
+      setNaming(null);
+      return;
+    }
     const p = toPoint(e);
+    if (zoneOpen) {
+      zonePress(p, frame);
+      return;
+    }
     const handle = (e.target as Element).getAttribute?.("data-handle") as Handle | null;
     if (handle && selected) {
-      setDragState({ mode: "handle", id: selected.id, handle, snapshot: shapes });
+      setDragState({ mode: "handle", id: selected.id, handle, start: p, snapshot: shapes });
       e.currentTarget.setPointerCapture(e.pointerId);
       return;
     }
@@ -223,7 +311,14 @@ export function DrawOverlay({
       return;
     }
     if (session.tool === "spotlight") {
-      onAdd({ kind: "spotlight", id: crypto.randomUUID(), at: p, r: SPOTLIGHT_DEFAULT_R });
+      const id = crypto.randomUUID();
+      onAdd(
+        session.look === "ring"
+          ? { kind: "spotlight", id, ...standingAt(p, SPOTLIGHT_DEFAULT_R), look: "ring", color: session.color, flat: session.ringFlat }
+          : session.look === "lamp"
+            ? { kind: "spotlight", id, ...standingAt(p, SPOTLIGHT_DEFAULT_R), look: "lamp" }
+            : { kind: "spotlight", id, at: p, r: SPOTLIGHT_DEFAULT_R },
+      );
       return;
     }
     onSelect(null);
@@ -233,7 +328,15 @@ export function DrawOverlay({
       setTextState({ at: p, value: "" });
       return;
     }
-    setDragState({ mode: "new-arrow", from: p, to: p });
+    if (session.tool === "name") {
+      setNaming({ at: p });
+      return;
+    }
+    if (session.tool === "zone") {
+      setZoneStart(p);
+      return;
+    }
+    setDragState({ mode: session.tool === "wall" ? "new-wall" : "new-arrow", from: p, to: p });
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
@@ -242,11 +345,16 @@ export function DrawOverlay({
     const d = dragRef.current;
     const p = toPoint(e);
     if (!d) {
+      if (zoneOpen) {
+        setPointer(p);
+        if (hover) setHover(false);
+        return;
+      }
       const over = !!pick(p, frame);
       if (over !== hover) setHover(over);
       return;
     }
-    if (d.mode === "new-arrow") {
+    if (d.mode === "new-arrow" || d.mode === "new-wall") {
       setDragState({ ...d, to: p });
       return;
     }
@@ -254,16 +362,35 @@ export function DrawOverlay({
       const dx = p.x - d.start.x;
       const dy = p.y - d.start.y;
       const shift = (q: DrawingPoint) => ({ x: q.x + dx, y: q.y + dy });
-      const o = d.orig;
-      onUpdate(d.id, o.kind === "arrow" ? { from: shift(o.from), to: shift(o.to) } : { at: shift(o.at) }, { record: false });
+      onUpdate(d.id, mapPoints(d.orig, shift), { record: false });
       return;
     }
     const s = shapes.find((x) => x.id === d.id);
     if (!s) return;
     const P = { x: p.x * frame.width, y: p.y * frame.height };
-    if (s.kind === "spotlight" && d.handle === "r") {
+    if (s.kind === "text" && d.handle === "size") {
+      // It grows about its middle, so the corner follows the pointer.
+      const reach = (q: DrawingPoint) => Math.hypot((q.x - s.at.x) * frame.width, (q.y - s.at.y) * frame.height);
+      const before = d.snapshot.find((x) => x.id === s.id);
+      const scale = before?.kind === "text" ? (before.scale ?? 1) : 1;
+      onUpdate(s.id, { scale: (scale * reach(p)) / Math.max(1, reach(d.start)) }, { record: false });
+    } else if (s.kind === "spotlight" && d.handle === "flat") {
+      const floor = floorEllipse(s, frame);
+      onUpdate(s.id, { flat: Math.abs(P.y - floor.cy) / floor.rx }, { record: false });
+    } else if (s.kind === "spotlight" && s.look && d.handle === "r") {
+      // It stays where the player stands while its size changes.
+      const reach = Math.abs(P.x - s.at.x * frame.width);
+      onUpdate(s.id, standingAt({ x: s.at.x, y: s.at.y + s.r }, standingRadius(s.look, reach, frame)), { record: false });
+    } else if (s.kind === "spotlight" && d.handle === "r") {
       const ry = Math.hypot((P.x - s.at.x * frame.width) / SPOTLIGHT_ASPECT, P.y - s.at.y * frame.height);
       onUpdate(s.id, { r: ry / frame.height }, { record: false });
+    } else if (s.kind === "zone" && d.handle.startsWith("p")) {
+      const [at, ...more] = zonePoints(s).map((q, i) => (i === Number(d.handle.slice(1)) ? p : q));
+      onUpdate(s.id, { at, more }, { record: false });
+    } else if (s.kind === "wall" && d.handle === "h") {
+      onUpdate(s.id, { h: (s.at.y + s.to.y) / 2 - p.y }, { record: false });
+    } else if (s.kind === "wall" && (d.handle === "from" || d.handle === "to")) {
+      onUpdate(s.id, d.handle === "from" ? { at: p } : { to: p }, { record: false });
     } else if (s.kind === "arrow" && (d.handle === "from" || d.handle === "to")) {
       onUpdate(s.id, { [d.handle]: p }, { record: false });
     } else if (s.kind === "arrow" && d.handle === "bend") {
@@ -283,9 +410,10 @@ export function DrawOverlay({
     const d = dragRef.current;
     setDragState(null);
     if (!d || !frame) return;
-    if (d.mode === "new-arrow") {
+    if (d.mode === "new-arrow" || d.mode === "new-wall") {
       const long = Math.hypot((d.to.x - d.from.x) * frame.width, (d.to.y - d.from.y) * frame.height) >= 0.02 * frame.width;
-      if (long) onAdd({ kind: "arrow", id: crypto.randomUUID(), arrow: session.arrowKind, from: d.from, to: d.to, color: session.color });
+      if (long && d.mode === "new-wall") onAdd({ kind: "wall", id: crypto.randomUUID(), at: d.from, to: d.to, h: WALL_DEFAULT_H, color: session.color });
+      else if (long) onAdd({ kind: "arrow", id: crypto.randomUUID(), arrow: session.arrowKind, from: d.from, to: d.to, color: session.color });
       return;
     }
     onRecord(d.snapshot);
@@ -294,14 +422,21 @@ export function DrawOverlay({
   function onDoubleClick(e: React.MouseEvent<HTMLDivElement>) {
     if (!frame) return;
     const hit = hitTest(shapes, toPoint(e), frame, PICK);
-    if (hit?.kind === "text") setTextState({ at: hit.at, value: hit.text, editId: hit.id });
+    if (hit?.kind === "text" && hit.number !== undefined) setNaming({ at: hit.at, editId: hit.id });
+    else if (hit?.kind === "text") setTextState({ at: hit.at, value: hit.text, editId: hit.id });
   }
 
   const draft: DrawingShape | null =
     drag?.mode === "new-arrow"
       ? { kind: "arrow", id: "draft", arrow: session.arrowKind, from: drag.from, to: drag.to, color: session.color }
-      : null;
-  const visible = [...shapes.filter((s) => s.id !== text?.editId), ...(draft ? [draft] : [])];
+      : drag?.mode === "new-wall"
+        ? { kind: "wall", id: "draft", at: drag.from, to: drag.to, h: WALL_DEFAULT_H, color: session.color }
+        : zoneStart
+          ? { kind: "zone", id: "draft", at: zoneStart, more: pointer ? [pointer] : [], color: session.color }
+          : null;
+  // An open zone reaches for the pointer.
+  const reaching = (s: DrawingShape): DrawingShape => (openZone && pointer && s.id === openZone.id ? { ...openZone, more: [...openZone.more, pointer] } : s);
+  const visible = [...shapes.filter((s) => s.id !== text?.editId).map(reaching), ...(draft ? [draft] : [])];
   const cursor = drag?.mode === "move" ? "grabbing" : hover ? "move" : session.tool === "text" ? "text" : "crosshair";
 
   return (
@@ -326,9 +461,15 @@ export function DrawOverlay({
             if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
           }}
         >
-          <DrawingShapes shapes={visible} frame={frame} animate={false} idPrefix={`do${id}`} />
-          <DrawingLabels shapes={visible} frame={frame} animate={false} selectedId={session.selectedId} />
-          {selected && selected.id !== text?.editId && <Selection shape={selected} frame={frame} />}
+          <DrawingShapes shapes={visible} frame={frame} animate={false} turning={!reduced} idPrefix={`do${id}`} />
+          <DrawingLabels
+            shapes={visible}
+            frame={frame}
+            animate={false}
+            selectedId={session.selectedId}
+            handle={<span data-handle="size" className="absolute -right-2 -bottom-2 size-3 cursor-nwse-resize rounded-full bg-white ring-[1.5px] ring-black/60" />}
+          />
+          {selected && selected.id !== text?.editId && !zoneOpen && <Selection shape={selected} frame={frame} />}
           {text && (
             <input
               autoFocus
@@ -361,6 +502,24 @@ export function DrawOverlay({
               }}
             />
           )}
+        </div>
+      )}
+      {/* Beside the frame, not in it: a press in the list is not a press on the picture. */}
+      {frame && naming && (
+        <div className="pointer-events-none absolute inset-0 m-auto" style={{ width: frame.width, height: frame.height }}>
+          <NamePicker
+            at={{ left: naming.at.x * frame.width, top: naming.at.y * frame.height }}
+            match={match}
+            eventId={eventId}
+            leagues={leagues}
+            onPick={(player) => {
+              const plate = plateText(player);
+              if (naming.editId) onUpdate(naming.editId, plate);
+              else onAdd({ kind: "text", id: crypto.randomUUID(), at: naming.at, ...plate, color: session.color, ...(session.nameScale !== 1 ? { scale: session.nameScale } : {}) });
+              setNaming(null);
+            }}
+            onClose={() => setNaming(null)}
+          />
         </div>
       )}
     </div>

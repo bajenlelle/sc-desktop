@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { SearchField } from "@/components/ui/search-field";
 import { cn } from "@/lib/utils";
-import { rosterByTeam, type PlayerChoice } from "@scoutable/shared/lib/player-roster";
+import { playerMatches, rosterByTeam, type PlayerChoice } from "@scoutable/shared/lib/player-roster";
 import { LEADER_STATS, formatLeaderValue, leaderValue, rankBy, topN, type LeaderRow, type LeaderStat } from "@scoutable/shared/lib/report-leaders";
 import { PlayerPhoto } from "./player-photo";
 import { usePlayerPhotos } from "./use-player-photos";
@@ -38,12 +38,6 @@ const jersey = (n: string | null): number => {
 function sortRows(rows: readonly LeaderRow[], sort: PickerSort): LeaderRow[] {
   if (sort === "clips") return [...rows].sort((a, b) => b.player.clips - a.player.clips || jersey(a.player.number) - jersey(b.player.number) || a.player.name.localeCompare(b.player.name));
   return rankBy(rows, sort);
-}
-
-function matches(row: LeaderRow, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return row.player.name.toLowerCase().includes(q) || (row.player.number !== null && row.player.number === q.replace(/^#/, ""));
 }
 
 /**
@@ -215,7 +209,7 @@ export function ReportPlayerPicker({
         <div className="min-h-0 flex-1 overflow-y-auto rounded-window bg-card ring-1 ring-separator">
           {teams.length === 0 && <p className="px-3 py-6 text-center text-callout text-muted-foreground">No players in this playlist's games yet. Add clips first.</p>}
           {teams.map((team, ti) => {
-            const shown = team.rows.filter((r) => matches(r, query));
+            const shown = team.rows.filter((r) => playerMatches(r.player, query));
             const folded = collapsed.has(team.teamName) && !query.trim();
             const tickedHere = team.rows.filter((r) => ticked.has(r.player.playerId)).length;
             return (

@@ -17,6 +17,8 @@ export interface EffectDrawing {
   at: number;
   hold: number;
   shapes: DrawingShape[];
+  /** The shapes come one by one (drawingStep). */
+  stepped?: true;
 }
 
 export function useClipEffects(

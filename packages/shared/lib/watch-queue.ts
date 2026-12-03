@@ -23,6 +23,8 @@ export interface WatchDrawing {
   at: number;
   hold: number;
   shapes: DrawingShape[];
+  /** The shapes come one by one (clip-drawing.ts drawingStep). */
+  stepped?: true;
 }
 
 /** A slow-motion section in the clip's uploaded file. */
@@ -68,7 +70,7 @@ export function clipWatchEffects(
   const totals = shippedTotals(r2Url);
   const end = totals ? totals.pre + totals.post : Infinity;
   const drawings = (clip.drawings ?? [])
-    .map((d) => ({ id: d.id, at: r3(d.t - start), hold: d.hold, shapes: d.shapes }))
+    .map((d) => ({ id: d.id, at: r3(d.t - start), hold: d.hold, shapes: d.shapes, ...(d.stepped ? { stepped: true as const } : {}) }))
     .filter((d) => d.at >= 0.1 && d.at < end - 0.1)
     .sort((a, b) => a.at - b.at);
   const slowMotion = (clip.slowMotion ?? [])

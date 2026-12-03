@@ -2,12 +2,28 @@ import { describe, expect, it } from "vitest";
 import { cropWidthFrac } from "../crop-path";
 import {
   arrowHead,
+  arrowParts,
   arrowPolyline,
   clampShape,
   drawingMetrics,
   drawingShapeKey,
+  drawingIntro,
+  drawingStep,
+  drawingParts,
+  drawingTurns,
   hitTest,
+  lampGeometry,
+  labelFont,
+  mapPoints,
   parseDrawingShape,
+  plateParts,
+  plateText,
+  RING_LOOP,
+  ringGeometry,
+  standingAt,
+  standingRadius,
+  stepDraw,
+  steppedIn,
   pointsToPath,
   screenBar,
   shaftPolyline,
@@ -15,6 +31,7 @@ import {
   SPOTLIGHT_DEFAULT_R,
   toCropFrame,
   zigzag,
+  zoneParts,
   type DrawingPoint,
   type DrawingShape,
 } from "../clip-drawing";
@@ -98,6 +115,211 @@ describe("arrows", () => {
   });
 });
 
+describe("the lamp", () => {
+  type Spot = Extract<DrawingShape, { kind: "spotlight" }>;
+  const lamp: Spot = { kind: "spotlight", id: "lamp", ...standingAt(p(0.5, 0.8), 0.1), look: "lamp" };
+
+  it("lands its light where it was clicked, the player inside the circle older apps draw", () => {
+    const { pool } = lampGeometry(lamp, F);
+    expect(pool.cx).toBeCloseTo(640);
+    expect(pool.cy).toBeCloseTo(576);
+    const e = spotlightEllipse(lamp, F);
+    expect(e.cy + e.ry).toBeCloseTo(pool.cy);
+  });
+
+  it("keeps its feet when the size asked for is past a limit", () => {
+    const big = standingAt(p(0.5, 0.8), 5);
+    expect(big.r).toBe(0.3);
+    expect(big.at.y + big.r).toBeCloseTo(0.8);
+  });
+
+  it("falls from the top of the frame, its layers narrowing and taking the dimming away evenly", () => {
+    const { layers } = lampGeometry(lamp, F);
+    let left = 1;
+    const steps = layers.map((l) => {
+      expect(l.points[0].y).toBe(0);
+      const before = left;
+      left *= 1 - l.cover;
+      return before - left;
+    });
+    expect(left).toBeCloseTo(0);
+    for (const step of steps) expect(step).toBeCloseTo(1 / layers.length);
+    const widths = layers.map((l) => l.points[1].x - l.points[0].x);
+    expect([...widths].sort((a, b) => b - a)).toEqual(widths);
+  });
+
+  it("reads its size back from the pool's edge", () => {
+    expect(standingRadius("lamp", lampGeometry(lamp, F).pool.rx, F)).toBeCloseTo(0.1);
+  });
+
+  it("is picked by its player and by its light on the floor", () => {
+    expect(hitTest([lamp], p(0.5, 0.7), F, 0)?.id).toBe("lamp");
+    expect(hitTest([lamp], p(0.54, 0.8), F, 0)?.id).toBe("lamp");
+    expect(hitTest([{ ...lamp, look: undefined }], p(0.54, 0.8), F, 0)).toBeNull();
+    expect(hitTest([lamp], p(0.5, 0.2), F, 0)).toBeNull();
+  });
+
+  it("has its own key, and is kept by a report that knows the look", () => {
+    expect(drawingShapeKey(lamp)).toBe("s:0.500:0.700:0.100:lamp");
+    expect(parseDrawingShape(lamp, "lamp")).toMatchObject({ look: "lamp" });
+    expect(parseDrawingShape({ ...lamp, look: "laser" }, "lamp")).not.toHaveProperty("look");
+  });
+});
+
+describe("the ring", () => {
+  type Spot = Extract<DrawingShape, { kind: "spotlight" }>;
+  const ring: Spot = { kind: "spotlight", id: "ring", ...standingAt(p(0.5, 0.8), 0.1), look: "ring", color: "red", flat: 0.4 };
+
+  it("lies where the player stands, as flat as it was set", () => {
+    const { floor } = ringGeometry(ring, F);
+    expect(floor.cy).toBeCloseTo(576);
+    expect(floor.ry / floor.rx).toBeCloseTo(0.4);
+    expect(standingRadius("ring", floor.rx, F)).toBeCloseTo(0.1);
+  });
+
+  it("turns, and is back where it was after one loop", () => {
+    const at = (t: number) => ringGeometry(ring, F, t).parts;
+    const flat = (t: number) => at(t).flatMap((x) => x.points.flatMap((q) => [q.x, q.y]));
+    expect(flat(0.4)).not.toEqual(flat(0));
+    expect(at(0.4).slice(0, 2)).toEqual(at(0).slice(0, 2));
+    const [a, b] = [flat(0.4), flat(0.4 + RING_LOOP)];
+    expect(b).toHaveLength(a.length);
+    b.forEach((v, i) => expect(v).toBeCloseTo(a[i]));
+    expect(drawingTurns([cut, ring])).toBe(true);
+    expect(drawingTurns([cut, spot])).toBe(false);
+  });
+
+  it.each([0, 0.3, 0.7, 1.1, 1.5])("is open behind the player and closed in front (%s s)", (t) => {
+    const { floor, parts } = ringGeometry(ring, F, t);
+    const behind = parts.flatMap((x) => x.points).filter((q) => q.y < floor.cy - 0.5 * floor.ry && Math.abs(q.x - floor.cx) < 0.25 * floor.rx);
+    expect(behind).toEqual([]);
+    expect(Math.max(...parts[1].points.map((q) => q.y))).toBeCloseTo(floor.cy + floor.ry, 0);
+    expect(parts[1].fill).toBe("#FF453A");
+  });
+
+  it("is picked on the floor, so a player behind it can have one too", () => {
+    expect(hitTest([ring], p(0.5, 0.8), F, 0)?.id).toBe("ring");
+    expect(hitTest([ring], p(0.5, 0.7), F, 0)).toBeNull();
+  });
+
+  it("keeps its tilt within limits, and its colour and tilt in its key and in a report", () => {
+    expect(clampShape({ ...ring, flat: 3 })).toMatchObject({ flat: 0.7 });
+    expect(drawingShapeKey(ring)).toBe("s:0.500:0.700:0.100:ring:red:0.400");
+    expect(parseDrawingShape(ring, "ring")).toMatchObject({ look: "ring", color: "red", flat: 0.4 });
+    expect(parseDrawingShape({ ...ring, color: "pink", flat: "x" }, "ring")).toEqual({ kind: "spotlight", id: "ring", at: ring.at, r: ring.r, look: "ring" });
+    expect(parseDrawingShape({ ...ring, look: "lamp" }, "ring")).not.toHaveProperty("color");
+  });
+});
+
+describe("the zone and the wall", () => {
+  type Zone = Extract<DrawingShape, { kind: "zone" }>;
+  const link: Zone = { kind: "zone", id: "z", at: p(0.2, 0.5), more: [p(0.6, 0.5)], color: "blue" };
+  const zone: Zone = { ...link, more: [p(0.6, 0.8), p(0.6, 0.5), p(0.2, 0.8)] };
+  const wall: DrawingShape = { kind: "wall", id: "w", at: p(0.3, 0.6), to: p(0.5, 0.7), h: 0.2, color: "red" };
+
+  it("two players are a line, more cover the ground between them without crossing", () => {
+    expect(zoneParts(link, F).some((x) => x.opacity === 0.3)).toBe(false);
+    const ground = zoneParts(zone, F)[0];
+    const pts = ground.outlines[0];
+    const area = Math.abs(pts.reduce((a, q, i) => a + q.x * pts[(i + 1) % 4].y - pts[(i + 1) % 4].x * q.y, 0)) / 2;
+    expect(area).toBeCloseTo(512 * 216);
+  });
+
+  it("are picked by their own tools, the zone by its line and players and the wall anywhere on it", () => {
+    expect(hitTest([link], p(0.4, 0.5), F, 4)?.id).toBe("z");
+    expect(hitTest([zone], p(0.4, 0.65), F, 4)).toBeNull();
+    expect(hitTest([zone], p(0.2, 0.8), F, 4)?.id).toBe("z");
+    expect(hitTest([link], p(0.4, 0.5), F, 4, { zones: false })).toBeNull();
+    expect(hitTest([wall], p(0.4, 0.55), F, 4)?.id).toBe("w");
+    expect(hitTest([wall], p(0.4, 0.3), F, 4)).toBeNull();
+    expect(hitTest([wall], p(0.4, 0.55), F, 4, { walls: false })).toBeNull();
+  });
+
+  it("survive a report, held to their limits, and anything malformed is dropped", () => {
+    expect(parseDrawingShape(zone, "z")).toEqual(zone);
+    expect(parseDrawingShape(wall, "w")).toEqual(wall);
+    expect(parseDrawingShape({ ...wall, h: 9 }, "w")).toMatchObject({ h: 0.6 });
+    expect(parseDrawingShape({ ...zone, more: Array(20).fill(p(2, 0.1)) }, "z")).toMatchObject({ more: Array(7).fill(p(1, 0.1)) });
+    expect(parseDrawingShape({ ...zone, more: [] }, "z")).toBeNull();
+    expect(parseDrawingShape({ ...zone, more: [null] }, "z")).toBeNull();
+    expect(drawingShapeKey(link)).toBe("z:0.200:0.500:0.600:0.500:blue");
+    expect(drawingShapeKey(wall)).toBe("w:0.300:0.600:0.500:0.700:0.200:red");
+  });
+
+  it("move as a whole", () => {
+    const moved = mapPoints(zone, (q) => p(q.x + 0.1, q.y));
+    expect(moved.kind === "zone" && moved.more[0].x).toBeCloseTo(0.7);
+    expect(mapPoints(wall, () => p(0, 0))).toMatchObject({ at: p(0, 0), to: p(0, 0), h: 0.2 });
+  });
+});
+
+describe("drawing out", () => {
+  const all = (parts: ReturnType<typeof arrowParts>) => parts.flatMap((x) => x.outlines.flat());
+  const reach = (drawn: number) => Math.max(...arrowParts(cut, F, drawn).at(-1)!.outlines.flat().map((q) => q.x));
+
+  it("an arrow grows from its start to its tip, thin behind and wide in front", () => {
+    expect(arrowParts(cut, F, 0)).toEqual([]);
+    expect(reach(0.5)).toBeCloseTo(448);
+    expect(reach(1)).toBeCloseTo(768);
+    const shaft = arrowParts(cut, F).at(-1)!.outlines[0];
+    const tall = (x: number) => { const ys = shaft.filter((q) => Math.abs(q.x - x) < 1).map((q) => q.y); return Math.max(...ys) - Math.min(...ys); };
+    expect(tall(Math.max(...shaft.map((q) => q.x)))).toBeGreaterThan(2 * tall(128));
+  });
+
+  it.each(["cut", "pass", "screen", "dribble"] as const)("a %s is whole numbers of points at every stage, also one shorter than its head", (kind) => {
+    for (const drawn of [0.01, 0.3, 0.75, 1]) {
+      for (const a of [arrow(kind, { bend: 0.4 }), arrow(kind, { to: p(0.105, 0.5) })]) {
+        expect(all(arrowParts(a, F, drawn)).every((q) => Number.isFinite(q.x) && Number.isFinite(q.y))).toBe(true);
+      }
+    }
+  });
+
+  it("is over within the shortest hold however much is drawn, and nothing shows before it starts", () => {
+    expect(drawingIntro([spot])).toBe(0);
+    expect(drawingIntro([cut])).toBe(0.5);
+    expect(drawingIntro(Array(40).fill(cut))).toBeLessThan(1);
+    expect(drawingParts([cut, screen], F, { turn: 0, since: 0 })).toEqual([]);
+    expect(drawingParts([cut, screen], F, { turn: 0, since: drawingIntro([cut, screen]) })).toEqual(drawingParts([cut, screen], F));
+  });
+});
+
+describe("one by one", () => {
+  const shapes = [spot, cut, screen, dribble];
+
+  it("shares the hold out evenly, and only when asked for and with something to order", () => {
+    expect(drawingStep({ hold: 4, shapes, stepped: true })).toBe(1);
+    expect(drawingStep({ hold: 4, shapes })).toBeUndefined();
+    expect(drawingStep({ hold: 4, shapes: [cut], stepped: true })).toBeUndefined();
+    expect(drawingStep({ hold: 400, shapes, stepped: true })).toBe(2.5);
+  });
+
+  it("has each shape done before the next one starts, and the last before the hold ends", () => {
+    for (const hold of [1, 4, 10]) {
+      for (const n of [2, 5, 40]) {
+        const many = Array.from({ length: n }, (_, i) => ({ ...cut, id: `a${i}` }));
+        const step = drawingStep({ hold, shapes: many, stepped: true })!;
+        expect(stepDraw(step)).toBeLessThanOrEqual(step);
+        expect(drawingIntro(many, step)).toBeLessThanOrEqual(hold + 1e-9);
+      }
+    }
+  });
+
+  it("counts spotlights and labels as steps, so an arrow waits for the one before it", () => {
+    const at = (since: number) => drawingParts(shapes, F, { turn: 0, since, step: 1 });
+    expect(at(0.9)).toEqual([]);
+    expect(at(1.9)).toEqual(arrowParts(cut, F));
+    expect(at(2.9)).toEqual([...arrowParts(cut, F), ...arrowParts(screen, F)]);
+    expect(at(4)).toEqual(drawingParts(shapes, F));
+  });
+
+  it("shows a shape at once when nothing may move, still in its turn", () => {
+    expect(steppedIn(1, { turn: 0, since: 0.99, step: 1, still: true })).toBe(0);
+    expect(steppedIn(1, { turn: 0, since: 1, step: 1, still: true })).toBe(1);
+    expect(steppedIn(1, { turn: 0, since: 1, step: 1 })).toBe(0);
+    expect(steppedIn(1, { turn: 0, since: 0 })).toBe(1);
+  });
+});
+
 describe("spotlightEllipse", () => {
   it("is an upright ellipse sized by the frame height", () => {
     const e = spotlightEllipse(spot as Extract<DrawingShape, { kind: "spotlight" }>, F);
@@ -146,6 +368,35 @@ describe("hitTest", () => {
     const label: DrawingShape = { kind: "text", id: "t", at: p(0.2, 0.2), text: "Help side" };
     expect(hitTest([label], p(0.2, 0.2), F, 0)?.id).toBe("t");
     expect(hitTest([label], p(0.2, 0.4), F, 0)).toBeNull();
+  });
+});
+
+describe("name plates", () => {
+  const plate = (player: { name: string; number: string | null }): Extract<DrawingShape, { kind: "text" }> => ({ kind: "text", id: "n", at: p(0.2, 0.2), ...plateText(player) });
+
+  it("keeps the number apart and the whole plate in its text, for apps that only know labels", () => {
+    expect(plate({ name: "Ida Andersson", number: "7" })).toMatchObject({ text: "#7 Ida Andersson", number: "7" });
+    expect(plateParts(plate({ name: "Ida Andersson", number: "00" }))).toEqual({ number: "00", name: "Ida Andersson" });
+    expect(plate({ name: "Ida Andersson", number: null })).toMatchObject({ text: "Ida Andersson", number: "" });
+    expect(plateParts(plate({ name: "Ida Andersson", number: null }))).toBeNull();
+    expect(plateParts({ kind: "text", id: "t", at: p(0, 0), text: "#7 Ida Andersson" })).toBeNull();
+  });
+
+  it("has a size of its own, within limits, that is kept and drawn", () => {
+    const s = { ...plate({ name: "Ida Andersson", number: "7" }), scale: 0.5 };
+    expect(parseDrawingShape(JSON.parse(JSON.stringify(s)), "n")).toEqual(s);
+    expect(clampShape({ ...s, scale: 0.01 })).toMatchObject({ scale: 0.4 });
+    expect(clampShape({ ...s, scale: 9 })).toMatchObject({ scale: 2 });
+    expect(drawingShapeKey(s)).not.toBe(drawingShapeKey({ ...s, scale: 0.6 }));
+    expect(labelFont(s, drawingMetrics(F))).toBeCloseTo(drawingMetrics(F).labelFont / 2);
+    expect(labelFont({ ...s, scale: 0.4 }, drawingMetrics({ width: 320, height: 180 }))).toBe(6);
+  });
+
+  it("is read back as a plate, and told from a label that says the same", () => {
+    const s = plate({ name: "Ida Andersson", number: "7" });
+    expect(parseDrawingShape(JSON.parse(JSON.stringify(s)), "n")).toEqual(s);
+    expect(parseDrawingShape({ ...s, number: "seven" }, "n")).toMatchObject({ number: "" });
+    expect(drawingShapeKey(s)).not.toBe(drawingShapeKey({ ...s, number: undefined }));
   });
 });
 

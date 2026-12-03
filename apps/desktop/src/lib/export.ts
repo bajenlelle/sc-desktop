@@ -7,12 +7,12 @@ import { isLocalPath } from "@/lib/stream";
 import { probeVideoDuration, probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { cxAt, toSegmentKeyframes, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
-import type { ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
+import { drawingStep, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { segmentTimeline, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { fallbackText, type StatsCardSpec } from "@scoutable/shared/lib/stats-card";
 import type { CardAspect } from "@scoutable/shared/lib/card-layout";
-import { cardPngBase64, clipCaptionPngBase64, clipDrawingPngBase64 } from "@/lib/card-painter";
+import { cardPngBase64, clipCaptionPngBase64, clipDrawingPhases, type DrawingPhase } from "@/lib/card-painter";
 import type { PlayByPlayEvent, SyncPoint } from "@/types/match";
 
 export type { ExportProgress };
@@ -92,7 +92,26 @@ export interface ExportItem {
 }
 
 /** A full-frame transparent PNG at the export size, over the clip between two times of the rendered clip. */
-interface RustOverlay { png_base64: string; from_seconds: number; to_seconds: number }
+interface RustOverlay {
+  png_base64: string;
+  /** One loop of an overlay that moves, repeated over its window in place of `png_base64`. */
+  loop_base64?: string[];
+  from_seconds: number;
+  to_seconds: number;
+}
+
+/** A drawing over its window, phase by phase. */
+function drawingOverlays(w: { from: number; to: number }, phases: DrawingPhase[]): RustOverlay[] {
+  return phases
+    .filter((p) => w.from + p.from < w.to)
+    .map((p, k, shown) => ({
+      png_base64: p.png,
+      ...(p.frames ? { loop_base64: p.frames } : {}),
+      from_seconds: w.from + p.from,
+      // A window ends before its end (lib.rs): the next starts on the same number, so every frame has exactly one.
+      to_seconds: k + 1 < shown.length ? w.from + shown[k + 1].from : w.to,
+    }));
+}
 
 /** One piece of the clip's timeline (clip-timeline.ts segmentTimeline): played at `speed`, then held. */
 interface RustPiece { from_seconds: number; to_seconds: number; speed: number; hold_seconds: number }
@@ -287,7 +306,7 @@ async function buildRustSegments(
   // a frame and where it plays slowly (clip-timeline.ts), with each
   // drawing painted once. Like a note, a drawing that can't be painted stops
   // the export: a render without it would be reused under its key.
-  type Placed = { start: number; end: number; timeline: ReturnType<typeof segmentTimeline<ClipDrawing>>; pngs: string[] };
+  type Placed = { start: number; end: number; timeline: ReturnType<typeof segmentTimeline<ClipDrawing>>; drawn: DrawingPhase[][] };
   const placed = new Map<ExportSegment, Placed>();
   for (const seg of segments) {
     if (seg.kind !== 'clip') continue;
@@ -295,18 +314,18 @@ async function buildRustSegments(
     if (t === null) continue;
     const { start, end } = clipBounds(t, preRoll, postRoll, seg.preRollOffset, seg.postRollOffset);
     const timeline = segmentTimeline(seg.drawings ?? [], seg.slowMotion ?? [], start, end);
-    const pngs: string[] = [];
+    const drawn: DrawingPhase[][] = [];
     for (const w of timeline.windows) {
       try {
         // The crop window where the drawing's frame is: cxAt reads absolute keyframes.
         const cx = vertical ? cxAt(seg.cropKeyframes, w.drawing.t) : undefined;
-        pngs.push(await clipDrawingPngBase64(w.drawing.shapes, aspect, cx));
+        drawn.push(await clipDrawingPhases(w.drawing.shapes, aspect, cx, w.to - w.from, drawingStep(w.drawing)));
       } catch (e) {
         console.warn("Drawing failed", e);
         throw new Error("Couldn't draw the clip drawings. Try the export again.");
       }
     }
-    placed.set(seg, { start, end, timeline, pngs });
+    placed.set(seg, { start, end, timeline, drawn });
   }
 
   const rustSegments: RustSegment[] = segments
@@ -314,14 +333,13 @@ async function buildRustSegments(
       if (seg.kind === 'text') return cards.get(seg) ?? null;
       const at = placed.get(seg);
       if (!at) return null;
-      const { start, end, timeline, pngs } = at;
+      const { start, end, timeline, drawn } = at;
       const note = seg.note?.trim();
       const png = note ? captions.get(note) : undefined;
       // Drawings while their frames hold, then the note for the whole
-      // rendered clip (between() is inclusive, so the last frame is covered
-      // too), drawn last so it stays readable over a spotlight's dimming.
+      // rendered clip, drawn last so it stays readable over a spotlight's dimming.
       const list: RustOverlay[] = [
-        ...timeline.windows.map((w, j) => ({ png_base64: pngs[j], from_seconds: w.from, to_seconds: w.to })),
+        ...timeline.windows.flatMap((w, j) => drawingOverlays(w, drawn[j])),
         ...(png ? [{ png_base64: png, from_seconds: 0, to_seconds: timeline.duration }] : []),
       ];
       const overlays = list.length > 0 ? { overlays: list } : {};

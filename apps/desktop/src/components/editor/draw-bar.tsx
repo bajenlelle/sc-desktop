@@ -1,28 +1,40 @@
 /**
- * The draw mode's bar under the player, in place of the clip's own row:
- * the three tools, the arrow kinds (basketball diagram notation), colours,
- * how long the frame holds, undo, and Remove drawing / Done.
+ * The draw mode's bar under the player, in place of the clip's own row.
+ * First row: the tools, undo, Remove drawing and Done. Second: the chosen
+ * tool's kinds (arrows in basketball diagram notation) and colours, and the
+ * drawing's own time. Selecting a shape chooses its tool (use-draw-session),
+ * so the bar is always about one thing.
  */
-import { Flashlight, MoveUpRight, Redo2, Trash2, Type, Undo2 } from "lucide-react";
+import { BrickWall, Flashlight, IdCard, MoveUpRight, Redo2, Trash2, Type, Undo2, Waypoints } from "lucide-react";
 import {
-  DEFAULT_DRAWING_COLOR,
   DRAWING_COLORS,
+  drawingStep,
   HOLD_MAX,
   HOLD_MIN,
   type ArrowKind,
   type DrawingColor,
+  type SpotlightLook,
 } from "@scoutable/shared/lib/clip-drawing";
 import { Button } from "@/components/ui/button";
-import { Kbd } from "@/components/ui/kbd";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import type { DrawSession, DrawTool } from "./use-draw-session";
 
 const TOOLS: { tool: DrawTool; label: string; key: string; icon: typeof Flashlight }[] = [
   { tool: "spotlight", label: "Spotlight", key: "S", icon: Flashlight },
   { tool: "arrow", label: "Arrow", key: "A", icon: MoveUpRight },
+  { tool: "zone", label: "Zone", key: "Z", icon: Waypoints },
+  { tool: "wall", label: "Wall", key: "W", icon: BrickWall },
   { tool: "text", label: "Text", key: "T", icon: Type },
+  { tool: "name", label: "Name", key: "N", icon: IdCard },
+];
+
+const LOOKS: { look: SpotlightLook; label: string; tip: string }[] = [
+  { look: "lamp", label: "Lamp", tip: "Light from above" },
+  { look: "ring", label: "Ring", tip: "A ring on the floor" },
+  { look: "circle", label: "Circle", tip: "A bright circle around the player" },
 ];
 
 const KINDS: { kind: ArrowKind; label: string; tip: string }[] = [
@@ -39,10 +51,18 @@ const COLORS: { color: DrawingColor; label: string }[] = [
   { color: "blue", label: "Blue" },
 ];
 
-const HINTS: Record<DrawTool, string> = {
-  spotlight: "Click a player to spotlight them. Drag the handle to resize.",
+const LOOK_HINTS: Record<SpotlightLook, string> = {
+  lamp: "Click at a player's feet to light them from above. Drag the handle to resize.",
+  ring: "Click at a player's feet to put a ring around them. Drag the handles to resize or tilt it.",
+  circle: "Click a player to spotlight them. Drag the handle to resize.",
+};
+
+const HINTS: Record<Exclude<DrawTool, "spotlight">, string> = {
   arrow: "Drag to draw an arrow. Drag the middle handle to bend it.",
-  text: "Click where the label goes, type, then press Enter.",
+  zone: "Click at each player's feet: two make a line, three or more a zone. Press Enter when you're done.",
+  wall: "Drag along the floor to put up a wall. Drag the top handle to change its height.",
+  text: "Click where the label goes, type, then press Enter. Drag the corner handle to resize.",
+  name: "Click where the name goes, then pick the player. Drag the corner to resize, double-click to change.",
 };
 
 /** The kind as it is drawn, in small. */
@@ -64,9 +84,11 @@ export function DrawBar({
   canUndo,
   canRedo,
   onTool,
+  onLook,
   onArrowKind,
   onColor,
   onHold,
+  onStepped,
   onUndo,
   onRedo,
   onRemove,
@@ -76,71 +98,83 @@ export function DrawBar({
   canUndo: boolean;
   canRedo: boolean;
   onTool: (tool: DrawTool) => void;
+  onLook: (look: SpotlightLook) => void;
   onArrowKind: (kind: ArrowKind) => void;
   onColor: (color: DrawingColor) => void;
   onHold: (seconds: number) => void;
+  onStepped: (on: boolean) => void;
   onUndo: () => void;
   onRedo: () => void;
   onRemove: () => void;
   onDone: () => void;
 }) {
-  const sel = session.drawing.shapes.find((s) => s.id === session.selectedId);
-  const showKinds = session.tool === "arrow" || sel?.kind === "arrow";
-  const kind = sel?.kind === "arrow" ? sel.arrow : session.arrowKind;
-  const color = sel && sel.kind !== "spotlight" ? (sel.color ?? DEFAULT_DRAWING_COLOR) : session.color;
-  const showColors = session.tool !== "spotlight" || (!!sel && sel.kind !== "spotlight");
+  const stepped = !!session.drawing.stepped;
+  const step = drawingStep(session.drawing);
+  const { tool, look, color } = session;
 
   return (
-    <div className="flex flex-col gap-1.5 px-1">
+    <div className="@container flex flex-col gap-2 px-1">
+      {/* What to draw, and the way out. Labels give way to their icons in a narrow column, the chosen tool's last. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div role="radiogroup" aria-label="Tool" className="flex items-center gap-0.5 rounded-lg bg-fill-1 p-0.5">
-          {TOOLS.map(({ tool, label, key, icon: Icon }) => (
-            <Tooltip key={tool}>
-              <TooltipTrigger asChild>
-                <Button
-                  role="radio"
-                  aria-checked={session.tool === tool}
-                  variant={session.tool === tool ? "default" : "ghost"}
-                  size="xs"
-                  onClick={() => onTool(tool)}
-                >
-                  <Icon />
-                  {label}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent className="flex items-center gap-1.5">
-                {label}
-                <Kbd>{key}</Kbd>
-              </TooltipContent>
-            </Tooltip>
-          ))}
+        <SegmentedControl
+          size="md"
+          aria-label="Tool"
+          value={tool}
+          onValueChange={onTool}
+          options={TOOLS.map(({ tool: t, label, key, icon: Icon }) => ({
+            value: t,
+            icon: <Icon className={cn(t === tool && "text-primary")} />,
+            label: <span className={cn(t !== tool && "hidden @3xl:inline")}>{label}</span>,
+            title: `${label} (${key})`,
+          }))}
+        />
+        <div className="ml-auto flex items-center gap-1">
+          <Button variant="ghost" size="icon-xs" onClick={onUndo} disabled={!canUndo} aria-label="Undo" title="Undo (⌘Z)">
+            <Undo2 />
+          </Button>
+          <Button variant="ghost" size="icon-xs" onClick={onRedo} disabled={!canRedo} aria-label="Redo" title="Redo (⇧⌘Z)">
+            <Redo2 />
+          </Button>
+          <Button variant="ghost" size="xs" onClick={onRemove} aria-label="Remove drawing" title="Remove drawing">
+            <Trash2 />
+            <span className="hidden @4xl:inline">Remove drawing</span>
+          </Button>
+          <Button size="xs" className="ml-1" onClick={onDone}>
+            Done
+          </Button>
         </div>
-        {showKinds && (
-          <div role="radiogroup" aria-label="Arrow" className="flex items-center gap-0.5 rounded-lg bg-fill-1 p-0.5">
-            {KINDS.map(({ kind: k, label, tip }, i) => (
-              <Tooltip key={k}>
-                <TooltipTrigger asChild>
-                  <Button
-                    role="radio"
-                    aria-checked={kind === k}
-                    variant={kind === k ? "default" : "ghost"}
-                    size="xs"
-                    onClick={() => onArrowKind(k)}
-                  >
-                    <KindGlyph kind={k} />
-                    {label}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent className="flex items-center gap-1.5">
-                  {tip}
-                  <Kbd>{i + 1}</Kbd>
-                </TooltipContent>
-              </Tooltip>
-            ))}
-          </div>
+      </div>
+      {/* The tool's own choices on the left, the whole drawing's time on the right. Always there and as high, so nothing jumps. */}
+      <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-2">
+        {tool === "spotlight" && (
+          <SegmentedControl
+            aria-label="Spotlight look"
+            value={look}
+            onValueChange={onLook}
+            options={LOOKS.map(({ look: l, label, tip }) => ({ value: l, label, title: tip }))}
+          />
         )}
-        {showColors && (
-          <div role="radiogroup" aria-label="Colour" className="flex items-center gap-1">
+        {tool === "arrow" && (
+          <SegmentedControl
+            aria-label="Arrow"
+            value={session.arrowKind}
+            onValueChange={onArrowKind}
+            options={KINDS.map(({ kind, label, tip }, i) => ({
+              value: kind,
+              label: (
+                <>
+                  <span className="hidden @2xl:inline">
+                    <KindGlyph kind={kind} />
+                  </span>
+                  {label}
+                </>
+              ),
+              title: `${tip} (${i + 1})`,
+            }))}
+          />
+        )}
+        {(tool !== "spotlight" || look === "ring") && (
+          <div role="radiogroup" aria-label="Colour" className="flex items-center gap-1.5 px-1">
             {COLORS.map(({ color: c, label }) => (
               <button
                 key={c}
@@ -151,44 +185,40 @@ export function DrawBar({
                 title={label}
                 onClick={() => onColor(c)}
                 className={cn(
-                  "size-5 rounded-full ring-1 ring-black/30 transition-transform duration-100 active:scale-90",
-                  color === c && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                  "size-4.5 rounded-full ring-1 ring-black/30 outline-none transition-transform duration-100 active:scale-90 focus-visible:ring-2 focus-visible:ring-selection",
+                  color === c && "ring-2 ring-foreground ring-offset-2 ring-offset-background",
                 )}
                 style={{ background: DRAWING_COLORS[c] }}
               />
             ))}
           </div>
         )}
-        <div className="flex items-center gap-1.5">
-          <span className="text-callout text-muted-foreground">Hold</span>
-          <Stepper
-            label="Seconds the frame holds"
-            value={session.drawing.hold}
-            min={HOLD_MIN}
-            max={HOLD_MAX}
-            onChange={onHold}
-            format={(n) => `${n} s`}
-          />
-        </div>
-        <div className="flex items-center gap-0.5">
-          <Button variant="ghost" size="icon-xs" onClick={onUndo} disabled={!canUndo} aria-label="Undo" title="Undo (⌘Z)">
-            <Undo2 />
-          </Button>
-          <Button variant="ghost" size="icon-xs" onClick={onRedo} disabled={!canRedo} aria-label="Redo" title="Redo (⇧⌘Z)">
-            <Redo2 />
-          </Button>
-        </div>
-        <div className="ml-auto flex items-center gap-1.5">
-          <Button variant="ghost" size="xs" onClick={onRemove}>
-            <Trash2 />
-            Remove drawing
-          </Button>
-          <Button size="xs" onClick={onDone}>
-            Done
-          </Button>
+        <div className="ml-auto flex items-center gap-3">
+          <label className="flex items-center gap-1.5 text-callout text-muted-foreground" title="Show what you drew in the order you drew it">
+            One by one
+            <Switch checked={stepped} onCheckedChange={onStepped} />
+          </label>
+          <div className="flex items-center gap-1.5" title="How long the frame holds">
+            <span className="hidden text-callout text-muted-foreground @2xl:inline">Hold</span>
+            <Stepper
+              label="Seconds the frame holds"
+              value={session.drawing.hold}
+              min={HOLD_MIN}
+              max={HOLD_MAX}
+              onChange={onHold}
+              format={(n) => `${n} s`}
+            />
+          </div>
         </div>
       </div>
-      <p className="text-caption text-muted-foreground">{HINTS[session.tool]}</p>
+      <div className="flex items-baseline justify-between gap-3 text-caption text-muted-foreground">
+        <p>{tool === "spotlight" ? LOOK_HINTS[look] : HINTS[tool]}</p>
+        {step !== undefined && (
+          <p className="shrink-0 nums">
+            {session.drawing.shapes.length} steps, {Number(step.toFixed(1))} s each
+          </p>
+        )}
+      </div>
     </div>
   );
 }

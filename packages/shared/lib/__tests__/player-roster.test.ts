@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { playerRoster, rosterByTeam, type PlayerChoice } from "../player-roster";
+import { gameRoster, playerMatches, playerRoster, rosterByTeam, type PlayerChoice } from "../player-roster";
 import type { GameStats } from "../stats-card-data";
 import type { PlayByPlayEvent, PlaylistClipItem, PlaylistItem, StoredMatch } from "../../types/match";
 
@@ -199,5 +199,41 @@ describe("rosterByTeam", () => {
 
   it("is empty for an empty roster", () => {
     expect(rosterByTeam([])).toEqual([]);
+  });
+});
+
+describe("gameRoster", () => {
+  it("lists both teams by shirt number, the play's team and player first", () => {
+    expect(gameRoster(m1).map((t) => [t.teamName, t.players.map((x) => x.name)])).toEqual([
+      ["Bajen Basket", ["Benny Holm", "Alva Berg", "Ola Nilsson"]],
+      ["AIK", ["Ines Ek", "Ulf Sand"]],
+    ]);
+    expect(gameRoster(m1, { play: ev(6, ULF) }).map((t) => t.players.map((x) => x.name))).toEqual([
+      ["Ulf Sand", "Ines Ek"],
+      ["Benny Holm", "Alva Berg", "Ola Nilsson"],
+    ]);
+  });
+
+  it("adds the box score's players, and the number a play left out", () => {
+    const nameless = match("m4", [ev(1, { ...ALVA, pno: 0 })]);
+    const box = {
+      players: [
+        { player: { id: "1", name: "A. Berg", number: "0", teamName: "Bajen Basket" }, side: "home" },
+        { player: { id: "8", name: "K. Lind", number: "8", teamName: "AIK" }, side: "away" },
+      ],
+    } as unknown as GameStats;
+    expect(gameRoster(nameless, { boxScore: box })).toEqual([
+      { teamName: "Bajen Basket", players: [{ playerId: "1", name: "Alva Berg", number: "0" }] },
+      { teamName: "AIK", players: [{ playerId: "8", name: "K. Lind", number: "8" }] },
+    ]);
+  });
+});
+
+describe("playerMatches", () => {
+  it("finds a player by part of the name or the whole number", () => {
+    const alva = { name: "Alva Berg", number: "7" };
+    expect(["", "berg", "7", "#7"].every((q) => playerMatches(alva, q))).toBe(true);
+    expect(playerMatches(alva, "1")).toBe(false);
+    expect(playerMatches({ name: "Alva Berg", number: "17" }, "7")).toBe(false);
   });
 });

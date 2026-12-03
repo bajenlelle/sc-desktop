@@ -48,7 +48,7 @@ const EDGE_MARGIN = 0.1;
 const MIN_HOLD_GAP = 0.05;
 /** Section boundaries this close to the ends, a freeze or the next section snap to it, so no piece is shorter. */
 const SNAP = 0.1;
-/** ffmpeg's between() includes its end, so a drawing's window ends this much before the first live frame. */
+/** A drawing's window ends this much before the first live frame, so no rounding lets it into that frame. */
 const WINDOW_END_GAP = 0.001;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;

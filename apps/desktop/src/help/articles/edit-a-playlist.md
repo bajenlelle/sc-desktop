@@ -15,7 +15,7 @@ Click **Add clips** to browse the plays from your games and add the ones you wan
 
 - **Trim** (`T`): change how much plays before and after the play.
 - **Note** (`N`): write what to look for. It shows while the clip plays, and in the exported video.
-- **Draw** (`D`): draw arrows and circles on the video.
+- **Draw** (`D`): light a player from above or put a ring around them, tie players together in a zone, put up a wall, draw arrows and labels, or pick a player from the game and put their number and name on the video. Turn on **One by one** to show what you drew in the order you drew it, spread over the time the frame holds.
 - **Slow motion**: slow down the moment that matters.
 
 ![A clip selected in the playlist editor](edit-clip.jpg)

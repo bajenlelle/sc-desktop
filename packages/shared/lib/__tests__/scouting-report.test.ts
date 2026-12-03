@@ -257,7 +257,7 @@ describe("drawings and slow motion", () => {
           t: 102.5,
           hold: 4,
           shapes: [
-            { kind: "spotlight", id: "8c1f2b9e-spot", at: { x: 0.51234, y: 0.4 }, r: 0.08512 },
+            { kind: "spotlight", id: "8c1f2b9e-spot", at: { x: 0.51234, y: 0.4 }, r: 0.08512, look: "lamp" },
             { kind: "arrow", id: "8c1f2b9e-arrow", arrow: "pass", from: { x: 0.1, y: 0.2 }, to: { x: 0.3, y: 0.40049 }, bend: 0.33333, color: "red" },
           ],
         },
@@ -276,12 +276,21 @@ describe("drawings and slow motion", () => {
         at: 2.5,
         hold: 4,
         shapes: [
-          { kind: "spotlight", id: "s1", at: { x: 0.512, y: 0.4 }, r: 0.085 },
+          { kind: "spotlight", id: "s1", at: { x: 0.512, y: 0.4 }, r: 0.085, look: "lamp" },
           { kind: "arrow", id: "s2", arrow: "pass", from: { x: 0.1, y: 0.2 }, to: { x: 0.3, y: 0.4 }, bend: 0.333, color: "red" },
         ],
       },
     ]);
     expect(c.slowMotion).toEqual([{ id: "w1", at: 1, length: 2, rate: 0.5 }]);
+  });
+
+  it("keeps that a drawing comes one by one, through the database too", () => {
+    const item = drawn({ drawings: drawn().drawings!.map((d) => ({ ...d, stepped: true as const })) });
+    expect(clipOf([item]).drawings![0].stepped).toBe(true);
+    const { report } = buildScoutingReport(input(twoPlayers(), [item]));
+    const read = parseScoutingReport(JSON.parse(JSON.stringify(report)))!;
+    const c = read.sections.flatMap((s) => s.blocks).find((b) => b.kind === "clip") as ReportClip;
+    expect(c.drawings![0].stepped).toBe(true);
   });
 
   it("leaves both out for a clip without them, or whose file doesn't say where it starts", () => {
@@ -298,16 +307,17 @@ describe("drawings and slow motion", () => {
     const base = keyOf(drawn());
     const moved = keyOf(drawn({ drawings: [{ ...d, shapes: [{ ...d.shapes[0], at: { x: 0.6, y: 0.4 } } as DrawingShape, d.shapes[1]] }] }));
     const held = keyOf(drawn({ drawings: [{ ...d, hold: 6 }] }));
+    const stepped = keyOf(drawn({ drawings: [{ ...d, stepped: true }] }));
     const quarter = keyOf(drawn({ slowMotion: [{ id: "w", t: 101, length: 2, rate: 0.25 }] }));
     const longer = keyOf(drawn({ slowMotion: [{ id: "w", t: 101, length: 3, rate: 0.5 }] }));
-    expect(new Set([plain, base, moved, held, quarter, longer]).size).toBe(6);
+    expect(new Set([plain, base, moved, held, stepped, quarter, longer]).size).toBe(7);
   });
 
   it("keeps the content key when the same effects come back from the database with other ids and key order", () => {
     const keyOf = (item: PlaylistClipItem) => buildScoutingReport(input(twoPlayers(), [item])).contentKey;
     const reloaded = drawn({
       drawings: JSON.parse(
-        '[{"t":102.5,"id":"other","hold":4,"shapes":[{"r":0.08512,"at":{"y":0.4,"x":0.51234},"id":"a","kind":"spotlight"},{"to":{"y":0.40049,"x":0.3},"bend":0.33333,"from":{"y":0.2,"x":0.1},"color":"red","arrow":"pass","id":"b","kind":"arrow"}]}]',
+        '[{"t":102.5,"id":"other","hold":4,"shapes":[{"r":0.08512,"at":{"y":0.4,"x":0.51234},"id":"a","look":"lamp","kind":"spotlight"},{"to":{"y":0.40049,"x":0.3},"bend":0.33333,"from":{"y":0.2,"x":0.1},"color":"red","arrow":"pass","id":"b","kind":"arrow"}]}]',
       ),
       slowMotion: JSON.parse('[{"t":101,"rate":0.5,"id":"z","length":2}]'),
     });

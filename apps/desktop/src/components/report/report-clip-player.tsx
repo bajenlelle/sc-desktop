@@ -7,6 +7,7 @@ import { DrawingLayer } from "@/components/player/drawing-layer";
 import { streamFileSrc } from "@/lib/stream";
 import { useClipEffects } from "@/lib/use-clip-effects";
 import { cn } from "@/lib/utils";
+import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import type { ReportClipEffects, ReportClipSource } from "@scoutable/shared/lib/report-clip-source";
 
 const NO_EFFECTS: ReportClipEffects = { drawings: [], slows: [] };
@@ -258,7 +259,7 @@ function ClipVideo({
           <VideoPlayer src={src} videoRef={videoRef} onLoadFailure={(f) => setFailed(f !== null)} />
         </div>
 
-        {fx.shown && !failed && <DrawingLayer key={fx.shown.id} shapes={fx.shown.shapes} />}
+        {fx.shown && !failed && <DrawingLayer key={fx.shown.id} shapes={fx.shown.shapes} step={drawingStep(fx.shown)} />}
 
         {ended && !failed && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
