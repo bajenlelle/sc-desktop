@@ -15,8 +15,6 @@ import type { SequencePlayer, SequenceSnapshot } from "@/lib/sequence-player";
 import { streamFileSrc } from "@/lib/stream";
 
 const DRIFT = 0.33;
-/** The song's start and stop fade, a time constant in seconds (about 50 ms to silence). */
-const FADE = 0.008;
 
 /** The song's level at second `t` of the song's own stretch: its volume, faded in and out. */
 export function musicLevel(m: PlannedMusic, t: number): number {
@@ -33,10 +31,10 @@ export function usePreviewSound(player: SequencePlayer, snapshot: SequenceSnapsh
   const levels = useRef(new Map<string, number>());
   levels.current = new Map((plan?.segments ?? []).flatMap((s) => (s.kind === "clip" ? [[s.itemId, s.volume] as const] : [])));
   useEffect(() => {
+    const v = player.video();
     const id = snapshot.itemId;
     const level = enabled && id ? (levels.current.get(id) ?? levels.current.get(clipIdOf(id)) ?? 1) : 1;
-    // The player sets the video's volume: this level, faded out and in around jumps (cutGain).
-    player.setLevel(level);
+    if (Math.abs(v.volume - level) > 1e-3) v.volume = level;
   }, [player, snapshot.itemId, snapshot.active, enabled, plan]);
 
   const music = enabled ? (plan?.music ?? null) : null;
@@ -65,41 +63,18 @@ export function usePreviewSound(player: SequencePlayer, snapshot: SequenceSnapsh
     const gain = ctx.createGain();
     gain.gain.value = 0;
     gain.connect(ctx.destination);
-    // The song now playing, through its own gain: started and stopped with a few milliseconds' fade, never cut
-    // off mid-wave (a hard start or stop clicks).
-    let voice: { src: AudioBufferSourceNode; level: GainNode } | null = null;
+    let src: AudioBufferSourceNode | null = null;
     let startedAt = 0;
     let startedFrom = 0;
     const stopSong = () => {
-      if (!voice) return;
-      const { src, level } = voice;
-      voice = null;
-      const now = ctx.currentTime;
-      level.gain.cancelScheduledValues(now);
-      level.gain.setTargetAtTime(0, now, FADE);
+      if (!src) return;
       try {
-        src.stop(now + FADE * 6);
+        src.stop();
       } catch {
         // Already stopped.
       }
-      src.onended = () => {
-        src.disconnect();
-        level.disconnect();
-      };
-    };
-    const startSong = (from: number) => {
-      const now = ctx.currentTime;
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      const level = ctx.createGain();
-      level.gain.setValueAtTime(0, now);
-      level.gain.setTargetAtTime(1, now, FADE);
-      src.connect(level);
-      level.connect(gain);
-      src.start(now, from);
-      voice = { src, level };
-      startedAt = now;
-      startedFrom = from;
+      src.disconnect();
+      src = null;
     };
     let raf = 0;
     const tick = () => {
@@ -110,10 +85,17 @@ export function usePreviewSound(player: SequencePlayer, snapshot: SequenceSnapsh
         if (t < 0 || t >= m.playSeconds) stopSong();
         else {
           const want = m.startSeconds + t;
-          const at = voice ? startedFrom + (ctx.currentTime - startedAt) : null;
+          const at = src ? startedFrom + (ctx.currentTime - startedAt) : null;
           if (at === null || Math.abs(at - want) > DRIFT) {
             stopSong();
-            if (want < buffer.duration) startSong(want);
+            if (want < buffer.duration) {
+              src = ctx.createBufferSource();
+              src.buffer = buffer;
+              src.connect(gain);
+              src.start(0, want);
+              startedAt = ctx.currentTime;
+              startedFrom = want;
+            }
           }
           gain.gain.setTargetAtTime(musicLevel(m, t), ctx.currentTime, 0.02);
         }
@@ -124,8 +106,7 @@ export function usePreviewSound(player: SequencePlayer, snapshot: SequenceSnapsh
     return () => {
       cancelAnimationFrame(raf);
       stopSong();
-      // After the last fade: the master gain goes once nothing plays through it.
-      setTimeout(() => gain.disconnect(), 200);
+      gain.disconnect();
     };
   }, [player, snapshot.playing, buffer]);
 }
