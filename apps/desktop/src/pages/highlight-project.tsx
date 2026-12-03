@@ -26,6 +26,7 @@ import {
   customClip,
   cutClock,
   cutsByGame,
+  projectUsage,
   duplicateItem,
   fillToTarget,
   introCard,
@@ -115,9 +116,9 @@ import { useUnstickClicks } from "@/lib/use-unstick-clicks";
 import { probeVideo } from "@/lib/video-frames";
 import { RenameDialog } from "@/pages/highlights";
 import { finalScore } from "@scoutable/shared/lib/highlight-render";
+import { IS_MACOS } from "@/lib/platform";
 
 const HIGHLIGHTS_FALLBACK = { label: "Highlights", path: "/highlights" };
-const IS_MACOS = navigator.userAgent.includes("Mac");
 /** One frame of a 25 fps game: what the arrow keys step while paused. */
 const FRAME = 1 / 25;
 const newId = () => crypto.randomUUID();
@@ -771,7 +772,7 @@ export function HighlightProjectPage() {
         },
       });
       if (path) {
-        trackEvent("highlight_rendered", { clips: renderable, seconds: Math.round(plan.seconds), watermark, preset: doc?.preset });
+        trackEvent("highlight_rendered", { ...(doc ? projectUsage(doc) : {}), clips: renderable, seconds: Math.round(plan.seconds), watermark, preset: doc?.preset });
         setMade(path);
       }
     } catch (e) {

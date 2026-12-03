@@ -146,18 +146,24 @@ jobs:
             echo "ERROR: non-system dylib deps in arm64 ffmpeg: $BAD"
             exit 1
           fi
-          # The highlight editor's sound (src-tauri/src/lib.rs concat_args_with, clip_segment_args_full) needs these
+          # The highlight editor's export (src-tauri/src/lib.rs concat_args_with, clip_segment_args_zoomed) needs these
           # filters and a song's decoders in every build that ships; the local dev ffmpeg is a different build.
+          # The Windows step below checks the same list.
+          echo null > graph_check.txt
           for bin in src-tauri/binaries/ffmpeg-aarch64-apple-darwin src-tauri/binaries/ffmpeg-x86_64-apple-darwin; do
             FILTERS=$("$bin" -hide_banner -filters 2>/dev/null || true)
-            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat adelay; do
+            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat adelay perspective tpad overlay; do
               echo "$FILTERS" | grep -Eq "^ [.A-Z|]+ ${f} " || { echo "ERROR: $bin has no ${f} filter"; exit 1; }
             done
             DECODERS=$("$bin" -hide_banner -decoders 2>/dev/null || true)
             for d in mp3 aac pcm_s16le; do
               echo "$DECODERS" | grep -Eq "^ [.A-Z]+ ${d}[ (]" || { echo "ERROR: $bin can't decode ${d}"; exit 1; }
             done
+            # A long filter is read from a file (spill_long_filters): -/vf needs ffmpeg 7.1 or later.
+            "$bin" -v error -f lavfi -i nullsrc=s=16x16:d=0.1 -/vf graph_check.txt -f null - \
+              || { echo "ERROR: $bin can't read a filter from a file (-/vf)"; exit 1; }
           done
+          rm graph_check.txt
 
       - name: Download Windows FFmpeg
         if: matrix.platform == 'windows-latest'
@@ -168,6 +174,20 @@ jobs:
           Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
           Copy-Item (Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe
+          # The same check as the macOS builds': the export's filters, a song's decoders, and a filter read from a file.
+          $bin = "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
+          $filters = & $bin -hide_banner -filters 2>$null | Out-String
+          foreach ($f in "amix","afade","apad","anullsrc","volume","alimiter","atempo","atrim","aresample","aformat","adelay","perspective","tpad","overlay") {
+            if ($filters -notmatch "(?m)^ [.A-Z|]+ $f ") { Write-Error "ffmpeg.exe has no $f filter"; exit 1 }
+          }
+          $decoders = & $bin -hide_banner -decoders 2>$null | Out-String
+          foreach ($d in "mp3","aac","pcm_s16le") {
+            if ($decoders -notmatch "(?m)^ [.A-Z]+ $d[ (]") { Write-Error "ffmpeg.exe can't decode $d"; exit 1 }
+          }
+          Set-Content -Path graph_check.txt -Value "null" -NoNewline
+          & $bin -v error -f lavfi -i nullsrc=s=16x16:d=0.1 -/vf graph_check.txt -f null -
+          if ($LASTEXITCODE -ne 0) { Write-Error "ffmpeg.exe can't read a filter from a file (-/vf)"; exit 1 }
+          Remove-Item graph_check.txt
 
       - name: Import Apple certificate
         if: matrix.platform == 'macos-15'

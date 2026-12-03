@@ -260,7 +260,7 @@ export function PlayerPicker({ players, ownTeam, onPick, onCancel }: {
                 onClick={() => setOthersOpen((o) => !o)}
                 className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-headline text-foreground outline-none transition-colors duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection disabled:hover:bg-transparent"
               >
-                <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform duration-200", othersShown && "rotate-90")} aria-hidden />
+                <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform duration-200 motion-reduce:transition-none", othersShown && "rotate-90")} aria-hidden />
                 Other teams
                 <span className="text-callout font-normal text-muted-foreground nums">{q.searching ? others.length : othersTotal}</span>
               </button>

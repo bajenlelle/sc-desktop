@@ -17,3 +17,12 @@ export const IS_MACOS = PLATFORM === "macos";
 export function applyPlatformAttribute() {
   document.documentElement.dataset.platform = PLATFORM;
 }
+
+/** A ⌘ shortcut as this platform writes it: "⌘D" on macOS, "Ctrl D" elsewhere (as the sidebar and toolbar do). */
+export const modKey = (key: string) => (IS_MACOS ? `⌘${key}` : `Ctrl ${key}`);
+
+/** The Option key's name here: "Option" on macOS, "Alt" elsewhere. */
+export const ALT_KEY_NAME = IS_MACOS ? "Option" : "Alt";
+
+/** The Return key as a hint: "↵" on macOS, "Enter" elsewhere. */
+export const ENTER_KEY = IS_MACOS ? "↵" : "Enter";

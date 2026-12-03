@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Stepper } from "@/components/ui/stepper";
 import { Switch } from "@/components/ui/switch";
 import { streamFileSrc } from "@/lib/stream";
+import { ALT_KEY_NAME } from "@/lib/platform";
 
 /** A 0..1 level as a slider that saves when it's let go. */
 export function LevelSlider({ label, value, onCommit, disabled }: { label: string; value: number; onCommit: (value: number) => void; disabled?: boolean }) {
@@ -156,7 +157,7 @@ export function MusicInspector({ music, onMusic, onBack }: { music: HighlightMus
       <ItemHeader title="Music" subtitle="Your song under the video" onBack={onBack} />
       <Section title="Song">
         <MusicControls music={music} onMusic={onMusic} />
-        <p className="text-xs text-muted-foreground">On the timeline: drag the song to move it, drag an end to cut it, and Option-drag to pick the part that plays.</p>
+        <p className="text-xs text-muted-foreground">On the timeline: drag the song to move it, drag an end to cut it, and {ALT_KEY_NAME}-drag to pick the part that plays.</p>
       </Section>
     </div>
   );

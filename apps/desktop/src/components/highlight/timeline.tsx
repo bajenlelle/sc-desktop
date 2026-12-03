@@ -219,10 +219,16 @@ export function Timeline({
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
+      if (!e.ctrlKey && !e.metaKey) {
+        // A mouse wheel (Windows, or a mouse on a Mac) scrolls the timeline sideways, as scroll-row.tsx does.
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+        return;
+      }
       e.preventDefault();
       const rect = el.getBoundingClientRect();
-      zoomTo(pps * Math.exp(-e.deltaY * 0.01), e.clientX - rect.left);
+      // A pinch sends small steps; a mouse wheel's notch is about 100 (or 3 lines): kept to about 1.3× a notch.
+      const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomTo(pps * Math.exp(-Math.sign(d) * Math.min(Math.abs(d), 25) * 0.01), e.clientX - rect.left);
     };
     let base = pps;
     const onStart = (e: Event) => {
@@ -674,7 +680,7 @@ function TimelineClip({
       dragListener={false}
       dragControls={controls}
       transition={reduced ? { duration: 0 } : springs.standard}
-      whileDrag={{ scale: 1.03, zIndex: 30 }}
+      whileDrag={reduced ? { zIndex: 30 } : { scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       className={cn("relative flex h-full shrink-0 px-[1.5px]", trim && "z-10")}
@@ -856,7 +862,7 @@ function TimelineCard({ item, seconds, pps, reduced, selected, playing, height, 
       dragListener={false}
       dragControls={controls}
       transition={reduced ? { duration: 0 } : springs.standard}
-      whileDrag={{ scale: 1.03, zIndex: 30 }}
+      whileDrag={reduced ? { zIndex: 30 } : { scale: 1.03, zIndex: 30 }}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
       className="relative flex h-full shrink-0 px-[1.5px]"

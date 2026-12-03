@@ -194,6 +194,8 @@ playlists, and share them with teams; players watch on web/mobile.
 - `docs/profixio.md`: importing Profixio games (district leagues, youth SM): the
   catalogue, a game synced on its first basket, its players keyed apart from
   Genius's, and what its protocol doesn't record.
+- `docs/highlights.md`: the desktop's highlight editor: projects, the timeline
+  (clips, effects, replay, music), framing, zoom, sound and the export.
 - `docs/search.md`: the desktop's search over a space (⌘K): what it finds, how it
   orders it, what it reads and when.
 - `docs/maintenance.md`: the bug pipeline, and every secret: where it lives

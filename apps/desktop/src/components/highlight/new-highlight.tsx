@@ -113,8 +113,8 @@ export function NewHighlightForm({
     <div className="flex flex-col gap-6">
       {who}
       <section>
-        <GroupHeader title="Kind" />
-        <GroupedList aria-label="Kind">
+        <GroupHeader title="What to make" />
+        <GroupedList aria-label="What to make">
           {kinds.map((k) => (
             <GroupRow
               key={k.preset}

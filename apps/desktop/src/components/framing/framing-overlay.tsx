@@ -170,7 +170,7 @@ export function FramingOverlay({ editor, dimmed = false }: { editor: FramingEdit
     ed.place(cx);
     // The glide may still be on its way: it ends on the saved value, then the path takes over.
     const running = glide.current;
-    if (running && ed.live.current !== null && Math.abs(ed.live.current - cx) > 0.001) {
+    if (!reduced && running && ed.live.current !== null && Math.abs(ed.live.current - cx) > 0.001) {
       running.stop();
       glide.current = animate(ed.live.current, cx, { ...springs.snappy, onUpdate: (v) => (ed.live.current = v), onComplete: () => (ed.live.current = null) });
     } else ed.live.current = null;

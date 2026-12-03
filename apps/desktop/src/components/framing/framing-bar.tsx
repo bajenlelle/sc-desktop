@@ -13,6 +13,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { cn } from "@/lib/utils";
 import type { FramingEditor, LivePass, RecordRate } from "./use-framing-editor";
+import { ENTER_KEY } from "@/lib/platform";
 
 const RATES: { value: string; label: string; title: string }[] = [
   { value: "0.25", label: "¼×", title: "Record at quarter speed" },
@@ -26,7 +27,7 @@ function hint(editor: FramingEditor): string {
   const n = editor.keyframes.length;
   if (n === 0) return "Click the player in the picture. The window stays there for the whole clip.";
   if (n === 1) return "The window stays here for the whole clip. To pan, go to another moment and click again.";
-  return `The window pans between ${n} points. Drag a point to move it in time; Delete removes it.`;
+  return `The window pans between ${n} points. Drag a point to change when it happens. Delete removes it.`;
 }
 
 export function FramingLane({ editor }: { editor: FramingEditor }) {
@@ -120,7 +121,7 @@ export function FramingLane({ editor }: { editor: FramingEditor }) {
                   aria-pressed={selected}
                   data-framing-point={k.t}
                   className={cn(
-                    "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] shadow ring-1 ring-black/30 transition-transform duration-100 hover:scale-125",
+                    "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] shadow ring-1 ring-black/30 transition-transform duration-100 hover:scale-125 motion-reduce:transition-none",
                     pass && writtenAt(k.t) ? "bg-red-500" : selected ? "scale-125 bg-primary" : "bg-foreground/75",
                     dragging && "scale-125 cursor-grabbing",
                   )}
@@ -220,7 +221,7 @@ export function FramingBar({
         {onDone && (
           <Button size="xs" onClick={onDone} disabled={editor.recording}>
             Done
-            <Kbd>↵</Kbd>
+            <Kbd>{ENTER_KEY}</Kbd>
           </Button>
         )}
       </div>

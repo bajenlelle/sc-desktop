@@ -60,7 +60,7 @@ export type AnalyticsEvent =
   | "highlight_framing_completed" // clips, ok, failed, checks, elapsed_ms, model, fallback
   | "highlight_framing_failed" // error
   | "highlight_crop_adjusted" // kind
-  | "highlight_rendered" // clips, seconds, watermark
+  | "highlight_rendered" // clips, seconds, watermark, preset, and what it's made of (projectUsage: format, cuts, trimmed, cards, slows, freezes, replays, zooms, texts, framed_by_hand, music, music_placed)
   | "highlight_project_created" // preset, clips, games, framing
   | "highlight_project_opened" // preset, clips
   | "highlight_project_deleted"

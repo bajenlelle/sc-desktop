@@ -22,6 +22,7 @@ import { Switch } from "@/components/ui/switch";
 import { labelRules } from "@scoutable/shared/lib/highlight-export-plan";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
+import { modKey } from "@/lib/platform";
 
 const NUDGE = 0.5;
 
@@ -162,7 +163,7 @@ export function ClipInspector({
       {children}
       <Section title="Clip">
         <div className="flex flex-wrap gap-1.5">
-          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>⌘D</Kbd></Button>
+          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>{modKey("D")}</Kbd></Button>
           <Button variant="outline" size="xs" onClick={onRemove} className="text-destructive hover:text-destructive"><Trash2 />Remove</Button>
         </div>
       </Section>
@@ -258,7 +259,7 @@ export function CardInspector({ item, onCard, onSeconds, onDuplicate, onRemove, 
       </Section>
       <Section title="Card">
         <div className="flex flex-wrap gap-1.5">
-          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>⌘D</Kbd></Button>
+          <Button variant="outline" size="xs" onClick={onDuplicate}><Copy />Duplicate <Kbd>{modKey("D")}</Kbd></Button>
           <Button variant="outline" size="xs" onClick={onRemove} className="text-destructive hover:text-destructive"><Trash2 />Remove</Button>
         </div>
       </Section>
@@ -331,7 +332,7 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
       </Section>
       {children}
       <Section title="Tips">
-        <p className="text-xs text-muted-foreground">Select a clip to change it, and click an empty part of the timeline to come back here. <Kbd>Space</Kbd> plays, <Kbd>⌘Z</Kbd> undoes.</p>
+        <p className="text-xs text-muted-foreground">Select a clip to change it, and click an empty part of the timeline to come back here. <Kbd>Space</Kbd> plays, <Kbd>{modKey("Z")}</Kbd> undoes.</p>
       </Section>
     </div>
   );
