@@ -15,6 +15,8 @@ export interface SlowSection {
   t: number;
   length: number;
   rate: SlowRate;
+  /** The game's sound off while it plays slowly (a highlight's; otherwise it's slowed with the picture). */
+  muted?: boolean;
 }
 
 export const SLOW_DEFAULT_LENGTH = 2;
@@ -100,13 +102,57 @@ export function slowRateAt(slows: SlowSpan[], now: number): number {
   return 1;
 }
 
-/** One piece of an exported clip segment: segment seconds [from, to) at `speed`, then its last frame held for `hold` seconds. */
+/**
+ * One piece of an exported clip segment: segment seconds [from, to) at `speed`, then its last frame held for `hold`
+ * seconds. An ease into or out of slow motion goes from `speed` to `speedTo`, the speed changing evenly over its
+ * source seconds (pieceOutput).
+ */
 export interface TimelinePiece {
   from: number;
   to: number;
   speed: 1 | SlowRate;
+  speedTo?: 1 | SlowRate;
   hold: number;
   drawingId?: string;
+  /** In a slow section without the game's sound: an ease in fades it out, an ease out fades it back in. */
+  muted?: true;
+}
+
+/** How long, in the video, a highlight's slow motion takes to ease in from normal speed and back out. */
+export const EASE_SECONDS = 0.4;
+
+/**
+ * Seconds into a piece's output at `u` source seconds into it. With the speed going evenly from v0 to v1 over the
+ * piece's L source seconds (v(u) = v0 + k·u), the time is ∫du/v = ln(v(u)/v0)/k; the export's setpts expression is
+ * the same formula (src-tauri lib.rs, piece_time_expr).
+ */
+export function pieceOutAt(p: Pick<TimelinePiece, "from" | "to" | "speed" | "speedTo">, u: number): number {
+  const L = p.to - p.from;
+  const v0 = p.speed;
+  const v1 = p.speedTo ?? v0;
+  if (v1 === v0 || L <= 0) return u / v0;
+  const k = (v1 - v0) / L;
+  return Math.log((v0 + k * u) / v0) / k;
+}
+
+/** The source seconds into a piece at `o` seconds of its output (pieceOutAt's inverse). */
+export function pieceSourceAt(p: Pick<TimelinePiece, "from" | "to" | "speed" | "speedTo">, o: number): number {
+  const L = p.to - p.from;
+  const v0 = p.speed;
+  const v1 = p.speedTo ?? v0;
+  if (v1 === v0 || L <= 0) return Math.min(L, o * v0);
+  const k = (v1 - v0) / L;
+  return Math.min(L, (v0 * (Math.exp(k * o) - 1)) / k);
+}
+
+/** How long a piece plays (before its hold). */
+export function pieceOutput(p: Pick<TimelinePiece, "from" | "to" | "speed" | "speedTo">): number {
+  return pieceOutAt(p, p.to - p.from);
+}
+
+/** The source seconds an ease from 1× to `rate` covers to last `seconds` in the video. */
+function easeSource(rate: SlowRate, seconds: number): number {
+  return seconds * ((rate - 1) / Math.log(rate));
 }
 
 /**
@@ -114,12 +160,17 @@ export interface TimelinePiece {
  * segment time: cut at every freeze and every slow section's boundary. Each
  * drawing's window is in the rendered segment's time, after the pieces and
  * holds before it. Without any effect, no pieces: the export stays as it was.
+ *
+ * With `ease` (highlights), a slow section that meets normal speed inside the segment eases into and out of it over
+ * about EASE_SECONDS of video, inside the section (its edges keep their place in the source); one that starts or
+ * ends at the segment's edge, or next to another section or a freeze, keeps a hard switch on that side.
  */
 export function segmentTimeline<D extends { id: string; t: number; hold: number }>(
   drawings: D[],
-  slows: Pick<SlowSection, "t" | "length" | "rate">[],
+  slows: Pick<SlowSection, "t" | "length" | "rate" | "muted">[],
   start: number,
   end: number,
+  opts: { ease?: boolean } = {},
 ): { pieces: TimelinePiece[]; windows: { drawing: D; from: number; to: number }[]; duration: number } {
   const D = r3(end - start);
 
@@ -140,9 +191,9 @@ export function segmentTimeline<D extends { id: string; t: number; hold: number 
     for (const h of holds) if (Math.abs(v - h.at) < SNAP) return h.at;
     return r3(v);
   };
-  const sections: { a: number; b: number; rate: SlowRate }[] = [];
+  const sections: { a: number; b: number; rate: SlowRate; muted?: boolean }[] = [];
   const raw = slows
-    .map((s) => ({ a: Math.max(0, s.t - start), b: Math.min(D, s.t - start + s.length), rate: s.rate }))
+    .map((s) => ({ a: Math.max(0, s.t - start), b: Math.min(D, s.t - start + s.length), rate: s.rate, muted: s.muted }))
     .filter((s) => s.b > s.a)
     .map((s) => ({ ...s, a: snap(s.a), b: snap(s.b) }))
     .sort((x, y) => x.a - y.a);
@@ -154,17 +205,31 @@ export function segmentTimeline<D extends { id: string; t: number; hold: number 
       else if (a - prev.b < SNAP) prev.b = a;
     }
     if (s.b - a < SNAP) continue;
-    sections.push({ a, b: s.b, rate: s.rate });
+    sections.push({ a, b: s.b, rate: s.rate, muted: s.muted });
   }
 
   if (holds.length === 0 && sections.length === 0) return { pieces: [], windows: [], duration: D };
 
+  // Each section's eases, in source seconds: only against normal speed, never across a freeze, at most a third of
+  // the section each and at least SNAP long.
+  const eases = sections.map((s, i) => {
+    if (!opts.ease) return { in: 0, out: 0 };
+    const want = r3(Math.min(easeSource(s.rate, EASE_SECONDS), (s.b - s.a) / 3));
+    if (want < SNAP) return { in: 0, out: 0 };
+    const clear = (x: number, y: number) => !holds.some((h) => h.at > x - 1e-9 && h.at < y + 1e-9);
+    const atIn = s.a > 0 && sections[i - 1]?.b !== s.a && clear(s.a, s.a + want);
+    const atOut = s.b < D && sections[i + 1]?.a !== s.b && clear(s.b - want, s.b);
+    return { in: atIn ? want : 0, out: atOut ? want : 0 };
+  });
+
   const cuts = new Set<number>([0, D]);
   for (const h of holds) cuts.add(h.at);
-  for (const s of sections) {
+  sections.forEach((s, i) => {
     cuts.add(s.a);
     cuts.add(s.b);
-  }
+    if (eases[i].in) cuts.add(r3(s.a + eases[i].in));
+    if (eases[i].out) cuts.add(r3(s.b - eases[i].out));
+  });
   const xs = [...cuts].sort((p, q) => p - q);
 
   const pieces: TimelinePiece[] = [];
@@ -173,10 +238,14 @@ export function segmentTimeline<D extends { id: string; t: number; hold: number 
   for (let k = 0; k < xs.length - 1; k++) {
     const from = xs[k];
     const to = xs[k + 1];
-    const speed = sections.find((s) => s.a <= from && to <= s.b)?.rate ?? 1;
+    const i = sections.findIndex((s) => s.a <= from && to <= s.b);
+    const s = sections[i];
+    const speed = s?.rate ?? 1;
     const h = holds.find((x) => x.at === to);
-    pieces.push({ from, to, speed, hold: h?.hold ?? 0, ...(h ? { drawingId: h.drawing.id } : {}) });
-    const played = r3((to - from) / speed);
+    const ease =
+      s && eases[i].in && from === s.a ? { speed: 1 as const, speedTo: s.rate } : s && eases[i].out && to === s.b ? { speed: s.rate, speedTo: 1 as const } : { speed };
+    pieces.push({ from, to, ...ease, hold: h?.hold ?? 0, ...(h ? { drawingId: h.drawing.id } : {}), ...(s?.muted ? { muted: true as const } : {}) });
+    const played = r3(pieceOutput({ from, to, ...ease }));
     if (h) {
       const wFrom = r3(out + played);
       windows.push({ drawing: h.drawing, from: wFrom, to: r3(wFrom + h.hold - WINDOW_END_GAP) });

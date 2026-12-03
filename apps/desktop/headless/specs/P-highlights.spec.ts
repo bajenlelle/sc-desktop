@@ -580,6 +580,11 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   // back to the clip.
   await expect(page.locator('[data-effect-inspector="slow"]')).toBeVisible();
   await expect(first.locator('[role="button"][aria-pressed="true"][data-effect]')).toHaveCount(1);
+  // Its sound: slowed with the picture (deeper) unless switched off.
+  await expect(page.getByText("Slowed with the picture, so it sounds deeper.")).toBeVisible();
+  await page.getByRole("switch", { name: "Game sound in slow motion" }).click();
+  await expect.poll(() => (item().slows?.[0] as { muted?: boolean } | undefined)?.muted, { message: "the slow motion is silent", timeout: 10_000 }).toBe(true);
+  await shot(page, name("slow-sound"));
   await expect(tiles(page).first()).not.toHaveAttribute("data-selected", "true");
   await page.keyboard.press("Meta+d");
   await expect.poll(() => item().slows?.length ?? 0, { message: "only the slow motion is copied", timeout: 10_000 }).toBe(2);
@@ -589,6 +594,8 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
 
   await page.getByRole("switch", { name: "Slow-mo replay" }).click();
   await expect.poll(() => item().replay?.rate, { timeout: 10_000 }).toBe(0.5);
+  await page.getByRole("switch", { name: "Game sound in the replay" }).click();
+  await expect.poll(() => (item().replay as { muted?: boolean } | undefined)?.muted, { message: "the replay is silent", timeout: 10_000 }).toBe(true);
   await expect(first.locator('[data-effect="replay"]')).toHaveCount(1);
 
   // The replay on the timeline: its start dragged earlier makes it longer, its body dragged slides it (same length),
@@ -659,15 +666,20 @@ test("highlights: slow motion, a frame held with a spotlight, a slowed replay an
   await page.getByRole("button", { name: "Send to phone" }).click();
   const exports = () => page.evaluate(() => (window as unknown as { __exports?: Array<Record<string, unknown>> }).__exports ?? []);
   await expect.poll(async () => (await exports()).length, { message: "the render starts", timeout: 15_000 }).toBe(1);
-  const segs = (await exports())[0].segments as Array<{ kind: string; start: number; end: number; pieces?: Array<{ speed: number; hold_seconds: number }>; overlays?: unknown[] }>;
+  type Piece = { speed: number; speed_to?: number; hold_seconds: number; muted?: boolean };
+  const segs = (await exports())[0].segments as Array<{ kind: string; start: number; end: number; pieces?: Piece[]; overlays?: unknown[]; pitch_slow?: boolean }>;
   const [clip, replay] = segs;
   expect(clip.pieces?.some((x) => x.speed === 0.5), "slowed").toBe(true);
+  // A highlight's slow motion eases in or out where it meets normal speed, its sound deeper, here switched off.
+  expect(clip.pieces?.some((x) => x.speed_to !== undefined), "eased").toBe(true);
+  expect(clip.pitch_slow, "the slowed sound drops in pitch").toBe(true);
+  expect(clip.pieces?.some((x) => x.muted), "without its sound").toBe(true);
   expect(clip.pieces?.some((x) => x.hold_seconds > 0), "held").toBe(true);
   // The hook, the drawing and the user's text.
   expect(clip.overlays?.length).toBe(3);
   const r = item().replay!;
   expect(replay).toMatchObject({ kind: "clip", start: r.from, end: r.to });
-  expect(replay.pieces?.every((x) => x.speed === 0.5)).toBe(true);
+  expect(replay.pieces?.every((x) => x.speed === 0.5 && x.speed_to === undefined && x.muted)).toBe(true);
 });
 
 test("highlights: a zoom on the player, its point put on the picture, moved on the timeline and sent to the export", async ({ page, browserName }) => {

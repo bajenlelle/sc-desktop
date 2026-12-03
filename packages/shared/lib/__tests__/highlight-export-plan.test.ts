@@ -195,7 +195,8 @@ describe("effects and text in the plan", () => {
     let doc = setSlows(base, c.id, [{ id: "s", t: c.in, length: 2, rate: 0.5 }]);
     doc = setClipTexts(doc, c.id, [{ id: "t", role: "text", text: "Watch #7", from: c.in + 3, pos: "lower" }]);
     const seg = resolveProject(doc, ctx()).segments[0];
-    expect(seg.kind === "clip" && seg.texts).toEqual([{ id: "t", text: "Watch #7", pos: "lower", srcFrom: c.in + 3, srcTo: c.out, from: 5, to: expect.any(Number) }]);
+    // Two seconds at half speed from the clip's start (no ease in there), easing out over about 0.4 s, then a second.
+    expect(seg.kind === "clip" && seg.texts).toEqual([{ id: "t", text: "Watch #7", pos: "lower", srcFrom: c.in + 3, srcTo: c.out, from: expect.closeTo(4.822, 2), to: expect.any(Number) }]);
     expect(renderedTimeOf([], 10, 20, 15)).toBe(5);
   });
 });

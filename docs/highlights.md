@@ -105,10 +105,24 @@ Windows) · Esc back to the video's settings. ⌘ is Ctrl on Windows.
 
 ## Effects
 
-- **Slow motion** ½× or ¼× over a stretch of a clip.
+- **Slow motion** ½× or ¼× over a stretch of a clip. Where it meets normal
+  speed inside the clip it eases in and out over about 0.4 s of video, inside
+  the stretch (its edges keep their place in the game); at the clip's ends, a
+  freeze or another slow stretch it switches straight (`segmentTimeline`'s
+  `ease`, `packages/shared/lib/clip-timeline.ts`). The game's sound slows with
+  the picture and drops in pitch, like a slowed record, or is off with the
+  stretch's Game sound switch (faded out over the ease in, back over the ease
+  out). The export draws in-between frames (`minterpolate`, at 720 px high,
+  before the picture is scaled to the export's size), so slowed motion stays
+  smooth; the preview steps through each ease in four speeds and can't draw
+  those frames. Playlists' slow motion keeps its straight switch and its
+  pitch, as their web and phone players play it live, and gets the drawn
+  frames in its export too.
 - **Freeze frame** holds a frame with a drawing (the playlist editor's draw
   tools), for a chosen time.
-- **Slow-mo replay**: the key moment again, slowed, right after the clip.
+- **Slow-mo replay**: the key moment again, slowed, right after the clip. It
+  is slow from its first frame to its last (no ease), with the same Game sound
+  switch.
 - **Zoom** (`packages/shared/lib/highlight-zoom.ts`): 1.25×, 1.5× or 2× on a
   point, easing in and out over 0.35 s. Aimed by pressing and dragging on the
   picture (`zoom-point.tsx`). The preview scales the video with a CSS

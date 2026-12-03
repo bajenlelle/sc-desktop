@@ -147,7 +147,27 @@ export function EffectsSection({
           />
         </div>
       )}
+      {clip.replay && <SlowSound muted={!!clip.replay.muted} label="Game sound in the replay" onChange={(muted) => onReplay(withMuted(clip.replay!, muted))} />}
     </Section>
+  );
+}
+
+/** `x` with its game sound on (no flag) or off. */
+export function withMuted<T extends { muted?: boolean }>(x: T, muted: boolean): T {
+  const { muted: _was, ...rest } = x;
+  return (muted ? { ...rest, muted: true } : rest) as T;
+}
+
+/** The game's sound while a stretch plays slowly: slowed with the picture (deeper), or off. */
+export function SlowSound({ muted, label, onChange }: { muted: boolean; label: string; onChange: (muted: boolean) => void }) {
+  return (
+    <>
+      <label className="flex items-center justify-between gap-2 text-sm">
+        Game sound
+        <Switch checked={!muted} onCheckedChange={(on) => onChange(!on)} aria-label={label} />
+      </label>
+      <p className="-mt-1 text-xs text-muted-foreground">{muted ? "Silent while it plays slowly." : "Slowed with the picture, so it sounds deeper."}</p>
+    </>
   );
 }
 

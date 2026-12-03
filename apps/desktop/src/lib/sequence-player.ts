@@ -47,6 +47,8 @@ export interface SequenceSnapshot {
   holdDrawingId: string | null;
   /** Which of the videos is showing. */
   active: number;
+  /** The game's sound here, of the clip's own level: 0 in a slow section without sound, stepping over its eases. */
+  level: number;
 }
 
 const EMPTY: Sequence = { spans: [], duration: 0, itemRange: new Map() };
@@ -111,6 +113,8 @@ export class SequencePlayer {
     this.watchesFrames = typeof videos[0]?.requestVideoFrameCallback === "function";
     this.snapshot = this.read();
     videos.forEach((v, i) => {
+      // Slow motion sounds as the export makes it: slower and deeper, like a slowed record.
+      v.preservesPitch = false;
       v.addEventListener("loadedmetadata", () => {
         const target = this.pendingSeek[i];
         if (target === null) return;
@@ -533,6 +537,7 @@ export class SequencePlayer {
       bridge: this.bridge ? { file: this.bridge.file, at: this.bridge.target } : null,
       holdDrawingId: this.mode === "hold" && span?.kind === "hold" ? span.drawingId : null,
       active: this.active,
+      level: !this.peeking && span?.kind === "play" ? (span.level ?? 1) : 1,
     };
   }
 

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  EASE_SECONDS,
   drawingToShow,
   firedOnPlay,
+  pieceOutAt,
+  pieceOutput,
+  pieceSourceAt,
   holdDue,
   rearm,
   segmentTimeline,
@@ -140,3 +144,73 @@ describe("segmentTimeline", () => {
     expect(ds[0].id).toBe("c");
   });
 });
+
+describe("easing into slow motion (highlights)", () => {
+  const eased = (slows: SlowSection[], drawings: { id: string; t: number; hold: number }[] = [], start = 0, end = 10) =>
+    segmentTimeline(drawings, slows, start, end, { ease: true });
+
+  it("eases in and out over about EASE_SECONDS of video, inside the section", () => {
+    const r = eased([slow(3, 3, 0.5)]);
+    expect(r.pieces.map((p) => [p.from, p.to, p.speed, p.speedTo])).toEqual([
+      [0, 3, 1, undefined],
+      [3, 3.289, 1, 0.5],
+      [3.289, 5.711, 0.5, undefined],
+      [5.711, 6, 0.5, 1],
+      [6, 10, 1, undefined],
+    ]);
+    expect(pieceOutput(r.pieces[1])).toBeCloseTo(EASE_SECONDS, 2);
+    expect(pieceOutput(r.pieces[3])).toBeCloseTo(EASE_SECONDS, 2);
+    // Shorter than a hard switch by what the eases save.
+    const hard = segmentTimeline([], [slow(3, 3, 0.5)], 0, 10).duration;
+    expect(hard).toBe(13);
+    expect(r.duration).toBeCloseTo(3 + 0.4 + 2.422 / 0.5 + 0.4 + 4, 2);
+  });
+
+  it("covers the segment, piece after piece", () => {
+    const r = eased([slow(1, 2, 0.25), slow(5, 1.5, 0.5)], [{ id: "d", t: 8, hold: 2 }]);
+    expect(r.pieces[0].from).toBe(0);
+    expect(r.pieces[r.pieces.length - 1].to).toBe(10);
+    for (let i = 1; i < r.pieces.length; i++) expect(r.pieces[i].from).toBe(r.pieces[i - 1].to);
+    for (const p of r.pieces) expect(p.to - p.from).toBeGreaterThanOrEqual(0.1);
+  });
+
+  it("keeps a hard switch at the segment's ends, against another section and across a freeze", () => {
+    // From the clip's start (a replay starts slow) to its end: no ease at all.
+    expect(eased([slow(0, 10, 0.5)]).pieces.map((p) => p.speedTo)).toEqual([undefined]);
+    // Two sections back to back: eases only against normal speed.
+    const back = eased([slow(2, 2, 0.5), slow(4, 2, 0.25)]);
+    expect(back.pieces.filter((p) => p.speedTo !== undefined).map((p) => [p.from, p.speed, p.speedTo])).toEqual([
+      [2, 1, 0.5],
+      [5.784, 0.25, 1],
+    ]);
+    // A drawing frozen right where it would ease in.
+    const frozen = eased([slow(3, 3, 0.5)], [{ id: "d", t: 3.1, hold: 1 }]);
+    expect(frozen.pieces.find((p) => p.speedTo !== undefined && p.speedTo < p.speed)).toBeUndefined();
+  });
+
+  it("eases a short section less: at most a third of it each way", () => {
+    const r = eased([slow(3, 0.6, 0.25)]);
+    expect(r.pieces.filter((p) => p.speedTo !== undefined).map((p) => r3(p.to - p.from))).toEqual([0.2, 0.2]);
+  });
+
+  it("marks a muted section's pieces, eases included", () => {
+    const r = eased([{ ...slow(3, 3, 0.5), muted: true }]);
+    expect(r.pieces.map((p) => !!p.muted)).toEqual([false, true, true, true, false]);
+  });
+
+  it("leaves a playlist's slow motion as it always was", () => {
+    const r = segmentTimeline([], [slow(3, 3, 0.5)], 0, 10);
+    expect(r.pieces.some((p) => p.speedTo !== undefined)).toBe(false);
+  });
+
+  it("maps source seconds through an ease and back", () => {
+    const p = { from: 0, to: 0.3, speed: 1 as const, speedTo: 0.5 as const };
+    expect(pieceOutAt(p, 0)).toBeCloseTo(0, 12);
+    expect(pieceOutput(p)).toBeCloseTo((0.3 * Math.log(2)) / 0.5, 9);
+    for (const u of [0.05, 0.15, 0.29]) expect(pieceSourceAt(p, pieceOutAt(p, u))).toBeCloseTo(u, 9);
+    // Slower toward the end: the second half of the source takes longer than the first.
+    expect(pieceOutAt(p, 0.3) - pieceOutAt(p, 0.15)).toBeGreaterThan(pieceOutAt(p, 0.15));
+  });
+});
+
+const r3 = (v: number) => Math.round(v * 1000) / 1000;

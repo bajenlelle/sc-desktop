@@ -11,7 +11,7 @@
  * both cut each clip with clip-timeline.ts. Pure: the desktop paints and renders it (lib/highlight-export.ts).
  */
 import type { ClipDrawing } from "./clip-drawing";
-import { segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
+import { pieceOutAt, pieceOutput, segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 import type { CropKeyframe } from "./crop-path";
 import type { HighlightCandidate } from "./highlight-picks";
 import type { ZoomSection } from "./highlight-zoom";
@@ -74,8 +74,8 @@ export function renderedTimeOf(pieces: readonly TimelinePiece[], start: number, 
   if (pieces.length === 0) return Math.round(at * 1000) / 1000;
   let out = 0;
   for (const p of pieces) {
-    if (at <= p.to) return Math.round((out + (Math.max(at, p.from) - p.from) / p.speed) * 1000) / 1000;
-    out += (p.to - p.from) / p.speed + p.hold;
+    if (at <= p.to) return Math.round((out + pieceOutAt(p, Math.max(at, p.from) - p.from)) * 1000) / 1000;
+    out += pieceOutput(p) + p.hold;
   }
   return Math.round(out * 1000) / 1000;
 }
@@ -196,7 +196,7 @@ export function resolveProject(
     }
     const drawings = item.drawings ?? [];
     const slows = item.slows ?? [];
-    const timeline = segmentTimeline(drawings, slows, item.in, item.out);
+    const timeline = segmentTimeline(drawings, slows, item.in, item.out, { ease: true });
     segments.push({
       kind: "clip",
       itemId: item.id,
@@ -217,7 +217,7 @@ export function resolveProject(
     // The key moment again, slowed, right after the clip.
     if (item.replay && item.replay.to > item.replay.from) {
       const r = item.replay;
-      const slowed = [{ id: "replay", t: r.from, length: r.to - r.from, rate: r.rate }];
+      const slowed = [{ id: "replay", t: r.from, length: r.to - r.from, rate: r.rate, ...(r.muted ? { muted: true } : {}) }];
       segments.push({
         kind: "clip",
         itemId: replayId(item.id),
@@ -234,7 +234,7 @@ export function resolveProject(
         replayOf: item.id,
         volume: clipLevel(doc, item),
       });
-      const long = segmentTimeline([], slowed, r.from, r.to).duration;
+      const long = segmentTimeline([], slowed, r.from, r.to, { ease: true }).duration;
       placed.push({ index: segments.length - 1, item, from: seconds, to: seconds + long });
       seconds += long;
     }

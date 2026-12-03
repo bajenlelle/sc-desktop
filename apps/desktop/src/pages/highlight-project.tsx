@@ -520,7 +520,7 @@ export function HighlightProjectPage() {
   function seekSource(clip: HighlightClipItem, t: number) {
     const range = projectSequence.itemRange.get(clip.id);
     if (!range) return;
-    const pieces = segmentTimeline(clip.drawings ?? [], clip.slows ?? [], clip.in, clip.out).pieces;
+    const pieces = segmentTimeline(clip.drawings ?? [], clip.slows ?? [], clip.in, clip.out, { ease: true }).pieces;
     player.seek(range[0] + renderedTimeOf(pieces, clip.in, clip.out, Math.min(clip.out, Math.max(clip.in, t))));
   }
   /** One effect selected on its own: its inspector, and the playhead on it (a zoom at its middle, fully in). */

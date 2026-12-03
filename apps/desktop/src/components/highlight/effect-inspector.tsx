@@ -8,7 +8,7 @@ import { HOLD_MAX, HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip
 import { clampSlowLength, SLOW_STEP, type SlowRate, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import type { EffectKind, HighlightClipItem } from "@scoutable/shared/lib/highlight-project";
 import { ZOOM_SCALES, type ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
-import { Section } from "@/components/highlight/clip-effects";
+import { Section, SlowSound, withMuted } from "@/components/highlight/clip-effects";
 import { ItemHeader } from "@/components/highlight/clip-inspector";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -111,6 +111,7 @@ export function EffectInspector({
               onChange={(n) => onSlows((clip.slows ?? []).map((x) => (x.id === slow.id ? { ...x, length: clampSlowLength(clip.slows ?? [], slow, n, clip.in, clip.out) } : x)))}
             />
           </div>
+          <SlowSound muted={!!slow.muted} label="Game sound in slow motion" onChange={(muted) => onSlows((clip.slows ?? []).map((x) => (x.id === slow.id ? withMuted(x, muted) : x)))} />
         </Section>
       )}
       {drawing && (
