@@ -155,24 +155,6 @@ export function isSeamless(prev: Span | undefined, next: Span): boolean {
   return !!prev && prev.kind === "play" && next.kind === "play" && prev.file === next.file && Math.abs(next.srcFrom - prev.srcTo) <= SEAM_TOLERANCE;
 }
 
-/** How long the game sound fades out before a jump, and back in after the new place's first frame, seconds. */
-export const CUT_FADE_OUT = 0.08;
-export const CUT_FADE_IN = 0.08;
-
-/**
- * The game sound's gain while span `index` plays, 0–1: down to nothing over its last CUT_FADE_OUT seconds when what
- * comes next isn't a straight run on (a jump to another place or file, a held frame, a card, the end), and up again
- * over CUT_FADE_IN seconds after a jump landed. A seek while sound plays crackles; a fade this short isn't heard.
- * `remaining`: seconds left of the span as it plays; `sinceLanded`: seconds since the last jump's first frame, or null.
- */
-export function cutGain(seq: Sequence, index: number, remaining: number, sinceLanded: number | null): number {
-  const span = seq.spans[index];
-  const next = seq.spans[index + 1];
-  const out = span && !(next && isSeamless(span, next)) ? Math.min(1, Math.max(0, remaining / CUT_FADE_OUT)) : 1;
-  const back = sinceLanded === null ? 1 : Math.min(1, Math.max(0, sinceLanded / CUT_FADE_IN));
-  return Math.min(out, back);
-}
-
 /** The next span after `index` that plays video, with its place: what a player can get ready during a card. */
 export function nextPlaySpan(seq: Sequence, index: number): { index: number; span: PlaySpan } | null {
   for (let i = index + 1; i < seq.spans.length; i++) {

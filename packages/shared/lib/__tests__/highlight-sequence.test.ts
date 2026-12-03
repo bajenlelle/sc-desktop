@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { segmentTimeline } from "../clip-timeline";
-import { buildSequence, cutGain, CUT_FADE_IN, CUT_FADE_OUT, isSeamless, locate, nextPlaySpan, seqTimeOf, type SequenceClip, type SequenceItem } from "../highlight-sequence";
+import { buildSequence, isSeamless, locate, nextPlaySpan, seqTimeOf, type SequenceClip, type SequenceItem } from "../highlight-sequence";
 
 const clip = (id: string, file: string, a: number, b: number, extra: Partial<SequenceClip> = {}): SequenceClip => ({ kind: "clip", id, file, in: a, out: b, ...extra });
 const card = (id: string, seconds: number): SequenceItem => ({ kind: "card", id, seconds });
@@ -114,30 +114,5 @@ describe("seams", () => {
     const seq = buildSequence([clip("a", "g1", 100, 103), card("c", 2), card("e", 1), clip("b", "g2", 5, 8)]);
     expect(nextPlaySpan(seq, 1)).toMatchObject({ index: 3, span: { file: "g2", srcFrom: 5 } });
     expect(nextPlaySpan(seq, 3)).toBeNull();
-  });
-});
-
-describe("cutGain", () => {
-  it("fades the game sound out before a jump and in after it, never inside a straight run", () => {
-    // A slowed stretch inside a clip (seamless), then a jump to another game, then a held frame.
-    const seq = buildSequence([
-      clip("a", "g1", 100, 104, { slows: [{ t: 102, length: 2, rate: 0.5 }] }),
-      clip("b", "g2", 50, 54, { drawings: [{ id: "d", t: 52, hold: 1 }] }),
-    ]);
-    const [fast, slow, b1] = [0, 1, 2];
-    // Into slow motion: no fade, it plays straight on.
-    expect(cutGain(seq, fast, 0, null)).toBe(1);
-    // Before the jump to the other game: down to nothing at the cut, halfway half the fade before it.
-    expect(cutGain(seq, slow, 0, null)).toBe(0);
-    expect(cutGain(seq, slow, CUT_FADE_OUT / 2, null)).toBeCloseTo(0.5, 6);
-    expect(cutGain(seq, slow, 1, null)).toBe(1);
-    // Before the held frame too (the picture stops, and with it the sound).
-    expect(cutGain(seq, b1, 0, null)).toBe(0);
-    // After a jump landed: back up over CUT_FADE_IN.
-    expect(cutGain(seq, b1, 1, 0)).toBe(0);
-    expect(cutGain(seq, b1, 1, CUT_FADE_IN / 2)).toBeCloseTo(0.5, 6);
-    expect(cutGain(seq, b1, 1, 1)).toBe(1);
-    // The last span fades out at the end.
-    expect(cutGain(seq, seq.spans.length - 1, 0, null)).toBe(0);
   });
 });
