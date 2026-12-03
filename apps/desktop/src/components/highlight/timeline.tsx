@@ -629,8 +629,8 @@ function TimelineClip({
   const b = trim?.edge === "out" ? trim.value : clip.out;
   const drawings = clip.drawings ?? [];
   const slows = clip.slows ?? [];
-  const cut = useMemo(() => segmentTimeline(drawings, slows, a, b), [drawings, slows, a, b]);
-  const was = useMemo(() => segmentTimeline(drawings, slows, clip.in, clip.out).duration, [drawings, slows, clip.in, clip.out]);
+  const cut = useMemo(() => segmentTimeline(drawings, slows, a, b, { ease: true }), [drawings, slows, a, b]);
+  const was = useMemo(() => segmentTimeline(drawings, slows, clip.in, clip.out, { ease: true }).duration, [drawings, slows, clip.in, clip.out]);
   /** Where source second `t` is on the block, px; the footage beyond the clip at its own pace. */
   const xOf = (t: number) => (t < a ? (t - a) * pps : t > b ? (cut.duration + t - b) * pps : renderedTimeOf(cut.pieces, a, b, t) * pps);
   const w = Math.max(6, cut.duration * pps);

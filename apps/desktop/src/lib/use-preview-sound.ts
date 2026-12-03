@@ -30,12 +30,14 @@ export function usePreviewSound(player: SequencePlayer, snapshot: SequenceSnapsh
   // Each clip's level, set on the video when the clip changes.
   const levels = useRef(new Map<string, number>());
   levels.current = new Map((plan?.segments ?? []).flatMap((s) => (s.kind === "clip" ? [[s.itemId, s.volume] as const] : [])));
+  // A slow section without sound steps it down and back up over its eases (snapshot.level, the sequence's spans).
   useEffect(() => {
     const v = player.video();
     const id = snapshot.itemId;
-    const level = enabled && id ? (levels.current.get(id) ?? levels.current.get(clipIdOf(id)) ?? 1) : 1;
+    const clip = enabled && id ? (levels.current.get(id) ?? levels.current.get(clipIdOf(id)) ?? 1) : 1;
+    const level = clip * (enabled ? snapshot.level : 1);
     if (Math.abs(v.volume - level) > 1e-3) v.volume = level;
-  }, [player, snapshot.itemId, snapshot.active, enabled, plan]);
+  }, [player, snapshot.itemId, snapshot.active, snapshot.level, enabled, plan]);
 
   const music = enabled ? (plan?.music ?? null) : null;
   const path = music?.path ?? null;

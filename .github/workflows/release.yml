@@ -152,7 +152,7 @@ jobs:
           echo null > graph_check.txt
           for bin in src-tauri/binaries/ffmpeg-aarch64-apple-darwin src-tauri/binaries/ffmpeg-x86_64-apple-darwin; do
             FILTERS=$("$bin" -hide_banner -filters 2>/dev/null || true)
-            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat adelay perspective tpad overlay; do
+            for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat adelay asetrate perspective tpad overlay minterpolate; do
               echo "$FILTERS" | grep -Eq "^ [.A-Z|]+ ${f} " || { echo "ERROR: $bin has no ${f} filter"; exit 1; }
             done
             DECODERS=$("$bin" -hide_banner -decoders 2>/dev/null || true)
@@ -177,7 +177,7 @@ jobs:
           # The same check as the macOS builds': the export's filters, a song's decoders, and a filter read from a file.
           $bin = "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
           $filters = & $bin -hide_banner -filters 2>$null | Out-String
-          foreach ($f in "amix","afade","apad","anullsrc","volume","alimiter","atempo","atrim","aresample","aformat","adelay","perspective","tpad","overlay") {
+          foreach ($f in "amix","afade","apad","anullsrc","volume","alimiter","atempo","atrim","aresample","aformat","adelay","asetrate","perspective","tpad","overlay","minterpolate") {
             if ($filters -notmatch "(?m)^ [.A-Z|]+ $f ") { Write-Error "ffmpeg.exe has no $f filter"; exit 1 }
           }
           $decoders = & $bin -hide_banner -decoders 2>$null | Out-String

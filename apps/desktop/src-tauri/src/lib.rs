@@ -45,6 +45,9 @@ enum ExportSegment {
         /// Stretches zoomed in on a point (a highlight's zooms, highlight-zoom.ts), segment-relative times.
         #[serde(default)]
         zooms: Vec<ZoomKf>,
+        /// The slowed sound drops in pitch (a highlight's); a playlist's keeps it.
+        #[serde(default)]
+        pitch_slow: bool,
     },
     Text {
         text: String,
@@ -102,18 +105,64 @@ struct OverlayInput<'a> {
 /// One piece of a clip segment's output timeline, cut by the app (shared
 /// clip-timeline.ts): segment seconds [from, to) played at `speed` (1, 0.5
 /// or 0.25), then its last frame held for `hold_seconds` with silent audio
-/// (0 = none). Pieces cover the segment in order.
-#[derive(serde::Deserialize, Clone, Copy)]
+/// (0 = none). Pieces cover the segment in order. An ease into or out of slow
+/// motion (a highlight's) goes from `speed` to `speed_to`, the speed changing
+/// evenly over its source seconds; `muted` drops the game's sound in a slow
+/// stretch (faded over its eases).
+#[derive(serde::Deserialize, Clone, Copy, Debug, Default)]
 struct ClipPiece {
     from_seconds: f64,
     to_seconds: f64,
     speed: f64,
+    #[serde(default)]
+    speed_to: Option<f64>,
     hold_seconds: f64,
+    #[serde(default)]
+    muted: bool,
+}
+
+impl ClipPiece {
+    fn end_speed(&self) -> f64 {
+        self.speed_to.unwrap_or(self.speed)
+    }
+
+    fn slow(&self) -> bool {
+        self.speed < 1.0 || self.end_speed() < 1.0
+    }
+
+    /// Output seconds at `u` source seconds into the piece: u/v, or for an ease ln(v(u)/v0)/k with
+    /// v(u) = v0 + k·u (clip-timeline.ts pieceOutAt, the same formula).
+    fn out_at(&self, u: f64) -> f64 {
+        let l = self.to_seconds - self.from_seconds;
+        let (v0, v1) = (self.speed, self.end_speed());
+        if (v1 - v0).abs() < 1e-12 || l <= 0.0 {
+            return u / v0;
+        }
+        let k = (v1 - v0) / l;
+        ((v0 + k * u) / v0).ln() / k
+    }
+
+    /// How long the piece plays, before its hold.
+    fn output(&self) -> f64 {
+        self.out_at(self.to_seconds - self.from_seconds)
+    }
+
+    /// The piece's output time as an ffmpeg expression of `T` (seconds into its run), `off` the piece's start in the
+    /// run's source time and `base` its start in the run's output.
+    fn time_expr(&self, off: f64, base: f64) -> String {
+        let l = self.to_seconds - self.from_seconds;
+        let (v0, v1) = (self.speed, self.end_speed());
+        if (v1 - v0).abs() < 1e-12 || l <= 0.0 {
+            return format!("{base:.6}+(T-{off:.6})/{v0}");
+        }
+        let k = (v1 - v0) / l;
+        format!("{base:.6}+log(({v0}+{k:.9}*(T-{off:.6}))/{v0})/{k:.9}")
+    }
 }
 
 /// What the pieces render to: each piece's played length plus its hold.
 fn pieces_output_duration(pieces: &[ClipPiece]) -> f64 {
-    pieces.iter().map(|p| (p.to_seconds - p.from_seconds) / p.speed + p.hold_seconds).sum()
+    pieces.iter().map(|p| p.output() + p.hold_seconds).sum()
 }
 
 /// The app guarantees the pieces' shape; a piece that breaks it is a bug,
@@ -125,7 +174,8 @@ fn validate_pieces(pieces: &[ClipPiece], duration: f64, segment: usize) -> Resul
         if ![p.from_seconds, p.to_seconds, p.speed, p.hold_seconds].iter().all(|v| v.is_finite()) {
             return Err(format!("Piece {k} of segment {segment} has an invalid time"));
         }
-        if ![1.0, 0.5, 0.25].iter().any(|s: &f64| (p.speed - s).abs() < 1e-9) {
+        let known = |v: f64| [1.0, 0.5, 0.25].iter().any(|s: &f64| (v - s).abs() < 1e-9);
+        if !known(p.speed) || !p.speed_to.is_none_or(|v| v.is_finite() && known(v)) {
             return Err(format!("Piece {k} of segment {segment} has an invalid speed"));
         }
         if p.hold_seconds != 0.0 && !(0.2..=15.0).contains(&p.hold_seconds) {
@@ -441,6 +491,8 @@ fn clip_segment_args_with(
 struct SegmentAudio {
     volume: Option<f64>,
     silent: bool,
+    /// Slowed sound drops in pitch like a slowed record (a highlight's), instead of keeping it (atempo).
+    pitch_slow: bool,
 }
 
 impl SegmentAudio {
@@ -557,7 +609,7 @@ fn clip_segment_args_zoomed(
         let mut graph = if pieces.is_empty() {
             format!("[0:v]setpts=PTS-STARTPTS,fps={rate},{geometry}[v0]")
         } else {
-            pieces_graph_with(pieces, &geometry, rate, &audio_in, &vol)
+            pieces_graph_with(pieces, &geometry, rate, &audio_in, &vol, (fw, fh), audio.pitch_slow)
         };
         for (k, ov) in overlays.iter().enumerate() {
             graph.push_str(&format!(
@@ -599,57 +651,220 @@ fn clip_segment_args_zoomed(
     args
 }
 
-/// The head of a pieced clip's graph, up to `[v0]` (picture) and `[outa]`
-/// (sound): the picture is split after the geometry (so the 9:16 crop's
-/// time is the source's, and a pan doesn't move during a hold), each piece
-/// is trimmed (an end is exclusive, so seams meet exactly), restarted at 0,
-/// slowed by stretching its timestamps and filling frames at the export's
-/// rate, and held by cloning its last frame; the sound gets the same cuts,
-/// atempo for slow motion (0.5 at most per filter) and silence for a hold.
-/// concat lines each piece's picture up with its sound.
-#[cfg(test)]
-fn pieces_graph(pieces: &[ClipPiece], geometry: &str, rate: &str) -> String {
-    pieces_graph_with(pieces, geometry, rate, "0:a:0", "")
+/// How many steps a slowed record's pitch takes through one ease.
+const EASE_SOUND_SLICES: usize = 8;
+/// The sound's rate while it's resampled for a slowed record.
+const SOUND_RATE: f64 = 44100.0;
+/// How long a muted slow stretch without an ease fades at that edge, seconds.
+const MUTE_EDGE: f64 = 0.1;
+
+/// The sound slowed to `speed`: deeper (a slowed record) or at its pitch (atempo, 0.5 at most per filter).
+fn slowed_sound(speed: f64, pitch: bool) -> String {
+    if (speed - 1.0).abs() < 1e-9 {
+        return String::new();
+    }
+    if pitch {
+        return format!(",aresample={r},asetrate={},aresample={r}", (SOUND_RATE * speed).round() as u32, r = SOUND_RATE as u32);
+    }
+    // The steps a playlist always had, then any other speed in factors of 0.5 and a remainder.
+    if (speed - 0.5).abs() < 1e-9 {
+        return ",atempo=0.5".into();
+    }
+    if (speed - 0.25).abs() < 1e-9 {
+        return ",atempo=0.5,atempo=0.5".into();
+    }
+    let mut left = speed;
+    let mut out = String::new();
+    while left < 0.5 - 1e-9 {
+        out.push_str(",atempo=0.5");
+        left /= 0.5;
+    }
+    out.push_str(&format!(",atempo={left:.6}"));
+    out
 }
 
-/// pieces_graph with the sound from `audio_in` (a source's own, or silence) at a level (`vol`, `,volume=…` or empty).
-fn pieces_graph_with(pieces: &[ClipPiece], geometry: &str, rate: &str, audio_in: &str, vol: &str) -> String {
+/// The head of a pieced clip's graph, up to `[v0]` (picture) and `[outa]`
+/// (sound): the picture is split after the geometry (so the 9:16 crop's
+/// time is the source's, and a pan doesn't move during a hold) into runs,
+/// one per held frame (and the rest), each trimmed (an end is exclusive, so
+/// seams meet exactly) and restarted at 0; the sound gets the same cuts.
+/// concat lines each run's picture up with its sound.
+///
+/// A run without slow motion plays as cut, held by cloning its last frame.
+/// A run with slow motion gets one time map (setpts, every piece's speed and
+/// ease in one expression) and drawn in-between frames (minterpolate, at
+/// 720 px high: the source's own size for game footage, and a fraction of the
+/// cost at the export's size), then is scaled back and padded and trimmed to
+/// its exact length. Its sound is slowed piece by piece: deeper like a slowed
+/// record (`pitch_slow`, a highlight's; an ease in INTERP_SLICES steps), or
+/// stretched at its pitch (atempo, 0.5 at most per filter); a muted slow
+/// stretch fades out over its ease in and back over its ease out. The sound
+/// comes from `audio_in` (a source's own, or silence) at a level (`vol`,
+/// `,volume=…` or empty); `size` is the output's (the slowed picture is
+/// scaled back to it).
+fn pieces_graph_with(pieces: &[ClipPiece], geometry: &str, rate: &str, audio_in: &str, vol: &str, size: (u32, u32), pitch: bool) -> String {
     let n = pieces.len();
-    let labels = |prefix: &str| (0..n).map(|k| format!("[{prefix}{k}]")).collect::<String>();
-    let range = |k: usize, p: &ClipPiece| -> Option<String> {
-        match (k == 0, k == n - 1) {
+    // Runs of pieces: each ends at a held frame or the last piece.
+    let mut runs: Vec<std::ops::Range<usize>> = Vec::new();
+    let mut from = 0;
+    for (k, p) in pieces.iter().enumerate() {
+        if p.hold_seconds > 0.0 || k == n - 1 {
+            runs.push(from..k + 1);
+            from = k + 1;
+        }
+    }
+    let m = runs.len();
+    let labels = |prefix: &str, count: usize| (0..count).map(|k| format!("[{prefix}{k}]")).collect::<String>();
+    // A trim from `a` to `b` (segment seconds), open at the segment's ends.
+    let range = |a: f64, b: f64, first: bool, last: bool| -> Option<String> {
+        match (first, last) {
             (true, true) => None,
-            (true, false) => Some(format!("end={:.3}", p.to_seconds)),
-            (false, true) => Some(format!("start={:.3}", p.from_seconds)),
-            (false, false) => Some(format!("start={:.3}:end={:.3}", p.from_seconds, p.to_seconds)),
+            (true, false) => Some(format!("end={b:.3}")),
+            (false, true) => Some(format!("start={a:.3}")),
+            (false, false) => Some(format!("start={a:.3}:end={b:.3}")),
         }
     };
-    let factor = |p: &ClipPiece| (1.0 / p.speed).round() as u32;
-    let mut graph = format!("[0:v]setpts=PTS-STARTPTS,fps={rate},{geometry},split={n}{}", labels("s"));
-    for (k, p) in pieces.iter().enumerate() {
-        let trim = range(k, p).map(|r| format!("trim={r},")).unwrap_or_default();
-        let slow = if factor(p) > 1 { format!(",setpts={}*PTS,fps={rate}", factor(p)) } else { String::new() };
-        let hold = if p.hold_seconds > 0.0 {
-            format!(",tpad=stop_mode=clone:stop_duration={:.3}", p.hold_seconds)
-        } else {
+    let hold_of = |run: &std::ops::Range<usize>| pieces[run.end - 1].hold_seconds;
+
+    let mut graph = format!("[0:v]setpts=PTS-STARTPTS,fps={rate},{geometry},split={m}{}", labels("s", m));
+    for (r, run) in runs.iter().enumerate() {
+        let ps = &pieces[run.clone()];
+        let (a, b) = (ps[0].from_seconds, ps[ps.len() - 1].to_seconds);
+        let trim = range(a, b, r == 0, r == m - 1).map(|x| format!("trim={x},")).unwrap_or_default();
+        let hold = hold_of(run);
+        let hold = if hold > 0.0 { format!(",tpad=stop_mode=clone:stop_duration={hold:.3}") } else { String::new() };
+        let slow = if !ps.iter().any(ClipPiece::slow) {
             String::new()
+        } else {
+            // One time map for the run: each piece from where the one before ends.
+            let mut base = 0.0;
+            let mut parts: Vec<(f64, String)> = Vec::new();
+            for p in ps {
+                parts.push((p.to_seconds - a, p.time_expr(p.from_seconds - a, base)));
+                base += p.output();
+            }
+            let mut expr = parts.last().map(|(_, e)| e.clone()).unwrap_or_default();
+            for (end, e) in parts.iter().rev().skip(1) {
+                expr = format!("if(lt(T\\,{end:.6})\\,{e}\\,{expr})");
+            }
+            let (w, h) = size;
+            format!(
+                ",setpts=({expr})/TB,scale=-2:720:flags=bicubic,\
+                 minterpolate=fps={rate}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,\
+                 scale={w}:{h}:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=0.5,trim=duration={base:.6}"
+            )
         };
-        graph.push_str(&format!(";[s{k}]{trim}setpts=PTS-STARTPTS{slow}{hold}[p{k}]"));
+        graph.push_str(&format!(";[s{r}]{trim}setpts=PTS-STARTPTS{slow}{hold}[p{r}]"));
     }
-    graph.push_str(&format!(";[{audio_in}]asetpts=PTS-STARTPTS{vol},asplit={n}{}", labels("a")));
-    for (k, p) in pieces.iter().enumerate() {
-        let trim = range(k, p).map(|r| format!("atrim={r},")).unwrap_or_default();
-        let tempo = match factor(p) {
-            2 => ",atempo=0.5",
-            4 => ",atempo=0.5,atempo=0.5",
-            _ => "",
+
+    // The sound in parts: a piece each, an ease of a slowed record in EASE_SOUND_SLICES steps.
+    struct Part {
+        a: f64,
+        b: f64,
+        speed: f64,
+        run: usize,
+    }
+    let mut parts: Vec<Part> = Vec::new();
+    for (r, run) in runs.iter().enumerate() {
+        for p in &pieces[run.clone()] {
+            if pitch && p.speed_to.is_some() {
+                let l = p.to_seconds - p.from_seconds;
+                for i in 0..EASE_SOUND_SLICES {
+                    let (u0, u1) = (l * i as f64 / EASE_SOUND_SLICES as f64, l * (i + 1) as f64 / EASE_SOUND_SLICES as f64);
+                    let speed = (u1 - u0) / (p.out_at(u1) - p.out_at(u0)).max(1e-9);
+                    parts.push(Part { a: p.from_seconds + u0, b: if i + 1 == EASE_SOUND_SLICES { p.to_seconds } else { p.from_seconds + u1 }, speed, run: r });
+                }
+            } else {
+                // Stretched at its pitch, an ease keeps its average speed (its own length either way).
+                let speed = (p.to_seconds - p.from_seconds) / p.output();
+                parts.push(Part { a: p.from_seconds, b: p.to_seconds, speed, run: r });
+            }
+        }
+    }
+    let q = parts.len();
+    graph.push_str(&format!(";[{audio_in}]asetpts=PTS-STARTPTS{vol},asplit={q}{}", labels("a", q)));
+    let mut j = 0;
+    for (r, run) in runs.iter().enumerate() {
+        let ps = &pieces[run.clone()];
+        let hold = hold_of(run);
+        let pad = if hold > 0.0 { format!(",apad=pad_dur={hold:.3}") } else { String::new() };
+        let mine: Vec<usize> = (j..q).take_while(|&k| parts[k].run == r).collect();
+        j += mine.len();
+        let first_seg = |k: usize| k == 0;
+        let last_seg = |k: usize| k == q - 1;
+        let chain = |k: usize| {
+            let part = &parts[k];
+            let trim = range(part.a, part.b, first_seg(k), last_seg(k)).map(|x| format!("atrim={x},")).unwrap_or_default();
+            format!("{trim}asetpts=PTS-STARTPTS{}", slowed_sound(part.speed, pitch))
         };
-        let pad = if p.hold_seconds > 0.0 { format!(",apad=pad_dur={:.3}", p.hold_seconds) } else { String::new() };
-        graph.push_str(&format!(";[a{k}]{trim}asetpts=PTS-STARTPTS{tempo}{pad}[q{k}]"));
+        if !ps.iter().any(ClipPiece::slow) && mine.len() == 1 {
+            // As cut: the graph a clip with only held frames always had.
+            graph.push_str(&format!(";[a{}]{}{pad}[q{r}]", mine[0], chain(mine[0])));
+            continue;
+        }
+        for &k in &mine {
+            graph.push_str(&format!(";[a{k}]{}[b{k}]", chain(k)));
+        }
+        let length: f64 = ps.iter().map(ClipPiece::output).sum();
+        let joined = if mine.len() == 1 {
+            format!("[b{}]anull", mine[0])
+        } else {
+            format!("{}concat=n={}:v=0:a=1", mine.iter().map(|k| format!("[b{k}]")).collect::<String>(), mine.len())
+        };
+        let envelope = mute_envelope(ps).map(|e| format!(",volume='{e}':eval=frame")).unwrap_or_default();
+        graph.push_str(&format!(";{joined}{envelope},apad=whole_dur={length:.6},atrim=duration={length:.6}{pad}[q{r}]"));
     }
-    let pairs: String = (0..n).map(|k| format!("[p{k}][q{k}]")).collect();
-    graph.push_str(&format!(";{pairs}concat=n={n}:v=1:a=1[v0][outa]"));
+    let pairs: String = (0..m).map(|r| format!("[p{r}][q{r}]")).collect();
+    graph.push_str(&format!(";{pairs}concat=n={m}:v=1:a=1[v0][outa]"));
     graph
+}
+
+/// The sound's level through a run whose slow motion is muted, as a volume expression of `t` (seconds into the run):
+/// down over an ease in, 0 while slow, up over an ease out; a muted stretch without an ease fades over MUTE_EDGE.
+/// None when nothing in the run is muted.
+fn mute_envelope(ps: &[ClipPiece]) -> Option<String> {
+    if !ps.iter().any(|p| p.muted) {
+        return None;
+    }
+    // (from, to, level at from, level at to) in run output seconds.
+    let mut spans: Vec<(f64, f64, f64, f64)> = Vec::new();
+    let mut at = 0.0;
+    for (i, p) in ps.iter().enumerate() {
+        let len = p.output();
+        let (s, e) = (at, at + len);
+        if !p.muted {
+            spans.push((s, e, 1.0, 1.0));
+        } else if p.speed_to.is_some() && p.end_speed() < p.speed {
+            spans.push((s, e, 1.0, 0.0));
+        } else if p.speed_to.is_some() {
+            spans.push((s, e, 0.0, 1.0));
+        } else {
+            let eased_before = i > 0 && ps[i - 1].muted;
+            let eased_after = i + 1 < ps.len() && ps[i + 1].muted;
+            let edge = MUTE_EDGE.min(len / 3.0);
+            let (s2, e2) = (if eased_before { s } else { s + edge }, if eased_after { e } else { e - edge });
+            if s2 > s {
+                spans.push((s, s2, 1.0, 0.0));
+            }
+            spans.push((s2, e2, 0.0, 0.0));
+            if e2 < e {
+                spans.push((e2, e, 0.0, 1.0));
+            }
+        }
+        at = e + p.hold_seconds;
+    }
+    let level = |(s, e, l0, l1): (f64, f64, f64, f64)| {
+        if (l0 - l1).abs() < 1e-9 {
+            format!("{l0}")
+        } else {
+            format!("({l0}+({l1}-{l0})*(t-{s:.6})/{:.6})", (e - s).max(1e-6))
+        }
+    };
+    let mut expr = String::from("1");
+    for sp in spans.iter().rev() {
+        expr = format!("if(lt(t\\,{:.6})\\,{}\\,{expr})", sp.1, level(*sp));
+    }
+    Some(expr)
 }
 
 /// ffmpeg argv that turns a rendered text-card PNG into a segment with silent audio.
@@ -1007,7 +1222,7 @@ async fn export_playlist(
         let temp_path = temp.track(std::env::temp_dir().join(format!("sc_seg_{}_{}.mp4", timestamp, i)));
 
         let status = match segment {
-            ExportSegment::Clip { video_path, start, end, crop_keyframes, overlays, pieces, volume, zooms } => {
+            ExportSegment::Clip { video_path, start, end, crop_keyframes, overlays, pieces, volume, zooms, pitch_slow } => {
                 validate_pieces(pieces, end - start, i + 1)?;
                 // A source without a sound stream gets silence; each file is asked once.
                 let silent = match has_audio.get(video_path) {
@@ -1047,7 +1262,7 @@ async fn export_playlist(
                     &rate,
                     temp_path.to_str().unwrap(),
                     fades,
-                    SegmentAudio { volume: *volume, silent },
+                    SegmentAudio { volume: *volume, silent, pitch_slow: *pitch_slow },
                     zooms,
                 );
                 let graph_path = temp.track(std::env::temp_dir().join(format!("sc_graph_{}_{}.txt", timestamp, i)));
@@ -2329,7 +2544,7 @@ mod tests {
     }
 
     fn piece(from: f64, to: f64, speed: f64, hold: f64) -> ClipPiece {
-        ClipPiece { from_seconds: from, to_seconds: to, speed, hold_seconds: hold }
+        ClipPiece { from_seconds: from, to_seconds: to, speed, hold_seconds: hold, ..Default::default() }
     }
 
     #[test]
@@ -2370,6 +2585,9 @@ mod tests {
 
     #[test]
     fn clip_segment_slow_piece_stretches_video_and_audio() {
+        // The slow piece and the one before it are one run up to the held frame: one time map, in-between frames
+        // drawn at 720 px, padded and trimmed to its exact length, then held; the sound stretched at its pitch
+        // (a playlist's), joined and made exactly as long.
         let args = clip_segment_args(
             "/v/game.mp4", 10.0, 14.0, None,
             &[overlay("/tmp/d.png", 1.5, 3.499), overlay("/tmp/n.png", 0.0, 6.5)],
@@ -2380,15 +2598,19 @@ mod tests {
             args.join(" "),
             "-y -ss 10.000 -to 14.000 -i /v/game.mp4 -i /tmp/d.png -i /tmp/n.png -filter_complex \
              [0:v]setpts=PTS-STARTPTS,fps=25,scale=1280:720:force_original_aspect_ratio=decrease,\
-             pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black,split=3[s0][s1][s2];\
-             [s0]trim=end=0.500,setpts=PTS-STARTPTS[p0];\
-             [s1]trim=start=0.500:end=1.000,setpts=PTS-STARTPTS,setpts=2*PTS,fps=25,tpad=stop_mode=clone:stop_duration=2.000[p1];\
-             [s2]trim=start=1.000,setpts=PTS-STARTPTS[p2];\
+             pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black,split=2[s0][s1];\
+             [s0]trim=end=1.000,setpts=PTS-STARTPTS,\
+             setpts=(if(lt(T\\,0.500000)\\,0.000000+(T-0.000000)/1\\,0.500000+(T-0.500000)/0.5))/TB,\
+             scale=-2:720:flags=bicubic,minterpolate=fps=25:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,\
+             scale=1280:720:flags=lanczos,setsar=1,tpad=stop_mode=clone:stop_duration=0.5,trim=duration=1.500000,\
+             tpad=stop_mode=clone:stop_duration=2.000[p0];\
+             [s1]trim=start=1.000,setpts=PTS-STARTPTS[p1];\
              [0:a:0]asetpts=PTS-STARTPTS,asplit=3[a0][a1][a2];\
-             [a0]atrim=end=0.500,asetpts=PTS-STARTPTS[q0];\
-             [a1]atrim=start=0.500:end=1.000,asetpts=PTS-STARTPTS,atempo=0.5,apad=pad_dur=2.000[q1];\
-             [a2]atrim=start=1.000,asetpts=PTS-STARTPTS[q2];\
-             [p0][q0][p1][q1][p2][q2]concat=n=3:v=1:a=1[v0][outa];\
+             [a0]atrim=end=0.500,asetpts=PTS-STARTPTS[b0];\
+             [a1]atrim=start=0.500:end=1.000,asetpts=PTS-STARTPTS,atempo=0.5[b1];\
+             [b0][b1]concat=n=2:v=0:a=1,apad=whole_dur=1.500000,atrim=duration=1.500000,apad=pad_dur=2.000[q0];\
+             [a2]atrim=start=1.000,asetpts=PTS-STARTPTS[q1];\
+             [p0][q0][p1][q1]concat=n=2:v=1:a=1[v0][outa];\
              [v0][1:v]overlay=0:0:enable=between(t\\,1.500\\,3.499)[v1];\
              [v1][2:v]overlay=0:0:enable=between(t\\,0.000\\,6.500)[v2];\
              [v2]fade=t=in:st=0:d=0.25,fade=t=out:st=6.250:d=0.25[outv] \
@@ -2404,9 +2626,10 @@ mod tests {
             false, "25", "/tmp/seg.mp4",
         );
         let graph = arg_after(&args, "-filter_complex");
-        assert!(graph.contains("[s1]trim=start=1.000:end=2.000,setpts=PTS-STARTPTS,setpts=4*PTS,fps=25[p1]"), "{graph}");
-        assert!(graph.contains("[a1]atrim=start=1.000:end=2.000,asetpts=PTS-STARTPTS,atempo=0.5,atempo=0.5[q1]"), "{graph}");
-        assert!(graph.ends_with("concat=n=3:v=1:a=1[v0][outa];[v0]fade=t=in:st=0:d=0.25,fade=t=out:st=6.750:d=0.25[outv]"), "{graph}");
+        assert!(graph.contains("split=1[s0];[s0]setpts=PTS-STARTPTS,setpts=(if(lt(T\\,1.000000)\\,0.000000+(T-0.000000)/1\\,if(lt(T\\,2.000000)\\,1.000000+(T-1.000000)/0.25\\,5.000000+(T-2.000000)/1)))/TB,"), "{graph}");
+        assert!(graph.contains("trim=duration=7.000000[p0]"), "{graph}");
+        assert!(graph.contains("[a1]atrim=start=1.000:end=2.000,asetpts=PTS-STARTPTS,atempo=0.5,atempo=0.5[b1]"), "{graph}");
+        assert!(graph.ends_with("concat=n=1:v=1:a=1[v0][outa];[v0]fade=t=in:st=0:d=0.25,fade=t=out:st=6.750:d=0.25[outv]"), "{graph}");
         assert_eq!(args.iter().filter(|a| *a == "-i").count(), 1);
     }
 
@@ -2414,10 +2637,34 @@ mod tests {
     fn clip_segment_lone_slow_piece_has_no_trim() {
         let args = clip_segment_args("/v/game.mp4", 10.0, 14.0, None, &[], &[piece(0.0, 4.0, 0.5, 0.0)], false, "25", "/tmp/seg.mp4");
         let graph = arg_after(&args, "-filter_complex");
-        assert!(graph.contains(",split=1[s0];[s0]setpts=PTS-STARTPTS,setpts=2*PTS,fps=25[p0];"), "{graph}");
-        assert!(graph.contains("asplit=1[a0];[a0]asetpts=PTS-STARTPTS,atempo=0.5[q0];"), "{graph}");
+        assert!(graph.contains(",split=1[s0];[s0]setpts=PTS-STARTPTS,setpts=(0.000000+(T-0.000000)/0.5)/TB,"), "{graph}");
+        assert!(graph.contains("asplit=1[a0];[a0]asetpts=PTS-STARTPTS,atempo=0.5[b0];[b0]anull,apad=whole_dur=8.000000,atrim=duration=8.000000[q0];"), "{graph}");
         assert!(graph.contains("[p0][q0]concat=n=1:v=1:a=1[v0][outa]"), "{graph}");
         assert!(graph.ends_with("fade=t=out:st=7.750:d=0.25[outv]"), "{graph}");
+    }
+
+    #[test]
+    fn a_highlight_eases_into_slow_motion_and_its_sound_drops_in_pitch() {
+        // 1×, an ease into ½×, ½× muted, an ease back out, 1×: one run, one time map, the eases' sound in slices
+        // that glide in pitch, and the muted stretch faded out over the ease in and back over the ease out.
+        let ease_in = ClipPiece { from_seconds: 1.0, to_seconds: 1.3, speed: 1.0, speed_to: Some(0.5), hold_seconds: 0.0, muted: true };
+        let core = ClipPiece { from_seconds: 1.3, to_seconds: 2.7, speed: 0.5, hold_seconds: 0.0, muted: true, ..Default::default() };
+        let ease_out = ClipPiece { from_seconds: 2.7, to_seconds: 3.0, speed: 0.5, speed_to: Some(1.0), hold_seconds: 0.0, muted: true };
+        let pieces = [piece(0.0, 1.0, 1.0, 0.0), ease_in, core, ease_out, piece(3.0, 4.0, 1.0, 0.0)];
+        let ease = 0.3 * (2.0f64).ln() / 0.5;
+        assert!((ease_in.output() - ease).abs() < 1e-9 && (ease_out.output() - ease).abs() < 1e-9);
+        let total = 1.0 + ease + 2.8 + ease + 1.0;
+        assert!((pieces_output_duration(&pieces) - total).abs() < 1e-9);
+        let graph = pieces_graph_with(&pieces, "null", "25", "0:a:0", "", (1080, 1920), true);
+        assert!(graph.contains("split=1[s0];[s0]setpts=PTS-STARTPTS,setpts=(if(lt(T\\,1.000000)\\,"), "{graph}");
+        assert!(graph.contains("log((1+-1.666666667*(T-1.000000))/1)/-1.666666667"), "the ease in's time map: {graph}");
+        assert!(graph.contains("scale=1080:1920:flags=lanczos,setsar=1"), "{graph}");
+        assert!(graph.contains(&format!("trim=duration={total:.6}[p0]")), "{graph}");
+        // 1 + 8 + 1 + 8 + 1 sound parts, the core a slowed record at half the rate.
+        assert!(graph.contains("asplit=19["), "{graph}");
+        assert!(graph.contains("asetpts=PTS-STARTPTS,aresample=44100,asetrate=22050,aresample=44100[b9]"), "{graph}");
+        assert!(graph.contains("concat=n=19:v=0:a=1,volume='if(lt(t\\,1.000000)\\,1\\,if(lt(t\\,"), "{graph}");
+        assert!(!graph.contains("atempo"), "{graph}");
     }
 
     #[test]
@@ -2535,13 +2782,13 @@ mod tests {
 
     #[test]
     fn clip_segment_volume_scales_the_sound() {
-        let quiet = SegmentAudio { volume: Some(0.35), silent: false };
+        let quiet = SegmentAudio { volume: Some(0.35), silent: false, ..Default::default() };
         let args = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, quiet);
         assert_eq!(arg_after(&args, "-af"), "asetpts=PTS-STARTPTS,volume=0.350");
         // Full sound sends the argv it always did.
-        let full = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(1.0), silent: false });
+        let full = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(1.0), silent: false, ..Default::default() });
         assert_eq!(full, clip_segment_args("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4"));
-        let muted = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(0.0), silent: false });
+        let muted = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(0.0), silent: false, ..Default::default() });
         assert_eq!(arg_after(&muted, "-af"), "asetpts=PTS-STARTPTS,volume=0.000");
     }
 
@@ -2550,14 +2797,14 @@ mod tests {
         let args = clip_segment_args_full(
             "/v/game.mp4", 10.0, 14.0, None, &[],
             &[piece(0.0, 2.0, 1.0, 0.0), piece(2.0, 4.0, 0.5, 0.0)],
-            false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(0.5), silent: false },
+            false, "25", "/tmp/seg.mp4", true, SegmentAudio { volume: Some(0.5), silent: false, ..Default::default() },
         );
         assert!(arg_after(&args, "-filter_complex").contains(";[0:a:0]asetpts=PTS-STARTPTS,volume=0.500,asplit=2[a0][a1];"));
     }
 
     #[test]
     fn clip_segment_without_sound_maps_a_silent_track() {
-        let silent = SegmentAudio { volume: None, silent: true };
+        let silent = SegmentAudio { volume: None, silent: true, ..Default::default() };
         // Plain: the silence is input 1, as long as the stretch, and both streams are named.
         let plain = clip_segment_args_full("/v/game.mp4", 10.0, 14.0, None, &[], &[], false, "25", "/tmp/seg.mp4", true, silent);
         let joined = plain.join(" ");
@@ -2985,8 +3232,8 @@ mod tests {
 
         let loud = SegmentAudio::default();
         run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("src.mp4"), 1.0, 3.0, None, &[], &[], false, "25", &p("a.mp4"), false, loud));
-        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("src.mp4"), 1.0, 3.0, None, &[], &[], false, "25", &p("q.mp4"), false, SegmentAudio { volume: Some(0.1), silent: false }));
-        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("mute.mp4"), 0.0, 2.0, None, &[], &[], false, "25", &p("m.mp4"), false, SegmentAudio { volume: None, silent: true }));
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("src.mp4"), 1.0, 3.0, None, &[], &[], false, "25", &p("q.mp4"), false, SegmentAudio { volume: Some(0.1), silent: false, ..Default::default() }));
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_full(&p("mute.mp4"), 0.0, 2.0, None, &[], &[], false, "25", &p("m.mp4"), false, SegmentAudio { volume: None, silent: true, ..Default::default() }));
         assert!(volume_db(&ffmpeg, &p("q.mp4"), 0.3, 1.2) < volume_db(&ffmpeg, &p("a.mp4"), 0.3, 1.2) - 15.0, "a tenth of the level is about 20 dB down");
         assert!(volume_db(&ffmpeg, &p("m.mp4"), 0.2, 1.5) < -60.0, "the soundless source is silent, not missing");
 
@@ -3029,9 +3276,9 @@ mod tests {
         // Slow motion over 3.5–4.5 s at ½×: the zoom is done by then; a second zoom inside it checks the clock there.
         let slow_zoom = ZoomKf { from: 3.6, to: 4.4, scale: 1.5, x: 0.2, y: 0.8, ..Default::default() };
         let pieces = [
-            ClipPiece { from_seconds: 0.0, to_seconds: 3.5, speed: 1.0, hold_seconds: 0.0 },
-            ClipPiece { from_seconds: 3.5, to_seconds: 4.5, speed: 0.5, hold_seconds: 0.0 },
-            ClipPiece { from_seconds: 4.5, to_seconds: 6.0, speed: 1.0, hold_seconds: 0.0 },
+            ClipPiece { from_seconds: 0.0, to_seconds: 3.5, speed: 1.0, hold_seconds: 0.0, ..Default::default() },
+            ClipPiece { from_seconds: 3.5, to_seconds: 4.5, speed: 0.5, hold_seconds: 0.0, ..Default::default() },
+            ClipPiece { from_seconds: 4.5, to_seconds: 6.0, speed: 1.0, hold_seconds: 0.0, ..Default::default() },
         ];
         // Through a filter file, as a long graph goes on Windows (spill_long_filters); the pixels must match the preview.
         let args = clip_segment_args_zoomed(&p("src.mp4"), 0.0, 6.0, Some(&kfs), &[], &pieces, true, "25", &p("out.mp4"), false, SegmentAudio::default(), &[zoom, slow_zoom]);
@@ -3201,6 +3448,51 @@ mod tests {
         let ms = probe_blocking(&ffmpeg, &dir.join("quarter.mp4")).duration_ms as f64;
         assert!((ms - 5500.0).abs() <= 160.0, "half a second at quarter speed adds 1.5 s, got {ms} ms");
         assert!((l(&quarter, 2.0) - l(&r, 1.25)).abs() <= 6.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "needs the untracked ffmpeg sidecar in src-tauri/binaries"]
+    fn export_eases_into_slow_motion_and_mutes_it() {
+        // A highlight's slow motion: 1×, an ease into ½×, ½× without sound, an ease out, 1×.
+        let ffmpeg = sidecar_ffmpeg().expect("bundled ffmpeg missing in src-tauri/binaries");
+        let dir = scratch("export_ease_e2e");
+        let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        ramp_source(&ffmpeg, &p("src.mp4"));
+        let src = p("src.mp4");
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args(&src, 2.0, 6.0, None, &[], &[], false, "25", &p("r.mp4")));
+        let pieces = [
+            piece(0.0, 1.0, 1.0, 0.0),
+            ClipPiece { from_seconds: 1.0, to_seconds: 1.3, speed: 1.0, speed_to: Some(0.5), hold_seconds: 0.0, muted: true },
+            ClipPiece { from_seconds: 1.3, to_seconds: 2.2, speed: 0.5, hold_seconds: 0.0, muted: true, ..Default::default() },
+            ClipPiece { from_seconds: 2.2, to_seconds: 2.5, speed: 0.5, speed_to: Some(1.0), hold_seconds: 0.0, muted: true },
+            piece(2.5, 4.0, 1.0, 0.0),
+        ];
+        let audio = SegmentAudio { pitch_slow: true, ..Default::default() };
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args_zoomed(&src, 2.0, 6.0, None, &[], &pieces, false, "25", &p("eased.mp4"), false, audio, &[]));
+        let (r, eased) = (p("r.mp4"), p("eased.mp4"));
+        let l = |file: &str, at: f64| luma_at(&ffmpeg, &dir, file, at, 800, 500);
+        // Where source second `t` of the segment lands in the output.
+        let out_of = |t: f64| {
+            let mut out = 0.0;
+            for q in &pieces {
+                if t <= q.to_seconds {
+                    return out + q.out_at(t.max(q.from_seconds) - q.from_seconds);
+                }
+                out += q.output();
+            }
+            out
+        };
+
+        let want = pieces_output_duration(&pieces) * 1000.0;
+        let ms = probe_blocking(&ffmpeg, &dir.join("eased.mp4")).duration_ms as f64;
+        assert!((ms - want).abs() <= 80.0, "as long as the pieces say: {ms} ms, want {want:.0}");
+        for t in [0.5, 1.15, 1.8, 2.35, 3.5] {
+            assert!((l(&eased, out_of(t)) - l(&r, t)).abs() <= 6.0, "source second {t} shows where the time map puts it");
+        }
+        assert!(volume_db(&ffmpeg, &eased, out_of(0.2), out_of(0.8) - out_of(0.2)) > -30.0, "sound before the slow motion");
+        assert!(volume_db(&ffmpeg, &eased, out_of(1.4), out_of(2.1) - out_of(1.4)) < -60.0, "no sound while it's slow");
+        assert!(volume_db(&ffmpeg, &eased, out_of(2.7), out_of(3.8) - out_of(2.7)) > -30.0, "the sound back after it");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

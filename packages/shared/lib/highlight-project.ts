@@ -96,7 +96,8 @@ export interface HighlightClipItem {
   crop: ClipCrop;
   slows?: SlowSection[];
   drawings?: ClipDrawing[];
-  replay?: { from: number; to: number; rate: SlowRate };
+  /** The key moment again, slowed; `muted` plays it without the game's sound (otherwise slowed and deeper). */
+  replay?: { from: number; to: number; rate: SlowRate; muted?: boolean };
   /** Stretches zoomed in on a point (highlight-zoom.ts), in source seconds, apart from each other. */
   zooms?: ZoomSection[];
   texts?: ClipText[];
@@ -436,7 +437,7 @@ export function setReplay(doc: HighlightProjectDoc, id: string, replay: Highligh
     }
     const from = r3(Math.max(c.in, Math.min(replay.from, c.out - 0.5)));
     const to = r3(Math.min(c.out, Math.max(replay.to, from + 0.5)));
-    return { ...c, replay: { from, to, rate: replay.rate } };
+    return { ...c, replay: { from, to, rate: replay.rate, ...(replay.muted ? { muted: true } : {}) } };
   });
 }
 

@@ -9,7 +9,7 @@
  * and freeze and slow down at the same moments. Pure: the desktop's
  * sequence player (lib/sequence-player.ts) only drives the video with it.
  */
-import { segmentTimeline, type SlowRate, type SlowSection } from "./clip-timeline";
+import { pieceOutAt, pieceOutput, segmentTimeline, type SlowSection, type TimelinePiece } from "./clip-timeline";
 
 /** A stretch of one video file, with what slows or freezes it. Times are absolute source seconds. */
 export interface SequenceClip {
@@ -19,7 +19,7 @@ export interface SequenceClip {
   file: string;
   in: number;
   out: number;
-  slows?: Pick<SlowSection, "t" | "length" | "rate">[];
+  slows?: Pick<SlowSection, "t" | "length" | "rate" | "muted">[];
   drawings?: { id: string; t: number; hold: number }[];
 }
 
@@ -39,14 +39,21 @@ interface SpanBase {
   seqEnd: number;
 }
 
-/** Source seconds [srcFrom, srcTo) of `file`, played at `rate`. */
+/**
+ * Source seconds [srcFrom, srcTo) of `file`, played at `rate`, the game's sound at `level` of the clip's own (1 when
+ * left out; a slow section without sound goes to 0). An ease into or out of slow motion is EASE_STEPS spans.
+ */
 export interface PlaySpan extends SpanBase {
   kind: "play";
   file: string;
   srcFrom: number;
   srcTo: number;
-  rate: 1 | SlowRate;
+  rate: number;
+  level?: number;
 }
+
+/** How many steps of speed (and sound) a player takes through one ease: the export glides, a video element steps. */
+export const EASE_STEPS = 4;
 
 /** The frame at `srcAt` held still for a drawing. */
 export interface HoldSpan extends SpanBase {
@@ -83,6 +90,32 @@ export function buildSequence(items: readonly SequenceItem[]): Sequence {
     spans.push(span);
     at = span.seqEnd;
   };
+  // An ease as steps, each at the rate of its slice of the curve, so the steps end exactly where the export's glide
+  // does; a muted section's sound steps down over its ease in and back up over its ease out.
+  const pushEase = (item: SequenceClip, p: TimelinePiece) => {
+    const start = at;
+    const L = p.to - p.from;
+    const end = r3(start + r3(pieceOutput(p)));
+    const easingIn = (p.speedTo ?? 1) < p.speed;
+    for (let i = 0; i < EASE_STEPS; i++) {
+      const u0 = (L * i) / EASE_STEPS;
+      const u1 = (L * (i + 1)) / EASE_STEPS;
+      const seqStart = at;
+      const seqEnd = i === EASE_STEPS - 1 ? end : r3(start + pieceOutAt(p, u1));
+      const level = p.muted ? (easingIn ? 1 - (i + 1) / EASE_STEPS : (i + 1) / EASE_STEPS) : undefined;
+      push({
+        kind: "play",
+        itemId: item.id,
+        file: item.file,
+        seqStart,
+        seqEnd,
+        srcFrom: r3(item.in + p.from + u0),
+        srcTo: i === EASE_STEPS - 1 ? r3(item.in + p.to) : r3(item.in + p.from + u1),
+        rate: (u1 - u0) / Math.max(1e-6, pieceOutAt(p, u1) - pieceOutAt(p, u0)),
+        ...(level !== undefined && level < 1 ? { level } : {}),
+      });
+    }
+  };
   for (const item of items) {
     const itemStart = at;
     if (item.kind === "card") {
@@ -90,14 +123,15 @@ export function buildSequence(items: readonly SequenceItem[]): Sequence {
       push({ kind: "card", itemId: item.id, seqStart: at, seqEnd: r3(at + item.seconds) });
     } else {
       if (!(item.out > item.in)) continue;
-      const { pieces } = segmentTimeline(item.drawings ?? [], item.slows ?? [], item.in, item.out);
+      const { pieces } = segmentTimeline(item.drawings ?? [], item.slows ?? [], item.in, item.out, { ease: true });
       if (pieces.length === 0) {
         push({ kind: "play", itemId: item.id, file: item.file, seqStart: at, seqEnd: r3(at + (item.out - item.in)), srcFrom: item.in, srcTo: item.out, rate: 1 });
       } else {
         for (const p of pieces) {
           const srcFrom = r3(item.in + p.from);
           const srcTo = r3(item.in + p.to);
-          push({ kind: "play", itemId: item.id, file: item.file, seqStart: at, seqEnd: r3(at + (p.to - p.from) / p.speed), srcFrom, srcTo, rate: p.speed });
+          if (p.speedTo !== undefined) pushEase(item, p);
+          else push({ kind: "play", itemId: item.id, file: item.file, seqStart: at, seqEnd: r3(at + (p.to - p.from) / p.speed), srcFrom, srcTo, rate: p.speed, ...(p.muted ? { level: 0 } : {}) });
           if (p.hold > 0 && p.drawingId) {
             push({ kind: "hold", itemId: item.id, file: item.file, seqStart: at, seqEnd: r3(at + p.hold), srcAt: srcTo, drawingId: p.drawingId });
           }

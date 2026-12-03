@@ -134,7 +134,8 @@ export interface ExportItem {
 interface RustOverlay { png_base64: string; from_seconds: number; to_seconds: number }
 
 /** One piece of the clip's timeline (clip-timeline.ts segmentTimeline): played at `speed`, then held. */
-interface RustPiece { from_seconds: number; to_seconds: number; speed: number; hold_seconds: number }
+/** A piece of a clip segment (clip-timeline.ts): `speed_to` eases toward another speed; `muted` drops the game's sound in a slow stretch. */
+interface RustPiece { from_seconds: number; to_seconds: number; speed: number; speed_to?: number; hold_seconds: number; muted?: boolean }
 
 type RustSegment =
   | {
@@ -147,6 +148,7 @@ type RustSegment =
       pieces?: RustPiece[];
       volume?: number;
       zooms?: Omit<ZoomSection, 'id'>[];
+      pitch_slow?: boolean;
     }
   | { kind: 'text'; text: string; duration_seconds: number }
   | { kind: 'image'; png_base64: string; duration_seconds: number; unmarked?: boolean };
@@ -346,7 +348,8 @@ async function buildRustSegments(
     const bounds = videoBounds(seg, preRoll, postRoll);
     if (bounds === null) continue;
     const { start, end } = bounds;
-    const timeline = segmentTimeline(seg.drawings ?? [], seg.slowMotion ?? [], start, end);
+    // A highlight's slow motion eases in and out (its preview does the same); a playlist's switches as it always has.
+    const timeline = segmentTimeline(seg.drawings ?? [], seg.slowMotion ?? [], start, end, { ease: seg.kind === 'range' });
     const pngs: string[] = [];
     for (const w of timeline.windows) {
       try {
@@ -394,7 +397,18 @@ async function buildRustSegments(
       // A clip without drawings or slow motion sends exactly what it always did.
       const pieces =
         timeline.pieces.length > 0
-          ? { pieces: timeline.pieces.map((p) => ({ from_seconds: p.from, to_seconds: p.to, speed: p.speed, hold_seconds: p.hold })) }
+          ? {
+              pieces: timeline.pieces.map((p): RustPiece => ({
+                from_seconds: p.from,
+                to_seconds: p.to,
+                speed: p.speed,
+                ...(p.speedTo !== undefined ? { speed_to: p.speedTo } : {}),
+                hold_seconds: p.hold,
+                ...(p.muted ? { muted: true } : {}),
+              })),
+              // A highlight's slowed sound plays deeper, like a slowed record; a playlist's keeps its pitch.
+              ...(seg.kind === 'range' && timeline.pieces.some((p) => p.speed !== 1 || (p.speedTo ?? 1) !== 1) ? { pitch_slow: true } : {}),
+            }
           : {};
       if (vertical) {
         // Stored keyframe times are absolute video seconds; ffmpeg's crop
