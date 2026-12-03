@@ -16,6 +16,7 @@ import {
   DRAWING_INK,
   drawingIntro,
   drawingMetrics,
+  drawingOrder,
   drawingParts,
   drawingTurns,
   LABEL_BACKGROUND,
@@ -42,7 +43,7 @@ type Spotlight = Extract<DrawingShape, { kind: "spotlight" }>;
 /** A drawing whose shapes come one by one: the seconds between them, and whether each is there at once (reduced motion). */
 export type Steps = { step: number; still: boolean };
 
-/** The shape drawn as number `i` of a stepped drawing, coming at its time. */
+/** The shape whose turn is `i` (drawingOrder) in a stepped drawing, coming at its time. */
 function stepIn(i: number, { step, still }: Steps) {
   return {
     initial: { opacity: 0 },
@@ -158,7 +159,8 @@ export function DrawingShapes({
   /** Unique per layer on the page: mask ids are document-wide. */
   idPrefix: string;
 }) {
-  const spots = shapes.flatMap((s, i) => (s.kind === "spotlight" && s.look !== "ring" ? [{ s, i }] : []));
+  const order = drawingOrder(shapes);
+  const spots = shapes.flatMap((s, i) => (s.kind === "spotlight" && s.look !== "ring" ? [{ s, i: order[i] }] : []));
   const prefix = idPrefix.replace(/[^a-zA-Z0-9_-]/g, "");
   let dim: React.ReactNode = <rect width={frame.width} height={frame.height} fill={SPOTLIGHT_DIM} />;
   spots.forEach((_, k) => {
@@ -242,6 +244,7 @@ export function DrawingLabels({
   selectedId?: string | null;
 }) {
   const m = drawingMetrics(frame);
+  const order = drawingOrder(shapes);
   return (
     <>
       {shapes.map((s, i) =>
@@ -252,7 +255,7 @@ export function DrawingLabels({
             style={{ left: s.at.x * frame.width, top: s.at.y * frame.height, transform: "translate(-50%, -50%)" }}
           >
             <motion.div
-              {...fadeIn(i, animate, steps)}
+              {...fadeIn(order[i], animate, steps)}
               className="flex overflow-hidden font-bold whitespace-pre"
               style={{
                 fontSize: labelFont(s, m),

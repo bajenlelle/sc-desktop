@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { cropWidthFrac } from "../crop-path";
 import {
+  carryName,
+  drawingOrder,
+  tiedSpot,
   arrowHead,
   arrowParts,
   arrowPolyline,
@@ -16,6 +19,7 @@ import {
   labelFont,
   mapPoints,
   parseDrawingShape,
+  namePlace,
   plateParts,
   plateText,
   RING_LOOP,
@@ -390,6 +394,65 @@ describe("name plates", () => {
     expect(drawingShapeKey(s)).not.toBe(drawingShapeKey({ ...s, scale: 0.6 }));
     expect(labelFont(s, drawingMetrics(F))).toBeCloseTo(drawingMetrics(F).labelFont / 2);
     expect(labelFont({ ...s, scale: 0.4 }, drawingMetrics({ width: 320, height: 180 }))).toBe(6);
+  });
+
+  describe("on a spotlight", () => {
+    const ring: Extract<DrawingShape, { kind: "spotlight" }> = { kind: "spotlight", id: "r", at: p(0.5, 0.5), r: 0.1, look: "ring" };
+    const name = { ...plate({ name: "Ida Andersson", number: "7" }), tied: true as const };
+    const under = { ...name, at: namePlace(ring, name) };
+    const moved = (r: typeof ring, dx: number, dy: number) => ({ ...r, at: p(r.at.x + dx, r.at.y + dy) });
+
+    it("goes just under each look, and stays whole inside the frame", () => {
+      for (const look of ["ring", "lamp", undefined] as const) {
+        const at = namePlace({ ...ring, look }, name);
+        expect(at.x).toBe(0.5);
+        expect(at.y).toBeGreaterThan(0.6);
+        expect(at.y).toBeLessThan(0.72);
+      }
+      const corner = namePlace({ ...ring, at: p(0, 0.95) }, name);
+      expect(corner.x).toBeGreaterThan(0.02);
+      // No room under it: over it, so neither hides the other.
+      expect(corner.y).toBeLessThan(0.97);
+    });
+
+    it("belongs to the spotlight right before it, and to nothing else", () => {
+      expect(tiedSpot([ring, name], 1)).toBe(ring);
+      expect(tiedSpot([ring, cut, name], 2)).toBeUndefined();
+      expect(tiedSpot([ring, { ...name, tied: undefined }], 1)).toBeUndefined();
+    });
+
+    it("follows a move and a new size at its own place, back from the frame's edge too", () => {
+      const low = moved(ring, 0, 0.4);
+      const [, atEdge] = carryName([ring, under], [low, under], "r");
+      expect(atEdge).toMatchObject({ at: namePlace(low, under) });
+      expect(carryName([ring, under], [ring, atEdge], "r")[1]).toMatchObject({ at: under.at });
+      const big = { ...ring, r: 0.2 };
+      expect(carryName([ring, under], [big, under], "r")[1]).toMatchObject({ at: namePlace(big, under) });
+      const large = { ...under, scale: 2 };
+      expect(carryName([ring, under], [ring, large], "n")[1]).toMatchObject({ at: namePlace(ring, large) });
+    });
+
+    it("keeps the place the coach gave it, as far from the spotlight", () => {
+      const put = { ...name, at: p(0.7, 0.3) };
+      const [, after] = carryName([ring, put], [moved(ring, 0.1, 0.1), put], "r");
+      expect((after as typeof put).at.x).toBeCloseTo(0.8);
+      expect((after as typeof put).at.y).toBeCloseTo(0.4);
+      expect(carryName([ring, put], [ring, { ...put, scale: 2 }], "n")[1]).toMatchObject({ at: put.at });
+    });
+
+    it("comes with its spotlight when the shapes come one by one", () => {
+      const shapes = [ring, under, cut, { ...ring, id: "r2" }, { ...under, id: "n2" }];
+      expect(drawingOrder(shapes)).toEqual([0, 0, 1, 2, 2]);
+      expect(drawingStep({ hold: 6, shapes, stepped: true })).toBe(2);
+      expect(drawingStep({ hold: 6, shapes: [ring, under], stepped: true })).toBeUndefined();
+      expect(drawingIntro(shapes, 2)).toBe(4.5);
+      expect(drawingParts(shapes, F, { turn: 0, since: 1.9, step: 2 })).toEqual(drawingParts([ring], F));
+    });
+
+    it("is read back tied", () => {
+      expect(parseDrawingShape(JSON.parse(JSON.stringify(under)), "n")).toEqual(under);
+      expect(drawingShapeKey(under)).not.toBe(drawingShapeKey({ ...under, tied: undefined }));
+    });
   });
 
   it("is read back as a plate, and told from a label that says the same", () => {

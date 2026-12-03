@@ -2,7 +2,7 @@
  * Drawing on the frame: the layer over the footage while the editor is in
  * draw mode. A click with Spotlight places one, a drag with Arrow draws one,
  * clicks with Zone tie players together one by one, a drag with Wall puts
- * one up, a click with Text opens a field and one with Name the game's players; a click on a shape selects it (drag to
+ * one up, a click with Text opens a field (a double click on a name plate the game's players); a click on a shape selects it (drag to
  * move, drag a handle to resize, move an end or bend), Delete removes it.
  * Points are fractions of the 16:9 frame inside the stage, like every
  * player's. Divs and inline SVG only: nothing canvas-backed may sit over
@@ -37,6 +37,7 @@ import { useReducedMotionSafe } from "@/lib/motion";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { DrawingLabels, DrawingShapes, type Frame } from "@/components/player/drawing-svg";
 import { useFrameBox } from "@/components/player/frame-box";
+import { PopoverAnchor } from "@/components/ui/popover";
 import { NamePicker } from "./name-picker";
 import type { DrawSession, DrawTool } from "./use-draw-session";
 
@@ -47,7 +48,7 @@ type Drag =
   | { mode: "new-wall"; from: DrawingPoint; to: DrawingPoint }
   | { mode: "new-arrow"; from: DrawingPoint; to: DrawingPoint };
 
-const TOOL_KEYS: Record<string, DrawTool> = { KeyS: "spotlight", KeyA: "arrow", KeyZ: "zone", KeyW: "wall", KeyT: "text", KeyN: "name" };
+const TOOL_KEYS: Record<string, DrawTool> = { KeyS: "spotlight", KeyA: "arrow", KeyZ: "zone", KeyW: "wall", KeyT: "text" };
 const ARROW_KEYS: Record<string, ArrowKind> = { Digit1: "cut", Digit2: "pass", Digit3: "screen", Digit4: "dribble" };
 /** Pixels of slack around thin shapes when picking them. */
 const PICK = 4;
@@ -143,7 +144,7 @@ export function DrawOverlay({
   eventId: number | null;
   leagues: League[];
   onAdd: (shape: DrawingShape) => void;
-  onUpdate: (id: string, patch: Partial<DrawingShape>, opts?: { record?: boolean }) => void;
+  onUpdate: (id: string, patch: Partial<DrawingShape>, opts?: { drag?: DrawingShape[] }) => void;
   onRecord: (snapshot: DrawingShape[]) => void;
   onRemove: (id: string) => void;
   onSelect: (id: string | null) => void;
@@ -161,8 +162,8 @@ export function DrawOverlay({
   const dragRef = useRef<Drag | null>(null);
   const [text, setText] = useState<{ at: DrawingPoint; value: string; editId?: string } | null>(null);
   const textRef = useRef(text);
-  // A name plate waiting for its player: a new one at the point, or the one being changed.
-  const [naming, setNaming] = useState<{ at: DrawingPoint; editId?: string } | null>(null);
+  // The name plate being given another player.
+  const [naming, setNaming] = useState<{ at: DrawingPoint; editId: string } | null>(null);
   const [hover, setHover] = useState(false);
   const shapes = session.drawing.shapes;
   const selected = shapes.find((s) => s.id === session.selectedId) ?? null;
@@ -328,10 +329,6 @@ export function DrawOverlay({
       setTextState({ at: p, value: "" });
       return;
     }
-    if (session.tool === "name") {
-      setNaming({ at: p });
-      return;
-    }
     if (session.tool === "zone") {
       setZoneStart(p);
       return;
@@ -362,7 +359,7 @@ export function DrawOverlay({
       const dx = p.x - d.start.x;
       const dy = p.y - d.start.y;
       const shift = (q: DrawingPoint) => ({ x: q.x + dx, y: q.y + dy });
-      onUpdate(d.id, mapPoints(d.orig, shift), { record: false });
+      onUpdate(d.id, mapPoints(d.orig, shift), { drag: d.snapshot });
       return;
     }
     const s = shapes.find((x) => x.id === d.id);
@@ -370,29 +367,30 @@ export function DrawOverlay({
     const P = { x: p.x * frame.width, y: p.y * frame.height };
     if (s.kind === "text" && d.handle === "size") {
       // It grows about its middle, so the corner follows the pointer.
-      const reach = (q: DrawingPoint) => Math.hypot((q.x - s.at.x) * frame.width, (q.y - s.at.y) * frame.height);
       const before = d.snapshot.find((x) => x.id === s.id);
+      const mid = before?.kind === "text" ? before.at : s.at;
+      const reach = (q: DrawingPoint) => Math.hypot((q.x - mid.x) * frame.width, (q.y - mid.y) * frame.height);
       const scale = before?.kind === "text" ? (before.scale ?? 1) : 1;
-      onUpdate(s.id, { scale: (scale * reach(p)) / Math.max(1, reach(d.start)) }, { record: false });
+      onUpdate(s.id, { scale: (scale * reach(p)) / Math.max(1, reach(d.start)) }, { drag: d.snapshot });
     } else if (s.kind === "spotlight" && d.handle === "flat") {
       const floor = floorEllipse(s, frame);
-      onUpdate(s.id, { flat: Math.abs(P.y - floor.cy) / floor.rx }, { record: false });
+      onUpdate(s.id, { flat: Math.abs(P.y - floor.cy) / floor.rx }, { drag: d.snapshot });
     } else if (s.kind === "spotlight" && s.look && d.handle === "r") {
       // It stays where the player stands while its size changes.
       const reach = Math.abs(P.x - s.at.x * frame.width);
-      onUpdate(s.id, standingAt({ x: s.at.x, y: s.at.y + s.r }, standingRadius(s.look, reach, frame)), { record: false });
+      onUpdate(s.id, standingAt({ x: s.at.x, y: s.at.y + s.r }, standingRadius(s.look, reach, frame)), { drag: d.snapshot });
     } else if (s.kind === "spotlight" && d.handle === "r") {
       const ry = Math.hypot((P.x - s.at.x * frame.width) / SPOTLIGHT_ASPECT, P.y - s.at.y * frame.height);
-      onUpdate(s.id, { r: ry / frame.height }, { record: false });
+      onUpdate(s.id, { r: ry / frame.height }, { drag: d.snapshot });
     } else if (s.kind === "zone" && d.handle.startsWith("p")) {
       const [at, ...more] = zonePoints(s).map((q, i) => (i === Number(d.handle.slice(1)) ? p : q));
-      onUpdate(s.id, { at, more }, { record: false });
+      onUpdate(s.id, { at, more }, { drag: d.snapshot });
     } else if (s.kind === "wall" && d.handle === "h") {
-      onUpdate(s.id, { h: (s.at.y + s.to.y) / 2 - p.y }, { record: false });
+      onUpdate(s.id, { h: (s.at.y + s.to.y) / 2 - p.y }, { drag: d.snapshot });
     } else if (s.kind === "wall" && (d.handle === "from" || d.handle === "to")) {
-      onUpdate(s.id, d.handle === "from" ? { at: p } : { to: p }, { record: false });
+      onUpdate(s.id, d.handle === "from" ? { at: p } : { to: p }, { drag: d.snapshot });
     } else if (s.kind === "arrow" && (d.handle === "from" || d.handle === "to")) {
-      onUpdate(s.id, { [d.handle]: p }, { record: false });
+      onUpdate(s.id, { [d.handle]: p }, { drag: d.snapshot });
     } else if (s.kind === "arrow" && d.handle === "bend") {
       const A = { x: s.from.x * frame.width, y: s.from.y * frame.height };
       const B = { x: s.to.x * frame.width, y: s.to.y * frame.height };
@@ -402,7 +400,7 @@ export function DrawOverlay({
       // The curve's middle is M + bend·len/2 along the normal (clip-drawing.ts).
       let bend = (2 * ((P.x - (A.x + B.x) / 2) * n.x + (P.y - (A.y + B.y) / 2) * n.y)) / len;
       if (Math.abs(bend) < 0.05) bend = 0;
-      onUpdate(s.id, { bend }, { record: false });
+      onUpdate(s.id, { bend }, { drag: d.snapshot });
     }
   }
 
@@ -508,17 +506,16 @@ export function DrawOverlay({
       {frame && naming && (
         <div className="pointer-events-none absolute inset-0 m-auto" style={{ width: frame.width, height: frame.height }}>
           <NamePicker
-            at={{ left: naming.at.x * frame.width, top: naming.at.y * frame.height }}
+            open
+            anchor={<PopoverAnchor className="absolute size-0" style={{ left: naming.at.x * frame.width, top: naming.at.y * frame.height }} />}
             match={match}
             eventId={eventId}
             leagues={leagues}
             onPick={(player) => {
-              const plate = plateText(player);
-              if (naming.editId) onUpdate(naming.editId, plate);
-              else onAdd({ kind: "text", id: crypto.randomUUID(), at: naming.at, ...plate, color: session.color, ...(session.nameScale !== 1 ? { scale: session.nameScale } : {}) });
+              onUpdate(naming.editId, plateText(player));
               setNaming(null);
             }}
-            onClose={() => setNaming(null)}
+            onOpenChange={(open) => !open && setNaming(null)}
           />
         </div>
       )}

@@ -1168,10 +1168,14 @@ export function HighlightProjectPage() {
               ) : draw.session ? (
                 <DrawBar
                   session={draw.session}
+                  match={drawSource ? matchById.get(drawSource.matchId) : undefined}
+                  eventId={drawSource?.anchorEventId ?? null}
+                  leagues={leagues}
                   canUndo={draw.canUndo}
                   canRedo={draw.canRedo}
                   onTool={draw.setTool}
                   onLook={draw.setLook}
+                  onName={draw.setName}
                   onArrowKind={draw.setArrowKind}
                   onColor={draw.setColor}
                   onHold={draw.setHold}

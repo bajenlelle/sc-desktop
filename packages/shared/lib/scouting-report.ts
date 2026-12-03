@@ -329,7 +329,7 @@ function compactShape(s: DrawingShape, id: string): DrawingShape {
     case "wall":
       return { kind: "wall", id, at: r3Point(s.at), to: r3Point(s.to), h: r3(s.h), ...(s.color ? { color: s.color } : {}) };
     case "text":
-      return { kind: "text", id, at: r3Point(s.at), text: s.text, ...(s.color ? { color: s.color } : {}), ...(s.number !== undefined ? { number: s.number } : {}), ...(s.scale !== undefined ? { scale: r3(s.scale) } : {}) };
+      return { kind: "text", id, at: r3Point(s.at), text: s.text, ...(s.color ? { color: s.color } : {}), ...(s.number !== undefined ? { number: s.number } : {}), ...(s.scale !== undefined ? { scale: r3(s.scale) } : {}), ...(s.tied ? { tied: true as const } : {}) };
   }
 }
 

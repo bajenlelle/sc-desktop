@@ -403,10 +403,14 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
         {draw.session && (
           <DrawBar
             session={draw.session}
+            match={match}
+            eventId={clip.eventId}
+            leagues={props.leagues}
             canUndo={draw.canUndo}
             canRedo={draw.canRedo}
             onTool={draw.setTool}
             onLook={draw.setLook}
+            onName={draw.setName}
             onArrowKind={draw.setArrowKind}
             onColor={draw.setColor}
             onHold={draw.setHold}

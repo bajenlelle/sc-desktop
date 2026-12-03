@@ -2,13 +2,16 @@
  * The draw mode's bar under the player, in place of the clip's own row.
  * First row: the tools, undo, Remove drawing and Done. Second: the chosen
  * tool's kinds (arrows in basketball diagram notation) and colours, and the
- * drawing's own time. Selecting a shape chooses its tool (use-draw-session),
+ * drawing's own time. Third: the spotlight's player, if it is to have one,
+ * and what to do. Selecting a shape chooses its tool (use-draw-session),
  * so the bar is always about one thing.
  */
-import { BrickWall, Flashlight, IdCard, MoveUpRight, Redo2, Trash2, Type, Undo2, Waypoints } from "lucide-react";
+import { useState } from "react";
+import { BrickWall, ChevronDown, Flashlight, MoveUpRight, Redo2, Trash2, Type, Undo2, Waypoints } from "lucide-react";
 import {
   DRAWING_COLORS,
   drawingStep,
+  drawingTurnCount,
   HOLD_MAX,
   HOLD_MIN,
   type ArrowKind,
@@ -20,7 +23,12 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import type { DrawSession, DrawTool } from "./use-draw-session";
+import type { League } from "@scoutable/shared/types/league";
+import type { StoredMatch } from "@/types/match";
+import { quietControl } from "@/components/ui/filter-button";
+import { PopoverTrigger } from "@/components/ui/popover";
+import { NamePicker } from "./name-picker";
+import { selectedSpot, type DrawSession, type DrawTool } from "./use-draw-session";
 
 const TOOLS: { tool: DrawTool; label: string; key: string; icon: typeof Flashlight }[] = [
   { tool: "spotlight", label: "Spotlight", key: "S", icon: Flashlight },
@@ -28,7 +36,6 @@ const TOOLS: { tool: DrawTool; label: string; key: string; icon: typeof Flashlig
   { tool: "zone", label: "Zone", key: "Z", icon: Waypoints },
   { tool: "wall", label: "Wall", key: "W", icon: BrickWall },
   { tool: "text", label: "Text", key: "T", icon: Type },
-  { tool: "name", label: "Name", key: "N", icon: IdCard },
 ];
 
 const LOOKS: { look: SpotlightLook; label: string; tip: string }[] = [
@@ -62,7 +69,6 @@ const HINTS: Record<Exclude<DrawTool, "spotlight">, string> = {
   zone: "Click at each player's feet: two make a line, three or more a zone. Press Enter when you're done.",
   wall: "Drag along the floor to put up a wall. Drag the top handle to change its height.",
   text: "Click where the label goes, type, then press Enter. Drag the corner handle to resize.",
-  name: "Click where the name goes, then pick the player. Drag the corner to resize, double-click to change.",
 };
 
 /** The kind as it is drawn, in small. */
@@ -81,10 +87,14 @@ function KindGlyph({ kind }: { kind: ArrowKind }) {
 
 export function DrawBar({
   session,
+  match,
+  eventId,
+  leagues,
   canUndo,
   canRedo,
   onTool,
   onLook,
+  onName,
   onArrowKind,
   onColor,
   onHold,
@@ -95,10 +105,16 @@ export function DrawBar({
   onDone,
 }: {
   session: DrawSession;
+  /** The clip's game and play: whose names there are to pick from. */
+  match: StoredMatch | undefined;
+  eventId: number | null;
+  leagues: League[];
   canUndo: boolean;
   canRedo: boolean;
   onTool: (tool: DrawTool) => void;
   onLook: (look: SpotlightLook) => void;
+  /** The selected spotlight's player (the next one's when none is selected), or null for no name. */
+  onName: (player: { name: string; number: string | null } | null) => void;
   onArrowKind: (kind: ArrowKind) => void;
   onColor: (color: DrawingColor) => void;
   onHold: (seconds: number) => void;
@@ -111,6 +127,9 @@ export function DrawBar({
   const stepped = !!session.drawing.stepped;
   const step = drawingStep(session.drawing);
   const { tool, look, color } = session;
+  const [naming, setNaming] = useState(false);
+  const at = selectedSpot(session);
+  const name = tool !== "spotlight" ? undefined : at ? at.name?.text : session.nextName?.text;
 
   return (
     <div className="@container flex flex-col gap-2 px-1">
@@ -173,7 +192,7 @@ export function DrawBar({
             }))}
           />
         )}
-        {(tool !== "spotlight" || look === "ring") && (
+        {(tool !== "spotlight" || look === "ring" || name !== undefined) && (
           <div role="radiogroup" aria-label="Colour" className="flex items-center gap-1.5 px-1">
             {COLORS.map(({ color: c, label }) => (
               <button
@@ -211,11 +230,47 @@ export function DrawBar({
           </div>
         </div>
       </div>
-      <div className="flex items-baseline justify-between gap-3 text-caption text-muted-foreground">
-        <p>{tool === "spotlight" ? LOOK_HINTS[look] : HINTS[tool]}</p>
+      {/* As high without the player, so the bar keeps its height from tool to tool. */}
+      <div className="flex min-h-7 items-center gap-3 text-caption text-muted-foreground">
+        {tool === "spotlight" && (
+          <NamePicker
+            open={naming}
+            onOpenChange={setNaming}
+            anchor={
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  title="Show the player's name under the spotlight"
+                  className={cn(quietControl, "max-w-52 shrink-0 px-2", name !== undefined && "text-foreground")}
+                >
+                  <span className="truncate">{name ?? "Add player name"}</span>
+                  <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                </button>
+              </PopoverTrigger>
+            }
+            match={match}
+            eventId={eventId}
+            leagues={leagues}
+            onPick={(player) => {
+              onName(player);
+              setNaming(false);
+            }}
+            onNone={
+              name === undefined
+                ? undefined
+                : () => {
+                    onName(null);
+                    setNaming(false);
+                  }
+            }
+          />
+        )}
+        <p className="min-w-0 flex-1">
+          {tool !== "spotlight" ? HINTS[tool] : at?.name ? "Drag the name to move it. Click it, then drag its corner to resize it." : LOOK_HINTS[look]}
+        </p>
         {step !== undefined && (
           <p className="shrink-0 nums">
-            {session.drawing.shapes.length} steps, {Number(step.toFixed(1))} s each
+            {drawingTurnCount(session.drawing.shapes)} steps, {Number(step.toFixed(1))} s each
           </p>
         )}
       </div>

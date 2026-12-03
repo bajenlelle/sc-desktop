@@ -6036,10 +6036,14 @@ export function PlaylistsPage() {
             {draw.session && (
               <DrawBar
                 session={draw.session}
+                match={activeClipKey ? matchLookup.get(activeClipKey.matchId) : undefined}
+                eventId={activeClipKey?.eventId ?? null}
+                leagues={leagues}
                 canUndo={draw.canUndo}
                 canRedo={draw.canRedo}
                 onTool={draw.setTool}
                 onLook={draw.setLook}
+                onName={draw.setName}
                 onArrowKind={draw.setArrowKind}
                 onColor={draw.setColor}
                 onHold={draw.setHold}

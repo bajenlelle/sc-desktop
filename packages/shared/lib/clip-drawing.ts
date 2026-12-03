@@ -33,9 +33,10 @@ export type DrawingShape =
   /**
    * A one-line label centred on `at`. With `number` it is a player's name plate (plateText, plateParts): "" for a player without a
    * shirt number. Its text is the whole plate in words, so an app that doesn't know plates draws a label that says the same.
-   * `scale` is its size against the usual one (labelFont), 1 when absent.
+   * `scale` is its size against the usual one (labelFont), 1 when absent. `tied`: it is the name of the spotlight right before it in
+   * the list (tiedSpot): it goes where that one goes (carryName) and comes with it when the shapes come one by one.
    */
-  | { kind: "text"; id: string; at: DrawingPoint; text: string; color?: DrawingColor; number?: string; scale?: number };
+  | { kind: "text"; id: string; at: DrawingPoint; text: string; color?: DrawingColor; number?: string; scale?: number; tied?: true };
 
 /** A drawing freezes one frame of the clip: `t` is that frame in the source video (absolute seconds, like crop keyframes). */
 export interface ClipDrawing {
@@ -411,14 +412,30 @@ const isMovingKind = (s: DrawingShape) => s.kind === "arrow" || s.kind === "zone
 /** Each starts a little after the one before it; however many, all are done within the shortest hold. */
 const introStep = (n: number) => (n > 1 ? Math.min(0.12, 0.4 / (n - 1)) : 0);
 
+/** The spotlight a name plate belongs to: the one right before it. Undefined for anything else. */
+export function tiedSpot(shapes: DrawingShape[], i: number): Spotlight | undefined {
+  const s = shapes[i];
+  const before = shapes[i - 1];
+  return s?.kind === "text" && s.tied && before?.kind === "spotlight" ? before : undefined;
+}
+
+/** Which turn each shape comes in when they come one by one: a spotlight and its name share one. */
+export function drawingOrder(shapes: DrawingShape[]): number[] {
+  let turn = -1;
+  return shapes.map((_, i) => (tiedSpot(shapes, i) ? turn : ++turn));
+}
+
+/** How many turns there are. */
+export const drawingTurnCount = (shapes: DrawingShape[]): number => (drawingOrder(shapes).at(-1) ?? -1) + 1;
+
 /** Seconds between the shapes of a drawing that comes one by one: the hold shared out evenly. Undefined when it comes all at once. */
 export const drawingStep = (d: Pick<ClipDrawing, "hold" | "shapes" | "stepped">): number | undefined =>
-  d.stepped && d.shapes.length > 1 ? Math.min(HOLD_MAX, Math.max(HOLD_MIN, d.hold)) / d.shapes.length : undefined;
+  d.stepped && drawingTurnCount(d.shapes) > 1 ? Math.min(HOLD_MAX, Math.max(HOLD_MIN, d.hold)) / drawingTurnCount(d.shapes) : undefined;
 
 /** Seconds one shape of a stepped drawing takes to come: done before the next one starts, and the last before the hold ends. */
 export const stepDraw = (step: number): number => Math.min(DRAW_SECONDS, step);
 
-/** How far the shape drawn as number `i` has come in a stepped drawing, 0 to 1; everything is there without a `step`. */
+/** How far the shape whose turn is `i` (drawingOrder) has come in a stepped drawing, 0 to 1; everything is there without a `step`. */
 export function steppedIn(i: number, clock: DrawingClock): number {
   if (clock.step === undefined) return 1;
   const since = clock.since - i * clock.step;
@@ -431,7 +448,7 @@ export function steppedIn(i: number, clock: DrawingClock): number {
  * stands, 0 when nothing is; with a `step`, until the last shape has come.
  */
 export function drawingIntro(shapes: DrawingShape[], step?: number): number {
-  if (step !== undefined) return shapes.length === 0 ? 0 : (shapes.length - 1) * step + stepDraw(step);
+  if (step !== undefined) return shapes.length === 0 ? 0 : (drawingTurnCount(shapes) - 1) * step + stepDraw(step);
   const n = shapes.filter(isMovingKind).length;
   return n === 0 ? 0 : DRAW_SECONDS + introStep(n) * (n - 1);
 }
@@ -615,9 +632,10 @@ export function wallParts(s: Wall, frame: Frame, drawn = 1): DrawingPart[] {
 export function drawingParts(shapes: DrawingShape[], frame: Frame, clock: DrawingClock = DRAWING_AT_REST): DrawingPart[] {
   const moving = shapes.filter(isMovingKind);
   const gap = introStep(moving.length);
+  const order = drawingOrder(shapes);
   const drawn = moving.map((s, i) => ({
     s,
-    d: clock.step === undefined ? easeOut((clock.since - i * gap) / DRAW_SECONDS) : steppedIn(shapes.indexOf(s), clock),
+    d: clock.step === undefined ? easeOut((clock.since - i * gap) / DRAW_SECONDS) : steppedIn(order[shapes.indexOf(s)], clock),
   }));
   const zones = drawn.flatMap(({ s, d }) => (s.kind === "zone" && d > 0 ? zoneParts(s, frame, d) : []));
   const rings = drawn.flatMap(({ s, d }) => {
@@ -724,7 +742,7 @@ export function drawingShapeKey(s: DrawingShape): string {
     case "wall":
       return `w:${k3(s.at.x)}:${k3(s.at.y)}:${k3(s.to.x)}:${k3(s.to.y)}:${k3(s.h)}:${s.color ?? ""}`;
     case "text":
-      return `${s.number === undefined ? "t" : "n"}:${k3(s.at.x)}:${k3(s.at.y)}:${s.color ?? ""}:${s.scale === undefined ? "" : `${k3(s.scale)}:`}${s.text}`;
+      return `${s.number === undefined ? "t" : s.tied ? "nt" : "n"}:${k3(s.at.x)}:${k3(s.at.y)}:${s.color ?? ""}:${s.scale === undefined ? "" : `${k3(s.scale)}:`}${s.text}`;
   }
 }
 
@@ -773,7 +791,7 @@ export function parseDrawingShape(raw: unknown, id: string): DrawingShape | null
     case "text": {
       const at = rawPoint(raw.at);
       const text = typeof raw.text === "string" ? labelText(raw.text) : "";
-      return at && text ? clampShape({ kind: "text", id, at, text, ...rawColor(raw.color), ...(typeof raw.number === "string" ? { number: plateNumber(raw.number) } : {}), ...(finite(raw.scale) ? { scale: raw.scale } : {}) }) : null;
+      return at && text ? clampShape({ kind: "text", id, at, text, ...rawColor(raw.color), ...(typeof raw.number === "string" ? { number: plateNumber(raw.number) } : {}), ...(finite(raw.scale) ? { scale: raw.scale } : {}), ...(raw.tied === true ? { tied: true } : {}) }) : null;
     }
     default:
       return null;
@@ -799,6 +817,49 @@ export function labelBox(s: Extract<DrawingShape, { kind: "text" }>, frame: Fram
   const height = font * (LABEL_EM.lineHeight + 2 * LABEL_EM.padY);
   const c = toPx(s.at, frame);
   return { x: c.x - width / 2, y: c.y - height / 2, width, height };
+}
+
+/** The frame a name's place is worked out in; its points are fractions, so it holds in every other. */
+const PLACE: Frame = { width: 1280, height: 720 };
+const NAME_GAP = 0.012;
+
+/** The middle of a spotlight's lower edge: the near edge of a lamp's pool or a ring, the foot of a circle. */
+function spotFoot(s: Spotlight): DrawingPoint {
+  const e = s.look ? floorEllipse(s, PLACE) : spotlightEllipse(s, PLACE);
+  return { x: s.at.x, y: (e.cy + e.ry) / PLACE.height };
+}
+
+/** Where a spotlight's name goes by itself: centred just under it, or over it where the frame ends too soon; whole inside the frame. */
+export function namePlace(spot: Spotlight, name: Extract<DrawingShape, { kind: "text" }>): DrawingPoint {
+  const box = labelBox(name, PLACE);
+  const w = Math.min(0.5, box.width / PLACE.width / 2);
+  const h = box.height / PLACE.height / 2;
+  const foot = spotFoot(spot);
+  const e = spot.look ? floorEllipse(spot, PLACE) : spotlightEllipse(spot, PLACE);
+  const under = foot.y + NAME_GAP + h;
+  const y = under + h <= 1 ? under : (e.cy - e.ry) / PLACE.height - NAME_GAP - h;
+  return { x: clamp(foot.x, w, 1 - w), y: clamp(y, h, 1 - h) };
+}
+
+/**
+ * The shapes after `id` changed, with a spotlight's name brought along. A name
+ * still at its own place stays at it, whatever is moved or resized; one the
+ * coach has dragged keeps its distance to the spotlight. `before` is how the
+ * shapes were when the change (a whole drag) began.
+ */
+export function carryName(before: DrawingShape[], after: DrawingShape[], id: string): DrawingShape[] {
+  return after.map((name, i) => {
+    const spot = tiedSpot(after, i);
+    if (!spot || name.kind !== "text" || (spot.id !== id && name.id !== id)) return name;
+    const oldSpot = before.find((s): s is Spotlight => s.id === spot.id && s.kind === "spotlight");
+    const oldName = before.find((s): s is Extract<DrawingShape, { kind: "text" }> => s.id === name.id && s.kind === "text");
+    if (!oldSpot || !oldName) return name;
+    const own = namePlace(oldSpot, oldName);
+    if (Math.hypot(own.x - oldName.at.x, own.y - oldName.at.y) < 0.002) return { ...name, at: namePlace(spot, name) };
+    if (name.id === id) return name;
+    const [from, to] = [spotFoot(oldSpot), spotFoot(spot)];
+    return { ...name, at: clampPoint({ x: oldName.at.x + to.x - from.x, y: oldName.at.y + to.y - from.y }) };
+  });
 }
 
 function distanceToPolyline(p: DrawingPoint, polyline: DrawingPoint[]): number {

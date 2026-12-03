@@ -6,7 +6,7 @@
  * the 16:9 frame inside the stage like ClipCaption; the geometry is shared
  * (clip-drawing.ts). Fades in as a whole, or one shape at a time (`step`).
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import Animated, { FadeIn, ReduceMotion, useReducedMotion } from "react-native-reanimated";
 import Svg, { Defs, Ellipse, G, LinearGradient, Mask, Path, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -18,6 +18,7 @@ import {
   DRAWING_INK,
   drawingIntro,
   drawingMetrics,
+  drawingOrder,
   drawingParts,
   drawingTurns,
   LABEL_BACKGROUND,
@@ -123,6 +124,7 @@ function Parts({ shapes, frame, step }: { shapes: DrawingShape[]; frame: Frame; 
 function useStepped(shapes: DrawingShape[], step: number | undefined): (i: number) => number {
   const reduced = useReducedMotion();
   const [since, setSince] = useState(0);
+  const order = useMemo(() => drawingOrder(shapes), [shapes]);
   useEffect(() => {
     if (step === undefined) return;
     const start = Date.now();
@@ -130,14 +132,14 @@ function useStepped(shapes: DrawingShape[], step: number | undefined): (i: numbe
     let shown = "";
     const timer = setInterval(() => {
       const now = (Date.now() - start) / 1000;
-      const next = shapes.map((_, i) => Math.round(10 * steppedIn(i, { turn: 0, since: now, step, still: reduced }))).join();
+      const next = order.map((i) => Math.round(10 * steppedIn(i, { turn: 0, since: now, step, still: reduced }))).join();
       if (next !== shown) setSince(now);
       shown = next;
       if (now >= end) clearInterval(timer);
     }, 50);
     return () => clearInterval(timer);
-  }, [shapes, step, reduced]);
-  return (i) => Math.round(10 * steppedIn(i, { turn: 0, since, step, still: reduced })) / 10;
+  }, [shapes, order, step, reduced]);
+  return (i) => Math.round(10 * steppedIn(order[i], { turn: 0, since, step, still: reduced })) / 10;
 }
 
 function Shapes({ shapes, frame, step, come }: { shapes: DrawingShape[]; frame: Frame; step?: number; come: (i: number) => number }) {

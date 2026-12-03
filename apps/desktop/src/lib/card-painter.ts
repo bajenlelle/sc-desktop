@@ -21,7 +21,9 @@ import {
   DRAWING_AT_REST,
   drawingIntro,
   drawingMetrics,
+  drawingOrder,
   drawingParts,
+  drawingTurnCount,
   drawingTurns,
   labelFont,
   LAMP_LIGHT,
@@ -301,7 +303,8 @@ export function paintClipDrawing(
   // The dimming, then each spotlight's soft hole cut out of it: overlapping holes stay holes.
   const spots = placed.filter((s): s is Extract<DrawingShape, { kind: "spotlight" }> => s.kind === "spotlight" && s.look !== "ring");
   // In a stepped drawing each shape has come this far.
-  const come = (s: DrawingShape) => steppedIn(placed.indexOf(s), clock);
+  const order = drawingOrder(placed);
+  const come = (s: DrawingShape) => steppedIn(order[placed.indexOf(s)], clock);
   if (spots.length > 0) {
     ctx.globalAlpha = come(spots[0]);
     ctx.fillStyle = SPOTLIGHT_DIM;
@@ -423,6 +426,7 @@ export async function clipDrawingPhases(
   await loadCardFonts();
   const canvas = document.createElement("canvas");
   const turns = drawingTurns(shapes);
+  const order = drawingOrder(shapes);
   // toDataURL, not toBlob: Chromium (the Windows app) puts toBlob off until the page is idle, up to a second a frame.
   const paint = async (at: number, since = at) => {
     const url = paintClipDrawing(shapes, aspect, cropCx, canvas, { turn: turns ? at : 0, since, step }, zoom).toDataURL("image/png");
@@ -431,7 +435,7 @@ export async function clipDrawingPhases(
   };
   const frame = (n: number) => n / DRAWING_LOOP_FPS;
   const phases: DrawingPhase[] = [];
-  const moves = step === undefined ? (drawingIntro(shapes) > 0 ? 1 : 0) : shapes.length;
+  const moves = step === undefined ? (drawingIntro(shapes) > 0 ? 1 : 0) : drawingTurnCount(shapes);
   if (moves === 0) return [{ from: 0, png: await paint(0, Infinity) }];
   for (let k = 0; k < moves; k++) {
     const from = k * (step ?? 0);
@@ -443,7 +447,7 @@ export async function clipDrawingPhases(
     phases.push({ from, png: moving[moving.length - 1], frames: moving });
     const rest = from + frame(count);
     if (rest >= next) continue;
-    if (!drawingTurns(step === undefined ? shapes : shapes.slice(0, k + 1))) {
+    if (!drawingTurns(step === undefined ? shapes : shapes.filter((_, i) => order[i] <= k))) {
       phases.push({ from: rest, png: moving[moving.length - 1] });
       continue;
     }
