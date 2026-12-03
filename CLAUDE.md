@@ -176,6 +176,10 @@ playlists, and share them with teams; players watch on web/mobile.
 
 ## Docs
 
+- Feature rules live in `.claude/rules/` and load on their own when a feature's files are
+  read or edited (`paths:` in each rule): a short list of invariants and gotchas that points
+  into the feature's doc. Put durable "how it works" knowledge there, not in personal memory.
+  So far: `scouting-reports.md`.
 - `docs/scouting-reports.md`: the scouting report: its draft, the desktop view and the public page.
 - `docs/game-view.md`: the desktop game page: the whole game on one timeline, what it
   reads from the stats, game marks, collecting plays into a playlist, and the
@@ -190,6 +194,8 @@ playlists, and share them with teams; players watch on web/mobile.
 - `docs/profixio.md`: importing Profixio games (district leagues, youth SM): the
   catalogue, a game synced on its first basket, its players keyed apart from
   Genius's, and what its protocol doesn't record.
+- `docs/highlights.md`: the desktop's highlight editor: projects, the timeline
+  (clips, effects, replay, music), framing, zoom, sound and the export.
 - `docs/search.md`: the desktop's search over a space (⌘K): what it finds, how it
   orders it, what it reads and when.
 - `docs/maintenance.md`: the bug pipeline, and every secret: where it lives

@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import { groupInbox } from "@scoutable/shared/lib/scouting-report-inbox";
 import { useReports } from "@/lib/reports-store";
 import { useThemeColors } from "@/lib/theme-context";
+import { displayStyle } from "@/lib/fonts";
 import { cn } from "@/lib/cn";
 import { Screen } from "@/components/shell/Screen";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -13,8 +14,8 @@ import { ReportRow } from "@/components/report/ReportRow";
 /**
  * Scouting reports: what the coach sent about the teams ahead. Upcoming
  * leads, the next game first; Earlier keeps the ones already played until
- * they expire, so a player can look back over the season. Rows sit on the
- * page as the playlists' do.
+ * they expire, so a player can look back over the season. Each report is a
+ * card on a cover in its team's colour (ReportRow).
  */
 export default function ReportsScreen() {
   const { loading, reports, refresh } = useReports();
@@ -52,7 +53,12 @@ export default function ReportsScreen() {
       ) : (
         groups.map((g, i) => (
           <View key={g.key}>
-            <Text variant="subheadline" accessibilityRole="header" className={cn("px-4 pb-1 text-muted-foreground", i === 0 ? "pt-2" : "pt-6")}>
+            <Text
+              accessibilityRole="header"
+              maxFontSizeMultiplier={1.4}
+              className={cn("px-4 pb-2 text-muted-foreground", i === 0 ? "pt-2" : "pt-5")}
+              style={[displayStyle(700), { fontSize: 17, letterSpacing: 0.8, textTransform: "uppercase" }]}
+            >
               {g.title}
             </Text>
             {g.rows.map((r) => (

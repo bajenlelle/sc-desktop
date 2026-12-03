@@ -11,12 +11,18 @@ import {
   filterFeed,
   sharerFilterOptions,
 } from "@scoutable/shared/lib/playlist-feed";
+import { playlistCover, type PlaylistCover } from "@scoutable/shared/lib/playlist-cover";
+import { choiceFor } from "@scoutable/shared/lib/league-teams";
+import { teamTint } from "@scoutable/shared/lib/watch-queue";
 import { useAuth } from "@/lib/auth-context";
+import { useMyTeam } from "@/lib/my-team";
 import { usePlaylists } from "@/lib/playlists-store";
 import { usePlaylistOpener } from "@/lib/use-playlist-opener";
 import { useThemeColors } from "@/lib/theme-context";
 import { NO_FEED_FILTERS, PlaylistFeed, type FeedFilters } from "@/components/PlaylistFeed";
 import { FilterButton } from "@/components/ui/FilterButton";
+import { FilterChips } from "@/components/ui/FilterChips";
+import { UpNextCard } from "@/components/feed/UpNextCard";
 import { Text } from "@/components/ui/Text";
 import {
   activeDashboardFilterCount,
@@ -28,7 +34,6 @@ import { LicenseNotice } from "@/components/LicenseNotice";
 import { NotificationPrimer } from "@/components/NotificationPrimer";
 import { Screen } from "@/components/shell/Screen";
 import { SearchCapsule } from "@/components/shell/SearchCapsule";
-import { ActionPill } from "@/components/shell/ActionPill";
 import { PopoverMenu, type PopoverGroup } from "@/components/ui/PopoverMenu";
 
 type Option = { value: string; label: string };
@@ -38,15 +43,29 @@ type Option = { value: string; label: string };
  * playlists). Coaches have two views of it, chosen in the sidebar and kept in
  * the `view` param so the path stays /playlists: Shared by me (who watched
  * what they shared) and Shared with me (what other coaches shared with
- * them). Search sits at the top of the content; pull to refresh reloads both.
- * Above the feed, the scouting report for what's next (featuredReport), until
- * the game is played and the report read.
+ * them). Search sits at the bottom; pull to refresh reloads both. A player's
+ * feed opens with chips for what to show (All, New, In progress, Watched),
+ * then the scouting report for what's next (featuredReport, until the game
+ * is played and the report read) and the Up next card (the one to watch
+ * next), then the rows, each with its cover. Team and coach filters live in
+ * the title bar's menu.
  */
 
 export default function PlaylistsScreen() {
-  const { activeOrgRole } = useAuth();
+  const { activeOrgRole, activeOrgId } = useAuth();
   const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
-  const { loading, allPlaylists, feedItems, directPlaylistIds, teamMap, refresh } = usePlaylists();
+  const { loading, allPlaylists, feedItems, directPlaylistIds, teamMap, matchLookup, refresh } = usePlaylists();
+  // Every playlist's cover, from what the store already holds; apart from
+  // feedItems so the badges that read it don't recompute when plays arrive.
+  const covers = useMemo(() => {
+    const out = new Map<string, PlaylistCover>();
+    for (const p of allPlaylists) out.set(p.id, playlistCover(p, matchLookup));
+    return out;
+  }, [allPlaylists, matchLookup]);
+  const { choices } = useMyTeam();
+  // The empty feed's sample cover wears the player's team colour: this club's answer, else any.
+  const myTeam = (choiceFor(choices, activeOrgId)?.team ?? choices.find((c) => c.team)?.team) || null;
+  const emptyTint = myTeam ? teamTint(myTeam.name) : null;
   const { openPlaylist, resumePlaylist } = usePlaylistOpener();
   const { reports, refresh: refreshReports } = useReports();
   const featured = useMemo(() => featuredReport(reports), [reports]);
@@ -60,7 +79,6 @@ export default function PlaylistsScreen() {
   const [dashFilters, setDashFilters] = useState<DashboardFilters>(NO_DASHBOARD_FILTERS);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filterAnchor = useRef<View>(null);
-  const [searchFocused, setSearchFocused] = useState(false);
   /** The dashboard's shared playlists (null while it loads): no filter button without any. */
   const [dashRows, setDashRows] = useState<number | null>(null);
   // A sheet left open for one view never opens over the other.
@@ -110,26 +128,14 @@ export default function PlaylistsScreen() {
   /** The active filters in words, for the line under the search field. */
   const activeLabels = useMemo(() => {
     const out: string[] = [];
-    if (filters.watch !== "all") out.push({ new: "New", progress: "In progress", watched: "Watched" }[filters.watch]);
     if (filters.source !== "all") out.push(sourceOptions.find((o) => o.value === filters.source)?.label ?? "One team");
     if (filters.sharer !== "all") out.push(`From ${sharerOptions.find((o) => o.value === filters.sharer)?.label ?? "one coach"}`);
     return out;
   }, [filters, sourceOptions, sharerOptions]);
 
-  // The feed's filter menu: what to show (with counts), which team, which coach.
+  // The feed's filter menu: which team, which coach (what to show is the chips).
   const feedMenu = useMemo<PopoverGroup[]>(() => {
-    const setWatch = (watch: FeedFilters["watch"]) => () => setFilters((f) => ({ ...f, watch }));
-    const groups: PopoverGroup[] = [
-      {
-        key: "show",
-        items: [
-          { key: "all", label: "All", icon: "playlists", count: counts.all, checked: filters.watch === "all", onSelect: setWatch("all") },
-          { key: "new", label: "New", icon: "circle", count: counts.new, checked: filters.watch === "new", onSelect: setWatch("new") },
-          { key: "progress", label: "In progress", icon: "circleDashed", count: counts.progress, checked: filters.watch === "progress", onSelect: setWatch("progress") },
-          { key: "watched", label: "Watched", icon: "checkCircle", count: counts.watched, checked: filters.watch === "watched", onSelect: setWatch("watched") },
-        ],
-      },
-    ];
+    const groups: PopoverGroup[] = [];
     if (sourceOptions.length > 1) {
       groups.push({
         key: "team",
@@ -155,20 +161,16 @@ export default function PlaylistsScreen() {
       });
     }
     return groups;
-  }, [counts, filters, sourceOptions, sharerOptions]);
+  }, [filters, sourceOptions, sharerOptions]);
 
   const showDashboard = isCoachOrAdmin && coachTab === "by-me";
-  // A focused capsule that unmounts (switching to a view without search)
-  // never reports its blur; start the next view unfocused.
-  useEffect(() => setSearchFocused(false), [coachTab]);
-  // The one to watch next (Cowork's floating "New task" spot): the most
-  // recently touched started playlist, else the newest new one. Out of the
-  // way while searching, filtering or typing.
+  // The one to watch next, as the Up next card: the most recently touched
+  // started playlist, else the newest new one. Out of the way while
+  // searching or filtering.
   const hero = useMemo(() => computeHero(feedItems), [feedItems]);
-  const pill =
-    !showDashboard && !loading && hero && hero.kind !== "done" && query.length === 0 && activeFilters === 0 && !searchFocused
-      ? hero
-      : null;
+  const upNext = !showDashboard && !loading && hero && hero.kind !== "done" && query.length === 0 && activeFilters === 0 ? hero : null;
+  // The menu holds only team and coach filters; it shows when there is a choice to make.
+  const menuFilters = !showDashboard && (sourceOptions.length > 1 || sharerOptions.length > 1);
   // Search earns its place from eight playlists (or while a search is on);
   // coaches keep it on the dashboard, whose rows load there.
   const searchable = query.length > 0 || (isCoachOrAdmin && coachTab === "by-me") || feedItems.length >= 8;
@@ -182,32 +184,33 @@ export default function PlaylistsScreen() {
       refreshing={refreshing}
       onRefresh={handleRefresh}
       trailing={
-        !loading && (showDashboard ? (dashRows ?? 0) > 0 : feedItems.length > 0) ? (
+        !loading && (showDashboard ? (dashRows ?? 0) > 0 : feedItems.length > 0 && menuFilters) ? (
           <FilterButton
             anchorRef={filterAnchor}
-            activeCount={showDashboard ? activeDashboardFilterCount(dashFilters) : activeFilters}
+            activeCount={showDashboard ? activeDashboardFilterCount(dashFilters) : activeLabels.length}
             onPress={() => setFiltersOpen(true)}
           />
         ) : undefined
       }
-      bottom={
-        pill || searchable ? (
-          <>
-            {pill ? (
-              <ActionPill
-                icon="play"
-                label={pill.kind === "continue" ? "Resume" : "Watch new"}
-                accessibilityLabel={`${pill.kind === "continue" ? "Resume" : "Watch"} ${pill.playlist.name}`}
-                onPress={() => resumePlaylist(pill.playlist.id)}
-              />
-            ) : null}
-            {searchable ? <SearchCapsule value={query} onChangeText={setQuery} onFocusChange={setSearchFocused} /> : null}
-          </>
-        ) : undefined
-      }
+      bottom={searchable ? <SearchCapsule value={query} onChangeText={setQuery} /> : undefined}
       contentClassName="pt-1"
     >
-        {!showDashboard && activeFilters > 0 && (
+        {!showDashboard && !loading && feedItems.length > 0 ? (
+          <View className="pb-2 pt-1">
+            <FilterChips
+              accessibilityLabel="Show"
+              value={filters.watch}
+              onChange={(watch) => setFilters((f) => ({ ...f, watch }))}
+              chips={[
+                { value: "all", label: "All" },
+                { value: "new", label: "New", count: counts.new },
+                { value: "progress", label: "In progress", count: counts.progress },
+                { value: "watched", label: "Watched", count: counts.watched },
+              ]}
+            />
+          </View>
+        ) : null}
+        {!showDashboard && activeLabels.length > 0 && (
           <Text variant="footnote" className="px-4 pb-1 text-muted-foreground">
             {activeLabels.join(" · ")} ·{" "}
             <Text variant="footnote" accessibilityRole="button" onPress={clearFilters} className="font-semibold text-primary">
@@ -239,8 +242,11 @@ export default function PlaylistsScreen() {
           {featured && query.length === 0 && activeFilters === 0 ? (
             <FeaturedReportCard report={featured} onOpen={() => router.push(`/reports/${featured.id}`)} />
           ) : null}
+          {upNext ? <UpNextCard hero={upNext} cover={covers.get(upNext.playlist.id)} onPlay={() => resumePlaylist(upNext.playlist.id)} /> : null}
           <PlaylistFeed
             playlists={feedItems}
+            covers={covers}
+            emptyTint={emptyTint}
             query={query}
             filters={filters}
             onClearFilters={clearFilters}

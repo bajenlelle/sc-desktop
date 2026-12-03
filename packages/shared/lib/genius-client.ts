@@ -10,6 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { GeniusAction, GeniusFixture, GeniusPlayer } from "./genius";
 import type { CatalogLeague } from "../types/league";
 import type { SeasonPayload } from "./season-payload";
+import type { HostedSeasonPlayer } from "./hosted-stats";
 
 export interface GeniusMatchData {
   fixture: GeniusFixture;
@@ -88,4 +89,17 @@ export function getGeniusLeagues(
   supabase: SupabaseClient,
 ): Promise<GeniusResult<{ leagues: CatalogLeague[] }>> {
   return invokeGenius(supabase, { action: "leagues" });
+}
+
+/**
+ * One player's season averages in a competition, from the federation's public
+ * statistics page, which the function reads and keeps per competition for six
+ * hours (no Warehouse quota). `player` is null when the page doesn't list them.
+ */
+export function getGeniusPlayerSeason(
+  supabase: SupabaseClient,
+  competitionId: number,
+  personId: string,
+): Promise<GeniusResult<{ player: HostedSeasonPlayer | null }>> {
+  return invokeGenius(supabase, { action: "player_season", competitionId, personId });
 }

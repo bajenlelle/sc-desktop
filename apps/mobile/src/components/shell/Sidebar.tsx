@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
 import { router, useGlobalSearchParams, usePathname } from "expo-router";
 import type { DrawerContentComponentProps } from "expo-router/drawer";
@@ -9,6 +9,8 @@ import { usePlaylists } from "@/lib/playlists-store";
 import { useReports } from "@/lib/reports-store";
 import { unreadReportCount } from "@scoutable/shared/lib/scouting-report-inbox";
 import { usePlaylistOpener } from "@/lib/use-playlist-opener";
+import { highlightsIsNew } from "@scoutable/shared/lib/highlight-nudge";
+import { loadNudgeMemory, useNudgeMemory } from "@/lib/highlight-nudge-store";
 import { useThemeColors } from "@/lib/theme-context";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/Avatar";
@@ -35,6 +37,8 @@ interface Destination {
   pathname: "/playlists" | "/reports" | "/highlights";
   view?: CoachView;
   count?: number;
+  /** A "New" label (My highlights until its first visit); a word, not a count, so it never reads as unread items. */
+  isNew?: boolean;
 }
 
 /**
@@ -49,8 +53,12 @@ interface Destination {
 export function Sidebar({ navigation, playerOnly }: DrawerContentComponentProps & { playerOnly: boolean }) {
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
-  const { profile, myOrgs, activeOrg, activeOrgId, activeOrgRole, isPlayerOnly, setActiveOrg, reloadProfile } =
+  const { user, profile, myOrgs, activeOrg, activeOrgId, activeOrgRole, isPlayerOnly, setActiveOrg, reloadProfile } =
     useAuth();
+  const userId = user?.id ?? null;
+  useEffect(() => loadNudgeMemory(userId), [userId]);
+  const nudge = useNudgeMemory();
+  const highlightsNew = nudge.loaded && highlightsIsNew(nudge.memory);
   const { feedItems } = usePlaylists();
   const { reports } = useReports();
   const unreadReports = useMemo(() => unreadReportCount(reports), [reports]);
@@ -114,6 +122,7 @@ export function Sidebar({ navigation, playerOnly }: DrawerContentComponentProps 
                 label: "My highlights",
                 icon: "highlights",
                 pathname: "/highlights",
+                isNew: highlightsNew,
               } as Destination,
             ]
           : []),
@@ -183,7 +192,7 @@ export function Sidebar({ navigation, playerOnly }: DrawerContentComponentProps 
                 scaleTo={1}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
-                accessibilityLabel={d.count ? `${d.label}, ${d.count} new` : d.label}
+                accessibilityLabel={d.count ? `${d.label}, ${d.count} new` : d.isNew ? `${d.label}, new` : d.label}
                 onPress={() => go(d)}
                 className={({ pressed }) =>
                   cn(
@@ -200,6 +209,12 @@ export function Sidebar({ navigation, playerOnly }: DrawerContentComponentProps 
                   <Text variant="subheadline" nums className="text-muted-foreground">
                     {d.count > 99 ? "99+" : String(d.count)}
                   </Text>
+                ) : d.isNew ? (
+                  <View style={{ paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, backgroundColor: colors.fill2 }}>
+                    <Text variant="caption" maxFontSizeMultiplier={1.3} className="text-foreground">
+                      New
+                    </Text>
+                  </View>
                 ) : null}
               </Tappable>
             );

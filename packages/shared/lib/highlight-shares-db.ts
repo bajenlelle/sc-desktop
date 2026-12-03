@@ -53,8 +53,24 @@ export type HighlightContentSegment =
       /** Drawings and slow motion, burned in as held frames and slowed stretches. */
       drawings?: ClipDrawing[];
       slowMotion?: SlowSection[];
+      /** App-drawn PNGs over the clip (a player highlight's name and labels), keyed by their content. */
+      overlays?: { pngBase64: string; from?: number; to?: number }[];
     }
-  | { kind: "text"; text: string; durationSeconds: number; card?: StatsCardSpec };
+  /** A stretch of a video by its own seconds (a highlight project's clip): its ends position the cut. */
+  | {
+      kind: "range";
+      matchId: string;
+      start: number;
+      end: number;
+      volume?: number;
+      cropKeyframes?: { t: number; cx: number }[];
+      drawings?: ClipDrawing[];
+      slowMotion?: SlowSection[];
+      overlays?: { pngBase64: string; from?: number; to?: number }[];
+    }
+  | { kind: "text"; text: string; durationSeconds: number; card?: StatsCardSpec }
+  /** An app-drawn still (a player highlight's end card), keyed by its content. */
+  | { kind: "image"; pngBase64: string; durationSeconds: number; unmarked?: boolean };
 
 /** cyrb53 — small, fast, deterministic 53-bit string hash (public domain). */
 export function cyrb53(str: string, seed = 0): string {
@@ -114,8 +130,21 @@ export function highlightContentKey(
       const drawn = s.card ? JSON.stringify(cardContent(s.card)) : s.text;
       return `${s.card ? "s" : "t"}|${s.durationSeconds}|${drawn}|r${CARD_RENDER_VERSION}`;
     }
+    if (s.kind === "image") return `i|${s.durationSeconds}|${cyrb53(s.pngBase64)}${s.unmarked ? "|u" : ""}`;
+    const overlayKey = (list: { pngBase64: string; from?: number; to?: number }[] | undefined) =>
+      (list ?? []).map((o) => `${o.from ?? ""}-${o.to ?? ""}:${cyrb53(o.pngBase64)}`).join(",");
+    const panKey = (kfs: { t: number; cx: number }[] | undefined) =>
+      aspect === "9:16" ? (kfs ?? []).map((k) => `${k.t.toFixed(3)}:${k.cx.toFixed(4)}`).join(",") : "";
+    if (s.kind === "range") {
+      const window = { start: s.start, end: s.end };
+      const overlays = overlayKey(s.overlays);
+      const level = s.volume !== undefined && s.volume !== 1 ? `|v${s.volume.toFixed(3)}` : "";
+      return `r|${s.matchId}|${s.start.toFixed(3)}|${s.end.toFixed(3)}|${panKey(s.cropKeyframes)}${effectsKey(s.drawings, s.slowMotion, window)}${overlays ? `|o:${overlays}` : ""}${level}`;
+    }
     const videoTime = s.syncPoint ? computeVideoTime(s.event, s.syncPoint) : null;
     const note = s.note?.trim();
+    // A clip without overlays keeps the key it always had.
+    const overlays = (s.overlays ?? []).map((o) => `${o.from ?? ""}-${o.to ?? ""}:${cyrb53(o.pngBase64)}`).join(",");
     return `c|${s.matchId}|${s.event.eventId}|${videoTime?.toFixed(1) ?? "x"}|${
       s.preRollOffset ?? 0
     }|${s.postRollOffset ?? 0}|${
@@ -128,7 +157,7 @@ export function highlightContentKey(
       s.drawings,
       s.slowMotion,
       videoTime === null ? null : clipBounds(videoTime, preRoll, postRoll, s.preRollOffset ?? 0, s.postRollOffset ?? 0),
-    )}`;
+    )}${overlays ? `|o:${overlays}` : ""}`;
   });
   return cyrb53(`v2|${preRoll}|${postRoll}|${parts.join(";")}`);
 }
@@ -186,6 +215,32 @@ export async function getMyShareForPlaylist(
     .from("highlight_shares")
     .select("id, created_at")
     .eq("playlist_id", playlistId)
+    .eq("aspect", aspect)
+    .eq("content_key", contentKey)
+    .gt("expires_at", new Date().toISOString())
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error || !data) return null;
+  return { id: data.id as string, createdAt: data.created_at as string };
+}
+
+/**
+ * Newest non-expired share the caller made without a playlist (a player's highlight video) with the same aspect and
+ * content fingerprint: the same plays, framing and graphics. Exact match only, like getMyShareForPlaylist.
+ */
+export async function getMyShareByContentKey(
+  supabase: SupabaseClient,
+  aspect: HighlightAspect,
+  contentKey: string
+): Promise<{ id: string; createdAt: string } | null> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+  const { data, error } = await supabase
+    .from("highlight_shares")
+    .select("id, created_at")
+    .eq("user_id", user.id)
+    .is("playlist_id", null)
     .eq("aspect", aspect)
     .eq("content_key", contentKey)
     .gt("expires_at", new Date().toISOString())

@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { FileText } from "lucide-react";
 import { EmptyState } from "@/components/empty-state";
@@ -11,11 +11,17 @@ import { recentOpensScope, rememberOpened } from "@/lib/recent-opens";
 import { useBack, usePageTitle } from "@/lib/nav-history";
 import { useLeagues } from "@/lib/use-leagues";
 import { useReportWorkspace } from "@/lib/use-report-workspace";
+import { deleteReport, renameReportPlaylist } from "@/lib/team-report";
+import { isReportClips } from "@/types/match";
+import { isLiveReport } from "@scoutable/shared/lib/scouting-reports-db";
+import { toast } from "sonner";
 
 /** What a link to a report may carry. Back is the page before (lib/nav-history.ts), else the Reports list. */
 export interface ReportPageState {
   /** Share again from the Reports list: the share sheet opens once the report is read. */
   share?: boolean;
+  /** A blank report, just made: its Title field takes the keyboard, to be named first. */
+  focusTitle?: boolean;
 }
 
 /** Where a report goes back to when nothing was before it. */
@@ -31,7 +37,8 @@ export function reportPath(playlistId: string): string {
  * page"): the report is a document of its own, reached from a team, the
  * Reports list, the search and its playlist, and Back returns there. The page
  * reads its playlist, plays and labels itself (use-report-workspace.ts); the
- * playlist editor is one click away (Edit clips).
+ * report that owns its clips edits them here (Add clips, Edit clip); one made
+ * on a playlist the coach keeps has that playlist one click away (Edit clips).
  */
 export function ReportPage() {
   const { playlistId = "" } = useParams();
@@ -53,6 +60,38 @@ export function ReportPage() {
   const editClips = useCallback(
     (reveal?: string) => navigate("/playlists", { state: { restore: { playlistId }, ...(reveal ? { reveal } : {}) } }),
     [navigate, playlistId],
+  );
+  // Add clips from the report itself: the sheet adds to the report's playlist through the page.
+  const { addClips: add, removeClips, ensureLabels, labelHandlers } = ws;
+  const addClips = useMemo(() => ({ add, remove: removeClips, ensureLabels, labelHandlers }), [add, removeClips, ensureLabels, labelHandlers]);
+  // Delete clip, in a report that owns its clips (one on a kept playlist never touches that playlist).
+  const { deleteClips, restoreClips } = ws;
+  const ownClips = !!ws.playlist && isReportClips(ws.playlist);
+  const clipDelete = useMemo(() => (ownClips ? { remove: deleteClips, restore: restoreClips } : undefined), [ownClips, deleteClips, restoreClips]);
+  // Delete report, from the toolbar's ⋯: then on to Reports, where it no longer is.
+  const myReport = ws.myReport;
+  const deleteThis = useCallback(async () => {
+    const pl = ws.playlist;
+    if (!pl) return;
+    await deleteReport({ playlistId: pl.id, ownClips: isReportClips(pl), liveReportId: isLiveReport(myReport) ? myReport!.id : null });
+    toast("Report deleted");
+    navigate("/reports", { replace: true });
+  }, [ws.playlist, myReport, navigate]);
+  // One name: an own report's playlist takes the title typed on the page (lib/team-report.ts).
+  const { setName } = ws;
+  const renamed = useCallback(
+    (name: string) => {
+      const pl = ws.playlist;
+      if (!pl || !isReportClips(pl) || !name.trim() || name.trim() === pl.name) return;
+      const before = pl.name;
+      setName(name.trim());
+      renameReportPlaylist(pl, name).catch((e) => {
+        console.error("[report] couldn't rename the report:", e);
+        setName(before);
+        toast.error("Couldn’t rename the report. Check your connection and try again.");
+      });
+    },
+    [ws.playlist, setName],
   );
   // Read once: a reload or Back to this page doesn't open the share sheet again.
   const clearShare = useCallback(() => navigate(location.pathname, { replace: true, state: { ...state, share: false } }), [navigate, location.pathname, state]);
@@ -116,6 +155,12 @@ export function ReportPage() {
         localVideoPath={ws.localVideoPath}
         autoOpenShare={!!state.share}
         onAutoShared={clearShare}
+        addClips={addClips}
+        patchClip={isReportClips(ws.playlist) ? ws.patchClip : undefined}
+        clipDelete={clipDelete}
+        onDeleteReport={deleteThis}
+        onRenamed={renamed}
+        focusTitle={!!state.focusTitle}
       />
     </Page>
   );

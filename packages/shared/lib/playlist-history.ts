@@ -113,6 +113,37 @@ export function itemsDiff(from: readonly PlaylistItem[], to: readonly PlaylistIt
 }
 
 /**
+ * Puts items taken out of a list back where they were (a deletion's Undo):
+ * each goes after the nearest item before it in `before` that is still
+ * there, else first. Items added since stay where they are; an item that is
+ * already back is not added twice.
+ */
+export function restoreItems(
+  current: readonly PlaylistItem[],
+  removed: readonly PlaylistItem[],
+  before: readonly PlaylistItem[],
+): PlaylistItem[] {
+  const out = [...current];
+  const present = new Set(out.map(itemKey));
+  const wanted = new Map(removed.map((i) => [itemKey(i), i]));
+  for (let at = 0; at < before.length; at++) {
+    const key = itemKey(before[at]);
+    const item = wanted.get(key);
+    if (!item || present.has(key)) continue;
+    let index = 0;
+    for (let back = at - 1; back >= 0; back--) {
+      const prev = itemKey(before[back]);
+      if (!present.has(prev)) continue;
+      index = out.findIndex((i) => itemKey(i) === prev) + 1;
+      break;
+    }
+    out.splice(index, 0, item);
+    present.add(key);
+  }
+  return out;
+}
+
+/**
  * Copied rows into a playlist at `index`: clips it already holds are skipped
  * (a clip is in a playlist once), cards are pasted as copies with new ids.
  * Pasted rows join no group, and a clip leaves its hosted file behind: the

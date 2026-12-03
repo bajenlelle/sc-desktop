@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PopUpButton } from "@/components/ui/pop-up-button";
+import { AddSectionItems, addableSections } from "@/components/report/add-section-items";
 import { StatsCardInspector } from "@/components/editor/stats-card-inspector";
 import { LabelChip } from "@/components/labels/LabelChip";
 import { useReportFrame } from "@/lib/report-frames";
@@ -24,13 +25,13 @@ import {
   REPORT_BLOCK_TEXT_LIMIT,
   REPORT_BLOCK_TITLE_MAX,
   REPORT_INTRO_LIMIT,
-  REPORT_MAX_CUSTOM_BLOCKS,
   REPORT_NOTE_LIMIT,
   REPORT_TITLE_MAX,
   TEAM_SECTION,
   blocksOf,
   canRemoveBlock,
   holdsClips,
+  holdsText,
   sectionLabel,
   type DraftSection,
   type Placement,
@@ -109,6 +110,8 @@ export interface ReportDocumentProps {
   onPlayClip: (key: string) => void;
   onStopClip: () => void;
   onTitle: (title: string) => void;
+  /** The Title field takes the keyboard when the page opens (a blank report). */
+  focusTitle?: boolean;
   onOpponent: (opponent: string) => void;
   onIntro: (intro: string) => void;
   onNote: (id: string, note: string) => void;
@@ -118,6 +121,8 @@ export interface ReportDocumentProps {
   onMoveClips: (keys: string[], to: Placement) => void;
   /** Edit clip: the clip in the Clips view. */
   onOpenClip: (key: string) => void;
+  /** Delete clip: out of the report's own clips, with an Undo. Undefined offers none (a report on a playlist the coach keeps). */
+  onDeleteClips?: (keys: string[]) => void;
   onRemoveSection: (id: string) => void;
   /** How they play and Their games as the report would show them now; null without a team or before its season is read. */
   season: ReportSeasonSnapshot | null;
@@ -130,6 +135,8 @@ export interface ReportDocumentProps {
   onMoveBlock: (id: string, dir: -1 | 1) => void;
   onRemoveBlock: (id: string) => void;
   onAddBlock: (kind: ReportBlockKind) => void;
+  /** + Add clips under a section's clips: the Add clips sheet, adding to that section. Undefined draws none (the editor's view). */
+  onAddClips?: (sectionId: Placement) => void;
 }
 
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
@@ -228,7 +235,8 @@ function ReportHeader({
   leftOut,
   onTitle,
   onOpponent,
-}: Pick<ReportDocumentProps, "draft" | "playlistName" | "defaultOpponent" | "onTitle" | "onOpponent"> & { players: number; clips: number; leftOut: number }) {
+  focusTitle,
+}: Pick<ReportDocumentProps, "draft" | "playlistName" | "defaultOpponent" | "onTitle" | "onOpponent" | "focusTitle"> & { players: number; clips: number; leftOut: number }) {
   const [title, setTitle] = useState(draft.title ?? "");
   const [opponent, setOpponent] = useState(draft.opponent ?? "");
   useEffect(() => setTitle(draft.title ?? ""), [draft.title]);
@@ -264,6 +272,8 @@ function ReportHeader({
       </div>
       <input
         aria-label="Title"
+        autoFocus={focusTitle}
+        onFocus={focusTitle ? (e) => e.currentTarget.select() : undefined}
         value={title}
         maxLength={REPORT_TITLE_MAX}
         placeholder={playlistName}
@@ -404,6 +414,7 @@ const ClipTileCard = memo(function ClipTileCard({
   onStop,
   onMove,
   onOpen,
+  onDelete,
 }: {
   clip: ViewClip;
   /** Where the clip sits now. */
@@ -426,6 +437,8 @@ const ClipTileCard = memo(function ClipTileCard({
   onStop: () => void;
   onMove: (to: Placement) => void;
   onOpen: () => void;
+  /** Delete clip; undefined offers none. */
+  onDelete?: () => void;
 }) {
   const { event, item } = clip;
   const when = `${periodLabel(event.period)} · ${formatGameClock(event.gameClockTime).replace(/^0/, "")}`;
@@ -538,15 +551,59 @@ const ClipTileCard = memo(function ClipTileCard({
           <DropdownMenuItem onSelect={() => onMove(LEFT_OUT)}>{count === 1 ? "Leave out of report" : `Leave ${count} clips out of report`}</DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={onOpen}>Edit clip</DropdownMenuItem>
+          {onDelete && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={onDelete} className="text-destructive focus:text-destructive">
+                {count === 1 ? "Delete clip" : `Delete ${count} clips`}
+              </DropdownMenuItem>
+            </>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
     </figure>
   );
 });
 
-function ClipGrid({ clips, here, targets, empty, props }: { clips: ViewClip[]; here: Placement; targets: { id: Placement; label: string }[]; empty: string; props: ReportDocumentProps }) {
-  if (clips.length === 0) return <p className="text-callout text-muted-foreground">{empty}</p>;
+/** + Add clips under a section's clips: quiet until hovered, as Add section is. */
+function AddClipsRow({ onAdd }: { onAdd: () => void }) {
   return (
+    <button
+      type="button"
+      onClick={onAdd}
+      className="-ml-2 flex h-8 items-center gap-2 self-start rounded-md px-2 text-callout text-muted-foreground outline-none transition-[background-color,color,transform] duration-100 hover:bg-fill-1 hover:text-foreground active:scale-[0.98] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection"
+    >
+      <Plus className="size-4" />
+      Add clips
+    </button>
+  );
+}
+
+function ClipGrid({
+  clips,
+  here,
+  targets,
+  empty,
+  props,
+}: {
+  clips: ViewClip[];
+  here: Placement;
+  targets: { id: Placement; label: string }[];
+  /** What an empty section says: [with Add clips, without it (the editor's view: drag here)]. */
+  empty: readonly [string, string];
+  props: ReportDocumentProps;
+}) {
+  const add = props.onAddClips ? <AddClipsRow onAdd={() => props.onAddClips!(here)} /> : null;
+  if (clips.length === 0) {
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-callout text-muted-foreground">{add ? empty[0] : empty[1]}</p>
+        {add}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
     <div className="grid grid-cols-1 gap-x-4 gap-y-6 min-[36rem]:grid-cols-2">
       {clips.map((clip) => {
         const ids = props.clipAssignments.get(clip.key);
@@ -573,9 +630,12 @@ function ClipGrid({ clips, here, targets, empty, props }: { clips: ViewClip[]; h
             onStop={props.onStopClip}
             onMove={(to) => props.onMoveClips(many ? [...props.selected] : [clip.key], to)}
             onOpen={() => props.onOpenClip(clip.key)}
+            onDelete={props.onDeleteClips ? () => props.onDeleteClips!(many ? [...props.selected] : [clip.key]) : undefined}
           />
         );
       })}
+    </div>
+    {add}
     </div>
   );
 }
@@ -645,7 +705,7 @@ function PlayerSection({ view, targets, props }: { view: ViewSection; targets: {
         clips={view.clips}
         here={section.id}
         targets={targets}
-        empty={`No clips of ${firstName(player.name)} yet. Add some in the playlist, or drag clips here in the side panel.`}
+        empty={[`No clips of ${firstName(player.name)} yet.`, `No clips of ${firstName(player.name)} yet. Add some in the playlist, or drag clips here in the side panel.`]}
         props={props}
       />
     </section>
@@ -659,11 +719,14 @@ const BLOCK_PLACEHOLDER: Partial<Record<ReportBlockKind, string>> = {
   custom: "Write anything players should know",
 };
 
-const BLOCK_EMPTY_CLIPS: Partial<Record<ReportBlockKind, string>> = {
-  keys: "Clips that show the keys go here. Drag one here in the side panel.",
-  actions: "Clips that aren't about one player show here. Drag one here in the side panel.",
-  custom: "Drag clips here in the side panel.",
+/** What a section with no clips says: with Add clips, and without it (the editor's view). */
+const BLOCK_EMPTY_CLIPS: Partial<Record<ReportBlockKind, readonly [string, string]>> = {
+  keys: ["Clips that show the keys go here.", "Clips that show the keys go here. Drag one here in the side panel."],
+  actions: ["Clips that aren't about one player show here.", "Clips that aren't about one player show here. Drag one here in the side panel."],
+  profile: ["Clips that show how they play go here.", "Clips that show how they play go here. Drag one here in the side panel."],
+  custom: ["No clips yet.", "Drag clips here in the side panel."],
 };
+const NO_EMPTY: readonly [string, string] = ["", ""];
 
 /**
  * A section's heading row and its menu, the same for every section: its
@@ -841,7 +904,7 @@ function BlockSection({
   const seasonLine = props.hasTeam ? "Reading the team's season…" : "Shows the team's season in a report started from a team.";
   return (
     <SectionFrame block={block} index={index} count={count} props={props} heading={block.kind === "custom" ? <TitleField block={block} props={props} /> : undefined}>
-      {holdsClips(block.kind) && (
+      {holdsText(block.kind) && (
         <GrowingText
           value={block.text ?? ""}
           onChange={(t) => props.onBlockText(block.id, t)}
@@ -855,22 +918,14 @@ function BlockSection({
       {block.kind === "profile" &&
         (props.season?.profile ? <ProfileView season={props.season.profile} /> : <p className="text-callout text-muted-foreground">{seasonLine}</p>)}
       {block.kind === "games" && (props.season?.games ? <GamesView rows={props.season.games} /> : <p className="text-callout text-muted-foreground">{seasonLine}</p>)}
-      {holdsClips(block.kind) && <ClipGrid clips={view.clips} here={block.id} targets={targets} empty={BLOCK_EMPTY_CLIPS[block.kind] ?? ""} props={props} />}
+      {holdsClips(block.kind) && <ClipGrid clips={view.clips} here={block.id} targets={targets} empty={BLOCK_EMPTY_CLIPS[block.kind] ?? NO_EMPTY} props={props} />}
     </SectionFrame>
   );
 }
 
-const ADDABLE: { kind: ReportBlockKind; label: string; hint: string }[] = [
-  { kind: "keys", label: "Keys", hint: "What every player should remember" },
-  { kind: "profile", label: "How they play", hint: "Their season numbers at both ends" },
-  { kind: "games", label: "Their games", hint: "Results and games to come" },
-];
-
 /** The quiet row at the end: the sections the report doesn't have, and one of the coach's own. */
 function AddSectionRow({ props }: { props: ReportDocumentProps }) {
-  const blocks = blocksOf(props.draft);
-  const missing = ADDABLE.filter((a) => !blocks.some((b) => b.kind === a.kind));
-  const canAddOwn = blocks.filter((b) => b.kind === "custom").length < REPORT_MAX_CUSTOM_BLOCKS;
+  const { missing, canAddOwn } = addableSections(props.draft);
   if (missing.length === 0 && !canAddOwn) return null;
   return (
     <DropdownMenu>
@@ -884,19 +939,7 @@ function AddSectionRow({ props }: { props: ReportDocumentProps }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
-        {missing.map((a) => (
-          <DropdownMenuItem key={a.kind} onSelect={() => props.onAddBlock(a.kind)} className="flex flex-col items-start gap-0">
-            <span>{a.label}</span>
-            <span className="text-caption text-muted-foreground">{a.hint}</span>
-          </DropdownMenuItem>
-        ))}
-        {missing.length > 0 && canAddOwn && <DropdownMenuSeparator />}
-        {canAddOwn && (
-          <DropdownMenuItem onSelect={() => props.onAddBlock("custom")} className="flex flex-col items-start gap-0">
-            <span>Your own section</span>
-            <span className="text-caption text-muted-foreground">A name, words and clips</span>
-          </DropdownMenuItem>
-        )}
+        <AddSectionItems draft={props.draft} onAddBlock={props.onAddBlock} />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -936,6 +979,7 @@ export function ReportDocument(props: ReportDocumentProps) {
         leftOut={props.leftOutCount}
         onTitle={props.onTitle}
         onOpponent={props.onOpponent}
+        focusTitle={props.focusTitle}
       />
       <>
           <GrowingText

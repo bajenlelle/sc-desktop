@@ -11,6 +11,7 @@ const FROM = "Scoutable <noreply@scoutable.se>";
 
 type TemplateId =
   | "playlist_shared"
+  | "playlists_shared"
   | "playlist_reminder"
   | "license_expiry"
   | "license_expired"
@@ -117,13 +118,14 @@ function wrapEmail(
 
           <!-- Header -->
           <tr>
-            <td style="background-color:#000408;padding:24px 40px 26px 40px;text-align:center;">
-              <!-- alt="" on purpose: the wordmark below already names the brand,
-                   so alt text would read "Scoutable SCOUTABLE" wherever images
-                   are blocked. Width/height attributes are for Outlook, which
-                   ignores CSS sizing on images. -->
-              <img src="${APP_URL}/email/logo-mark.png" width="40" height="36" alt="" style="display:block;width:40px;height:36px;margin:0 auto 10px auto;border:0;outline:none;text-decoration:none;">
-              <span style="font-family:'Barlow Condensed',Impact,'Arial Narrow',Arial,sans-serif;font-size:20px;font-weight:700;color:#ffffff;letter-spacing:3px;text-transform:uppercase;">SCOUTABLE</span>
+            <td style="background-color:#000408;padding:0;line-height:0;font-size:0;text-align:center;">
+              <!-- The whole header is one opaque image (mark + wordmark on #000408).
+                   Gmail's dark mode inverts the HTML colours but not images, so a
+                   dark cell with a light transparent mark turned into a white header
+                   with an invisible mark. Width/height attributes are for Outlook,
+                   which ignores CSS sizing on images; the alt styling shows when
+                   images are blocked. -->
+              <img src="${APP_URL}/email/header.png" width="540" height="120" alt="SCOUTABLE" style="display:block;width:100%;max-width:540px;height:auto;border:0;outline:none;text-decoration:none;font-family:'Barlow Condensed',Impact,'Arial Narrow',Arial,sans-serif;font-size:20px;font-weight:700;line-height:120px;color:#ffffff;letter-spacing:3px;text-align:center;">
             </td>
           </tr>
 
@@ -196,6 +198,44 @@ ${ctaButton(playlistUrl, "Watch Clips")}`,
           isDirect
             ? "You received this because your coach shared a playlist with you."
             : "You received this because you are a member of this team.",
+        ),
+      };
+    }
+
+    // Several playlists shared with one person within a few minutes, sent as
+    // one email by send_queued_share_notifications (20261203100000).
+    case "playlists_shared": {
+      const raw = data as unknown as Record<string, unknown>;
+      const count = Number(raw.count) || 0;
+      const names = Array.isArray(raw.playlist_names)
+        ? (raw.playlist_names as unknown[]).map(String)
+        : [];
+      const more = Math.max(0, count - names.length);
+      const sharerName = typeof raw.sharer_name === "string" ? raw.sharer_name : "";
+      const teamName = typeof raw.team_name === "string" ? raw.team_name : "";
+      const playlistUrl = d("playlist_url", appUrl + "/my-playlists");
+      const subject = sharerName
+        ? `${sharerName} shared ${count} playlists with ${teamName || "you"}`
+        : `${count} new playlists to watch`;
+      const list = names
+        .map((n) => `<li style="margin:0 0 6px 0;">${esc(n)}</li>`)
+        .join("");
+      return {
+        subject,
+        html: wrapEmail(
+          `${count} new playlists`,
+          `<h1 style="margin:0 0 12px 0;font-size:20px;font-weight:700;color:#111827;letter-spacing:-0.3px;">${count} new playlists for ${
+            teamName ? esc(teamName) : "you"
+          }</h1>
+<p style="margin:0 0 12px 0;font-size:14px;line-height:1.65;color:#6b7280;">
+  ${sharerName ? `<strong>${esc(sharerName)}</strong> shared` : "Shared with you"}:
+</p>
+<ul style="margin:0 0 ${more ? "8px" : "32px"} 0;padding-left:20px;font-size:14px;line-height:1.5;color:#111827;">${list}</ul>
+${more ? `<p style="margin:0 0 32px 0;font-size:14px;line-height:1.65;color:#6b7280;">and ${more} more.</p>` : ""}
+${ctaButton(playlistUrl, "Watch Clips")}`,
+          teamName
+            ? "You received this because you are a member of this team."
+            : "You received this because your coach shared playlists with you.",
         ),
       };
     }

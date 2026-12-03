@@ -45,6 +45,7 @@ describe("mergeReportList", () => {
       opens: 14,
       players: 0,
       changedAt: "2026-11-01T10:00:00Z",
+      ownClips: false,
     });
   });
 
@@ -110,14 +111,14 @@ describe("mergeReportList", () => {
     expect(byPlaylist["pl-ume"]).toMatchObject({ status: "draft", title: "Umeå away" });
   });
 
-  it("joins a shared report with its draft: the report's status and title, the draft's players", () => {
+  it("joins a shared report with its draft: the report's status, the draft's title (renamed since sharing) and players", () => {
     const [item] = mergeReportList(
       [report({ id: "r1", playlistId: "pl-aik", title: "AIK scouting" })],
       [draft({ playlistId: "pl-aik", title: "AIK (edited)", players: 5 })],
       playlists,
       NOW,
     );
-    expect(item).toMatchObject({ status: "live", title: "AIK scouting", players: 5 });
+    expect(item).toMatchObject({ status: "live", title: "AIK (edited)", players: 5 });
   });
 
   it("dates the change by whichever of the report and draft changed last", () => {
@@ -174,10 +175,24 @@ describe("filterReportList", () => {
     expect(filterReportList(items, "drafts", "").map((i) => i.playlistId)).toEqual(["pl-sod"]);
   });
 
+  it("names a shared report whose draft has no title by the shared title", () => {
+    const [item] = mergeReportList([report({ id: "r1", playlistId: "pl-aik", title: "AIK scouting" })], [draft({ playlistId: "pl-aik" })], playlists, NOW);
+    expect(item.title).toBe("AIK scouting");
+  });
+
   it("searches title and playlist name, ignoring case and accents", () => {
     expect(filterReportList(items, "all", "sodertalje").map((i) => i.playlistId)).toEqual(["pl-sod"]);
     expect(filterReportList(items, "all", "UMEA AWAY").map((i) => i.playlistId)).toEqual(["pl-ume"]);
     expect(filterReportList(items, "all", "scouting aik").map((i) => i.playlistId)).toEqual(["pl-aik"]);
+  });
+});
+
+describe("a report's own clips", () => {
+  it("lists a report that owns its clips from the start, before any draft, and says it owns them", () => {
+    const own = [...playlists, { id: "pl-own", name: "Djurgården · Sat 28 Nov", kind: "report" as const, createdAt: "2026-11-20T09:00:00Z" }];
+    const items = mergeReportList([], [], own, NOW);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ playlistId: "pl-own", title: "Djurgården · Sat 28 Nov", status: "draft", changedAt: "2026-11-20T09:00:00Z", ownClips: true });
   });
 });
 
@@ -193,6 +208,7 @@ describe("reportStatusLabel", () => {
     opens: 0,
     players: 0,
     changedAt: "2026-11-01T10:00:00Z",
+    ownClips: false,
   };
 
   it("says when a shared report expires, or that a kept one never does", () => {

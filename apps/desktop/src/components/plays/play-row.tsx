@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Check, Play, Plus, Tag } from "lucide-react";
+import { ArrowRightLeft, Check, Play, Plus, Tag } from "lucide-react";
 import { eventHue, eventLabel, formatGameClock, periodLabel, playClock, playerName, type EventHue } from "@scoutable/shared/lib/events";
 import { teamCode } from "@scoutable/shared/lib/play-row";
 import type { Label } from "@scoutable/shared/types/labels";
@@ -115,13 +115,14 @@ export const RowLabelButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes
   },
 );
 
-export type PlaylistSlotStatus = "none" | "in" | "added" | "empty";
+export type PlaylistSlotStatus = "none" | "in" | "added" | "elsewhere" | "empty";
 
 /**
  * Where a row says whether its play is in the target playlist: + to add it,
  * a ✓ that arrives in the accent and settles to grey after an add from this
  * view (a click takes it out again), a still ✓ for a play that was in before,
- * or nothing (the slot's room is kept, so nothing moves).
+ * ⇄ for a play in another part of the target (a report's other section: a
+ * click moves it here), or nothing (the slot's room is kept, so nothing moves).
  */
 export function RowPlaylistSlot({
   status,
@@ -129,12 +130,15 @@ export function RowPlaylistSlot({
   onAdd,
   onRemove,
   visible = false,
+  where,
 }: {
   status: PlaylistSlotStatus;
   targetName: string | null;
   onAdd?: (anchor: HTMLElement) => void;
   onRemove?: () => void;
   visible?: boolean;
+  /** "elsewhere": the part of the target the play sits in now ("Keys"); a click moves it to `targetName`. */
+  where?: string;
 }) {
   const target = targetName ?? "the playlist";
   if (status === "none") {
@@ -154,6 +158,16 @@ export function RowPlaylistSlot({
           <motion.span initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={springs.snappy} className="flex">
             <Check className="stroke-[2.5]" />
           </motion.span>
+        </button>
+      </RowTip>
+    );
+  }
+  if (status === "elsewhere") {
+    const label = `In ${where ?? "another section"}. Move to ${target}`;
+    return (
+      <RowTip label={label} keyHint="A">
+        <button type="button" aria-label={label} className={iconButton} onClick={(e) => onAdd?.(e.currentTarget)}>
+          <ArrowRightLeft />
         </button>
       </RowTip>
     );
@@ -203,6 +217,10 @@ export interface PlayRowCellsProps {
   marks?: ReactNode;
   /** The row's two actions (label, and the playlist slot or Remove). */
   actions: ReactNode;
+  /** What happened, in the list's own words (a highlight's "Steal and score"); the event's own name otherwise. */
+  what?: string;
+  /** Whose play: false leaves the name out (a player's own highlights, every play theirs) and gives "what" the room. */
+  showWho?: boolean;
 }
 
 const cell = "relative z-10";
@@ -238,13 +256,13 @@ function RowCheck({ on, onToggle, className }: { on: boolean; onToggle: (shift: 
   );
 }
 
-export function PlayRowCells({ event: e, clock, now, strong, team, labels, context, score, dim = false, lead, pill, marks, check, actions }: PlayRowCellsProps) {
+export function PlayRowCells({ event: e, clock, now, strong, team, labels, context, score, dim = false, lead, pill, marks, check, actions, what: whatText, showWho = true }: PlayRowCellsProps) {
   const faded = dim && "opacity-55";
   const clockText = clock === "with-period" ? playClock(e) : e.gameClockTime ? formatGameClock(e.gameClockTime) : periodLabel(e.period);
   const who = e.player ? `${e.player.pno ? `#${e.player.pno} ` : ""}${playerName(e)}` : (e.eventTeam?.teamName ?? "");
   const shown = labels.slice(0, 2);
   const more = labels.slice(2);
-  const what = eventLabel(e);
+  const what = whatText ?? eventLabel(e);
   return (
     <>
       {lead}
@@ -273,12 +291,12 @@ export function PlayRowCells({ event: e, clock, now, strong, team, labels, conte
       )}
       {pill && <span className={cn(cell, "shrink-0")}>{pill}</span>}
       {/* What happened is the one thing a row must keep: in a narrow list the score goes first, then the team. */}
-      <span className={cn(cell, "flex w-24 shrink-0 items-center gap-1.5 @max-[370px]/row:w-20", faded)} title={what}>
+      <span className={cn(cell, "flex items-center gap-1.5", showWho ? "w-24 shrink-0 @max-[370px]/row:w-20" : "min-w-0 flex-1", faded)} title={what}>
         <EventDot event={e} />
-        <span className="truncate text-muted-foreground">{what}</span>
+        <span className={cn("truncate", showWho ? "text-muted-foreground" : strong && "font-medium")}>{what}</span>
       </span>
-      <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5", faded)}>
-        <span className={cn("min-w-0 truncate", strong && "font-medium")}>{who}</span>
+      <span className={cn(cell, "flex min-w-0 items-center gap-1.5", showWho ? "flex-1" : "shrink-0", faded)}>
+        {showWho && <span className={cn("min-w-0 truncate", strong && "font-medium")}>{who}</span>}
         {shown.map((l) => (
           <LabelChip key={l.id} label={l} variant="quiet" />
         ))}

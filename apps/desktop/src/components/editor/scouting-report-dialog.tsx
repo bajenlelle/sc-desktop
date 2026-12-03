@@ -12,6 +12,7 @@ import { ProgressBar } from "@/components/ui/progress-bar";
 import { trackEvent } from "@/lib/analytics";
 import { fadeVariants, springs } from "@/lib/motion";
 import { reportBaseUrl, type GenerateOutcome, type ReportProgress } from "@/lib/scouting-report";
+import { changedSinceSharing } from "@scoutable/shared/lib/scouting-report";
 import {
   ScoutingReportError,
   getScoutingReportShareLimit,
@@ -96,6 +97,7 @@ export function ScoutingReportDialog({
   onClose,
   summary,
   contentKey,
+  title,
   existing,
   onExistingChange,
   onOtherReportStopped,
@@ -109,6 +111,8 @@ export function ScoutingReportDialog({
   summary: ReportSummary;
   /** What the report says as a hash, to tell whether a published report is up to date. */
   contentKey: string;
+  /** The report's title now: a rename since sharing is a change too (the content key leaves the title out). */
+  title: string;
   /** The playlist's report that is not switched off, if any. */
   existing: MyScoutingReport | null;
   /** Called after a run or a stop, so the page reads the playlist's report again. */
@@ -297,7 +301,7 @@ export function ScoutingReportDialog({
 
   const { empty } = summary;
   const working = phase.kind === "working";
-  const stale = isLive(existing) && existing.contentKey !== contentKey;
+  const stale = isLive(existing) && changedSinceSharing(existing, { contentKey, title });
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) close(); }}>
@@ -453,7 +457,7 @@ export function ScoutingReportDialog({
                           )}
                           {stale && (
                             <p className="rounded-window bg-warning/12 px-3 py-2 text-center text-callout text-foreground">
-                              You changed the playlist after sharing. Update the report to publish the changes.
+                              You changed the report after sharing. Update it to publish the changes.
                             </p>
                           )}
                           <div className="flex items-center gap-1">

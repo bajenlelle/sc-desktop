@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { GO_PAGES, goKeyOrder, historyKeyFor, isBrowserShortcut, menuIdForChord, sidebarPages, type KeyChord } from "../menu-shortcuts";
+import {
+  GO_PAGES,
+  goKeyOrder,
+  hiddenPages,
+  historyKeyFor,
+  isBrowserShortcut,
+  menuIdForChord,
+  sidebarLayout,
+  sidebarPages,
+  storedHidden,
+  type KeyChord,
+} from "../menu-shortcuts";
 
 const chord = (key: string, mods: Partial<KeyChord> = {}): KeyChord => ({
   key,
@@ -27,7 +38,8 @@ describe("menuIdForChord", () => {
       ["3", "go-my-playlists"],
       ["4", "go-library"],
       ["5", "go-teams"],
-      ["6", "go-organization"],
+      ["6", "go-highlights"],
+      ["7", "go-organization"],
       ["w", "close-tab"],
       ["t", "new-game-tab"],
       ["k", "search"],
@@ -107,29 +119,40 @@ describe("isBrowserShortcut", () => {
 });
 
 const coachInClub = { staff: true, personal: false };
-const coachAlone = { staff: true, personal: true };
+const coachAlone = { staff: true, personal: true, highlights: true };
+const coachAloneNoHighlights = { staff: true, personal: true };
 const playerInClub = { staff: false, personal: false };
 
 describe("sidebarPages", () => {
   it("is every page for a coach in a club, in the sidebar's order", () => {
     expect(sidebarPages(coachInClub)).toEqual(["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams"]);
-    expect(sidebarPages(coachInClub)).toEqual([...GO_PAGES]);
   });
 
-  it("has no shared playlists in a personal space", () => {
-    expect(sidebarPages(coachAlone)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams"]);
+  it("has no shared playlists in a personal space, and Highlights last", () => {
+    expect(sidebarPages(coachAlone)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams", "go-highlights"]);
+  });
+
+  it("has no Highlights row in a personal space while the page isn't released", () => {
+    expect(sidebarPages(coachAloneNoHighlights)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams"]);
+    expect(goKeyOrder(coachAloneNoHighlights).slice(0, 4)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams"]);
   });
 
   it("is only their playlists for a player in a club: no Teams row", () => {
     expect(sidebarPages(playerInClub)).toEqual(["go-my-playlists"]);
+    // Not even Highlights: a club's highlights are its staff's.
+    expect(sidebarPages({ ...playerInClub, highlights: true })).toEqual(["go-my-playlists"]);
+  });
+
+  it("has Highlights for a club's staff once the page is released", () => {
+    expect(sidebarPages({ ...coachInClub, highlights: true })).toEqual(["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams", "go-highlights"]);
   });
 });
 
 describe("goKeyOrder", () => {
   it("gives the rows shown the first keys in the sidebar's order, and the pages not shown the keys after them", () => {
-    expect(goKeyOrder(coachInClub)).toEqual(["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams"]);
-    expect(goKeyOrder(coachAlone)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams", "go-my-playlists"]);
-    expect(goKeyOrder(playerInClub)).toEqual(["go-my-playlists", "go-playlists", "go-reports", "go-library", "go-teams"]);
+    expect(goKeyOrder(coachInClub)).toEqual(["go-playlists", "go-reports", "go-my-playlists", "go-library", "go-teams", "go-highlights"]);
+    expect(goKeyOrder(coachAlone)).toEqual(["go-playlists", "go-reports", "go-library", "go-teams", "go-highlights", "go-my-playlists"]);
+    expect(goKeyOrder(playerInClub)).toEqual(["go-my-playlists", "go-playlists", "go-reports", "go-library", "go-teams", "go-highlights"]);
   });
 
   it("always holds every page once, so each keeps a key of its own", () => {
@@ -139,8 +162,62 @@ describe("goKeyOrder", () => {
   });
 });
 
+describe("hiddenPages", () => {
+  it("keeps Reports and Teams under More for a player who never edited the sidebar", () => {
+    expect(hiddenPages(null, "player")).toEqual(["go-reports", "go-teams"]);
+    expect(hiddenPages(undefined, "player")).toEqual(["go-reports", "go-teams"]);
+  });
+
+  it("hides nothing for a coach or an account from before the signup question", () => {
+    expect(hiddenPages(null, "coach")).toEqual([]);
+    expect(hiddenPages(null, null)).toEqual([]);
+  });
+
+  it("follows the person's own choice once made, even an empty one, over their role", () => {
+    expect(hiddenPages([], "player")).toEqual([]);
+    expect(hiddenPages(["teams"], "player")).toEqual(["go-teams"]);
+    expect(hiddenPages(["library", "reports"], "coach")).toEqual(["go-reports", "go-library"]);
+  });
+
+  it("leaves out ids it doesn't know, and never hides Playlists", () => {
+    expect(hiddenPages(["playlists", "someday", "teams"], "coach")).toEqual(["go-teams"]);
+  });
+
+  it("stores the pages back as the ids it reads, in the sidebar's order", () => {
+    expect(storedHidden(["go-teams", "go-reports", "go-playlists"])).toEqual(["reports", "teams"]);
+    expect(hiddenPages(storedHidden(["go-teams", "go-library"]), "player")).toEqual(["go-library", "go-teams"]);
+  });
+});
+
+describe("sidebarLayout", () => {
+  const player = { ...coachAloneNoHighlights, hidden: hiddenPages(null, "player") };
+
+  it("shows a player Playlists and Games, with Reports and Teams under More", () => {
+    expect(sidebarLayout(player)).toEqual({ rows: ["go-playlists", "go-library"], more: ["go-reports", "go-teams"] });
+  });
+
+  it("has nothing under More when nothing is hidden", () => {
+    expect(sidebarLayout(coachInClub).more).toEqual([]);
+  });
+
+  it("puts under More only pages the space offers", () => {
+    // A club player has one page; what their personal space hides doesn't reach it.
+    expect(sidebarLayout({ ...playerInClub, hidden: ["go-reports", "go-teams"] })).toEqual({ rows: ["go-my-playlists"], more: [] });
+  });
+
+  it("can't hide Playlists or the club's shared playlists", () => {
+    expect(sidebarLayout({ ...coachInClub, hidden: ["go-playlists", "go-my-playlists"] }).rows).toEqual(sidebarPages(coachInClub));
+  });
+
+  it("gives the pages under More the keys right after the rows", () => {
+    expect(goKeyOrder(player).slice(0, 4)).toEqual(["go-playlists", "go-library", "go-reports", "go-teams"]);
+    expect(menuIdForChord(chord("3", { ctrlKey: true }), goKeyOrder(player))).toBe("go-reports");
+    expect([...goKeyOrder(player)].sort()).toEqual([...GO_PAGES].sort());
+  });
+});
+
 describe("menuIdForChord with the rows a sidebar shows", () => {
-  const press = (key: string, who: { staff: boolean; personal: boolean }) => menuIdForChord(chord(key, { ctrlKey: true }), goKeyOrder(who));
+  const press = (key: string, who: { staff: boolean; personal: boolean; highlights?: boolean }) => menuIdForChord(chord(key, { ctrlKey: true }), goKeyOrder(who));
 
   it("opens the nth row: the Library is the third in a personal space and the fourth in a club", () => {
     expect(press("3", coachAlone)).toBe("go-library");
@@ -157,12 +234,17 @@ describe("menuIdForChord with the rows a sidebar shows", () => {
     expect(press("4", coachAlone)).toBe("go-teams");
   });
 
+  it("opens Highlights with the fifth key in a personal space, and leaves it off in a club", () => {
+    expect(press("5", coachAlone)).toBe("go-highlights");
+    expect(sidebarPages(coachInClub)).not.toContain("go-highlights");
+  });
+
   it("opens Playlists with the first key, for a coach in a club or on their own", () => {
     expect(press("1", coachInClub)).toBe("go-playlists");
     expect(press("1", coachAlone)).toBe("go-playlists");
   });
 
-  it("keeps Organization on 6, after the rows, whatever they are", () => {
-    for (const who of [coachInClub, coachAlone, playerInClub]) expect(press("6", who)).toBe("go-organization");
+  it("keeps Organization on 7, after the rows, whatever they are", () => {
+    for (const who of [coachInClub, coachAlone, playerInClub]) expect(press("7", who)).toBe("go-organization");
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { invoke } from "@tauri-apps/api/core";
+import { resourceDir } from "@tauri-apps/api/path";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Loader2, X } from "lucide-react";
 import {
@@ -18,6 +19,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Sentry } from "@/lib/sentry";
 import { cn } from "@/lib/utils";
 import { shortError } from "@scoutable/shared/lib/update-outcome";
+import { isReadOnlyInstallError, MOVE_TO_APPLICATIONS, updateLocationProblem } from "@scoutable/shared/lib/update-location";
+import { IS_MACOS } from "@/lib/platform";
 import {
   clearPendingUpdate,
   markUpdatePending,
@@ -40,6 +43,11 @@ interface UpdateState {
   status: UpdateStatus;
   error: string | null;
   progress: DownloadProgress;
+  /**
+   * The app runs where it can't replace itself (opened from Downloads or its disk image, lib/update-location):
+   * the card asks for a move to Applications instead of offering an install that can only fail.
+   */
+  blocked: boolean;
 }
 
 let state: UpdateState = {
@@ -47,7 +55,18 @@ let state: UpdateState = {
   status: "idle",
   error: null,
   progress: INITIAL_DOWNLOAD_PROGRESS,
+  blocked: false,
 };
+
+/** Where this app runs, read once: on a Mac, whether it is a read-only copy (lib/update-location). */
+let locationRead: Promise<boolean> | null = null;
+function appIsReadOnly(): Promise<boolean> {
+  if (!IS_MACOS) return Promise.resolve(false);
+  locationRead ??= resourceDir()
+    .then((dir) => updateLocationProblem(dir) !== null)
+    .catch(() => false);
+  return locationRead;
+}
 const listeners = new Set<() => void>();
 // Re-entrancy guard that can't go stale like render-captured status can
 // (a same-frame double click would otherwise start two downloads).
@@ -119,13 +138,16 @@ export async function installUpdate() {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error("Update failed:", msg);
-    Sentry.captureException(e);
+    // The app sits somewhere read-only (opened from Downloads or its disk image): the card says to move it, and
+    // it is the coach's setup, not a fault to report. Anything else goes to Sentry.
+    const readOnly = isReadOnlyInstallError(msg);
+    if (!readOnly) Sentry.captureException(e);
     // A failed relaunch leaves the new app in place: keep the note, so the
     // start the coach does by hand still reports the install.
     if (stage !== "relaunch") clearPendingUpdate();
     trackUpdate("update_install_failed", { version: update.version, stage, error: shortError(e) });
     void invoke("resume_exports").catch(() => {});
-    setState({ status: "error", error: msg });
+    setState(readOnly ? { status: "idle", error: null, blocked: true } : { status: "error", error: msg });
     busy = false; // allow "Try again"
   }
 }
@@ -142,15 +164,17 @@ export function dismissUpdate() {
   }
   // Release the Rust-side updater resource, not just the JS handle.
   state.update?.close().catch(() => {});
-  setState({ update: null, status: "idle", error: null });
+  setState({ update: null, status: "idle", error: null, blocked: false });
 }
 
 /** Shows a found update in the card, releasing the one it replaces. */
 function showUpdate(update: Update, via: UpdateCheckVia) {
-  // One offer per version the card shows: asking again while it is up isn't a new one.
-  if (state.update?.version !== update.version) trackUpdate("update_offered", { version: update.version, via });
-  if (state.update && state.update !== update) state.update.close().catch(() => {});
-  setState({ update, status: "idle", error: null });
+  void appIsReadOnly().then((blocked) => {
+    // One offer per version the card shows: asking again while it is up isn't a new one.
+    if (state.update?.version !== update.version) trackUpdate("update_offered", { version: update.version, via, blocked });
+    if (state.update && state.update !== update) state.update.close().catch(() => {});
+    setState({ update, status: "idle", error: null, blocked });
+  });
 }
 
 /**
@@ -243,7 +267,7 @@ function ReleaseNotes({ lines, version }: { lines: ReleaseNoteLine[]; version: s
 
 /** The sidebar's update notice. */
 export function UpdateCard() {
-  const { update, status, error, progress } = useUpdateState();
+  const { update, status, error, progress, blocked } = useUpdateState();
   if (!update) return null;
   const idle = status === "idle" || status === "error";
   return (
@@ -298,7 +322,8 @@ export function UpdateCard() {
           <p className="mt-1 text-subheadline nums text-muted-foreground">{downloadProgressLabel(progress)}</p>
         </>
       )}
-      {idle && (
+      {idle && blocked && <p className="mt-2 text-callout text-foreground">{MOVE_TO_APPLICATIONS}</p>}
+      {idle && !blocked && (
         <Button size="xs" className="mt-2 w-full" onClick={() => void installUpdate()}>
           {status === "error" ? "Try again" : "Install and restart"}
         </Button>

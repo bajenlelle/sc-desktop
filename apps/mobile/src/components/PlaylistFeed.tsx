@@ -1,19 +1,20 @@
 /**
  * What was shared with me (the player's My playlists, a coach's Shared with
- * me), as Claude's Cowork list: grouped by when it was shared (This week,
- * Last week, then by month), newest first, so this week's scouting is what
- * a player sees first. Each row: a status glyph in front (an empty ring for
- * new, a part ring for started, a check for watched), the team above the
- * name once the feed mixes teams, the name, one quiet line (who, how much,
- * when), and a primary dot at the end while new. Rows sit on the page with
- * no cards or dividers. A started playlist resumes where it stopped; the
- * screen's floating pill does the same for the one to watch next. Filters
- * and sort live in the title bar's pop-up menu; this component only reads
- * them. Renders inside the screen's scroll view.
+ * me), as a music app's library: grouped by when it was shared (This week,
+ * Last week, then by month, the titles in the watch screen's condensed
+ * type), newest first, so this week's scouting is what a player sees first.
+ * Each row: the playlist's cover (its team's colour and code, the colour the
+ * watch screen wears for it), the team above the name once the feed mixes
+ * teams, the name, one quiet line (who, how much, when), a thin progress bar
+ * while started, and a primary dot while new (a check once watched). Rows
+ * sit on the page with no cards or dividers. A started playlist resumes
+ * where it stopped; the screen's Up next card does the same for the one to
+ * watch next. The watch filter is the screen's chips, team and coach its
+ * pop-up menu; this component only reads them. Renders inside the screen's
+ * scroll view.
  */
 import { useMemo } from "react";
 import { View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
 import {
   feedHasSeveralSources,
   feedSourceLabel,
@@ -26,10 +27,13 @@ import {
   type WatchState,
 } from "@scoutable/shared/lib/playlist-feed";
 import { shareTimeSections } from "@scoutable/shared/lib/share-time";
-import { relativeTime } from "@/lib/format";
+import type { PlaylistCover } from "@scoutable/shared/lib/playlist-cover";
+import { initials, relativeTime } from "@/lib/format";
+import { displayStyle } from "@/lib/fonts";
 import { useLargeText } from "@/lib/a11y";
 import { useThemeColors } from "@/lib/theme-context";
 import { cn } from "@/lib/cn";
+import { CoverArt } from "@/components/feed/CoverArt";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Icon } from "@/components/ui/Icon";
 import { Dot, TextButton } from "@/components/ui/Row";
@@ -46,7 +50,7 @@ export interface FeedFilters {
 
 export const NO_FEED_FILTERS: FeedFilters = { watch: "all", source: "all", sharer: "all" };
 
-const GLYPH = 18;
+const COVER = 52;
 
 function clipsLabel(n: number): string {
   return `${n} clip${n === 1 ? "" : "s"}`;
@@ -59,38 +63,26 @@ function metaLine(p: FeedPlaylist, state: WatchState): string {
   return [state === "new" ? "New" : null, who, clipsLabel(p.clipCount), relativeTime(p.sharedAt)].filter(Boolean).join(" · ");
 }
 
-/** The row's state at a glance: an empty ring, a ring filling up, a check. Decorative; the words say it too. */
-function StatusGlyph({ state, progress }: { state: WatchState; progress: number }) {
+/** How far a started playlist is watched, as a thin bar under its row (a music app's podcast progress). */
+function ProgressBar({ value }: { value: number }) {
   const colors = useThemeColors();
-  if (state === "watched") return <Icon name="checkCircle" size={GLYPH} color={colors.mutedForeground} />;
-  const r = (GLYPH - 2) / 2;
-  const c = 2 * Math.PI * r;
   return (
-    <Svg width={GLYPH} height={GLYPH} style={{ transform: [{ rotate: "-90deg" }] }}>
-      <Circle cx={GLYPH / 2} cy={GLYPH / 2} r={r} stroke={state === "new" ? colors.mutedForeground : colors.fill3} strokeWidth={1.75} fill="none" />
-      {state === "progress" ? (
-        <Circle
-          cx={GLYPH / 2}
-          cy={GLYPH / 2}
-          r={r}
-          stroke={colors.primary}
-          strokeWidth={2}
-          fill="none"
-          strokeLinecap="round"
-          strokeDasharray={`${Math.max(0.06, progress) * c} ${c}`}
-        />
-      ) : null}
-    </Svg>
+    <View style={{ height: 3, borderRadius: 2, backgroundColor: colors.fill2, overflow: "hidden", marginTop: 6 }}>
+      <View style={{ width: `${Math.round(Math.max(0.04, Math.min(1, value)) * 100)}%`, height: "100%", backgroundColor: colors.primary }} />
+    </View>
   );
 }
 
 function FeedRow({
   playlist,
+  cover,
   showSource,
   onOpen,
   onResume,
 }: {
   playlist: FeedPlaylist;
+  /** The playlist's cover (lib/playlist-cover.ts); a plain tint while its games load. */
+  cover: PlaylistCover | undefined;
   /** The team above the name, once the feed mixes teams (feedHasSeveralSources). */
   showSource: boolean;
   onOpen: () => void;
@@ -110,11 +102,15 @@ function FeedRow({
       accessibilityHint={state === "progress" ? "Resumes where you stopped" : undefined}
       // A started playlist goes on from where the player stopped.
       onPress={state === "progress" ? onResume : onOpen}
-      className={({ pressed }) => cn("flex-row items-start gap-3.5 px-4 py-3", pressed && "bg-fill-1")}
+      className={({ pressed }) => cn("flex-row items-center gap-3.5 px-4 py-2.5", pressed && "bg-fill-1")}
     >
-      <View style={{ marginTop: source ? 20 : 2 }}>
-        <StatusGlyph state={state} progress={progress} />
-      </View>
+      <CoverArt
+        tint={cover?.tint ?? colors.fill2}
+        label={cover?.code ?? initials(playlist.name)}
+        labelSize={17}
+        radius={8}
+        style={[{ width: COVER, height: COVER }, state === "watched" ? { opacity: 0.6 } : null]}
+      />
       <View className="min-w-0 flex-1">
         {source ? (
           <Text variant="footnote" numberOfLines={large ? 2 : 1} className="text-muted-foreground">
@@ -125,18 +121,55 @@ function FeedRow({
         <Text variant="subheadline" nums numberOfLines={large ? undefined : 1} className="mt-0.5 text-muted-foreground">
           {meta}
         </Text>
+        {state === "progress" ? <ProgressBar value={progress} /> : null}
       </View>
       {state === "new" ? (
-        <View style={{ marginTop: source ? 25 : 7 }}>
-          <Dot color={colors.primary} />
-        </View>
+        <Dot color={colors.primary} />
+      ) : state === "watched" ? (
+        <Icon name="check" size={16} color={colors.mutedForeground} />
       ) : null}
     </Tappable>
   );
 }
 
+/**
+ * The empty feed: a dimmed sample cover in the player's team colour, so the
+ * first visit shows what will arrive rather than a grey icon.
+ */
+function EmptyFeed({ tint, body }: { tint: string | null; body?: string }) {
+  const colors = useThemeColors();
+  return (
+    <View className="gap-4 px-4 pt-4">
+      <View style={{ opacity: 0.55 }}>
+        <CoverArt
+          tint={tint ?? colors.fill3}
+          label="Your first playlist"
+          labelSize={34}
+          radius={14}
+          codes={[
+            { label: "3PT", n: 1 },
+            { label: "STL", n: 1 },
+            { label: "BLK", n: 1 },
+          ]}
+          style={{ height: 150, borderWidth: 1.5, borderStyle: "dashed", borderColor: "rgba(255,255,255,0.3)" }}
+        />
+      </View>
+      <View className="items-center gap-1 px-4">
+        <Text variant="headline" className="text-center">
+          {body ? "No playlists yet" : "Your coach's clips land here"}
+        </Text>
+        <Text variant="subheadline" className="text-center text-muted-foreground">
+          {body ?? "After a game, your coach sends the plays to watch. They show up here."}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
 export function PlaylistFeed({
   playlists,
+  covers,
+  emptyTint,
   query,
   filters,
   onClearFilters,
@@ -145,6 +178,10 @@ export function PlaylistFeed({
   emptyCopy,
 }: {
   playlists: FeedPlaylist[];
+  /** Each playlist's cover, by id (lib/playlist-cover.ts). */
+  covers: ReadonlyMap<string, PlaylistCover>;
+  /** The player's team colour, for the empty feed's sample cover. */
+  emptyTint: string | null;
   /** From the search capsule. */
   query: string;
   filters: FeedFilters;
@@ -163,15 +200,7 @@ export function PlaylistFeed({
   // Over every playlist, not the filtered view, so labels don't come and go with a filter.
   const showSource = useMemo(() => feedHasSeveralSources(playlists), [playlists]);
 
-  if (playlists.length === 0) {
-    return (
-      <EmptyState
-        icon="playlists"
-        title="No playlists yet"
-        body={emptyCopy ?? "When your coach shares clips with you, they show up here."}
-      />
-    );
-  }
+  if (playlists.length === 0) return <EmptyFeed tint={emptyTint} body={emptyCopy} />;
 
   if (visible.length === 0) {
     return (
@@ -187,11 +216,16 @@ export function PlaylistFeed({
     <View>
       {sections.map((s, i) => (
         <View key={s.key}>
-          <Text variant="subheadline" accessibilityRole="header" className={cn("px-4 pb-1 text-muted-foreground", i === 0 ? "pt-2" : "pt-6")}>
+          <Text
+            accessibilityRole="header"
+            maxFontSizeMultiplier={1.4}
+            className={cn("px-4 pb-1.5 text-muted-foreground", i === 0 ? "pt-2" : "pt-6")}
+            style={[displayStyle(700), { fontSize: 17, letterSpacing: 0.8, textTransform: "uppercase" }]}
+          >
             {s.title}
           </Text>
           {s.items.map((p) => (
-            <FeedRow key={p.id} playlist={p} showSource={showSource} onOpen={() => onOpen(p.id)} onResume={() => onResume(p.id)} />
+            <FeedRow key={p.id} playlist={p} cover={covers.get(p.id)} showSource={showSource} onOpen={() => onOpen(p.id)} onResume={() => onResume(p.id)} />
           ))}
         </View>
       ))}

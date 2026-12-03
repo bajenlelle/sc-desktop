@@ -8,6 +8,7 @@ import {
   pasteIndexAfter,
   pasteItems,
   recordEdit,
+  restoreItems,
   takeRedo,
   takeUndo,
   type ItemsEdit,
@@ -152,5 +153,33 @@ describe("pasteIndexAfter", () => {
   it("pastes at the end with no focused row, or one that is gone", () => {
     expect(pasteIndexAfter([clip(1)], null)).toBe(1);
     expect(pasteIndexAfter([clip(1)], "m1:9")).toBe(1);
+  });
+});
+
+describe("restoreItems", () => {
+  it("puts deleted items back where they were, with their edits", () => {
+    const before = [clip(1), clip(2, { note: "box out" }), clip(3), clip(4, { preRollOffset: -2 })];
+    const now = [clip(1), clip(3)];
+    const back = restoreItems(now, [before[1], before[3]], before);
+    expect(keys(back)).toEqual(["m1:1", "m1:2", "m1:3", "m1:4"]);
+    expect(back[1]).toEqual(before[1]);
+    expect(back[3]).toEqual(before[3]);
+  });
+
+  it("puts an item that was first back first, and keeps items added since in place", () => {
+    const before = [clip(1), clip(2), card("a")];
+    const now = [clip(2), clip(9), card("a")];
+    expect(keys(restoreItems(now, [clip(1)], before))).toEqual(["m1:1", "m1:2", "m1:9", "text:a"]);
+  });
+
+  it("restores a run of neighbours in order, behind a neighbour that went too", () => {
+    const before = [clip(1), clip(2), clip(3), clip(4)];
+    const now = [clip(1), clip(4)];
+    expect(keys(restoreItems(now, [clip(3), clip(2)], before))).toEqual(["m1:1", "m1:2", "m1:3", "m1:4"]);
+  });
+
+  it("doesn't add an item that is already back", () => {
+    const before = [clip(1), clip(2)];
+    expect(keys(restoreItems(before, [clip(2)], before))).toEqual(["m1:1", "m1:2"]);
   });
 });

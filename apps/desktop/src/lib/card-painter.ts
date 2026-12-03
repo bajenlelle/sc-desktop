@@ -61,7 +61,8 @@ import type { PlaylistTextCard } from "@/types/match";
 /** What a card is drawn from: its text, or its stats spec when it has one. */
 export type CardSource = Pick<PlaylistTextCard, "text" | "card">;
 
-const FAMILY = "Scoutable Card";
+/** The bundled Roboto, as every painter draws it (loadCardFonts). */
+export const FAMILY = "Scoutable Card";
 
 let fontsLoading: Promise<void> | null = null;
 
@@ -280,6 +281,7 @@ export function paintClipDrawing(
   cropCx?: number,
   canvas = document.createElement("canvas"),
   clock: DrawingClock = DRAWING_AT_REST,
+  zoom?: DrawingZoom,
 ): HTMLCanvasElement {
   const frame = CARD_SIZE[aspect];
   canvas.width = frame.width;
@@ -290,6 +292,11 @@ export function paintClipDrawing(
   const place = (p: DrawingPoint) => (cropCx === undefined ? p : toCropFrame(p, cropCx));
   const placed = shapes.map((s) => mapPoints(s, place));
   const m = drawingMetrics(frame);
+  // A highlight zoomed in where the frame is held: the drawing enlarged around the same point as the picture
+  // (highlight-zoom.ts), as the preview's transform enlarges both together. The dimming still covers the whole frame.
+  const zoomed = () => {
+    if (zoom && zoom.z !== 1) ctx.setTransform(zoom.z, 0, 0, zoom.z, -zoom.ox * frame.width, -zoom.oy * frame.height);
+  };
 
   // The dimming, then each spotlight's soft hole cut out of it: overlapping holes stay holes.
   const spots = placed.filter((s): s is Extract<DrawingShape, { kind: "spotlight" }> => s.kind === "spotlight" && s.look !== "ring");
@@ -300,6 +307,7 @@ export function paintClipDrawing(
     ctx.fillStyle = SPOTLIGHT_DIM;
     ctx.fillRect(0, 0, frame.width, frame.height);
     ctx.globalCompositeOperation = "destination-out";
+    zoomed();
     for (const s of spots) {
       // The first comes with the dimming; a later one opens in it.
       ctx.globalAlpha = s === spots[0] ? 1 : come(s);
@@ -332,6 +340,7 @@ export function paintClipDrawing(
     }
     ctx.globalAlpha = 1;
   }
+  zoomed();
   paintParts(ctx, drawingParts(placed, frame, clock));
   for (const s of placed) {
     if (s.kind !== "text") continue;
@@ -339,10 +348,11 @@ export function paintClipDrawing(
     paintLabel(ctx, s, frame, m);
   }
   ctx.globalAlpha = 1;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   return canvas;
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+export function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Couldn't draw the image"))), "image/png"),
   );
@@ -353,7 +363,7 @@ async function paintToBlob(source: CardSource, aspect: CardAspect): Promise<Blob
   return canvasToBlob(paintCard(source, aspect));
 }
 
-async function blobToBase64(blob: Blob): Promise<string> {
+export async function blobToBase64(blob: Blob): Promise<string> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) {
@@ -373,10 +383,17 @@ export async function clipCaptionPngBase64(text: string, aspect: CardAspect): Pr
   return blobToBase64(await canvasToBlob(paintClipCaption(text, aspect)));
 }
 
+/** A zoom where a drawing's frame is held: how much larger, and the visible part's top-left as a fraction of the frame. */
+export interface DrawingZoom {
+  z: number;
+  ox: number;
+  oy: number;
+}
+
 /** A drawing as a PNG for the exporter (base64, the export's own size, transparent elsewhere). */
-export async function clipDrawingPngBase64(shapes: DrawingShape[], aspect: CardAspect, cropCx?: number): Promise<string> {
+export async function clipDrawingPngBase64(shapes: DrawingShape[], aspect: CardAspect, cropCx?: number, zoom?: DrawingZoom): Promise<string> {
   await loadCardFonts();
-  return blobToBase64(await canvasToBlob(paintClipDrawing(shapes, aspect, cropCx)));
+  return blobToBase64(await canvasToBlob(paintClipDrawing(shapes, aspect, cropCx, undefined, undefined, zoom)));
 }
 
 /** Frames a second of a turning drawing in the export; the exporter's input rate (lib.rs OVERLAY_LOOP_FPS) is the same. */
@@ -401,13 +418,14 @@ export async function clipDrawingPhases(
   cropCx: number | undefined,
   hold: number,
   step?: number,
+  zoom?: DrawingZoom,
 ): Promise<DrawingPhase[]> {
   await loadCardFonts();
   const canvas = document.createElement("canvas");
   const turns = drawingTurns(shapes);
   // toDataURL, not toBlob: Chromium (the Windows app) puts toBlob off until the page is idle, up to a second a frame.
   const paint = async (at: number, since = at) => {
-    const url = paintClipDrawing(shapes, aspect, cropCx, canvas, { turn: turns ? at : 0, since, step }).toDataURL("image/png");
+    const url = paintClipDrawing(shapes, aspect, cropCx, canvas, { turn: turns ? at : 0, since, step }, zoom).toDataURL("image/png");
     await new Promise((resolve) => setTimeout(resolve, 0));
     return url.slice(url.indexOf(",") + 1);
   };

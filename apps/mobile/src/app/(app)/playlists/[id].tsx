@@ -12,11 +12,11 @@ import {
   canScrubPlaylist,
   clipKey,
   firstUnwatchedKey,
-  isMultiGame,
   playlistTint,
   watchProgress,
 } from "@scoutable/shared/lib/watch-queue";
 import { clipViewKey } from "@scoutable/shared/lib/clip-views-db";
+import { watchGameGroups } from "@scoutable/shared/lib/watch-groups";
 import { spaceForPlaylist } from "@scoutable/shared/lib/orgs";
 import { getPlaylistOrgId } from "@scoutable/shared/lib/playlists-db";
 import { useAuth } from "@/lib/auth-context";
@@ -31,6 +31,13 @@ import { useStageFullscreen } from "@/components/player/use-stage-fullscreen";
 import { CardStage } from "@/components/player/CardStage";
 import { ActivePill, WatchClipRow, WatchGroupHeader, WatchTextCardRow, useActivePill } from "@/components/WatchClipRow";
 import { WatchCover } from "@/components/watch/WatchCover";
+import { FinishedCard } from "@/components/watch/FinishedCard";
+import { HighlightNudge } from "@/components/watch/HighlightNudge";
+import { canShowNudge, clipsOfPlayer, NUDGE_MIN_CLIPS, nudgeDismissed, nudgeShown } from "@scoutable/shared/lib/highlight-nudge";
+import { loadNudgeMemory, markNudgeShownThisSession, nudgeShownThisSession, updateNudgeMemory, useNudgeMemory } from "@/lib/highlight-nudge-store";
+import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
+import { trackEvent } from "@/lib/analytics";
+import { successHaptic } from "@/lib/haptics";
 import { WatchHeader, type HeaderAction } from "@/components/watch/WatchHeader";
 import { relativeTime } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
@@ -102,24 +109,11 @@ export default function WatchScreen() {
     return buildWatchItems(playlist, eventByKey);
   }, [playlist, matchLookup]);
 
-  const multiGame = useMemo(() => isMultiGame(items), [items]);
-  /** Multi-game playlists: a heading where each run of one game's clips starts (index → title and count). */
-  const groups = useMemo(() => {
-    const out = new Map<number, { title: string; count: number }>();
-    if (!multiGame) return out;
-    let current: { title: string; count: number } | null = null;
-    let lastMatch: string | null = null;
-    items.forEach((item, i) => {
-      if (item.kind !== "clip") return;
-      if (item.matchId !== lastMatch) {
-        lastMatch = item.matchId;
-        current = { title: matchLookup.get(item.matchId)?.title ?? "Game", count: 0 };
-        out.set(i, current);
-      }
-      current!.count += 1;
-    });
-    return out;
-  }, [multiGame, items, matchLookup]);
+  /**
+   * Multi-game playlists: a heading where each game's clips start, or, when
+   * the coach mixed games out of order, the game on each row instead.
+   */
+  const gameGroups = useMemo(() => watchGameGroups(items, (m) => matchLookup.get(m)), [items, matchLookup]);
   /** The team behind each play, in the rows only when the list mixes teams. */
   const mixedTeams = useMemo(() => {
     const names = new Set<string>();
@@ -133,9 +127,41 @@ export default function WatchScreen() {
   const startKey = useMemo(() => (playlist ? firstUnwatchedKey(playlist, clipViews) : null), [playlist, clipViews]);
 
   const playlistId = playlist?.id ?? null;
+  // The last clip watched during this visit finishes the playlist: a card and
+  // a success tap, once. Only a live watch counts, never opening a playlist
+  // that is already finished (its views come from the server).
+  const [finished, setFinished] = useState(false);
+  // Finishing a playlist with the player's own plays in it is the moment to point to My highlights (players only;
+  // the rules on how often are lib/highlight-nudge.ts).
+  const me = useMyLeaguePlayer();
+  const userId = user?.id ?? null;
+  useEffect(() => loadNudgeMemory(userId), [userId]);
+  const nudgeMemory = useNudgeMemory();
+  const myClips = useMemo(
+    () => (me.player ? clipsOfPlayer(items.flatMap((i) => (i.kind === "clip" ? [i.event] : [])), me.player.personId) : 0),
+    [items, me.player],
+  );
+  const [nudge, setNudge] = useState<"hidden" | "shown" | "gone">("hidden");
+  useEffect(() => {
+    if (!finished || nudge !== "hidden" || !isPlayerOnly || !nudgeMemory.loaded || myClips < NUDGE_MIN_CLIPS) return;
+    if (!canShowNudge(nudgeMemory.memory, Date.now(), nudgeShownThisSession())) return;
+    markNudgeShownThisSession();
+    updateNudgeMemory((m) => nudgeShown(m, Date.now()));
+    setNudge("shown");
+    trackEvent("highlights_nudge_shown", { clips: myClips });
+  }, [finished, nudge, isPlayerOnly, nudgeMemory, myClips]);
+  const latest = useRef({ progress, clipViews });
+  latest.current = { progress, clipViews };
   const onWatched = useCallback(
     (item: { matchId: string; event: PlayByPlayEvent }) => {
-      if (playlistId) recordWatched(playlistId, item.matchId, item.event.eventId);
+      if (!playlistId) return;
+      const { progress: p, clipViews: seen } = latest.current;
+      const isNew = !seen.has(clipViewKey(playlistId, item.matchId, item.event.eventId));
+      recordWatched(playlistId, item.matchId, item.event.eventId);
+      if (isNew && p.total > 0 && p.watched + 1 >= p.total) {
+        setFinished(true);
+        successHaptic();
+      }
     },
     [playlistId, recordWatched],
   );
@@ -365,9 +391,26 @@ export default function WatchScreen() {
               scroll.current.rowsY = e.nativeEvent.layout.y;
             }}
           >
+            {finished ? <FinishedCard total={progress.total} color={teamColor} /> : null}
+            {nudge === "shown" ? (
+              <HighlightNudge
+                clips={myClips}
+                color={teamColor}
+                onOpen={() => {
+                  trackEvent("highlights_nudge_opened", { clips: myClips });
+                  setNudge("gone");
+                  router.push("/highlights");
+                }}
+                onDismiss={() => {
+                  trackEvent("highlights_nudge_dismissed", { clips: myClips });
+                  updateNudgeMemory(nudgeDismissed);
+                  setNudge("gone");
+                }}
+              />
+            ) : null}
             <ActivePill style={pill.style} />
             {items.map((item, i) => {
-              const group = groups.get(i);
+              const group = gameGroups.mode === "headings" ? gameGroups.at.get(i) : undefined;
               const row =
                 item.kind === "text" ? (
                   <WatchTextCardRow
@@ -382,6 +425,7 @@ export default function WatchScreen() {
                     key={item.key}
                     event={item.event}
                     team={mixedTeams ? item.event.eventTeam?.teamName : undefined}
+                    game={gameGroups.mode === "inline" ? gameGroups.label.get(i) : undefined}
                     note={item.note}
                     drawings={item.drawings?.length ?? 0}
                     watched={clipViews.has(clipViewKey(playlist.id, item.matchId, item.event.eventId))}
@@ -390,7 +434,7 @@ export default function WatchScreen() {
                     onLayout={onRowLayout(item.key)}
                   />
                 );
-              return group ? [<WatchGroupHeader key={`g-${item.key}`} title={group.title} count={group.count} />, row] : row;
+              return group ? [<WatchGroupHeader key={`g-${item.key}`} game={group} />, row] : row;
             })}
           </View>
         )}

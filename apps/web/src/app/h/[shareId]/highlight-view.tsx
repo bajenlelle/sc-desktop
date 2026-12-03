@@ -14,6 +14,7 @@ import { Download, Loader2, Share2 } from "lucide-react";
 import { LogoMark } from "@/components/logo";
 import { Button } from "@/components/ui/button";
 import { trackEvent } from "@/lib/analytics";
+import { videoFileName } from "@scoutable/shared/lib/file-name";
 
 export type HighlightShareResult =
   | { valid: true; title: string; url: string; posterUrl: string | null }
@@ -33,7 +34,7 @@ export default function HighlightView({ share }: { share: HighlightShareResult }
     try {
       const resp = await fetch(share.url);
       const blob = await resp.blob();
-      const file = new File([blob], `${share.title.replace(/[^a-z0-9]/gi, "_")}.mp4`, {
+      const file = new File([blob], videoFileName(share.title, { fallback: "Highlight" }), {
         type: "video/mp4",
       });
       if (navigator.canShare?.({ files: [file] })) {
