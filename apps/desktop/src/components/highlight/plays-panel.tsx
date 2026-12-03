@@ -141,7 +141,8 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, 
                         aria-disabled={!g.usable}
                         onClick={() => g.usable && (added ? onShow(p) : onAdd(p))}
                         onKeyDown={(e) => {
-                          if ((e.key === "Enter" || e.key === " ") && g.usable) {
+                          // Enter adds it; Space plays and pauses the video wherever focus is (key-scope.ts).
+                          if (e.key === "Enter" && g.usable) {
                             e.preventDefault();
                             if (added) onShow(p);
                             else onAdd(p);

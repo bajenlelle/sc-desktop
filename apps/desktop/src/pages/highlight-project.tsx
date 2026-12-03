@@ -17,7 +17,7 @@ import { placeAt, thinPoints, type CropKeyframe } from "@scoutable/shared/lib/cr
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
-import { clipIdOf, planSequenceItems, renderedTimeOf, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
+import { clipIdOf, planSequenceItems, renderedTimeOf, replayId, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { nearestPlay, subjectGames, subjectPlays, type SubjectPlay, type Who } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
@@ -100,7 +100,7 @@ import { useAuth } from "@/lib/auth-context";
 import type { ExportSegment } from "@/lib/export";
 import { planSegments, projectPlan, savedRender, saveHighlightVideo } from "@/lib/highlight-export";
 import { createHighlightProject, deleteHighlightProject } from "@/lib/highlight-projects-db";
-import { useHotkeys, useKeyScope } from "@/lib/key-scope";
+import { useHotkeys, useKeyScope, useSpaceToPlay } from "@/lib/key-scope";
 import { usePageTitle } from "@/lib/nav-history";
 import { getExportWatermarkDisabled } from "@/lib/prefs";
 import { highlightFramingEnabled } from "@/lib/release-flags";
@@ -203,6 +203,24 @@ export function HighlightProjectPage() {
   );
   const sequence = cutSequence ?? framingSequence ?? projectSequence;
   const { player, videos, snapshot } = useSequencePlayer(sequence);
+  // Something just added and selected (a play, a cut, a card, a copy, a replay, an effect): the playhead goes to its
+  // start once the edit is in, ready to play from there; an effect, where selecting it puts the playhead (seekEffect).
+  // While cutting it waits for Done, the game's own video being on the player. After useSequencePlayer's own effect,
+  // which puts a new sequence on the player where the playhead was.
+  const seekOnAdd = useRef<{ item: string } | { clipId: string; kind: EffectKind; id: string } | null>(null);
+  useEffect(() => {
+    const want = seekOnAdd.current;
+    if (!want || sequence !== projectSequence) return;
+    if ("item" in want) {
+      const range = projectSequence.itemRange.get(want.item);
+      if (!range) return;
+      seekOnAdd.current = null;
+      player.seek(range[0]);
+      return;
+    }
+    const clip = clipById.get(want.clipId);
+    if (clip && seekEffect(clip, want.kind, want.id)) seekOnAdd.current = null;
+  });
   const aside = !!cutting || !!framingSequence;
   const stillOf = useBridgeStills(projectSequence, !aside);
   usePreviewSound(player, snapshot, plan, !aside);
@@ -360,6 +378,8 @@ export function HighlightProjectPage() {
   const select = useCallback(
     (id: string) => {
       setSelected(id);
+      // A click wins over a seek still waiting for an edit.
+      seekOnAdd.current = null;
       const range = projectSequence.itemRange.get(id);
       if (range && !cutting) player.seek(range[0]);
     },
@@ -373,6 +393,7 @@ export function HighlightProjectPage() {
       if (!clip) return;
       p.edit(`Add ${subjectPlayName(pl)}`, (d) => addClip(d, clip));
       setSelected(clip.id);
+      seekOnAdd.current = { item: clip.id };
       revealItem(clip.id);
       trackEvent("highlight_clip_toggled", { on: true, kind: pl.kind });
     },
@@ -393,6 +414,7 @@ export function HighlightProjectPage() {
       const copy = newId();
       p.edit(clipById.has(id) ? "Duplicate clip" : "Duplicate card", (d) => duplicateItem(d, id, copy));
       setSelected(copy);
+      seekOnAdd.current = { item: copy };
     },
     [p, clipById],
   );
@@ -437,6 +459,7 @@ export function HighlightProjectPage() {
     const item = card;
     p.edit(label, (d) => addClip(d, item, at));
     setSelected(item.id);
+    seekOnAdd.current = { item: item.id };
     trackEvent("highlight_card_added", { kind });
   };
 
@@ -468,6 +491,7 @@ export function HighlightProjectPage() {
     // Still cutting: the next one goes after this one, and the bar says it's in.
     setCutting({ ...cutting, start: clip.out, from: null, to: null, added: { label: (match && cutClock(clip, match.events)) || "Your cut", seconds: clip.out - clip.in } });
     setSelected(clip.id);
+    seekOnAdd.current = { item: clip.id };
     revealItem(clip.id);
   };
 
@@ -493,25 +517,31 @@ export function HighlightProjectPage() {
     p.edit(z ? "Change the zoom" : "Remove zoom", (d) => setZoom(d, clipId, zoomId, z));
 
   /** The playhead onto source second `t` of a clip, slowed stretches and held frames counted. */
-  const seekSource = (clip: HighlightClipItem, t: number) => {
+  function seekSource(clip: HighlightClipItem, t: number) {
     const range = projectSequence.itemRange.get(clip.id);
     if (!range) return;
     const pieces = segmentTimeline(clip.drawings ?? [], clip.slows ?? [], clip.in, clip.out).pieces;
     player.seek(range[0] + renderedTimeOf(pieces, clip.in, clip.out, Math.min(clip.out, Math.max(clip.in, t))));
-  };
+  }
   /** One effect selected on its own: its inspector, and the playhead on it (a zoom at its middle, fully in). */
   const selectEffect = (clipId: string, kind: EffectKind, id: string) => {
     const clip = clipById.get(clipId);
     setSelected(clipId);
     setEffectSel({ clipId, kind, id });
     player.pause();
-    if (!clip) return;
+    // One just added isn't on the clip this render has yet: the playhead goes there once the edit is in.
+    if (!clip || !seekEffect(clip, kind, id)) seekOnAdd.current = { clipId, kind, id };
+  };
+  /** The playhead onto an effect: a zoom at its middle (fully in), slow motion and a held frame at their start. */
+  function seekEffect(clip: HighlightClipItem, kind: EffectKind, id: string): boolean {
     const z = kind === "zoom" ? clip.zooms?.find((x) => x.id === id) : undefined;
     const sl = kind === "slow" ? clip.slows?.find((x) => x.id === id) : undefined;
     const d = kind === "freeze" ? clip.drawings?.find((x) => x.id === id) : undefined;
     const at = z ? (z.from + z.to) / 2 : sl ? sl.t : d ? d.t : null;
-    if (at !== null) seekSource(clip, at);
-  };
+    if (at === null) return false;
+    seekSource(clip, at);
+    return true;
+  }
   /** The selected effect copied next to it (and selected), or taken out. */
   const duplicateSelectedEffect = () => {
     if (!effectSel) return;
@@ -524,6 +554,8 @@ export function HighlightProjectPage() {
       return;
     }
     setEffectSel({ clipId, kind, id: copy });
+    player.pause();
+    seekOnAdd.current = { clipId, kind, id: copy };
   };
   const removeSelectedEffect = () => {
     if (!effectSel) return;
@@ -633,6 +665,8 @@ export function HighlightProjectPage() {
 
   useUnstickClicks();
   useKeyScope("highlight-project");
+  // Space plays and pauses wherever focus is on the page (key-scope.ts), not only when nothing has it.
+  useSpaceToPlay("highlight-project", () => player.toggle());
   useHotkeys("highlight-project", (e) => {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.altKey) {
@@ -656,10 +690,6 @@ export function HighlightProjectPage() {
     if (e.altKey || mod) return;
     const t = player.time();
     switch (e.key) {
-      case " ":
-        e.preventDefault();
-        player.toggle();
-        return;
       case "k":
       case "K":
         player.pause();
@@ -977,9 +1007,11 @@ export function HighlightProjectPage() {
           clip={selectedClip}
           playheadAt={() => playheadIn(selectedClip)}
           onSlows={(slows) => p.edit("Slow motion", (d) => setSlows(d, selectedClip.id, slows))}
-          onReplay={(r) =>
-            p.edit(r ? "Slow-mo replay" : "Remove replay", (d) => setReplay(d, selectedClip.id, r && r.to <= r.from ? defaultReplay(selectedClip) : r))
-          }
+          onReplay={(r) => {
+            p.edit(r ? "Slow-mo replay" : "Remove replay", (d) => setReplay(d, selectedClip.id, r && r.to <= r.from ? defaultReplay(selectedClip) : r));
+            // Switched on: the playhead to the replay's start, to watch it.
+            if (r && !selectedClip.replay) seekOnAdd.current = { item: replayId(selectedClip.id) };
+          }}
           onDraw={(existing) => startDraw(selectedClip, existing)}
           onAddZoom={addZoom}
           onSelectEffect={(kind, id) => selectEffect(selectedClip.id, kind, id)}

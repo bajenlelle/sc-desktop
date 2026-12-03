@@ -457,6 +457,45 @@ test("highlights: every block sits at its time, so the playhead lands where a la
   await expect.poll(async () => Math.abs((await head.boundingBox())!.x - x), { message: "the playhead is where the clip was clicked", timeout: 10_000 }).toBeLessThan(2);
 });
 
+test("highlights: what's added is where the playhead goes, and Space plays and pauses whatever has focus", async ({ page }) => {
+  const { store } = await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  const items = () => (([...store.rows.values()][0]?.content as unknown as { items: Array<{ id: string }> })?.items ?? []).length;
+  const head = page.locator("[data-playhead]");
+  const playheadAt = async (box: { x: number }) => Math.abs((await head.boundingBox())!.x - box.x);
+
+  // A play from the list: it lands on the timeline with the playhead on its first frame.
+  const before = items();
+  const row = page.getByRole("region", { name: "Plays" }).getByRole("button", { name: /^Add / }).first();
+  await row.click();
+  await expect.poll(items, { timeout: 10_000 }).toBe(before + 1);
+  const added = page.locator('[data-clip-id][data-selected]');
+  await expect(added).toHaveCount(1);
+  await expect.poll(async () => playheadAt((await added.getByRole("button").first().boundingBox())!) , { message: "the playhead at the new clip's start", timeout: 10_000 }).toBeLessThan(3);
+
+  // Space with the row still focused plays and pauses; it doesn't add the play again.
+  const play = page.getByRole("button", { name: /^(Play|Pause)$/ });
+  await page.keyboard.press(" ");
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.keyboard.press(" ");
+  await expect(play).toHaveAccessibleName("Play");
+  expect(items()).toBe(before + 1);
+
+  // A text card from the video settings: selected, and the playhead on its start.
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Text card" }).click();
+  const card = page.locator("[data-card-id][data-selected]");
+  await expect(card).toHaveCount(1);
+  await expect.poll(async () => playheadAt((await card.getByRole("button").first().boundingBox())!), { message: "the playhead at the new card's start", timeout: 10_000 }).toBeLessThan(3);
+  // Space still plays with the card's button focused.
+  await card.getByRole("button").first().focus();
+  await page.keyboard.press(" ");
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.keyboard.press(" ");
+});
+
 test("highlights: the timeline trims a clip by its end and splits it at the playhead", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
   const { store } = await setUp(page, { framing: false });
