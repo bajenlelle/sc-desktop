@@ -28,6 +28,11 @@ export type DrawingShape =
   | { kind: "arrow"; id: string; arrow: ArrowKind; from: DrawingPoint; to: DrawingPoint; bend?: number; color?: DrawingColor }
   /** Players tied together on the floor, `at` and then `more`: two are a line between them, three or more the ground they cover. */
   | { kind: "zone"; id: string; at: DrawingPoint; more: DrawingPoint[]; color?: DrawingColor }
+  /**
+   * Where a player looks: a fan on the floor from their feet `at` towards `to`, as long as the two are apart and `spread` (radians)
+   * to each side, fading as it goes. `flat` is the floor's tilt as a ring's (RING_FLAT when absent).
+   */
+  | { kind: "vision"; id: string; at: DrawingPoint; to: DrawingPoint; spread: number; flat?: number; color?: DrawingColor }
   /** A wall standing on the floor from `at` to `to`, `h` high (a fraction of the frame's height): where a screen stops a defender. */
   | { kind: "wall"; id: string; at: DrawingPoint; to: DrawingPoint; h: number; color?: DrawingColor }
   /**
@@ -109,6 +114,22 @@ export const DRAWING_INK: Record<DrawingColor, string> = { yellow: "#000000", wh
 /** The most players in one zone. */
 export const ZONE_MAX_POINTS = 8;
 export const WALL_DEFAULT_H = 0.2;
+/** A field of view's half-widths, in radians: narrow, the usual, wide; and its limits. */
+export const VISION_SPREADS = { narrow: 0.2, medium: 0.35, wide: 0.55 } as const;
+export type VisionWidth = keyof typeof VISION_SPREADS;
+export const VISION_MIN_SPREAD = 0.08;
+export const VISION_MAX_SPREAD = 0.9;
+/** The preset a spread is, if it is one. */
+export const visionWidth = (spread: number): VisionWidth | undefined =>
+  (Object.keys(VISION_SPREADS) as VisionWidth[]).find((k) => Math.abs(VISION_SPREADS[k] - spread) < 0.005);
+/**
+ * A field of view is one fan of its colour all the way out, with fans laid over it, each shorter, so it is strongest at the
+ * player; its sides are lines of the colour. About 0.85 strong at the player and 0.3 at the far end.
+ */
+const VISION_BASE_OPACITY = 0.3;
+const VISION_LAYERS = 20;
+const VISION_LAYER_OPACITY = 0.07;
+const VISION_SIDE_OPACITY = 0.9;
 export const WALL_MIN_H = 0.05;
 export const WALL_MAX_H = 0.6;
 /** A bent arrow is drawn as this many straight segments. */
@@ -408,7 +429,7 @@ export interface DrawingClock {
 export const DRAWING_AT_REST: DrawingClock = { turn: 0, since: Infinity };
 
 const DRAW_SECONDS = 0.5;
-const isMovingKind = (s: DrawingShape) => s.kind === "arrow" || s.kind === "zone" || s.kind === "wall" || (s.kind === "spotlight" && s.look === "ring");
+const isMovingKind = (s: DrawingShape) => s.kind === "arrow" || s.kind === "vision" || s.kind === "zone" || s.kind === "wall" || (s.kind === "spotlight" && s.look === "ring");
 /** Each starts a little after the one before it; however many, all are done within the shortest hold. */
 const introStep = (n: number) => (n > 1 ? Math.min(0.12, 0.4 / (n - 1)) : 0);
 
@@ -593,6 +614,74 @@ export function zoneParts(s: Zone, frame: Frame, drawn = 1): DrawingPart[] {
   return parts;
 }
 
+type Vision = Extract<DrawingShape, { kind: "vision" }>;
+
+/** A field of view in pixels: its apex, where it reaches on the floor, which way it looks there, and the floor's tilt. */
+function visionFloor(s: Vision, frame: Frame) {
+  const apex = toPx(s.at, frame);
+  const to = toPx(s.to, frame);
+  const flat = s.flat ?? RING_FLAT;
+  // On the floor seen from above, heights are divided by the tilt.
+  const dx = to.x - apex.x;
+  const dy = (to.y - apex.y) / flat;
+  return { apex, flat, reach: Math.hypot(dx, dy), heading: Math.atan2(dy, dx) };
+}
+
+/** A point of the floor `r` pixels from the player, at `angle` (on the floor seen from above). */
+function onFloor(f: ReturnType<typeof visionFloor>, r: number, angle: number): DrawingPoint {
+  return { x: f.apex.x + r * Math.cos(angle), y: f.apex.y + r * Math.sin(angle) * f.flat };
+}
+
+/** Where a field of view's width handle is: the end of its left edge. */
+export function visionEdge(s: Vision, frame: Frame): DrawingPoint {
+  const f = visionFloor(s, frame);
+  return onFloor(f, f.reach, f.heading - s.spread);
+}
+
+/** The spread of a field of view whose edge is pulled to `p` (pixels). */
+export function visionSpreadAt(s: Vision, p: DrawingPoint, frame: Frame): number {
+  const f = visionFloor(s, frame);
+  const angle = Math.atan2((p.y - f.apex.y) / f.flat, p.x - f.apex.x);
+  const off = Math.abs(Math.atan2(Math.sin(angle - f.heading), Math.cos(angle - f.heading)));
+  return clamp(off, VISION_MIN_SPREAD, VISION_MAX_SPREAD);
+}
+
+/** A field of view `drawn` of the way out: fans laid one over another, its sides, a spot at the player's feet. */
+export function visionParts(s: Vision, frame: Frame, drawn = 1): DrawingPart[] {
+  const f = visionFloor(s, frame);
+  const color = DRAWING_COLORS[s.color ?? DEFAULT_DRAWING_COLOR];
+  const fan = (r: number): DrawingPoint[] => {
+    // Even, so the middle of its edge is where the player looks.
+    const segments = 2 * Math.max(4, Math.ceil(s.spread * 15));
+    const arc = Array.from({ length: segments + 1 }, (_, i) => onFloor(f, r, f.heading - s.spread + (2 * s.spread * i) / segments));
+    return wound([f.apex, ...arc]);
+  };
+  const reach = f.reach * drawn;
+  const spot = 0.012 * frame.height;
+  const u = drawingMetrics(frame).stroke;
+  // Each side thins out towards the far end, like the light.
+  const side = (angle: number) => ribbon([f.apex, onFloor(f, reach, angle)], (len) => u * (1 - (0.7 * len) / Math.max(1, reach)));
+  const opacity = Math.min(1, 2 * drawn);
+  return [
+    { outlines: [fan(reach)], fill: color, opacity: VISION_BASE_OPACITY },
+    { outlines: [side(f.heading - s.spread), side(f.heading + s.spread)], fill: color, opacity: VISION_SIDE_OPACITY * opacity },
+    ...Array.from({ length: VISION_LAYERS }, (_, k): DrawingPart => ({ outlines: [fan((reach * (k + 1)) / VISION_LAYERS)], fill: color, opacity: VISION_LAYER_OPACITY })),
+    { outlines: [wound(ellipsePoints(f.apex.x, f.apex.y, spot, spot * f.flat * 1.6, 0, 2 * Math.PI, 24))], fill: color, opacity },
+  ];
+}
+
+/** Whether a pixel is on a field of view, within `tolerance` pixels. */
+function onVision(s: Vision, P: DrawingPoint, frame: Frame, tolerance: number): boolean {
+  const f = visionFloor(s, frame);
+  const dx = P.x - f.apex.x;
+  const dy = (P.y - f.apex.y) / f.flat;
+  const r = Math.hypot(dx, dy);
+  if (r <= tolerance + 0.012 * frame.height) return true;
+  if (r > f.reach + tolerance) return false;
+  const off = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - f.heading), Math.cos(Math.atan2(dy, dx) - f.heading)));
+  return off <= s.spread + tolerance / Math.max(1, r);
+}
+
 /** A wall `drawn` of the way up: a pane in its colour between two pale beams. */
 export function wallParts(s: Wall, frame: Frame, drawn = 1): DrawingPart[] {
   const a = toPx(s.at, frame);
@@ -625,7 +714,7 @@ export function wallParts(s: Wall, frame: Frame, drawn = 1): DrawingPart[] {
 
 /**
  * Everything of a drawing that is filled outlines, in the order it is
- * painted: the zones and rings on the floor, the walls, the arrows. Every
+ * painted: the zones, fields of view and rings on the floor, the walls, the arrows. Every
  * surface and the export fill this same list; the lamps and circles
  * (dimming) go under it and the labels over it.
  */
@@ -638,6 +727,7 @@ export function drawingParts(shapes: DrawingShape[], frame: Frame, clock: Drawin
     d: clock.step === undefined ? easeOut((clock.since - i * gap) / DRAW_SECONDS) : steppedIn(order[shapes.indexOf(s)], clock),
   }));
   const zones = drawn.flatMap(({ s, d }) => (s.kind === "zone" && d > 0 ? zoneParts(s, frame, d) : []));
+  const visions = drawn.flatMap(({ s, d }) => (s.kind === "vision" && d > 0 ? visionParts(s, frame, d) : []));
   const rings = drawn.flatMap(({ s, d }) => {
     if (s.kind !== "spotlight" || d <= 0) return [];
     const { floor, parts } = ringGeometry(s, frame, clock.turn);
@@ -648,7 +738,7 @@ export function drawingParts(shapes: DrawingShape[], frame: Frame, clock: Drawin
   });
   const walls = drawn.flatMap(({ s, d }) => (s.kind === "wall" && d > 0 ? wallParts(s, frame, d) : []));
   const arrows = drawn.flatMap(({ s, d }) => (s.kind === "arrow" ? arrowParts(s, frame, d) : []));
-  return [...zones, ...rings, ...walls, ...arrows];
+  return [...zones, ...visions, ...rings, ...walls, ...arrows];
 }
 
 export const partPath = (part: DrawingPart): string => part.outlines.map(closedPath).join(" ");
@@ -661,6 +751,7 @@ export function mapPoints(s: DrawingShape, fn: (p: DrawingPoint) => DrawingPoint
     case "zone":
       return { ...s, at: fn(s.at), more: s.more.map(fn) };
     case "wall":
+    case "vision":
       return { ...s, at: fn(s.at), to: fn(s.to) };
     default:
       return { ...s, at: fn(s.at) };
@@ -718,6 +809,8 @@ export function clampShape(s: DrawingShape): DrawingShape {
       return { ...s, at: clampPoint(s.at), more: s.more.slice(0, ZONE_MAX_POINTS - 1).map(clampPoint) };
     case "wall":
       return { ...s, at: clampPoint(s.at), to: clampPoint(s.to), h: clamp(s.h, WALL_MIN_H, WALL_MAX_H) };
+    case "vision":
+      return { ...s, at: clampPoint(s.at), to: clampPoint(s.to), spread: clamp(s.spread, VISION_MIN_SPREAD, VISION_MAX_SPREAD), ...(s.flat !== undefined ? { flat: clamp(s.flat, RING_FLAT_MIN, RING_FLAT_MAX) } : {}) };
     case "text":
       return { ...s, at: clampPoint(s.at), text: labelText(s.text), ...(s.scale !== undefined ? { scale: clamp(s.scale, LABEL_MIN_SCALE, LABEL_MAX_SCALE) } : {}) };
   }
@@ -741,6 +834,8 @@ export function drawingShapeKey(s: DrawingShape): string {
       return `z:${zonePoints(s).map((p) => `${k3(p.x)}:${k3(p.y)}`).join(":")}:${s.color ?? ""}`;
     case "wall":
       return `w:${k3(s.at.x)}:${k3(s.at.y)}:${k3(s.to.x)}:${k3(s.to.y)}:${k3(s.h)}:${s.color ?? ""}`;
+    case "vision":
+      return `v:${k3(s.at.x)}:${k3(s.at.y)}:${k3(s.to.x)}:${k3(s.to.y)}:${k3(s.spread)}:${k3(s.flat ?? RING_FLAT)}:${s.color ?? ""}`;
     case "text":
       return `${s.number === undefined ? "t" : s.tied ? "nt" : "n"}:${k3(s.at.x)}:${k3(s.at.y)}:${s.color ?? ""}:${s.scale === undefined ? "" : `${k3(s.scale)}:`}${s.text}`;
   }
@@ -787,6 +882,12 @@ export function parseDrawingShape(raw: unknown, id: string): DrawingShape | null
       const at = rawPoint(raw.at);
       const to = rawPoint(raw.to);
       return at && to && finite(raw.h) ? clampShape({ kind: "wall", id, at, to, h: raw.h, ...rawColor(raw.color) }) : null;
+    }
+    case "vision": {
+      const at = rawPoint(raw.at);
+      const to = rawPoint(raw.to);
+      if (!at || !to || !finite(raw.spread)) return null;
+      return clampShape({ kind: "vision", id, at, to, spread: raw.spread, ...(finite(raw.flat) ? { flat: raw.flat } : {}), ...rawColor(raw.color) });
     }
     case "text": {
       const at = rawPoint(raw.at);
@@ -879,14 +980,14 @@ function distanceToPolyline(p: DrawingPoint, polyline: DrawingPoint[]): number {
 /**
  * The shape under a point (a fraction of the frame), the last drawn first,
  * or null. `spotlights: false` leaves spotlights out, so an arrow or a label
- * can start on the spotlighted player; `zones` and `walls` likewise.
+ * can start on the spotlighted player; `zones`, `walls` and `visions` likewise.
  */
 export function hitTest(
   shapes: DrawingShape[],
   p: DrawingPoint,
   frame: Frame,
   tolerancePx: number,
-  opts: { spotlights?: boolean; zones?: boolean; walls?: boolean } = {},
+  opts: { spotlights?: boolean; zones?: boolean; walls?: boolean; visions?: boolean } = {},
 ): DrawingShape | null {
   const P = toPx(p, frame);
   const m = drawingMetrics(frame);
@@ -907,6 +1008,8 @@ export function hitTest(
       const lines = zoneParts(s, frame).at(-1)!.outlines;
       if (pts.some((q) => Math.hypot(P.x - q.x, P.y - q.y) <= 0.03 * frame.height + tolerancePx)) return s;
       if (lines.some((o) => distanceToPolyline(P, o) <= reach)) return s;
+    } else if (s.kind === "vision") {
+      if (opts.visions !== false && onVision(s, P, frame, tolerancePx)) return s;
     } else if (s.kind === "wall") {
       if (opts.walls === false) continue;
       const a = toPx(s.at, frame);

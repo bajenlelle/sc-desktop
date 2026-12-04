@@ -7,16 +7,19 @@
  * so the bar is always about one thing.
  */
 import { useState } from "react";
-import { BrickWall, ChevronDown, Flashlight, MoveUpRight, Redo2, Trash2, Type, Undo2, Waypoints } from "lucide-react";
+import { BrickWall, ChevronDown, Eye, Flashlight, MoveUpRight, Redo2, Trash2, Type, Undo2, Waypoints } from "lucide-react";
 import {
   DRAWING_COLORS,
   drawingStep,
   drawingTurnCount,
   HOLD_MAX,
   HOLD_MIN,
+  VISION_SPREADS,
+  visionWidth,
   type ArrowKind,
   type DrawingColor,
   type SpotlightLook,
+  type VisionWidth,
 } from "@scoutable/shared/lib/clip-drawing";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -35,6 +38,7 @@ const TOOLS: { tool: DrawTool; label: string; key: string; icon: typeof Flashlig
   { tool: "arrow", label: "Arrow", key: "A", icon: MoveUpRight },
   { tool: "zone", label: "Zone", key: "Z", icon: Waypoints },
   { tool: "wall", label: "Wall", key: "W", icon: BrickWall },
+  { tool: "vision", label: "Vision", key: "V", icon: Eye },
   { tool: "text", label: "Text", key: "T", icon: Type },
 ];
 
@@ -42,6 +46,12 @@ const LOOKS: { look: SpotlightLook; label: string; tip: string }[] = [
   { look: "lamp", label: "Lamp", tip: "Light from above" },
   { look: "ring", label: "Ring", tip: "A ring on the floor" },
   { look: "circle", label: "Circle", tip: "A bright circle around the player" },
+];
+
+const WIDTHS: { width: VisionWidth; label: string; tip: string }[] = [
+  { width: "narrow", label: "Narrow", tip: "Looking at one thing" },
+  { width: "medium", label: "Medium", tip: "Where the player looks" },
+  { width: "wide", label: "Wide", tip: "All the player can see" },
 ];
 
 const KINDS: { kind: ArrowKind; label: string; tip: string }[] = [
@@ -68,6 +78,7 @@ const HINTS: Record<Exclude<DrawTool, "spotlight">, string> = {
   arrow: "Drag to draw an arrow. Drag the middle handle to bend it.",
   zone: "Click at each player's feet: two make a line, three or more a zone. Press Enter when you're done.",
   wall: "Drag along the floor to put up a wall. Drag the top handle to change its height.",
+  vision: "Drag from a player's feet to where they look. Drag the edge handle to widen it.",
   text: "Click where the label goes, type, then press Enter. Drag the corner handle to resize.",
 };
 
@@ -96,6 +107,7 @@ export function DrawBar({
   onLook,
   onName,
   onArrowKind,
+  onVisionSpread,
   onColor,
   onHold,
   onStepped,
@@ -116,6 +128,7 @@ export function DrawBar({
   /** The selected spotlight's player (the next one's when none is selected), or null for no name. */
   onName: (player: { name: string; number: string | null } | null) => void;
   onArrowKind: (kind: ArrowKind) => void;
+  onVisionSpread: (spread: number) => void;
   onColor: (color: DrawingColor) => void;
   onHold: (seconds: number) => void;
   onStepped: (on: boolean) => void;
@@ -171,6 +184,14 @@ export function DrawBar({
             value={look}
             onValueChange={onLook}
             options={LOOKS.map(({ look: l, label, tip }) => ({ value: l, label, title: tip }))}
+          />
+        )}
+        {tool === "vision" && (
+          <SegmentedControl
+            aria-label="Width"
+            value={visionWidth(session.visionSpread) ?? ""}
+            onValueChange={(w) => onVisionSpread(VISION_SPREADS[w as VisionWidth])}
+            options={WIDTHS.map(({ width, label, tip }) => ({ value: width, label, title: tip }))}
           />
         )}
         {tool === "arrow" && (

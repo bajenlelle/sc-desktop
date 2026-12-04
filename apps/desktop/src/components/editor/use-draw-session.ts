@@ -16,6 +16,7 @@ import {
   namePlace,
   plateText,
   RING_FLAT,
+  VISION_SPREADS,
   tiedSpot,
   type ArrowKind,
   type ClipDrawing,
@@ -24,7 +25,7 @@ import {
   type SpotlightLook,
 } from "@scoutable/shared/lib/clip-drawing";
 
-export type DrawTool = "spotlight" | "arrow" | "zone" | "wall" | "text";
+export type DrawTool = "spotlight" | "arrow" | "zone" | "wall" | "vision" | "text";
 
 type Spotlight = Extract<DrawingShape, { kind: "spotlight" }>;
 type Label = Extract<DrawingShape, { kind: "text" }>;
@@ -42,6 +43,8 @@ export interface DrawSession {
   /** The player chosen before there is a spotlight to name: the next one gets them. */
   nextName: { text: string; number: string } | null;
   arrowKind: ArrowKind;
+  /** The next field of view's half-width, radians: the last one's. */
+  visionSpread: number;
   color: DrawingColor;
   selectedId: string | null;
   past: DrawingShape[][];
@@ -85,6 +88,8 @@ function drawnWith(session: DrawSession): Partial<DrawSession> {
   switch (s.kind) {
     case "arrow":
       return { tool: "arrow", arrowKind: s.arrow, ...color };
+    case "vision":
+      return { tool: "vision", visionSpread: s.spread, ...color };
     default:
       return { tool: s.kind, ...color };
   }
@@ -114,6 +119,7 @@ export function useDrawSession() {
       nameScale: nameScaleRef.current,
       nextName: null,
       arrowKind: "cut",
+      visionSpread: VISION_SPREADS.medium,
       color: DEFAULT_DRAWING_COLOR,
       selectedId: null,
       past: [],
@@ -152,6 +158,8 @@ export function useDrawSession() {
         const shapes = put ? changed : carryName(opts.drag ?? s.drawing.shapes, changed, id);
         const flat = "flat" in patch ? shapes.find((x) => x.id === id) : undefined;
         if (flat?.kind === "spotlight" && flat.flat !== undefined) s = { ...s, ringFlat: flat.flat };
+        const spread = "spread" in patch ? shapes.find((x) => x.id === id) : undefined;
+        if (spread?.kind === "vision") s = { ...s, visionSpread: spread.spread };
         const sized = "scale" in patch ? shapes.find((x) => x.id === id) : undefined;
         if (sized?.kind === "text" && sized.number !== undefined && sized.scale !== undefined) {
           nameScaleRef.current = sized.scale;
@@ -223,6 +231,20 @@ export function useDrawSession() {
         if (name && plate) return recorded(s, carryName(shapes, shapes.map((x) => (x.id === name.id ? { ...name, ...plate } : x)), name.id));
         if (name) return recorded(s, shapes.filter((x) => x.id !== name.id), spot.id);
         return plate ? recorded(s, shapes.flatMap((x) => (x.id === spot.id ? [x, tiedName(spot, plate, s.color, s.nameScale)] : [x]))) : s;
+      });
+    },
+    [update],
+  );
+
+  /** The width for the next field of view, and for the selected one. */
+  const setVisionSpread = useCallback(
+    (spread: number) => {
+      update((s) => {
+        const sel = s.drawing.shapes.find((x) => x.id === s.selectedId);
+        const base: DrawSession = { ...s, visionSpread: spread };
+        return sel?.kind === "vision" && sel.spread !== spread
+          ? recorded(base, s.drawing.shapes.map((x) => (x.id === sel.id ? { ...sel, spread } : x)))
+          : base;
       });
     },
     [update],
@@ -319,6 +341,7 @@ export function useDrawSession() {
     setLook,
     setName,
     setArrowKind,
+    setVisionSpread,
     setColor,
     setHold,
     setStepped,

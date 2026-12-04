@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { cropWidthFrac } from "../crop-path";
 import {
+  visionEdge,
+  visionParts,
+  visionSpreadAt,
+  visionWidth,
+  VISION_SPREADS,
   carryName,
   drawingOrder,
   tiedSpot,
@@ -513,5 +518,43 @@ describe("parseDrawingShape", () => {
       from: p(0, 0),
       to: p(1, 1),
     });
+  });
+});
+
+describe("field of view", () => {
+  const look: Extract<DrawingShape, { kind: "vision" }> = { kind: "vision", id: "v", at: p(0.3, 0.7), to: p(0.6, 0.6), spread: VISION_SPREADS.medium };
+
+  it("is strongest at the player and fans out to where they look", () => {
+    const parts = visionParts(look, F);
+    const reach = (k: number) => Math.max(...parts[k].outlines[0].map((q) => q.x));
+    expect(reach(2)).toBeLessThan(reach(parts.length - 2));
+    expect(reach(0)).toBeCloseTo(reach(parts.length - 2));
+    // The middle of the outermost fan's edge is where the player looks.
+    const outer = parts[parts.length - 2].outlines[0];
+    expect(Math.min(...outer.map((q) => Math.hypot(q.x - 0.6 * F.width, q.y - 0.6 * F.height)))).toBeLessThan(1);
+    expect(visionParts(look, F, 0.5).length).toBe(parts.length);
+  });
+
+  it("is picked on the floor it covers, not beside it, and only with its tool", () => {
+    expect(hitTest([look], p(0.5, 0.64), F, 4)).toBe(look);
+    expect(hitTest([look], p(0.5, 0.3), F, 4)).toBeNull();
+    expect(hitTest([look], p(0.7, 0.58), F, 4)).toBeNull();
+    expect(hitTest([look], p(0.5, 0.64), F, 4, { visions: false })).toBeNull();
+  });
+
+  it("widens to its edge handle, within limits", () => {
+    expect(visionSpreadAt(look, visionEdge(look, F), F)).toBeCloseTo(look.spread);
+    expect(visionSpreadAt(look, { x: 0.3 * F.width, y: 0.1 * F.height }, F)).toBe(0.9);
+    expect(visionWidth(VISION_SPREADS.wide)).toBe("wide");
+    expect(visionWidth(0.42)).toBeUndefined();
+  });
+
+  it("is kept, read back and named by what is drawn", () => {
+    expect(clampShape({ ...look, spread: 5 })).toMatchObject({ spread: 0.9 });
+    expect(parseDrawingShape(JSON.parse(JSON.stringify({ ...look, color: "red", flat: 0.4 })), "v")).toEqual({ ...look, color: "red", flat: 0.4 });
+    expect(parseDrawingShape({ ...look, spread: "wide" }, "v")).toBeNull();
+    expect(drawingShapeKey(look)).not.toBe(drawingShapeKey({ ...look, spread: 0.4 }));
+    expect(drawingParts([look], F, { turn: 0, since: 0 })).toEqual([]);
+    expect(drawingParts([look], F)).toEqual(visionParts(look, F));
   });
 });

@@ -2,7 +2,7 @@
  * Drawing on the frame: the layer over the footage while the editor is in
  * draw mode. A click with Spotlight places one, a drag with Arrow draws one,
  * clicks with Zone tie players together one by one, a drag with Wall puts
- * one up, a click with Text opens a field (a double click on a name plate the game's players); a click on a shape selects it (drag to
+ * one up, a drag with Vision from a player's feet shows where they look, a click with Text opens a field (a double click on a name plate the game's players); a click on a shape selects it (drag to
  * move, drag a handle to resize, move an end or bend), Delete removes it.
  * Points are fractions of the 16:9 frame inside the stage, like every
  * player's. Divs and inline SVG only: nothing canvas-backed may sit over
@@ -20,9 +20,12 @@ import {
   plateText,
   standingAt,
   standingRadius,
+  visionEdge,
+  visionSpreadAt,
   SPOTLIGHT_ASPECT,
   SPOTLIGHT_DEFAULT_R,
   spotlightEllipse,
+  RING_FLAT,
   WALL_DEFAULT_H,
   ZONE_MAX_POINTS,
   zonePoints,
@@ -41,14 +44,15 @@ import { PopoverAnchor } from "@/components/ui/popover";
 import { NamePicker } from "./name-picker";
 import type { DrawSession, DrawTool } from "./use-draw-session";
 
-type Handle = "size" | "r" | "flat" | "h" | `p${number}` | "from" | "to" | "bend";
+type Handle = "size" | "r" | "flat" | "h" | "spread" | `p${number}` | "from" | "to" | "bend";
 type Drag =
   | { mode: "move"; id: string; start: DrawingPoint; orig: DrawingShape; snapshot: DrawingShape[] }
   | { mode: "handle"; id: string; handle: Handle; start: DrawingPoint; snapshot: DrawingShape[] }
   | { mode: "new-wall"; from: DrawingPoint; to: DrawingPoint }
+  | { mode: "new-vision"; from: DrawingPoint; to: DrawingPoint }
   | { mode: "new-arrow"; from: DrawingPoint; to: DrawingPoint };
 
-const TOOL_KEYS: Record<string, DrawTool> = { KeyS: "spotlight", KeyA: "arrow", KeyZ: "zone", KeyW: "wall", KeyT: "text" };
+const TOOL_KEYS: Record<string, DrawTool> = { KeyS: "spotlight", KeyA: "arrow", KeyZ: "zone", KeyW: "wall", KeyV: "vision", KeyT: "text" };
 const ARROW_KEYS: Record<string, ArrowKind> = { Digit1: "cut", Digit2: "pass", Digit3: "screen", Digit4: "dribble" };
 /** Pixels of slack around thin shapes when picking them. */
 const PICK = 4;
@@ -104,6 +108,17 @@ function Selection({ shape, frame }: { shape: DrawingShape; frame: Frame }) {
           {handle("to", shape.to.x * frame.width, shape.to.y * frame.height)}
         </>
       )}
+      {shape.kind === "vision" &&
+        (() => {
+          const edge = visionEdge(shape, frame);
+          return (
+            <>
+              {handle("spread", edge.x, edge.y, true)}
+              {handle("from", shape.at.x * frame.width, shape.at.y * frame.height)}
+              {handle("to", shape.to.x * frame.width, shape.to.y * frame.height)}
+            </>
+          );
+        })()}
       {shape.kind === "arrow" &&
         (() => {
           const pts = arrowPolyline(shape, frame);
@@ -170,7 +185,7 @@ export function DrawOverlay({
   // A spotlight, a zone and a wall are picked only with their own tool: with
   // another the press starts on the player under them (their handles still work).
   const pick = (p: DrawingPoint, f: Frame) =>
-    hitTest(shapes, p, f, PICK, { spotlights: session.tool === "spotlight", zones: session.tool === "zone", walls: session.tool === "wall" });
+    hitTest(shapes, p, f, PICK, { spotlights: session.tool === "spotlight", zones: session.tool === "zone", walls: session.tool === "wall", visions: session.tool === "vision" });
 
   // The zone being clicked together: its first player waits here, and from
   // the second on it is a shape of the drawing (so Done or ⌘Z never lose it)
@@ -333,7 +348,7 @@ export function DrawOverlay({
       setZoneStart(p);
       return;
     }
-    setDragState({ mode: session.tool === "wall" ? "new-wall" : "new-arrow", from: p, to: p });
+    setDragState({ mode: session.tool === "wall" ? "new-wall" : session.tool === "vision" ? "new-vision" : "new-arrow", from: p, to: p });
     e.currentTarget.setPointerCapture(e.pointerId);
   }
 
@@ -351,7 +366,7 @@ export function DrawOverlay({
       if (over !== hover) setHover(over);
       return;
     }
-    if (d.mode === "new-arrow" || d.mode === "new-wall") {
+    if (d.mode === "new-arrow" || d.mode === "new-wall" || d.mode === "new-vision") {
       setDragState({ ...d, to: p });
       return;
     }
@@ -385,6 +400,10 @@ export function DrawOverlay({
     } else if (s.kind === "zone" && d.handle.startsWith("p")) {
       const [at, ...more] = zonePoints(s).map((q, i) => (i === Number(d.handle.slice(1)) ? p : q));
       onUpdate(s.id, { at, more }, { drag: d.snapshot });
+    } else if (s.kind === "vision" && d.handle === "spread") {
+      onUpdate(s.id, { spread: visionSpreadAt(s, P, frame) }, { drag: d.snapshot });
+    } else if (s.kind === "vision" && (d.handle === "from" || d.handle === "to")) {
+      onUpdate(s.id, d.handle === "from" ? { at: p } : { to: p }, { drag: d.snapshot });
     } else if (s.kind === "wall" && d.handle === "h") {
       onUpdate(s.id, { h: (s.at.y + s.to.y) / 2 - p.y }, { drag: d.snapshot });
     } else if (s.kind === "wall" && (d.handle === "from" || d.handle === "to")) {
@@ -408,9 +427,10 @@ export function DrawOverlay({
     const d = dragRef.current;
     setDragState(null);
     if (!d || !frame) return;
-    if (d.mode === "new-arrow" || d.mode === "new-wall") {
+    if (d.mode === "new-arrow" || d.mode === "new-wall" || d.mode === "new-vision") {
       const long = Math.hypot((d.to.x - d.from.x) * frame.width, (d.to.y - d.from.y) * frame.height) >= 0.02 * frame.width;
-      if (long && d.mode === "new-wall") onAdd({ kind: "wall", id: crypto.randomUUID(), at: d.from, to: d.to, h: WALL_DEFAULT_H, color: session.color });
+      if (long && d.mode === "new-vision") onAdd(newVision(d.from, d.to, "new"));
+      else if (long && d.mode === "new-wall") onAdd({ kind: "wall", id: crypto.randomUUID(), at: d.from, to: d.to, h: WALL_DEFAULT_H, color: session.color });
       else if (long) onAdd({ kind: "arrow", id: crypto.randomUUID(), arrow: session.arrowKind, from: d.from, to: d.to, color: session.color });
       return;
     }
@@ -424,12 +444,23 @@ export function DrawOverlay({
     else if (hit?.kind === "text") setTextState({ at: hit.at, value: hit.text, editId: hit.id });
   }
 
+  const newVision = (from: DrawingPoint, to: DrawingPoint, id: string): DrawingShape => ({
+    kind: "vision",
+    id: id === "new" ? crypto.randomUUID() : id,
+    at: from,
+    to,
+    spread: session.visionSpread,
+    color: session.color,
+    ...(session.ringFlat !== RING_FLAT ? { flat: session.ringFlat } : {}),
+  });
   const draft: DrawingShape | null =
     drag?.mode === "new-arrow"
       ? { kind: "arrow", id: "draft", arrow: session.arrowKind, from: drag.from, to: drag.to, color: session.color }
       : drag?.mode === "new-wall"
         ? { kind: "wall", id: "draft", at: drag.from, to: drag.to, h: WALL_DEFAULT_H, color: session.color }
-        : zoneStart
+        : drag?.mode === "new-vision"
+          ? newVision(drag.from, drag.to, "draft")
+          : zoneStart
           ? { kind: "zone", id: "draft", at: zoneStart, more: pointer ? [pointer] : [], color: session.color }
           : null;
   // An open zone reaches for the pointer.

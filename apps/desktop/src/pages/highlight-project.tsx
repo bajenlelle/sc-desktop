@@ -1177,6 +1177,7 @@ export function HighlightProjectPage() {
                   onLook={draw.setLook}
                   onName={draw.setName}
                   onArrowKind={draw.setArrowKind}
+                  onVisionSpread={draw.setVisionSpread}
                   onColor={draw.setColor}
                   onHold={draw.setHold}
                   onStepped={draw.setStepped}

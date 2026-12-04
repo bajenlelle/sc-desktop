@@ -171,6 +171,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
         arrows: d.shapes.filter((s) => s.kind === "arrow").length,
         zones: d.shapes.filter((s) => s.kind === "zone").length,
         walls: d.shapes.filter((s) => s.kind === "wall").length,
+        visions: d.shapes.filter((s) => s.kind === "vision").length,
         texts: d.shapes.filter((s) => s.kind === "text" && s.number === undefined).length,
         names: d.shapes.filter((s) => s.kind === "text" && s.number !== undefined).length,
         hold_seconds: d.hold,
@@ -412,6 +413,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
             onLook={draw.setLook}
             onName={draw.setName}
             onArrowKind={draw.setArrowKind}
+            onVisionSpread={draw.setVisionSpread}
             onColor={draw.setColor}
             onHold={draw.setHold}
             onStepped={draw.setStepped}

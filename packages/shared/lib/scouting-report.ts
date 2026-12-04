@@ -326,6 +326,8 @@ function compactShape(s: DrawingShape, id: string): DrawingShape {
       };
     case "zone":
       return { kind: "zone", id, at: r3Point(s.at), more: s.more.map(r3Point), ...(s.color ? { color: s.color } : {}) };
+    case "vision":
+      return { kind: "vision", id, at: r3Point(s.at), to: r3Point(s.to), spread: r3(s.spread), ...(s.flat !== undefined ? { flat: r3(s.flat) } : {}), ...(s.color ? { color: s.color } : {}) };
     case "wall":
       return { kind: "wall", id, at: r3Point(s.at), to: r3Point(s.to), h: r3(s.h), ...(s.color ? { color: s.color } : {}) };
     case "text":

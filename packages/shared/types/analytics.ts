@@ -106,7 +106,7 @@ export type AnalyticsEvent =
   | "stats_card_inserted"
   | "stats_card_suggestion_dismissed"
   | "clip_note_set" // length, lines, cleared: the editor saved a clip's note (shown on the clip)
-  | "clip_drawing_set" // shapes, spotlights, arrows, zones, walls, texts, names, hold_seconds, stepped, drawings_on_clip, removed: the editor saved a drawing on a clip
+  | "clip_drawing_set" // shapes, spotlights, arrows, zones, walls, visions, texts, names, hold_seconds, stepped, drawings_on_clip, removed: the editor saved a drawing on a clip
   | "clip_slow_motion_set" // rate, length_seconds, sections_on_clip, removed: the editor saved a slow-motion section
   // Scouting report (lib/scouting-report.ts, lib/report-draft.ts). origin: "web" from the web.
   | "scouting_report_started" // from (team_page | next_game | reports | playlist: the editor's New report, from its clips), opponent (league | typed | none), players, keys, game (bool)
