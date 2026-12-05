@@ -4,8 +4,8 @@
  * pointer and while it is dragged. It follows the pointer 1:1 and stops at the panel's limits; a double-click puts the
  * usual width back; with focus, ← and → move it.
  *
- * It sits over the panel's border in the editor's grid, as an absolutely placed item of the panel's own grid cell
- * (`gridColumn`), so the panels keep their place in the tree and nothing beside them remounts.
+ * It goes inside the panel (which is `relative` and doesn't scroll itself), over its border, so it is as tall as the
+ * panel and no taller. (Placed as a grid item of the editor instead, WebKit sized it to the whole grid.)
  */
 import { useRef, useState } from "react";
 import { cn } from "@/lib/utils";
@@ -15,7 +15,6 @@ const KEY_STEP = 16;
 export function PanelEdge({
   label,
   side,
-  gridColumn,
   width,
   min,
   max,
@@ -25,7 +24,6 @@ export function PanelEdge({
   label: string;
   /** Which side of the preview the panel is on: a left panel's edge is its right border, a right panel's its left. */
   side: "left" | "right";
-  gridColumn: number;
   width: number;
   min: number;
   max: number;
@@ -60,12 +58,12 @@ export function PanelEdge({
       tabIndex={0}
       data-active={active || undefined}
       data-panel-edge={side}
-      style={{ gridColumn, gridRow: 1 }}
+      // Centred on the border: a left panel's last pixel, a right panel's first.
+      style={side === "left" ? { right: -5 } : { left: -4 }}
       className={cn(
         "absolute inset-y-0 z-20 w-[9px] cursor-col-resize touch-none focus-visible:outline-none",
         "after:absolute after:inset-y-0 after:left-1/2 after:w-[3px] after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-150 motion-reduce:after:transition-none",
         "hover:after:bg-separator-strong focus-visible:after:bg-ring data-[active]:after:bg-muted-foreground/60",
-        side === "left" ? "-right-[5px]" : "-left-[4px]",
       )}
       onPointerDown={(e) => {
         if (e.button !== 0) return;

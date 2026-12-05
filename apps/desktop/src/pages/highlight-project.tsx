@@ -1290,10 +1290,19 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
         ref={panels.ref}
         data-view={view}
         style={{ gridTemplateColumns: columns }}
-        className={cn("relative grid min-h-0 flex-1", review ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)_auto]")}
+        className={cn("grid min-h-0 flex-1", review ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)_auto]")}
       >
         {!review ? (
-          <aside className="min-h-0 border-r border-separator">
+          <aside className="relative min-h-0 border-r border-separator">
+            <PanelEdge
+              label="Resize the plays"
+              side="left"
+              width={timelinePlays}
+              min={PANEL_LIMITS["timeline-plays"].min}
+              max={panels.maxFor("timeline-plays", timelineInspector)}
+              onWidth={(w, done) => panels.setWidth("timeline-plays", w, done)}
+              onReset={() => panels.setWidth("timeline-plays", PANEL_LIMITS["timeline-plays"].default, true)}
+            />
             <PlaysPanel
               games={panelGames}
               withPlayer={doc.subject.kind !== "player"}
@@ -1312,7 +1321,16 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
             />
           </aside>
         ) : framingSequence ? null : (
-          <aside className="min-h-0 border-r border-separator">
+          <aside className="relative min-h-0 border-r border-separator">
+            <PanelEdge
+              label="Resize the list"
+              side="left"
+              width={reviewList}
+              min={PANEL_LIMITS["review-list"].min}
+              max={panels.maxFor("review-list", 0)}
+              onWidth={(w, done) => panels.setWidth("review-list", w, done)}
+              onReset={() => panels.setWidth("review-list", PANEL_LIMITS["review-list"].default, true)}
+            />
             <ReviewPanel
               title={own && doc.subject.kind === "player" ? "In your video" : "In the video"}
               rows={reviewRows}
@@ -1441,7 +1459,20 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
             startGlyph={review}
           />
         </main>
-        {!review && <aside className="min-h-0 overflow-y-auto border-l border-separator">{inspector()}</aside>}
+        {!review && (
+          <aside className="relative min-h-0 border-l border-separator">
+            <div className="h-full overflow-y-auto">{inspector()}</div>
+            <PanelEdge
+              label="Resize the inspector"
+              side="right"
+              width={timelineInspector}
+              min={PANEL_LIMITS["timeline-inspector"].min}
+              max={panels.maxFor("timeline-inspector", timelinePlays)}
+              onWidth={(w, done) => panels.setWidth("timeline-inspector", w, done)}
+              onReset={() => panels.setWidth("timeline-inspector", PANEL_LIMITS["timeline-inspector"].default, true)}
+            />
+          </aside>
+        )}
         {!review && <div className="col-span-3 border-t border-separator">
           {doc.items.length === 0 ? (
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">No clips in the video. Add plays from the list on the left.</p>
@@ -1486,43 +1517,6 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
             />
           )}
         </div>}
-        {/* The panels' edges, last in the grid so the preview keeps its place in the tree. */}
-        {listOnly && (
-          <PanelEdge
-            label="Resize the list"
-            side="left"
-            gridColumn={1}
-            width={reviewList}
-            min={PANEL_LIMITS["review-list"].min}
-            max={panels.maxFor("review-list", 0)}
-            onWidth={(w, done) => panels.setWidth("review-list", w, done)}
-            onReset={() => panels.setWidth("review-list", PANEL_LIMITS["review-list"].default, true)}
-          />
-        )}
-        {!review && (
-          <PanelEdge
-            label="Resize the plays"
-            side="left"
-            gridColumn={1}
-            width={timelinePlays}
-            min={PANEL_LIMITS["timeline-plays"].min}
-            max={panels.maxFor("timeline-plays", timelineInspector)}
-            onWidth={(w, done) => panels.setWidth("timeline-plays", w, done)}
-            onReset={() => panels.setWidth("timeline-plays", PANEL_LIMITS["timeline-plays"].default, true)}
-          />
-        )}
-        {!review && (
-          <PanelEdge
-            label="Resize the inspector"
-            side="right"
-            gridColumn={3}
-            width={timelineInspector}
-            min={PANEL_LIMITS["timeline-inspector"].min}
-            max={panels.maxFor("timeline-inspector", timelinePlays)}
-            onWidth={(w, done) => panels.setWidth("timeline-inspector", w, done)}
-            onReset={() => panels.setWidth("timeline-inspector", PANEL_LIMITS["timeline-inspector"].default, true)}
-          />
-        )}
       </div>
     );
   };
