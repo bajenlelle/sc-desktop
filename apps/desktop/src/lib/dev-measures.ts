@@ -14,6 +14,13 @@
  * React's production build records nothing, so released apps never had this.
  * Here each measure is dropped as soon as it has been recorded: whoever asked
  * for it still gets the entry back, and nothing piles up.
+ *
+ * React 19.2 also calls `console.timeStamp` for every component it renders
+ * (the same track, newer API). WKWebView keeps those too: each switch to the
+ * highlight editor's Timeline view added about 150 MB that never came back,
+ * and the paused preview went black after a quarter of an hour (2026-12-05;
+ * a production build of the same page stayed at 260 MB). Nothing in the app
+ * reads them, so in development the call does nothing.
  */
 export function dropMeasuresAsRecorded(perf: Performance = performance): void {
   const measure = perf.measure.bind(perf);
@@ -24,4 +31,7 @@ export function dropMeasuresAsRecorded(perf: Performance = performance): void {
   };
 }
 
-if (import.meta.env.DEV) dropMeasuresAsRecorded();
+if (import.meta.env.DEV) {
+  dropMeasuresAsRecorded();
+  console.timeStamp = () => {};
+}
