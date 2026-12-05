@@ -146,7 +146,7 @@ function setText(id: string, text: string) {
 export function MenuHandler() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { user, activeOrgId, activeOrgRole, activeOrgIsPersonal, activeOrgCanManage, profileLoading } = useAuth();
+  const { user, profile, activeOrgId, activeOrgRole, activeOrgIsPersonal, activeOrgCanManage, profileLoading } = useAuth();
   const { theme, setTheme } = useTheme();
   const zoomRef = useRef(storedZoom());
 
@@ -394,8 +394,8 @@ export function MenuHandler() {
   const sidebarHidden = useSidebarHidden();
   useEffect(() => {
     if (!user || profileLoading || !activeOrgId) return;
-    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE, hidden: sidebarHidden }));
-  }, [user, profileLoading, activeOrgId, isCoachOrAdmin, activeOrgIsPersonal, sidebarHidden]);
+    setGoKeys(goKeyOrder({ staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE, hidden: sidebarHidden, player: profile?.declaredRole === "player" }));
+  }, [user, profileLoading, activeOrgId, isCoachOrAdmin, activeOrgIsPersonal, sidebarHidden, profile?.declaredRole]);
 
   // A report with its Sections panel to show (components/report/report-view.tsx) takes ⌘B.
   const sectionsPresent = reportSections.usePresent();

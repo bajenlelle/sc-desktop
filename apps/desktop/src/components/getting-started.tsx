@@ -7,6 +7,9 @@ import { usePlayerAccess } from "@/lib/player-access";
 import { canExport } from "@scoutable/shared/lib/player-access";
 import { dismissOnboardingChecklist, getOrgContextForOrg, listOrgSetupInvites, setDeclaredRole } from "@/lib/profile-db";
 import { hasSharedAnyPlaylist } from "@/lib/playlists-db";
+import { listHighlightProjects } from "@/lib/highlight-projects-db";
+import { hasSentHighlight } from "@/lib/highlight-shares-db";
+import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 import { PLAYLISTS_CHANGED } from "@/lib/playlist-events";
 import { deriveOrgSetupProgress, type OrgSetupProgress } from "@scoutable/shared/lib/org-setup";
 import { getHasExported } from "@/lib/prefs";
@@ -125,6 +128,19 @@ export function useChecklist(matches: StoredMatch[], playlists: Playlist[]): Che
   // in the personal space: in a club space the membership role decides, and
   // a declared-player invited as club coach should read coach copy there.
   const isPlayer = activeOrgIsPersonal && profile?.declaredRole === "player";
+  // A player's own space, with the Highlights page in this build: the steps are about their highlight.
+  const highlightSteps = isPlayer && HIGHLIGHTS_PAGE;
+  const [highlightDone, setHighlightDone] = useState({ made: false, sent: false });
+  useEffect(() => {
+    if (!show || !highlightSteps || !activeOrgId) return;
+    let live = true;
+    Promise.all([listHighlightProjects(activeOrgId).then((rows) => rows.length > 0), hasSentHighlight()])
+      .then(([made, sent]) => live && setHighlightDone({ made, sent }))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [show, highlightSteps, activeOrgId]);
 
   // Silently: a full reload takes the sidebar, and this card with it, off
   // screen while it reads. A silent one skips the persona identify that a
@@ -148,7 +164,30 @@ export function useChecklist(matches: StoredMatch[], playlists: Playlist[]): Che
     ? { restore: { playlistId: playlists[0].id } }
     : undefined;
 
-  const steps: Step[] = isClubAdmin ? [
+  const steps: Step[] = highlightSteps ? [
+    { key: "account", title: "Create your account", done: true },
+    {
+      key: "import",
+      title: "Import a game you played in",
+      hint: "You'll need the game's video file on your computer",
+      done: hasOwnGame,
+      to: "/upload",
+    },
+    {
+      key: "highlight",
+      title: "Make your first highlight",
+      hint: "Your best plays are picked for you",
+      done: highlightDone.made,
+      to: "/highlights",
+    },
+    {
+      key: "send",
+      title: "Send it to your phone",
+      hint: "Then post it from your camera roll",
+      done: highlightDone.sent,
+      to: "/highlights",
+    },
+  ] : isClubAdmin ? [
     { key: "account", title: "Create your account", done: true },
     {
       key: "team",

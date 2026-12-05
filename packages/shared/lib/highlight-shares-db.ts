@@ -251,6 +251,18 @@ export async function getMyShareByContentKey(
   return { id: data.id as string, createdAt: data.created_at as string };
 }
 
+/** Whether the caller ever sent a highlight video (one made without a playlist) to their phone. */
+export async function hasSentHighlight(supabase: SupabaseClient): Promise<boolean> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return false;
+  const { count, error } = await supabase
+    .from("highlight_shares")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", user.id)
+    .is("playlist_id", null);
+  return !error && (count ?? 0) > 0;
+}
+
 /** Anonymous-safe lookup used by the public /h/{id} page. */
 export async function getHighlightShare(
   supabase: SupabaseClient,

@@ -42,4 +42,19 @@ describe("startPath", () => {
   it("ignores a path that is not rememberable", () => {
     expect(startPath({ ...base, remembered: "/upload" })).toEqual({ path: "/playlists", restored: false });
   });
+
+  it("opens a player's own space on Highlights once they have a game of their own", () => {
+    const player = { ...base, personal: true, highlights: true, playerWithGame: true };
+    expect(startPath({ ...player, remembered: "/playlists" })).toEqual({ path: "/highlights", restored: false });
+    expect(startPath({ ...player, remembered: "/highlights" })).toEqual({ path: "/highlights", restored: true });
+    // The sample game alone, a club, or a build without the page: as before.
+    expect(startPath({ ...player, playerWithGame: false }).path).toBe("/playlists");
+    expect(startPath({ ...player, personal: false }).path).toBe("/playlists");
+    expect(startPath({ ...player, highlights: false }).path).toBe("/playlists");
+  });
+
+  it("restores Highlights only in a build that has it", () => {
+    expect(startPath({ ...base, remembered: "/highlights", highlights: true })).toEqual({ path: "/highlights", restored: true });
+    expect(startPath({ ...base, remembered: "/highlights" })).toEqual({ path: "/playlists", restored: false });
+  });
 });
