@@ -79,7 +79,7 @@ import { ZoomPoint } from "@/components/highlight/zoom-point";
 import { EffectInspector } from "@/components/highlight/effect-inspector";
 import type { EffectsLaneActions } from "@/components/highlight/effects-lane";
 import { segmentTimeline, slowAtPlayhead } from "@scoutable/shared/lib/clip-timeline";
-import { highlightExportAllowed, highlightWatermark } from "@scoutable/shared/lib/player-access";
+import { highlightEndCard, highlightExportAllowed, highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { FramingBar } from "@/components/framing/framing-bar";
 import { FramingOverlay } from "@/components/framing/framing-overlay";
 import { useFramingEditor, type FramingClock } from "@/components/framing/use-framing-editor";
@@ -219,7 +219,7 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
   const vertical = doc?.format !== "16:9";
 
   // A playlist's video ends without the end card when its export has no watermark (Pro, Franchise); others keep it.
-  const endCardOn = !(doc?.preset === "custom" && !highlightWatermark(activeOrgPlan, getExportWatermarkDisabled()));
+  const endCardOn = highlightEndCard(doc?.preset ?? "", activeOrgPlan, getExportWatermarkDisabled());
   // The video as it would render now, and as the preview plays it.
   const lines = useMemo(() => new Map(subjectGamesOf.map((sg) => [sg.id, sg.line])), [subjectGamesOf]);
   const plan = useMemo(
@@ -444,7 +444,11 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
       const match = matchById.get(pl.matchId);
       const clip = match ? clipFromPlay(pl, match.syncPoint, highlightFramingEnabled(), newId()) : null;
       if (!clip) return;
-      p.edit(`Add ${subjectPlayName(pl)}`, (d) => addClip(d, clip));
+      // Before a closing result card: the video still ends on the result.
+      p.edit(`Add ${subjectPlayName(pl)}`, (d) => {
+        const last = d.items.at(-1);
+        return addClip(d, clip, last?.kind === "card" && last.card.type === "result" ? d.items.length - 1 : undefined);
+      });
       setSelected(clip.id);
       seekOnAdd.current = { item: clip.id };
       revealItem(clip.id);

@@ -4,6 +4,7 @@ import { highlightCandidates } from "../highlight-picks";
 import type { MyGame } from "../highlight-games";
 import { createProject, projectSeconds, type HighlightSubject, type ProjectGameInput } from "../highlight-project";
 import { gameSuggestions, madeGameIds } from "../highlight-suggestions";
+import { HIGHLIGHT_END_CARD_SECONDS } from "../highlight-render";
 
 const T0 = Date.UTC(2026, 10, 20, 18, 0, 0);
 const SYNC = { syncVideoTime: 100, syncRealWorldTime: new Date(T0).toISOString() } as SyncPoint;
@@ -47,7 +48,7 @@ describe("suggestions from the games", () => {
     let n = 0;
     const doc = createProject({ preset: "game_recap", subject, games: [big.input], framing: false, newId: () => `x${++n}` });
     expect(s.ready[0].plays).toBe(doc.items.filter((i) => i.kind === "clip").length);
-    expect(s.ready[0].seconds).toBeCloseTo(projectSeconds(doc), 5);
+    expect(s.ready[0].seconds).toBeCloseTo(projectSeconds(doc) + HIGHLIGHT_END_CARD_SECONDS, 5);
     expect(s.ready[0].best.kind).toBe("dunk");
     expect(s.ready[0].posterAt).not.toBeNull();
   });

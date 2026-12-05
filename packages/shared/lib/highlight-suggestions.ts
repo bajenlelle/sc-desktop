@@ -14,6 +14,7 @@ import {
   type HighlightSubject,
   type ProjectGameInput,
 } from "./highlight-project";
+import { HIGHLIGHT_END_CARD_SECONDS } from "./highlight-render";
 import { clipPosterTime } from "./highlight-review";
 
 export type BlockedReason = "video_missing" | "not_synced" | "no_plays";
@@ -22,7 +23,7 @@ export interface GameSuggestion {
   game: MyGame;
   /** Clips the video would open with. */
   plays: number;
-  /** Its length, cards counted (not the end card). */
+  /** Its length as the video plays: cards and the end card counted. */
   seconds: number;
   /** The best play: the card's still. */
   best: HighlightCandidate;
@@ -67,7 +68,7 @@ export function gameSuggestions(opts: {
       }
       const best = [...game.candidates].sort((a, b) => b.score - a.score)[0];
       const clip = clipFromCandidate(best, input.syncPoint, false, "poster");
-      ready.push({ game, plays, seconds: projectSeconds(doc), best, posterAt: clip ? clipPosterTime(clip) : null });
+      ready.push({ game, plays, seconds: projectSeconds(doc) + HIGHLIGHT_END_CARD_SECONDS, best, posterAt: clip ? clipPosterTime(clip) : null });
     }
   }
   // The best game first; equal games, the newer.

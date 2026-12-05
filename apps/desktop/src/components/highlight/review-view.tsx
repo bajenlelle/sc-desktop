@@ -285,7 +285,11 @@ function ReviewRowView({ row, vertical, first, last, selected, playing, onSelect
           aria-pressed={selected}
           data-review-row={row.kind}
           data-selected={selected ? "true" : undefined}
-          onClick={onSelect}
+          onClick={(e) => {
+            // The keys follow the row clicked: ⌥↑ / ⌥↓ and Delete act on it, not on a menu button that kept the focus.
+            e.currentTarget.focus({ preventScroll: true });
+            onSelect();
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey) {
               e.preventDefault();
@@ -332,7 +336,20 @@ function ReviewRowView({ row, vertical, first, last, selected, playing, onSelect
           <span className="absolute inset-y-0 right-0 flex items-center opacity-0 transition-opacity duration-100 group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-state=open]]:opacity-100">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" data-no-drag aria-label={`More for ${row.name}`} className={rowButton}>
+                <button
+                  type="button"
+                  data-no-drag
+                  aria-label={`More for ${row.name}`}
+                  className={rowButton}
+                  onKeyDown={(e) => {
+                    // ⌥↑ / ⌥↓ move the row, as everywhere in the list; the menu opens on a plain ↓.
+                    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onMove(e.key === "ArrowUp" ? -1 : 1);
+                    }
+                  }}
+                >
                   <MoreHorizontal />
                 </button>
               </DropdownMenuTrigger>

@@ -196,6 +196,11 @@ export function highlightWatermark(tier: OrgPlanTier, watermarkDisabled: boolean
   return !((tier === "pro" || tier === "franchise") && watermarkDisabled);
 }
 
+/** Whether a highlight ends on the Scoutable end card: always, except a video made from a playlist without the watermark. */
+export function highlightEndCard(preset: string, tier: OrgPlanTier, watermarkDisabled: boolean): boolean {
+  return preset !== "custom" || highlightWatermark(tier, watermarkDisabled);
+}
+
 /**
  * What importing a game takes from what is left: "Uses 1 of your 4 games",
  * "Uses your last game". Free and bought games count together, because to the

@@ -13,7 +13,8 @@ import { toast } from "sonner";
 import { Film, MoreHorizontal, Plus } from "lucide-react";
 import { cropWidthFrac, cxAt } from "@scoutable/shared/lib/crop-path";
 import { ownTeamGuess, subjectGames, teamPlayers, teamsInGames, type MyGame, type Who } from "@scoutable/shared/lib/highlight-games";
-import { finalScore } from "@scoutable/shared/lib/highlight-render";
+import { finalScore, HIGHLIGHT_END_CARD_SECONDS } from "@scoutable/shared/lib/highlight-render";
+import { highlightEndCard } from "@scoutable/shared/lib/player-access";
 import { gameSuggestions, madeGameIds } from "@scoutable/shared/lib/highlight-suggestions";
 import {
   clipKeyframes,
@@ -49,6 +50,7 @@ import {
   type HighlightProjectRow,
 } from "@/lib/highlight-projects-db";
 import { useHighlightStill } from "@/lib/highlight-stills";
+import { getExportWatermarkDisabled } from "@/lib/prefs";
 import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
 import { useHighlightGames } from "@/lib/use-highlight-games";
@@ -355,8 +357,8 @@ export function HighlightsPage() {
   const body = () => {
     if (loading) {
       return (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-5" aria-busy="true">
-          {[0, 1, 2].map((i) => <div key={i} className="aspect-[9/16] animate-pulse rounded-xl bg-fill-1" />)}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5" aria-busy="true">
+          {[0, 1, 2].map((i) => <div key={i} className="aspect-[3/4] animate-pulse rounded-xl bg-fill-1" />)}
         </div>
       );
     }
@@ -453,7 +455,7 @@ export function HighlightsPage() {
   };
 
   const savedGrid = () => (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-5 gap-y-6">
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-x-5 gap-y-6">
       {projects!.map((p) => (
         <ProjectCard key={p.id} row={p} videoOf={videoOf} onRename={() => setRenaming(p)} onDelete={() => void remove(p)} />
       ))}
@@ -510,16 +512,20 @@ function ProjectCard({ row, videoOf, onRename, onDelete }: {
   const at = first ? Math.min(first.out, Math.max(first.in, (first.source.anchorAt ?? (first.in + first.out) / 2) - 0.8)) : 0;
   const vertical = doc.format === "9:16";
   const still = useHighlightStill(first && path ? { path, at, crop: vertical ? { cx: cxAt(clipKeyframes(first), at), w: CROP_W } : null } : null);
-  const seconds = projectSeconds(doc);
+  const { activeOrgPlan } = useAuth();
+  // As long as the video plays: the end card counted, as the editor counts it.
+  const seconds = projectSeconds(doc) + (clips.length > 0 && highlightEndCard(doc.preset, activeOrgPlan, getExportWatermarkDisabled()) ? HIGHLIGHT_END_CARD_SECONDS : 0);
   const edited = relativeTime(row.updatedAt);
   return (
     <div className="group relative flex flex-col gap-2">
       <Link
         to={`/highlights/${row.id}`}
         aria-label={row.title}
-        className={`relative block w-full overflow-hidden rounded-xl bg-fill-1 outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection ${vertical ? "aspect-[9/16]" : "aspect-video"}`}
+        // One card shape for every video (as the suggestions above): a row of cards keeps its titles in line.
+        className="relative block aspect-[3/4] w-full overflow-hidden rounded-xl bg-fill-1 outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection"
       >
         {still && <img src={still} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />}
+        {!vertical && <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-1.5 text-[11px] leading-[18px] font-medium text-white backdrop-blur-sm">16:9</span>}
       </Link>
       <div className="flex items-start gap-1 px-0.5">
         <div className="min-w-0 flex-1 text-xs leading-tight">
