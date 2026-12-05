@@ -160,8 +160,10 @@ async function setUp(page: Page, opts: { framing: boolean }) {
   await shot(page, `highlights-${test.info().project.name}-who`);
   await search.press("Enter");
   await expect.poll(() => savedPlayer?.person_id, { message: "picking a player saves them", timeout: 15_000 }).toBe(key);
-  await expect(page.getByRole("heading", { name: "Make your first highlight" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole("button", { name: "Create highlight" })).toBeVisible({ timeout: 15_000 });
+  // The page offers a highlight per game; the other kinds are behind New highlight, which these tests make.
+  await expect(page.getByRole("button", { name: "New highlight" })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "New highlight" }).click();
+  await expect(page.getByRole("dialog", { name: "New highlight" }).getByRole("button", { name: "Create highlight" })).toBeVisible({ timeout: 15_000 });
   return { store, framed: () => framed, keptRows, keptSaves };
 }
 
@@ -253,7 +255,7 @@ test("highlights: Who are you? puts your team first as cards, folds the others, 
   await expect(page.getByRole("option", { selected: true })).toHaveAttribute("data-person-key", firstKey!);
   await page.keyboard.press("Enter");
   await expect.poll(() => savedPlayer?.person_id, { message: "Return saves the player under the ring", timeout: 15_000 }).toBe(firstKey);
-  await expect(page.getByRole("button", { name: "Create highlight" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "New highlight" })).toBeVisible({ timeout: 15_000 });
 });
 
 test("highlights: a new game recap, its plays framed and saved, sent to the phone", async ({ page, browserName }) => {
@@ -312,9 +314,10 @@ test("highlights: a new game recap, its plays framed and saved, sent to the phon
   await waitForQuiet(page);
   await page.goto("/highlights");
   await answerNative(page);
+  // Who the account is isn't kept in this spec: picked again on the page, then New highlight.
+  await page.getByRole("option").first().click();
   await page.getByRole("button", { name: "New highlight" }).click();
   const dialog2 = page.getByRole("dialog", { name: "New highlight" });
-  await dialog2.getByRole("option").first().click();
   await dialog2.getByRole("button", { name: "Create highlight" }).click();
   await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
   await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
@@ -364,6 +367,7 @@ test("highlights: a highlight is saved as it's edited, comes back, undoes and is
   // The list shows it; deleting it can be undone.
   await page.goto("/highlights");
   await answerNative(page);
+  await page.getByRole("option").first().click(); // who the account is isn't kept in this spec
   const card = page.getByRole("link", { name: title });
   await expect(card).toBeVisible({ timeout: 30_000 });
   await shot(page, name("list"));
@@ -1225,4 +1229,49 @@ test("highlights: Review at the window's narrowest and in dark mode", async ({ p
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(300);
   await shot(page, name("review-dark"));
+});
+
+test("highlights: the page offers a highlight per game, the best large, and one click opens it playing in Review", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: false });
+  await page.keyboard.press("Escape"); // setUp leaves New highlight open
+  await expect(page.getByRole("dialog", { name: "New highlight" })).toHaveCount(0);
+
+  // The best game, large, while there is no highlight yet; the others as cards.
+  const hero = page.locator("[data-suggestion-hero]");
+  await expect(hero).toBeVisible({ timeout: 30_000 });
+  await expect(hero.getByRole("button", { name: "Make my highlight" })).toBeVisible();
+  await expect(page.getByText(/^Your plays as /)).toBeVisible();
+  const heroGame = await hero.getAttribute("data-suggestion-hero");
+  await page.waitForTimeout(600); // the stills settle in
+  await shot(page, name("landing"));
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.waitForTimeout(300);
+  await shot(page, name("landing-1024"));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot(page, name("landing-1024-dark"));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+
+  // One click: the game recap is made and opens in Review, playing, whatever view was used last.
+  await hero.getByRole("button", { name: "Make my highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect(page.locator('[data-view="review"]')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /^(Play|Pause)$/ })).toHaveAccessibleName("Pause", { timeout: 15_000 });
+  type Doc = { preset: string; games: Array<{ matchId: string }> };
+  const made = () => [...store.rows.values()][0]?.content as unknown as Doc | undefined;
+  expect(made()?.preset).toBe("game_recap");
+  expect(made()?.games.map((g) => g.matchId)).toEqual([heroGame]);
+  await page.getByRole("button", { name: /^(Play|Pause)$/ }).click();
+
+  // Back on the page: that game isn't offered again, and the highlight is under Your highlights.
+  await page.goto("/highlights");
+  await answerNative(page);
+  await page.getByRole("option").first().click(); // who the account is isn't kept in this spec
+  await expect(page.getByRole("region", { name: "Your highlights" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(`[data-suggestion="${heroGame}"], [data-suggestion-hero="${heroGame}"]`)).toHaveCount(0);
+  await expect(page.locator("[data-suggestion-hero]"), "no hero once there's a highlight").toHaveCount(0);
+  await page.waitForTimeout(600);
+  await shot(page, name("landing-library"));
+  expect(framed(), "nothing was sent to be framed").toBe(0);
 });
