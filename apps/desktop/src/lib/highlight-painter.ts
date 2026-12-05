@@ -9,7 +9,7 @@
  *     frame), a card of the user's own text, and the end card (a line, the wordmark, scoutable.se).
  * Same font as the playlist cards (the bundled Roboto). The 9:16 layout follows the hand-made template
  * (player-highlights/, 2026-11-27): the hook in the top band the platforms leave clear (y about 270–450), a play's
- * label above it (y 210–290) so it leaves the basket clear. The 16:9
+ * label just under that band's top edge (y 285–365). The 16:9
  * layout is the same design at the landscape frame's own proportions.
  */
 import { renderToStaticMarkup } from "react-dom/server";
@@ -96,8 +96,9 @@ function paintLabel(ctx: CanvasRenderingContext2D, f: Frame, o: Extract<Highligh
   const h = 80 * f.k;
   const w = Math.min(f.W - 80 * f.k, inner + pad * 2);
   const x = (f.W - w) / 2;
-  // Near the top (2026-12-05: at y 300 it sat over the basket in most broadcasts' framing).
-  const y = f.tall ? 210 : f.H * 0.045;
+  // 9:16: just under the band the platforms' own top bar covers (the preview's guide at 14%, y 269), with a
+  // little margin, so it's as high as it can be and still seen (2026-12-05).
+  const y = f.tall ? 285 : f.H * 0.045;
   ctx.fillStyle = "rgba(14,20,26,0.84)";
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, h / 2);
