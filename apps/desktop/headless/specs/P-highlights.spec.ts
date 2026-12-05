@@ -529,6 +529,64 @@ test("highlights: what's added is where the playhead goes, and Space plays and p
   await page.keyboard.press(" ");
 });
 
+test("highlights: the timeline zooms around the playhead by key and button, around the pointer by ⌘-scroll, and no further out than Fit", async ({ page }) => {
+  await setUp(page, { framing: false });
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  await expect.poll(() => tiles(page).count(), { timeout: 30_000 }).toBeGreaterThan(0);
+  const view = page.locator("[data-pps]");
+  const pps = async () => Number(await view.getAttribute("data-pps"));
+  const playheadX = async () => (await page.locator("[data-playhead]").boundingBox())!.x;
+  /** Waits for an animated zoom to come to rest, then gives the playhead's x. */
+  const settled = async () => {
+    let last = NaN;
+    await expect.poll(async () => {
+      const x = await playheadX();
+      const still = Math.abs(x - last) < 0.5;
+      last = x;
+      return still;
+    }, { timeout: 5_000, intervals: [120] }).toBe(true);
+    return last;
+  };
+  const fit = await pps();
+  const zoomOut = page.getByRole("button", { name: "Zoom out on the timeline" });
+  await expect(zoomOut, "the whole video is as far out as it goes").toBeDisabled();
+
+  // The playhead at 60 % of the view: zooming in by button and by key keeps it where it is.
+  const vb = (await view.boundingBox())!;
+  await page.mouse.click(vb.x + vb.width * 0.6, (await page.locator('[aria-label="Ruler"]').boundingBox())!.y + 10);
+  const x0 = await settled();
+  await page.getByRole("button", { name: "Zoom in on the timeline" }).click();
+  await expect.poll(pps).toBeGreaterThan(fit * 1.4);
+  expect(Math.abs((await settled()) - x0)).toBeLessThan(2);
+  await page.keyboard.press("=");
+  await expect.poll(pps).toBeGreaterThan(fit * 2.2);
+  expect(Math.abs((await settled()) - x0)).toBeLessThan(2);
+  await expect(zoomOut).toBeEnabled();
+
+  // ⌘-scroll over another point: the second under the pointer holds still.
+  const at = { x: vb.x + vb.width * 0.3, y: vb.y + 40 };
+  const secondAt = () => view.evaluate((el, px) => (el.scrollLeft + px - 12) / Number(el.getAttribute("data-pps")), at.x - vb.x);
+  const before = await secondAt();
+  const ppsBefore = await pps();
+  await page.mouse.move(at.x, at.y);
+  await page.keyboard.down("Meta");
+  for (let k = 0; k < 4; k++) await page.mouse.wheel(0, -20);
+  await page.keyboard.up("Meta");
+  await expect.poll(pps).toBeGreaterThan(ppsBefore * 1.2);
+  expect(Math.abs((await secondAt()) - before) * (await pps())).toBeLessThan(2);
+
+  // − until it stops: the whole video, and no further; Shift+Z fits from anywhere.
+  for (let k = 0; k < 12; k++) await page.keyboard.press("-");
+  await expect.poll(pps).toBeCloseTo(fit, 1);
+  await expect(zoomOut).toBeDisabled();
+  await page.keyboard.press("=");
+  await expect.poll(pps).toBeGreaterThan(fit * 1.4);
+  await page.keyboard.press("Shift+Z");
+  await expect.poll(pps).toBeCloseTo(fit, 1);
+  await expect(view).toHaveJSProperty("scrollLeft", 0);
+});
+
 test("highlights: the timeline trims a clip by its end and splits it at the playhead", async ({ page, browserName }) => {
   const name = (step: string) => `highlights-${browserName}-${step}`;
   const { store } = await setUp(page, { framing: false });

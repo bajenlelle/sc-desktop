@@ -103,8 +103,13 @@ from the editor's toolbar). The playlist is not changed.
   window at that moment.
 - **Timeline** (`timeline.tsx`, maths in `packages/shared/lib/highlight-timeline.ts`):
   one magnetic track of clips and cards. Drag to reorder, drag an edge to trim
-  (the game outside the clip shows dimmed), split at the playhead, zoom with a
-  pinch, ⌘-scroll or Fit. Under each clip:
+  (the game outside the clip shows dimmed), split at the playhead. Zoom
+  (`use-timeline-zoom.ts`): a pinch or ⌘-scroll zooms around the pointer; the
+  buttons, the slider and + / − zoom around the playhead (kept in place, or
+  brought to the middle when out of view); Fit (Shift+Z) shows the whole video
+  and is as far out as it goes; double-click a clip to fill the view with it.
+  Each step writes the scale and the scroll in the same frame, and a new zoom
+  takes over a running one. Under each clip:
   - **Effects lane** (`effects-lane.tsx`): slow motion, freeze frames and zooms
     as blocks you move and trim, stacked in rows when they overlap. The `+`
     appears in an empty part of the lane after a short pause. Selecting a block
@@ -141,8 +146,9 @@ from the editor's toolbar). The playlist is not changed.
 
 Space play/pause · K pause · L play · J one second back (WebKit can't play
 backwards) · ← → a frame, with Shift a second · ↑ ↓ the clip before or after ·
-I / O set the clip's start or end at the playhead · S or ⌘B split · Z zoom at
-the playhead · ⌘D duplicate · Delete remove · ⌘Z undo, ⇧⌘Z redo (Ctrl+Y on
+I / O set the clip's start or end at the playhead · S or ⌘B split · Z zoom the
+picture at the playhead · + / − zoom the timeline around the playhead, Shift+Z
+fit it · ⌘D duplicate · Delete remove · ⌘Z undo, ⇧⌘Z redo (Ctrl+Y on
 Windows) · Esc back to the video's settings. ⌘ is Ctrl on Windows.
 
 ## Effects

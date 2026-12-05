@@ -95,7 +95,7 @@ import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/h
 import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
 import { ReviewPanel, type ReviewRow } from "@/components/highlight/review-view";
 import { HighlightViewSwitch } from "@/components/highlight/highlight-view-switch";
-import { cardName, Timeline } from "@/components/highlight/timeline";
+import { cardName, Timeline, type TimelineZoomKeys } from "@/components/highlight/timeline";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
 import { PurchaseSheet } from "@/components/purchase-sheet";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
@@ -836,6 +836,7 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
   }, [doc, playsByGame, matchById, g.missingVideo]);
 
   useUnstickClicks();
+  const zoomKeys = useRef<TimelineZoomKeys>(null);
   useKeyScope("highlight-project");
   // Space plays and pauses wherever focus is on the page (key-scope.ts), not only when nothing has it.
   useSpaceToPlay("highlight-project", () => player.toggle());
@@ -915,7 +916,19 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
         return;
       case "z":
       case "Z":
-        if (!cutting && !framingSequence && !draw.session && !review) addZoom();
+        if (cutting || framingSequence || draw.session || review) return;
+        // Shift+Z shows the whole timeline (Final Cut's key); Z alone zooms the picture at the playhead.
+        if (e.shiftKey) zoomKeys.current?.fit();
+        else addZoom();
+        return;
+      // The timeline's zoom, around the playhead: + (= on a US keyboard) and −.
+      case "+":
+      case "=":
+      case "-":
+        if (cutting || review) return;
+        e.preventDefault();
+        if (e.key === "-") zoomKeys.current?.zoomOut();
+        else zoomKeys.current?.zoomIn();
         return;
       case "Backspace":
       case "Delete":
@@ -1459,6 +1472,7 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
                 if (r) p.edit("Change the replay", (d) => setReplay(d, id, { ...r, from, to }));
               }}
               onSplit={split}
+              zoomKeys={zoomKeys}
             />
           )}
         </div>}

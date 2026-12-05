@@ -9,7 +9,8 @@
  *   game's footage beyond the clip shows dimmed while an edge moves, the preview shows the frame under the edge,
  *   and the edge snaps to the playhead and to the play's own moment.
  * - Click a block to select it with the playhead where it was clicked; double-click to zoom to it.
- * - The ruler and the empty track scrub. ⌘ or pinch zooms around the pointer; Fit shows the whole video.
+ * - The ruler and the empty track scrub. Zoom: use-timeline-zoom.ts (a pinch or ⌘-scroll around the pointer, the
+ *   buttons and keys around the playhead, Fit the whole video and no further out).
  * - In 9:16 a badge on each clip says how its window moves (following the player, framed by hand, centred), with a
  *   mark along its foot where the window was set by hand; a click on it opens the framing.
  * - An Effects lane under each clip holds its slow motion, held frames and zooms (effects-lane.tsx).
@@ -18,7 +19,7 @@
  *
  * Positions are written outside React while things move (the playhead every frame); React lays out the blocks.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { animate, motion, Reorder, useDragControls } from "framer-motion";
 import { Crosshair, Film, Minus, Music, Plus, Scissors, Sparkles } from "lucide-react";
 import { cxAt } from "@scoutable/shared/lib/crop-path";
@@ -27,7 +28,7 @@ import { END_CARD_ID, renderedTimeOf, replayId } from "@scoutable/shared/lib/hig
 import type { SubjectPlay } from "@scoutable/shared/lib/highlight-games";
 import { clipKeyframes, cutClock, type HighlightMusic, type HighlightCardItem, type HighlightClipItem, type HighlightItem } from "@scoutable/shared/lib/highlight-project";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
-import { clampPps, clipLaneSpans, laneRows, fitScale, MAX_PPS, MIN_PPS, rulerLabel, rulerTicks, snapTo, trimLimits, zoomAround } from "@scoutable/shared/lib/highlight-timeline";
+import { clipLaneSpans, laneRows, rulerLabel, rulerTicks, snapTo, trimLimits } from "@scoutable/shared/lib/highlight-timeline";
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { formatLength } from "@/components/highlight/highlight-parts";
 import { subjectPlayName } from "@/components/highlight/plays-panel";
@@ -38,6 +39,7 @@ import { useFilmstrip } from "@/lib/highlight-filmstrips";
 import { useBlockDrag } from "@/components/highlight/use-block-drag";
 import { MUSIC_H, MusicBlock } from "@/components/highlight/music-block";
 import { EffectsLane, effectsLaneHeight, type EffectsLaneActions } from "@/components/highlight/effects-lane";
+import { useTimelineZoom } from "@/components/highlight/use-timeline-zoom";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import type { SequencePlayer } from "@/lib/sequence-player";
 import { cn } from "@/lib/utils";
@@ -53,6 +55,13 @@ const PAD = 12;
 const BEYOND = 8;
 /** An edge snaps within this many pixels. */
 const SNAP_PX = 8;
+
+/** What the page's keys can ask of the timeline's zoom. */
+export interface TimelineZoomKeys {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  fit: () => void;
+}
 
 interface Trim {
   id: string;
@@ -89,6 +98,7 @@ export function Timeline({
   effectSelected = null,
   effects,
   onSplit,
+  zoomKeys,
 }: {
   /** The clips and cards in order. */
   items: HighlightItem[];
@@ -130,12 +140,15 @@ export function Timeline({
   /** What the Effects lane under each clip does. */
   effects?: EffectsLaneActions;
   onSplit: () => void;
+  /** The zoom the page's keys drive (+, −, Shift+Z). */
+  zoomKeys?: Ref<TimelineZoomKeys>;
 }) {
   const reduced = useReducedMotionSafe();
   const scrollRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
-  const [pps, setPps] = useState(20);
-  const zoomed = useRef(false);
+  const zoom = useTimelineZoom({ scrollRef, duration: sequence.duration, pad: PAD, tail: 80, reduced, playhead: () => player.time() });
+  const pps = zoom.pps;
+  useImperativeHandle(zoomKeys, () => ({ zoomIn: zoom.zoomIn, zoomOut: zoom.zoomOut, fit: zoom.fit }), [zoom.zoomIn, zoom.zoomOut, zoom.fit]);
   const [trim, setTrim] = useState<Trim | null>(null);
   const [dragOrder, setDragOrder] = useState<string[] | null>(null);
   const dragOrderRef = useRef<string[] | null>(null);
@@ -156,38 +169,6 @@ export function Timeline({
     else setDragOrder(null);
   };
 
-  // Fit the whole video until the user zooms.
-  useLayoutEffect(() => {
-    const el = scrollRef.current;
-    if (!el || zoomed.current) return;
-    const fit = () => setPps(fitScale(duration, el.clientWidth, PAD * 2 + 80));
-    fit();
-    const observer = new ResizeObserver(() => !zoomed.current && fit());
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [duration]);
-
-  const zoomTo = useCallback((nextPps: number, anchorX?: number, smooth = false) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    zoomed.current = true;
-    const anchor = anchorX ?? el.clientWidth / 2;
-    const target = zoomAround({ pps, scrollLeft: el.scrollLeft }, nextPps, anchor);
-    if (!smooth || reduced) {
-      setPps(target.pps);
-      requestAnimationFrame(() => { el.scrollLeft = target.scrollLeft; });
-      return;
-    }
-    const from = { pps, scroll: el.scrollLeft };
-    animate(0, 1, {
-      ...springs.standard,
-      onUpdate: (k) => {
-        setPps(from.pps + (target.pps - from.pps) * k);
-        el.scrollLeft = from.scroll + (target.scrollLeft - from.scroll) * k;
-      },
-    });
-  }, [pps, reduced]);
-
   // A clip that just came in: scrolled into view (a spring, or at once with reduced motion), then a glow that fades.
   const [glow, setGlow] = useState<{ id: string; n: number } | null>(null);
   const revealed = useRef(-1);
@@ -207,51 +188,6 @@ export function Timeline({
     }
     setGlow({ id: reveal.id, n: reveal.n });
   }, [reveal, sequence, pps, reduced]);
-
-  const fit = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    zoomed.current = false;
-    setPps(fitScale(duration, el.clientWidth, PAD * 2 + 80));
-    el.scrollLeft = 0;
-  };
-
-  // ⌘-scroll and pinch zoom around the pointer (WebView2 sends a wheel with ctrlKey; WKWebView a gesture).
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) {
-        // A mouse wheel (Windows, or a mouse on a Mac) scrolls the timeline sideways, as scroll-row.tsx does.
-        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-        return;
-      }
-      e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      // A pinch sends small steps; a mouse wheel's notch is about 100 (or 3 lines): kept to about 1.3× a notch.
-      const d = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      zoomTo(pps * Math.exp(-Math.sign(d) * Math.min(Math.abs(d), 25) * 0.01), e.clientX - rect.left);
-    };
-    let base = pps;
-    const onStart = (e: Event) => {
-      e.preventDefault();
-      base = pps;
-    };
-    const onChange = (e: Event) => {
-      e.preventDefault();
-      const g = e as Event & { scale: number; clientX: number };
-      const rect = el.getBoundingClientRect();
-      zoomTo(base * g.scale, (g.clientX ?? rect.left + rect.width / 2) - rect.left);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    el.addEventListener("gesturestart", onStart);
-    el.addEventListener("gesturechange", onChange);
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      el.removeEventListener("gesturestart", onStart);
-      el.removeEventListener("gesturechange", onChange);
-    };
-  }, [pps, zoomTo]);
 
   // The playhead, every frame; while playing it keeps itself in view.
   useEffect(() => {
@@ -344,18 +280,33 @@ export function Timeline({
           <TooltipContent side="top">Split the clip at the playhead <Kbd>S</Kbd></TooltipContent>
         </Tooltip>
         <span className="flex-1" />
-        <Button variant="ghost" size="icon-xs" aria-label="Zoom out" onClick={() => zoomTo(pps / 1.5, undefined, true)}><Minus /></Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="Zoom out on the timeline" disabled={zoom.slider === 0} onClick={zoom.zoomOut}><Minus /></Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">Zoom out on the timeline <Kbd>−</Kbd></TooltipContent>
+        </Tooltip>
         <input
           type="range"
-          aria-label="Zoom"
+          aria-label="Timeline zoom"
           min={0}
           max={1000}
-          value={Math.round((Math.log(pps / MIN_PPS) / Math.log(MAX_PPS / MIN_PPS)) * 1000)}
-          onChange={(e) => zoomTo(MIN_PPS * Math.pow(MAX_PPS / MIN_PPS, Number(e.target.value) / 1000))}
+          value={zoom.slider}
+          onChange={(e) => zoom.setSlider(Number(e.target.value))}
           className="h-1 w-24 cursor-pointer accent-foreground"
         />
-        <Button variant="ghost" size="icon-xs" aria-label="Zoom in" onClick={() => zoomTo(pps * 1.5, undefined, true)}><Plus /></Button>
-        <Button variant="ghost" size="xs" onClick={fit}>Fit</Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-xs" aria-label="Zoom in on the timeline" disabled={zoom.slider === 1000} onClick={zoom.zoomIn}><Plus /></Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">Zoom in on the timeline <Kbd>+</Kbd></TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="xs" onClick={zoom.fit}>Fit</Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">Show the whole video <Kbd>⇧Z</Kbd></TooltipContent>
+        </Tooltip>
       </div>
       <div className="flex min-w-0">
       {/* What each row is, beside it. */}
@@ -474,19 +425,7 @@ export function Timeline({
                       if (range) player.seek(range[0] + Math.min(seconds - 0.04, Math.max(0, offsetSeconds)));
                     }}
                     onDoubleClick={() => {
-                      const el = scrollRef.current;
-                      if (!el || !range) return;
-                      const target = clampPps((el.clientWidth - 160) / Math.max(1, seconds));
-                      zoomed.current = true;
-                      const from = { pps, scroll: el.scrollLeft };
-                      const toScroll = Math.max(0, PAD + range[0] * target - 80);
-                      animate(0, 1, {
-                        ...(reduced ? { duration: 0 } : springs.standard),
-                        onUpdate: (k) => {
-                          setPps(from.pps + (target - from.pps) * k);
-                          el.scrollLeft = from.scroll + (toScroll - from.scroll) * k;
-                        },
-                      });
+                      if (range) zoom.show(range[0], range[0] + seconds);
                     }}
                     onReplayClick={() => {
                       if (dragging.current) return;
