@@ -324,12 +324,13 @@ function compactShape(s: DrawingShape, id: string): DrawingShape {
         ...(s.bend !== undefined ? { bend: r3(s.bend) } : {}),
         ...(s.color ? { color: s.color } : {}),
       };
+    // `text: ""` for released apps (clip-drawing.ts, the zone's type).
     case "zone":
-      return { kind: "zone", id, at: r3Point(s.at), more: s.more.map(r3Point), ...(s.color ? { color: s.color } : {}) };
+      return { kind: "zone", id, at: r3Point(s.at), more: s.more.map(r3Point), ...(s.color ? { color: s.color } : {}), text: "" };
     case "vision":
-      return { kind: "vision", id, at: r3Point(s.at), to: r3Point(s.to), spread: r3(s.spread), ...(s.flat !== undefined ? { flat: r3(s.flat) } : {}), ...(s.color ? { color: s.color } : {}) };
+      return { kind: "vision", id, at: r3Point(s.at), to: r3Point(s.to), spread: r3(s.spread), ...(s.flat !== undefined ? { flat: r3(s.flat) } : {}), ...(s.color ? { color: s.color } : {}), text: "" };
     case "wall":
-      return { kind: "wall", id, at: r3Point(s.at), to: r3Point(s.to), h: r3(s.h), ...(s.color ? { color: s.color } : {}) };
+      return { kind: "wall", id, at: r3Point(s.at), to: r3Point(s.to), h: r3(s.h), ...(s.color ? { color: s.color } : {}), text: "" };
     case "text":
       return { kind: "text", id, at: r3Point(s.at), text: s.text, ...(s.color ? { color: s.color } : {}), ...(s.number !== undefined ? { number: s.number } : {}), ...(s.scale !== undefined ? { scale: r3(s.scale) } : {}), ...(s.tied ? { tied: true as const } : {}) };
   }

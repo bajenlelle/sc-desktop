@@ -152,6 +152,25 @@ describe("loadHelpArticles", () => {
     );
     expect(list.map((a) => a.slug)).toEqual(["c", "a", "b", "z"]);
   });
+
+  it("leaves out an article it can't read and says which, so one bad file can't stop the app", () => {
+    const skipped: string[] = [];
+    const list = loadHelpArticles(
+      {
+        "./articles/good.md": article("title: Good\ncategory: one"),
+        "./articles/no-category.md": article("title: Lost"),
+        "./articles/no-front-matter.md": "# Just a body",
+      },
+      ["one"],
+      (slug, error) => skipped.push(`${slug}: ${error instanceof HelpArticleError}`),
+    );
+    expect(list.map((a) => a.slug)).toEqual(["good"]);
+    expect(skipped.sort()).toEqual(["no-category: true", "no-front-matter: true"]);
+  });
+
+  it("still throws without anyone to tell", () => {
+    expect(() => loadHelpArticles({ "./articles/bad.md": "# Just a body" }, [])).toThrow(HelpArticleError);
+  });
 });
 
 describe("helpers", () => {
@@ -177,6 +196,17 @@ describe("helpers", () => {
   it("drops little words unless nothing else is left", () => {
     expect(queryWords("How do I import a game?")).toEqual(["import", "game"]);
     expect(queryWords("how to")).toEqual(["how", "to"]);
+  });
+
+  it("reads a contraction as one word, and drops it with the question words", () => {
+    expect(queryWords("Why can't I import?")).toEqual(["import"]);
+    expect(queryWords("won’t export")).toEqual(["export"]);
+    expect(queryWords("video doesn't play")).toEqual(["video", "play"]);
+  });
+
+  it("drops a single letter unless it is all there is", () => {
+    expect(queryWords("export s")).toEqual(["export"]);
+    expect(queryWords("x")).toEqual(["x"]);
   });
 });
 
@@ -244,6 +274,17 @@ describe("searchHelp", () => {
     expect(slugs("How do I sync my video?")[0]).toBe("sync-video");
   });
 
+  it("answers a question asked with a contraction or a why", () => {
+    expect(slugs("can't import")[0]).toBe("import-a-game");
+    expect(slugs("won't export")[0]).toBe("export");
+    expect(slugs("why do clips start too early")[0]).toBe("sync-video");
+  });
+
+  it("finds a contraction the article has", () => {
+    const list = loadHelpArticles({ "./a.md": article("title: Odd clips\ncategory: a", "When the clips don't line up, set the tip-off.") }, ["a"]);
+    expect(searchHelp(buildHelpIndex(list), "dont line up").map((r) => r.article.slug)).toEqual(["a"]);
+  });
+
   it("returns nothing for an empty query", () => {
     expect(searchHelp(INDEX, "   ")).toEqual([]);
   });
@@ -276,6 +317,15 @@ describe("highlightParts", () => {
       { text: "Details", match: true },
     ]);
     expect(highlightParts("Övertid", ["overtid"])).toEqual([{ text: "Övertid", match: true }]);
+  });
+
+  it("marks a contraction whole", () => {
+    expect(highlightParts("Clips don't line up", ["dont"])).toEqual([
+      { text: "Clips ", match: false },
+      { text: "don't", match: true },
+      { text: " line up", match: false },
+    ]);
+    expect(highlightParts("It won’t export", ["wont"])[1]).toEqual({ text: "won’t", match: true });
   });
 
   it("returns the text whole with nothing to mark", () => {

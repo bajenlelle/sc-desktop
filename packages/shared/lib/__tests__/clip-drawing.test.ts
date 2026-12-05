@@ -21,6 +21,7 @@ import {
   drawingTurns,
   hitTest,
   lampGeometry,
+  labelBox,
   labelFont,
   mapPoints,
   parseDrawingShape,
@@ -245,8 +246,8 @@ describe("the zone and the wall", () => {
   });
 
   it("survive a report, held to their limits, and anything malformed is dropped", () => {
-    expect(parseDrawingShape(zone, "z")).toEqual(zone);
-    expect(parseDrawingShape(wall, "w")).toEqual(wall);
+    expect(parseDrawingShape(zone, "z")).toEqual({ ...zone, text: "" });
+    expect(parseDrawingShape(wall, "w")).toEqual({ ...wall, text: "" });
     expect(parseDrawingShape({ ...wall, h: 9 }, "w")).toMatchObject({ h: 0.6 });
     expect(parseDrawingShape({ ...zone, more: Array(20).fill(p(2, 0.1)) }, "z")).toMatchObject({ more: Array(7).fill(p(1, 0.1)) });
     expect(parseDrawingShape({ ...zone, more: [] }, "z")).toBeNull();
@@ -551,10 +552,37 @@ describe("field of view", () => {
 
   it("is kept, read back and named by what is drawn", () => {
     expect(clampShape({ ...look, spread: 5 })).toMatchObject({ spread: 0.9 });
-    expect(parseDrawingShape(JSON.parse(JSON.stringify({ ...look, color: "red", flat: 0.4 })), "v")).toEqual({ ...look, color: "red", flat: 0.4 });
+    expect(parseDrawingShape(JSON.parse(JSON.stringify({ ...look, color: "red", flat: 0.4 })), "v")).toEqual({ ...look, color: "red", flat: 0.4, text: "" });
     expect(parseDrawingShape({ ...look, spread: "wide" }, "v")).toBeNull();
     expect(drawingShapeKey(look)).not.toBe(drawingShapeKey({ ...look, spread: 0.4 }));
     expect(drawingParts([look], F, { turn: 0, since: 0 })).toEqual([]);
     expect(drawingParts([look], F)).toEqual(visionParts(look, F));
+  });
+});
+
+describe("released apps", () => {
+  // Released desktops (2.1.0 and before) pick any kind they don't know as a label: their hitTest's last branch measures
+  // it with labelBox, which reads `text`. Without one, every mouse move in Draw mode threw.
+  const zone: DrawingShape = { kind: "zone", id: "z", at: p(0.2, 0.5), more: [p(0.6, 0.5)] };
+  const wall: DrawingShape = { kind: "wall", id: "w", at: p(0.3, 0.6), to: p(0.5, 0.7), h: 0.2 };
+  const look: DrawingShape = { kind: "vision", id: "v", at: p(0.4, 0.8), to: p(0.6, 0.7), spread: 0.35 };
+
+  it("find an empty text on a zone, a wall and a field of view, however they were made", () => {
+    for (const s of [zone, wall, look]) {
+      expect(clampShape(s)).toMatchObject({ text: "" });
+      expect(parseDrawingShape(s, s.id)).toMatchObject({ text: "" });
+      expect(mapPoints(clampShape(s), (q) => q)).toMatchObject({ text: "" });
+    }
+  });
+
+  it("can measure them as a label without throwing", () => {
+    for (const s of [zone, wall, look]) {
+      const box = labelBox(clampShape(s) as never, F);
+      expect(Number.isFinite(box.width) && Number.isFinite(box.height)).toBe(true);
+    }
+  });
+
+  it("leaves the shapes' keys as they were", () => {
+    for (const s of [zone, wall, look]) expect(drawingShapeKey(clampShape(s))).toBe(drawingShapeKey(s));
   });
 });

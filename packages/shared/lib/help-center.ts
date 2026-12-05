@@ -186,14 +186,31 @@ export function helpSlugFromPath(path: string): string {
   return path.replace(/^.*\//, "").replace(/\.md$/i, "");
 }
 
-/** Every article from its file, sorted by category order then order and title. Unknown categories go last. */
-export function loadHelpArticles(files: Record<string, string>, categoryOrder: readonly string[]): HelpArticle[] {
+/**
+ * Every article from its file, sorted by category order then order and title. Unknown categories go last.
+ * With `onSkip`, a file that isn't an article is left out and handed to it, so one bad file costs that
+ * article and not the app; without it, it throws.
+ */
+export function loadHelpArticles(
+  files: Record<string, string>,
+  categoryOrder: readonly string[],
+  onSkip?: (slug: string, error: HelpArticleError) => void,
+): HelpArticle[] {
   const rank = (c: string) => {
     const i = categoryOrder.indexOf(c);
     return i === -1 ? categoryOrder.length : i;
   };
   return Object.entries(files)
-    .map(([path, source]) => parseHelpArticle(helpSlugFromPath(path), source))
+    .flatMap(([path, source]) => {
+      const slug = helpSlugFromPath(path);
+      try {
+        return [parseHelpArticle(slug, source)];
+      } catch (e) {
+        if (!onSkip || !(e instanceof HelpArticleError)) throw e;
+        onSkip(slug, e);
+        return [];
+      }
+    })
     .sort((a, b) => rank(a.category) - rank(b.category) || a.order - b.order || a.title.localeCompare(b.title));
 }
 
@@ -237,8 +254,11 @@ export interface HelpSearchResult {
   terms: string[];
 }
 
+/** A contraction's apostrophe, straight or curly: "can't" is the word `cant`, not `can` and `t`. */
+const APOSTROPHE = /['’]/g;
+
 function words(text: string): string[] {
-  return normalize(text).match(/[a-z0-9]+/g) ?? [];
+  return normalize(text).replace(APOSTROPHE, "").match(/[a-z0-9]+/g) ?? [];
 }
 
 /** Edit distance, capped: anything over `max` is `max + 1`. */
@@ -313,12 +333,15 @@ export function buildHelpIndex(articles: readonly HelpArticle[]): HelpIndex {
 }
 
 /** Words too common to say anything about what is wanted. */
-const STOP = new Set(["a", "an", "the", "to", "i", "my", "how", "do", "can", "of", "in", "on", "is", "and", "for", "what", "where", "with", "it"]);
+const STOP = new Set([
+  "a", "an", "the", "to", "i", "my", "how", "do", "does", "can", "of", "in", "on", "is", "are", "and", "for", "what", "where",
+  "when", "why", "with", "it", "not", "dont", "cant", "wont", "doesnt", "didnt", "isnt",
+]);
 
-/** The query's words, the little ones dropped unless they are all there is. */
+/** The query's words, the little ones (and single letters) dropped unless they are all there is. */
 export function queryWords(query: string): string[] {
   const all = words(query);
-  const kept = all.filter((w) => !STOP.has(w));
+  const kept = all.filter((w) => w.length > 1 && !STOP.has(w));
   return kept.length ? kept : all;
 }
 
@@ -397,11 +420,12 @@ export function highlightParts(text: string, terms: readonly string[]): { text: 
   if (!terms.length) return [{ text, match: false }];
   const set = new Set(terms);
   const parts: { text: string; match: boolean }[] = [];
-  const re = /[\p{L}\p{N}]+/gu;
+  // A contraction is one word, as `words` reads it.
+  const re = /[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu;
   let last = 0;
   for (const m of text.matchAll(re)) {
     const at = m.index ?? 0;
-    if (!set.has(normalize(m[0]))) continue;
+    if (!set.has(normalize(m[0]).replace(APOSTROPHE, ""))) continue;
     if (at > last) parts.push({ text: text.slice(last, at), match: false });
     parts.push({ text: m[0], match: true });
     last = at + m[0].length;

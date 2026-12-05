@@ -26,15 +26,19 @@ export type DrawingShape =
   | { kind: "spotlight"; id: string; at: DrawingPoint; r: number; look?: "lamp" | "ring"; color?: DrawingColor; flat?: number }
   /** `bend` in [-1, 1] moves the curve's control point off the chord's middle along its left normal, as a fraction of the chord; 0 or absent is straight. */
   | { kind: "arrow"; id: string; arrow: ArrowKind; from: DrawingPoint; to: DrawingPoint; bend?: number; color?: DrawingColor }
-  /** Players tied together on the floor, `at` and then `more`: two are a line between them, three or more the ground they cover. */
-  | { kind: "zone"; id: string; at: DrawingPoint; more: DrawingPoint[]; color?: DrawingColor }
+  /**
+   * Players tied together on the floor, `at` and then `more`: two are a line between them, three or more the ground they cover.
+   * Zones, fields of view and walls carry `text: ""` (clampShape): released desktops (2.1.0 and before) take any kind they don't
+   * know for a label and measure it by its text, and threw on every mouse move in Draw mode without one.
+   */
+  | { kind: "zone"; id: string; at: DrawingPoint; more: DrawingPoint[]; color?: DrawingColor; text?: "" }
   /**
    * Where a player looks: a fan on the floor from their feet `at` towards `to`, as long as the two are apart and `spread` (radians)
    * to each side, fading as it goes. `flat` is the floor's tilt as a ring's (RING_FLAT when absent).
    */
-  | { kind: "vision"; id: string; at: DrawingPoint; to: DrawingPoint; spread: number; flat?: number; color?: DrawingColor }
+  | { kind: "vision"; id: string; at: DrawingPoint; to: DrawingPoint; spread: number; flat?: number; color?: DrawingColor; text?: "" }
   /** A wall standing on the floor from `at` to `to`, `h` high (a fraction of the frame's height): where a screen stops a defender. */
-  | { kind: "wall"; id: string; at: DrawingPoint; to: DrawingPoint; h: number; color?: DrawingColor }
+  | { kind: "wall"; id: string; at: DrawingPoint; to: DrawingPoint; h: number; color?: DrawingColor; text?: "" }
   /**
    * A one-line label centred on `at`. With `number` it is a player's name plate (plateText, plateParts): "" for a player without a
    * shirt number. Its text is the whole plate in words, so an app that doesn't know plates draws a label that says the same.
@@ -805,12 +809,13 @@ export function clampShape(s: DrawingShape): DrawingShape {
       return { ...s, at: clampPoint(s.at), r: clamp(s.r, SPOTLIGHT_MIN_R, SPOTLIGHT_MAX_R), ...(s.flat !== undefined ? { flat: clamp(s.flat, RING_FLAT_MIN, RING_FLAT_MAX) } : {}) };
     case "arrow":
       return { ...s, from: clampPoint(s.from), to: clampPoint(s.to), ...(s.bend !== undefined ? { bend: clamp(s.bend, -1, 1) } : {}) };
+    // `text: ""` for released apps (the zone's type above).
     case "zone":
-      return { ...s, at: clampPoint(s.at), more: s.more.slice(0, ZONE_MAX_POINTS - 1).map(clampPoint) };
+      return { ...s, at: clampPoint(s.at), more: s.more.slice(0, ZONE_MAX_POINTS - 1).map(clampPoint), text: "" };
     case "wall":
-      return { ...s, at: clampPoint(s.at), to: clampPoint(s.to), h: clamp(s.h, WALL_MIN_H, WALL_MAX_H) };
+      return { ...s, at: clampPoint(s.at), to: clampPoint(s.to), h: clamp(s.h, WALL_MIN_H, WALL_MAX_H), text: "" };
     case "vision":
-      return { ...s, at: clampPoint(s.at), to: clampPoint(s.to), spread: clamp(s.spread, VISION_MIN_SPREAD, VISION_MAX_SPREAD), ...(s.flat !== undefined ? { flat: clamp(s.flat, RING_FLAT_MIN, RING_FLAT_MAX) } : {}) };
+      return { ...s, at: clampPoint(s.at), to: clampPoint(s.to), spread: clamp(s.spread, VISION_MIN_SPREAD, VISION_MAX_SPREAD), ...(s.flat !== undefined ? { flat: clamp(s.flat, RING_FLAT_MIN, RING_FLAT_MAX) } : {}), text: "" };
     case "text":
       return { ...s, at: clampPoint(s.at), text: labelText(s.text), ...(s.scale !== undefined ? { scale: clamp(s.scale, LABEL_MIN_SCALE, LABEL_MAX_SCALE) } : {}) };
   }

@@ -4,6 +4,7 @@ import {
   type HelpArticle,
   type HelpIndex,
 } from "@scoutable/shared/lib/help-center";
+import { Sentry } from "@/lib/sentry";
 import { HELP_CATEGORIES, HELP_CATEGORY_ORDER, type HelpCategory } from "./categories";
 
 /**
@@ -23,7 +24,12 @@ const imageUrls = import.meta.glob("./images/*.{png,jpg,jpeg,webp,gif}", {
   eager: true,
 }) as Record<string, string>;
 
-export const HELP_ARTICLES: readonly HelpArticle[] = loadHelpArticles(files, HELP_CATEGORY_ORDER);
+// Read when the app starts (App.tsx imports Help), so an article that doesn't parse is left out and
+// reported rather than thrown; packages/shared's help-articles-files test catches one before a release.
+export const HELP_ARTICLES: readonly HelpArticle[] = loadHelpArticles(files, HELP_CATEGORY_ORDER, (slug, error) => {
+  console.error(`Help article ${slug} left out:`, error);
+  Sentry.captureException(error, { tags: { help_article: slug } });
+});
 
 /** Help as one reader sees it: the topics open to them, and only those topics' articles. */
 export interface HelpLibrary {
