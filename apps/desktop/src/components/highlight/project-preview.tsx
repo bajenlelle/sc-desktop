@@ -133,6 +133,7 @@ export function ProjectPreview({
   onReframe,
   marks,
   below,
+  startGlyph = false,
 }: {
   player: SequencePlayer;
   videos: HTMLVideoElement[];
@@ -165,6 +166,8 @@ export function ProjectPreview({
   marks?: Marks;
   /** Controls in the bar under the scrubber's row, on the right (cutting from a game). */
   below?: ReactNode;
+  /** A large Play over the first frame while the video waits at its start (the Review view). */
+  startGlyph?: boolean;
 }) {
   const vertical = format === "9:16";
   const stageFormat: StageFormat = vertical && !fullFrame ? "9:16" : "16:9";
@@ -206,6 +209,7 @@ export function ProjectPreview({
         )}
         {fullFrame && !card && drawOverlay && <div className="pointer-events-auto absolute inset-0">{drawOverlay}</div>}
         {!fullFrame && !card && stageOverlay}
+        {startGlyph && !fullFrame && <StartGlyph player={player} />}
       </PreviewStage>
       <div className="flex items-center gap-2 px-1">
         <Button variant="ghost" size="icon-sm" aria-label={snapshot.playing ? "Pause" : "Play"} onClick={() => player.toggle()}>
@@ -225,6 +229,36 @@ export function ProjectPreview({
         )}
       </div>
       {below}
+    </div>
+  );
+}
+
+/**
+ * A large Play over the picture while the video is paused at its very start: what to press, before the first play.
+ * Checked every display frame (a seek while paused doesn't re-render the page); a press passes through to the stage,
+ * which plays.
+ */
+function StartGlyph({ player }: { player: SequencePlayer }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const show = !player.getSnapshot().playing && player.time() < 0.05;
+      const el = ref.current;
+      if (el && el.dataset.shown !== String(show)) {
+        el.dataset.shown = String(show);
+        el.style.opacity = show ? "1" : "0";
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [player]);
+  return (
+    <div ref={ref} aria-hidden data-start-glyph className="absolute inset-0 flex items-center justify-center transition-opacity duration-150 motion-reduce:transition-none" style={{ opacity: 0 }}>
+      <span className="flex size-14 items-center justify-center rounded-full bg-black/45 text-white shadow-lg backdrop-blur-md">
+        <Play className="size-6 translate-x-0.5 fill-current" />
+      </span>
     </div>
   );
 }

@@ -72,6 +72,7 @@ export type AnalyticsEvent =
   | "highlight_music_added"
   | "highlight_card_added"
   | "highlight_format_changed"
+  | "highlight_view_changed" // view (review | timeline)
   // Quarter-by-quarter sync, for a video that skips the breaks (desktop). surface: import | game_page | editor
   | "sync_cut_detected" // surface, overrun_s
   | "sync_cut_mode_toggled" // surface, on, detected

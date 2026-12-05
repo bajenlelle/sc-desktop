@@ -167,6 +167,35 @@ async function setUp(page: Page, opts: { framing: boolean }) {
 
 const tiles = (page: Page) => page.locator("[data-clip-id]");
 
+/** The editor's view for this account on this computer (lib/prefs.ts), as the switch at the toolbar's edge keeps it. */
+async function pickView(page: Page, view: "review" | "timeline") {
+  await page.evaluate((v) => {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith("sb-") || !k.endsWith("-auth-token")) continue;
+      const id = (JSON.parse(localStorage.getItem(k) ?? "null") as { user?: { id?: string } } | null)?.user?.id;
+      if (id) localStorage.setItem(`scoutable_highlight_view:${id}`, v);
+    }
+  }, view);
+}
+
+// The editor opens on the view used last, Review until one is picked. Most tests here are about the timeline: it is
+// the one picked, on every page, unless a test picked another first (pickView).
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith("sb-") || !k.endsWith("-auth-token")) continue;
+      try {
+        const id = (JSON.parse(localStorage.getItem(k) ?? "null") as { user?: { id?: string } } | null)?.user?.id;
+        if (id && localStorage.getItem(`scoutable_highlight_view:${id}`) === null) localStorage.setItem(`scoutable_highlight_view:${id}`, "timeline");
+      } catch {
+        // Not a session.
+      }
+    }
+  });
+});
+
 test("highlights: Who are you? puts your team first as cards, folds the others, and the arrow keys pick", async ({ page, browserName }) => {
   let savedPlayer: { person_id: string } | null = null;
   await page.route("**/rest/v1/my_players*", async (route) => {
@@ -260,10 +289,10 @@ test("highlights: a new game recap, its plays framed and saved, sent to the phon
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
 
-  // Create video saves it; sending it to the phone then uploads that file instead of rendering again.
+  // Save video saves it; sending it to the phone then uploads that file instead of rendering again.
   await page.route("**/functions/v1/presign-upload", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ url: "https://upload.invalid/x", key: "x", publicUrl: "https://media.invalid/x" }) }));
-  await page.getByRole("button", { name: "Create video" }).click();
+  await page.getByRole("button", { name: "Save video" }).click();
   const made = page.getByRole("dialog", { name: "Your highlight is ready" });
   await expect(made).toBeVisible({ timeout: 15_000 });
   expect((await exports()).length, "saved with one render").toBe(2);
@@ -305,7 +334,7 @@ test("highlights: a highlight is saved as it's edited, comes back, undoes and is
   const n = await tiles(page).count();
   // With framing off every clip is centred at once, and the video can be made straight away.
   expect(await page.locator('[data-crop="centre"]').count()).toBe(n);
-  await expect(page.getByRole("button", { name: "Create video" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save video" })).toBeEnabled();
 
   // Remove one, add one from More plays: two steps.
   await tiles(page).first().getByRole("button").first().click();
@@ -1087,4 +1116,113 @@ test("highlights: a coach in a club makes a team recap ending on the result, and
   await page.waitForTimeout(500);
   await shot(page, name("potg"));
   expect(framed, "nothing was sent to be framed").toBe(0);
+});
+
+test("highlights: Review is the first view: the plays beside the preview, moved, removed and put back, more added, three switches", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  const { store, framed } = await setUp(page, { framing: false });
+  await pickView(page, "review");
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+
+  const rows = page.locator("[data-review-row]");
+  await expect.poll(() => rows.count(), { message: "the video's plays are listed", timeout: 30_000 }).toBeGreaterThan(2);
+  await expect(page.locator('[data-view="review"]')).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Plays" })).toHaveAttribute("data-state", "on");
+  await expect(tiles(page), "no timeline in Review").toHaveCount(0);
+  // Primary is the phone in a personal space; the file is the quiet second.
+  await expect(page.getByRole("button", { name: "Send to phone" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Save video" })).toBeEnabled();
+
+  type Doc = { items: Array<{ id: string; replay?: unknown }>; labels?: boolean; audio: { gameVolume: number } };
+  const doc = () => [...store.rows.values()][0]?.content as unknown as Doc | undefined;
+  const order = () => rows.evaluateAll((els) => els.map((e) => e.closest("[data-row-key]")?.getAttribute("data-row-key") ?? ""));
+  // The list is the video, item for item, in its order.
+  expect(await order()).toEqual(doc()!.items.map((i) => i.id));
+  await page.waitForTimeout(600); // the stills settle in
+  await shot(page, name("review"));
+
+  // ⌥↓ moves the selected play one down; its menu moves it back up.
+  const firstId = (await order())[0];
+  await rows.first().click();
+  await expect(rows.first()).toHaveAttribute("data-selected", "true");
+  await page.keyboard.press("Alt+ArrowDown");
+  await expect.poll(async () => (await order())[1], { message: "⌥↓ moved it down" }).toBe(firstId);
+  await rows.nth(1).hover();
+  await rows.nth(1).getByRole("button", { name: /^More for / }).click();
+  await page.getByRole("menuitem", { name: /^Move up/ }).click();
+  await expect.poll(async () => (await order())[0], { message: "Move up put it back" }).toBe(firstId);
+
+  // Dragged two rows down, it lands below them.
+  const a = (await rows.nth(0).boundingBox())!;
+  const c = (await rows.nth(2).boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width / 2, c.y + c.height - 4, { steps: 14 });
+  await page.mouse.up();
+  await expect.poll(async () => (await order()).indexOf(firstId), { message: "the drag moved it down", timeout: 5_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => JSON.stringify(doc()!.items.map((i) => i.id)), { message: "the new order is saved", timeout: 10_000 }).toBe(JSON.stringify(await order()));
+
+  // Removed with its ×, put back where it was by the message's Undo.
+  const before = await order();
+  await rows.first().hover();
+  await rows.first().getByRole("button", { name: /^Remove / }).click();
+  await expect(rows).toHaveCount(before.length - 1);
+  await page.locator("[data-sonner-toast]").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(order, { message: "Undo puts it back in its place" }).toEqual(before);
+
+  // More of your plays: one added goes into the video.
+  const more = page.getByRole("region", { name: "More of your plays" });
+  if ((await more.getByRole("button").count()) > 0) {
+    await more.getByRole("button", { name: /^Add / }).first().click();
+    await expect(rows).toHaveCount(before.length + 1);
+  }
+
+  // The three switches change the video, and saving keeps them.
+  await page.getByRole("switch", { name: "Slow-mo replay" }).click();
+  await expect.poll(() => doc()!.items.filter((i) => i.replay).length, { message: "the best play gets a replay", timeout: 10_000 }).toBe(1);
+  await page.getByRole("switch", { name: "Game sound" }).click();
+  await expect.poll(() => doc()!.audio.gameVolume, { timeout: 10_000 }).toBe(0);
+  await page.getByRole("switch", { name: "Text on plays" }).click();
+  await expect.poll(() => doc()!.labels, { timeout: 10_000 }).toBe(false);
+
+  // Playing, the view changes and the video plays on: the preview is the same element in both.
+  const play = page.getByRole("button", { name: /^(Play|Pause)$/ });
+  await play.click();
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.getByRole("radio", { name: "Timeline" }).click();
+  await expect.poll(() => tiles(page).count(), { message: "the timeline shows" }).toBeGreaterThan(0);
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.getByRole("radio", { name: "Plays" }).click();
+  await expect(rows.first()).toBeVisible();
+  await expect(play).toHaveAccessibleName("Pause");
+  await play.click();
+
+  // The view is kept: the next highlight opens on Review again.
+  await page.reload();
+  await answerNative(page);
+  await expect(page.locator('[data-view="review"]')).toBeVisible({ timeout: 30_000 });
+  expect(framed(), "nothing was sent to be framed").toBe(0);
+});
+
+test("highlights: Review at the window's narrowest and in dark mode", async ({ page, browserName }) => {
+  const name = (step: string) => `highlights-${browserName}-${step}`;
+  await setUp(page, { framing: false });
+  await pickView(page, "review");
+  await page.getByRole("button", { name: "Create highlight" }).click();
+  await expect(page).toHaveURL(/\/highlights\/[0-9a-f-]{36}$/, { timeout: 15_000 });
+  const rows = page.locator("[data-review-row]");
+  await expect.poll(() => rows.count(), { timeout: 30_000 }).toBeGreaterThan(2);
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.waitForTimeout(600);
+  // Nothing in the toolbar is cut off: the switch, the title and both actions fit.
+  await expect(page.getByRole("radio", { name: /Plays/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send to phone" })).toBeVisible();
+  await shot(page, name("review-1024"));
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(300);
+  await shot(page, name("review-1024-dark"));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  await shot(page, name("review-dark"));
 });
