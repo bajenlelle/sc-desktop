@@ -123,6 +123,11 @@ from the editor's toolbar). The playlist is not changed.
     cut it, Option-drag (Alt on Windows) to pick the part of the song, corner
     handles for the fades. A waveform from the decoded song.
   All the blocks share one pointer hook, `use-block-drag.ts`.
+- **Side panels** (`panel-edge.tsx`, `use-panel-widths.ts`): drag the edge of
+  the Plays view's list, or the Timeline view's plays list and inspector, to
+  make it wider or narrower; a double-click puts the usual width back. Widths
+  are kept on this computer, and the preview never gets narrower than 22rem
+  (the panels give way first on a small window).
 - **Inspector**: the video's settings when nothing is selected (shape, labels
   on plays, cards, game sound, music), otherwise the selected clip, card,
   effect or song, with "‹ Video" back. An empty click on the timeline and Esc

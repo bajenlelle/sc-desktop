@@ -83,6 +83,27 @@ export function setHighlightView(userId: string | undefined, view: HighlightView
   }
 }
 
+/** The highlight editor's side panels, as wide as they were dragged on this computer (px). */
+export type HighlightPanel = "review-list" | "timeline-plays" | "timeline-inspector";
+
+export function getHighlightPanelWidth(panel: HighlightPanel): number | null {
+  try {
+    const v = Number(localStorage.getItem(`scoutable_highlight_panel:${panel}`));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setHighlightPanelWidth(panel: HighlightPanel, width: number | null): void {
+  try {
+    if (width === null) localStorage.removeItem(`scoutable_highlight_panel:${panel}`);
+    else localStorage.setItem(`scoutable_highlight_panel:${panel}`, String(Math.round(width)));
+  } catch {
+    // Not kept: the panel opens at its usual width next time.
+  }
+}
+
 export function getHasExported(userId: string | undefined): boolean {
   return !!userId && localStorage.getItem(`scoutable_has_exported:${userId}`) === "1";
 }

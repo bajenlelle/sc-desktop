@@ -96,6 +96,8 @@ import { clockText, ProjectPreview } from "@/components/highlight/project-previe
 import { ReviewPanel, type ReviewRow } from "@/components/highlight/review-view";
 import { HighlightViewSwitch } from "@/components/highlight/highlight-view-switch";
 import { cardName, Timeline, type TimelineZoomKeys } from "@/components/highlight/timeline";
+import { PanelEdge } from "@/components/highlight/panel-edge";
+import { PANEL_LIMITS, usePanelWidths } from "@/components/highlight/use-panel-widths";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
 import { PurchaseSheet } from "@/components/purchase-sheet";
 import { UpgradeDialog } from "@/components/upgrade-dialog";
@@ -837,6 +839,7 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
 
   useUnstickClicks();
   const zoomKeys = useRef<TimelineZoomKeys>(null);
+  const panels = usePanelWidths();
   useKeyScope("highlight-project");
   // Space plays and pauses wherever focus is on the page (key-scope.ts), not only when nothing has it.
   useSpaceToPlay("highlight-project", () => player.toggle());
@@ -1273,14 +1276,21 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
     // One grid for both views, the preview always its second child: switching keeps the same element, its stage and
     // the video in it. In Review, framing a clip gives the whole width to the picture.
     const own = activeOrgIsPersonal;
+    // The side panels as wide as they were dragged (use-panel-widths.ts), the preview taking the rest.
+    const listOnly = review && !framingSequence;
+    const [reviewList] = listOnly ? panels.shown(["review-list"]) : [0];
+    const [timelinePlays, timelineInspector] = review ? [0, 0] : panels.shown(["timeline-plays", "timeline-inspector"]);
+    const columns = review
+      ? framingSequence
+        ? "minmax(0,1fr)"
+        : `${reviewList}px minmax(0,1fr)`
+      : `${timelinePlays}px minmax(0,1fr) ${timelineInspector}px`;
     return (
       <div
+        ref={panels.ref}
         data-view={view}
-        className={
-          review
-            ? cn("grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)]", framingSequence ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[minmax(18rem,24rem)_minmax(0,1fr)]")
-            : "grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_16rem] grid-rows-[minmax(0,1fr)_auto]"
-        }
+        style={{ gridTemplateColumns: columns }}
+        className={cn("relative grid min-h-0 flex-1", review ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)_auto]")}
       >
         {!review ? (
           <aside className="min-h-0 border-r border-separator">
@@ -1476,6 +1486,43 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
             />
           )}
         </div>}
+        {/* The panels' edges, last in the grid so the preview keeps its place in the tree. */}
+        {listOnly && (
+          <PanelEdge
+            label="Resize the list"
+            side="left"
+            gridColumn={1}
+            width={reviewList}
+            min={PANEL_LIMITS["review-list"].min}
+            max={panels.maxFor("review-list", 0)}
+            onWidth={(w, done) => panels.setWidth("review-list", w, done)}
+            onReset={() => panels.setWidth("review-list", PANEL_LIMITS["review-list"].default, true)}
+          />
+        )}
+        {!review && (
+          <PanelEdge
+            label="Resize the plays"
+            side="left"
+            gridColumn={1}
+            width={timelinePlays}
+            min={PANEL_LIMITS["timeline-plays"].min}
+            max={panels.maxFor("timeline-plays", timelineInspector)}
+            onWidth={(w, done) => panels.setWidth("timeline-plays", w, done)}
+            onReset={() => panels.setWidth("timeline-plays", PANEL_LIMITS["timeline-plays"].default, true)}
+          />
+        )}
+        {!review && (
+          <PanelEdge
+            label="Resize the inspector"
+            side="right"
+            gridColumn={3}
+            width={timelineInspector}
+            min={PANEL_LIMITS["timeline-inspector"].min}
+            max={panels.maxFor("timeline-inspector", timelinePlays)}
+            onWidth={(w, done) => panels.setWidth("timeline-inspector", w, done)}
+            onReset={() => panels.setWidth("timeline-inspector", PANEL_LIMITS["timeline-inspector"].default, true)}
+          />
+        )}
       </div>
     );
   };
