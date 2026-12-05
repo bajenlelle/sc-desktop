@@ -12,19 +12,25 @@ with it off).
 
 ## Where it lives
 
-- **`/highlights`** (`pages/highlights.tsx`): the space's highlights as cards
-  and **New highlight**. The first visit goes straight to New highlight.
-- **New highlight** (`components/highlight/new-highlight.tsx`): what to make,
-  who it's about and which games, then Create. A player picks themself once
-  ("Who are you?", `PlayerPicker` in `highlight-parts.tsx`, saved to
-  `my_players`); club staff pick the team in the games and the whole team or a
-  player. The kind only sets defaults (shape, target length, order, cards,
-  labels); everything can change in the editor.
-- **`/highlights/:projectId`** (`pages/highlight-project.tsx`): the editor.
-  Plays on the left, the preview in the middle, the inspector on the right, the
-  timeline below.
-- **`/highlights/sequence-lab`**: the preview player's measuring page, linked
-  from the toolbar in dev builds only.
+- **`/highlights`** (`pages/highlights.tsx`): a ready-made highlight per game and the space's saved highlights.
+  - **Suggestions** (`packages/shared/lib/highlight-suggestions.ts`, `components/highlight/suggestions.tsx`): a
+    game recap of each of the player's games (a club: a team recap of each of its own team's games), made by the
+    same rules a click uses (`createProject`, framing off), so a card's plays and length are what opens. With no
+    highlight yet the best game is shown large ("Make my highlight"). A click makes it and opens it in Review,
+    playing once (route state `{ view: "review", play: true }`). A game with its highlight isn't offered again;
+    games that can't make one (no video here, not synced, no plays) are listed under "Not ready yet".
+  - Stills are the whole frame cropped to 3:4 around its middle, not a centred 9:16 window.
+  - A player says who they are first ("Who are you?", `PlayerPicker` in `highlight-parts.tsx`, saved to
+    `my_players`); Change brings the picker back.
+- **New highlight** (`components/highlight/new-highlight.tsx`), behind the toolbar's button: every kind, who it's
+  about and which games. A club whose own team isn't in its games gets this form as the page instead of
+  suggestions. The kind only sets defaults (shape, target length, order, cards, labels).
+- **`/highlights/:projectId`** (`pages/highlight-project.tsx`): the editor, in two views of the same video (below).
+- **Make a video…** in a playlist's Export menu (`pages/playlists.tsx`, `handleMakeVideo`): see "From a playlist".
+- **`/highlights/sequence-lab`**: the preview player's measuring page, linked from the toolbar in dev builds only.
+- **Players' desktop** (signed up as players, their own space): Highlights is the first sidebar row (⌘1,
+  `sidebarLayout`'s `player`), the app opens there once the space has a game of their own (`startPath`'s
+  `playerWithGame`), and Getting started is four steps (account, import, first highlight, send to phone).
 
 ## The project
 
@@ -46,6 +52,42 @@ clip may be any stretch of a game, and clips split.
   RLS, `content` ≤ 512 KB, `revision` catches a second computer), autosaved by
   `lib/use-highlight-project.ts`. Undo and redo cover every change; a drag is
   one step, on release.
+
+## Review, the first view
+
+The editor opens on **Plays** (Review): the plays in the video as a list beside a large preview
+(`components/highlight/review-view.tsx`), more of the subject's best plays to add (`nextBestPlays`), and three
+switches: text on plays, a slow-mo replay of the best play (`setBestReplay`), game sound (`setGameSound`); shared
+rules in `packages/shared/lib/highlight-review.ts`. **Timeline** is the other side of the switch at the toolbar's
+leading edge (`highlight-view-switch.tsx`); the view used last is kept per user (`getHighlightView`).
+
+- The preview is one element in both views (the grid's second child): switching never remounts the stage or
+  stops the video. In Review an edit doesn't stop it either (`useSequencePlayer`'s `keepPlaying`).
+- A row selects and seeks; it moves by drag (`editor/use-list-drag.ts`), ⌥↑ / ⌥↓ or its menu (⋯ and right-click);
+  it goes with its ×, the menu or Delete, with Undo on the message (a put-back edit, not ⌘Z).
+- Framing shows on a row only while it works or wants a look; Edit framing opens the framing editor, with the
+  list hidden so the whole picture has the width.
+- One primary action: Send to phone in a personal space, Save video in a club.
+- A large Play over the first frame while the video waits at its start (`ProjectPreview`'s `startGlyph`).
+
+## From a playlist
+
+`projectFromPlaylist` (`packages/shared/lib/highlight-from-playlist.ts`) copies a playlist's clips (the selection,
+else all) into a new project with subject `{ kind: "clips" }`, preset `"custom"` and `origin` (the playlist, linked
+from the editor's toolbar). The playlist is not changed.
+
+- A clip keeps its stretch (`clipBounds` with the playlist's clip length and the clip's trim, `trimmed: true`),
+  its drawings and slow motion (the same types), its vertical crop (as manual framing) and its note (as text on the
+  clip). Text cards come along; stats cards, sample-game clips, unplaced plays and anything past 200 items are left
+  out and named in a toast.
+- The Plays panel lists every play of either team, one per event (`subjectPlays` with `{ kind: "all" }`); no hook,
+  intro or player of the game card, no length target, no suggestions.
+- Framing only on request ("Follow the players", in the video's settings and in Review): each clip is a model call.
+- No end card when the export has no watermark (Pro, Franchise with it off).
+- Locked as the playlist's export is (`canExport`), at the menu and when saving or sending
+  (`highlightExportAllowed`).
+- The editor reads the games a project cuts from by id (`lib/use-project-games.ts`): another coach's game shows
+  only its clip plays and counts as video missing; an archived game keeps its clips.
 
 ## The editor
 
@@ -169,7 +211,7 @@ hands them to Rust (`src-tauri/src/lib.rs`).
 PostHog events start with `highlight_` (`packages/shared/types/analytics.ts`):
 project created, opened and deleted; clips added, cut, split; framing
 completed and adjusted; zoom, card, drawing and music added; format changed;
-undo; and `highlight_rendered` with what the video is made of
+undo; the view switched (`highlight_view_changed`), a suggestion opened (`highlight_suggestion_opened`), a video made from a playlist (`highlight_made_from_playlist`); and `highlight_rendered` with what the video is made of
 (`projectUsage`: counts per tool, no names or text). `highlight_sent_to_phone`
 when it goes to the phone.
 
@@ -180,7 +222,8 @@ when it goes to the phone.
   `crop-path`.
 - cargo in `src-tauri`: golden filter strings, plus `-- --ignored` end-to-end
   exports against the bundled ffmpeg (music delay, zoom position).
-- Headless: `P-highlights`, `F-esc-crop`, `Z-highlight-sequence` (fixture
+- Headless: `P-highlights` (Review, the suggestions; the other tests pick the timeline with an init script),
+  `P-highlight-from-playlist`, `F-esc-crop`, `Z-highlight-sequence` (fixture
   video, framing off, `highlight_projects` kept in the spec, nothing written to
   staging).
 - **Not covered by automated tests:** Windows (WebView2), and the release
