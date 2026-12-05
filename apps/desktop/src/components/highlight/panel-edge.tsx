@@ -61,7 +61,7 @@ export function PanelEdge({
       // Centred on the border: a left panel's last pixel, a right panel's first.
       style={side === "left" ? { right: -5 } : { left: -4 }}
       className={cn(
-        "absolute inset-y-0 z-20 w-[9px] cursor-col-resize touch-none focus-visible:outline-none",
+        "absolute inset-y-0 z-20 w-[9px] cursor-col-resize touch-none select-none focus-visible:outline-none",
         "after:absolute after:inset-y-0 after:left-1/2 after:w-[3px] after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-150 motion-reduce:after:transition-none",
         "hover:after:bg-separator-strong focus-visible:after:bg-ring data-[active]:after:bg-muted-foreground/60",
       )}
