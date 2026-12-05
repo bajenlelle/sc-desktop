@@ -90,14 +90,27 @@ fn decode_card_png(png_base64: &str, vertical: bool) -> Result<Vec<u8>, String> 
 #[derive(serde::Deserialize)]
 struct ClipOverlay {
     png_base64: String,
+    /// One loop of an overlay that moves (a ring that turns), at
+    /// OVERLAY_LOOP_FPS: repeated over the window in place of `png_base64`.
+    /// Empty for one that stands still.
+    #[serde(default)]
+    loop_base64: Vec<String>,
     from_seconds: f64,
     to_seconds: f64,
 }
 
-/// One overlay as `clip_segment_args` wants it: its PNG on disk and its
-/// window in segment seconds.
+/// The frame rate the app paints a moving overlay's loop at
+/// (card-painter.ts DRAWING_LOOP_FPS).
+const OVERLAY_LOOP_FPS: u32 = 25;
+/// Far more than a loop has (40); a bound on what one overlay writes to disk.
+const OVERLAY_LOOP_MAX_FRAMES: usize = 250;
+
+/// One overlay as `clip_segment_args` wants it: its PNG on disk (with
+/// `looped`, the `%03d` pattern of its loop's PNGs) and its window in
+/// segment seconds.
 struct OverlayInput<'a> {
     png: &'a str,
+    looped: bool,
     from: f64,
     to: f64,
 }
@@ -599,7 +612,18 @@ fn clip_segment_args_zoomed(
     } else {
         // One extra input per overlay: a single frame that overlay's default
         // eof_action=repeat holds for the whole clip, as concat_args' watermark.
+        // A loop starts with its window (a hair before, so the window's first
+        // frame has it) and is repeated to the window's end, no further: an
+        // endless input would keep the graph going after the clip.
         for ov in overlays {
+            if ov.looped {
+                args.extend([
+                    "-stream_loop".into(), "-1".into(),
+                    "-framerate".into(), OVERLAY_LOOP_FPS.to_string(),
+                    "-itsoffset".into(), format!("{:.3}", (ov.from - 0.01).max(0.0)),
+                    "-t".into(), format!("{:.3}", ov.to - ov.from + 0.1),
+                ]);
+            }
             args.extend(["-i".into(), ov.png.to_string()]);
         }
         silence(&mut args);
@@ -611,9 +635,11 @@ fn clip_segment_args_zoomed(
         } else {
             pieces_graph_with(pieces, &geometry, rate, &audio_in, &vol, (fw, fh), audio.pitch_slow)
         };
+        // From its start up to, not including, its end: two overlays that meet
+        // on the same number leave no frame between them without either.
         for (k, ov) in overlays.iter().enumerate() {
             graph.push_str(&format!(
-                ";[v{k}][{input}:v]overlay=0:0:enable=between(t\\,{from:.3}\\,{to:.3})[v{next}]",
+                ";[v{k}][{input}:v]overlay=0:0:enable=gte(t\\,{from:.3})*lt(t\\,{to:.3})[v{next}]",
                 input = k + 1,
                 from = ov.from,
                 to = ov.to,
@@ -1235,21 +1261,33 @@ async fn export_playlist(
                 };
                 // Each overlay's PNG goes to disk first, so a bad one fails
                 // with its own message before ffmpeg runs.
-                let mut overlay_files: Vec<(std::path::PathBuf, f64, f64)> = Vec::with_capacity(overlays.len());
+                let mut overlay_files: Vec<(std::path::PathBuf, bool, f64, f64)> = Vec::with_capacity(overlays.len());
+                let mut written: Vec<std::path::PathBuf> = Vec::new();
                 for (k, ov) in overlays.iter().enumerate() {
                     if !(ov.from_seconds.is_finite() && ov.to_seconds.is_finite() && ov.from_seconds <= ov.to_seconds) {
                         return Err(format!("Overlay {} of segment {} has an invalid time window", k + 1, i + 1));
                     }
-                    let bytes = decode_card_png(&ov.png_base64, vertical)
-                        .map_err(|e| format!("Overlay {} of segment {}: {e}", k + 1, i + 1))?;
-                    let png_path = temp.track(std::env::temp_dir().join(format!("sc_ov_{}_{}_{}.png", timestamp, i, k)));
-                    std::fs::write(&png_path, &bytes)
-                        .map_err(|e| format!("Failed to save overlay frame: {e}"))?;
-                    overlay_files.push((png_path, ov.from_seconds, ov.to_seconds));
+                    if ov.loop_base64.len() > OVERLAY_LOOP_MAX_FRAMES {
+                        return Err(format!("Overlay {} of segment {} has too many frames", k + 1, i + 1));
+                    }
+                    let looped = !ov.loop_base64.is_empty();
+                    let name = format!("sc_ov_{}_{}_{}", timestamp, i, k);
+                    let frames = if looped { ov.loop_base64.as_slice() } else { std::slice::from_ref(&ov.png_base64) };
+                    for (n, png) in frames.iter().enumerate() {
+                        let bytes = decode_card_png(png, vertical)
+                            .map_err(|e| format!("Overlay {} of segment {}: {e}", k + 1, i + 1))?;
+                        let file = if looped { format!("{name}_{n:03}.png") } else { format!("{name}.png") };
+                        let png_path = temp.track(std::env::temp_dir().join(file));
+                        std::fs::write(&png_path, &bytes)
+                            .map_err(|e| format!("Failed to save overlay frame: {e}"))?;
+                        written.push(png_path);
+                    }
+                    let input = std::env::temp_dir().join(if looped { format!("{name}_%03d.png") } else { format!("{name}.png") });
+                    overlay_files.push((input, looped, ov.from_seconds, ov.to_seconds));
                 }
                 let overlay_inputs: Vec<OverlayInput<'_>> = overlay_files
                     .iter()
-                    .map(|(path, from, to)| OverlayInput { png: path.to_str().unwrap(), from: *from, to: *to })
+                    .map(|(path, looped, from, to)| OverlayInput { png: path.to_str().unwrap(), looped: *looped, from: *from, to: *to })
                     .collect();
                 let args = clip_segment_args_zoomed(
                     video_path,
@@ -1270,7 +1308,7 @@ async fn export_playlist(
                     .map_err(|e| format!("Couldn't write the video's filter: {e}"))?;
 
                 let result = run_ffmpeg(&app, &args, job).await;
-                for (path, _, _) in &overlay_files {
+                for path in &written {
                     let _ = std::fs::remove_file(path);
                 }
                 result?
@@ -2442,7 +2480,7 @@ mod tests {
     }
 
     fn overlay(png: &str, from: f64, to: f64) -> OverlayInput<'_> {
-        OverlayInput { png, from, to }
+        OverlayInput { png, looped: false, from, to }
     }
 
     #[test]
@@ -2486,7 +2524,7 @@ mod tests {
             "[0:v]setpts=PTS-STARTPTS,fps=30000/1001,\
              scale=1280:720:force_original_aspect_ratio=decrease,\
              pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=black[v0];\
-             [v0][1:v]overlay=0:0:enable=between(t\\,0.000\\,4.000)[v1];\
+             [v0][1:v]overlay=0:0:enable=gte(t\\,0.000)*lt(t\\,4.000)[v1];\
              [v1]fade=t=in:st=0:d=0.25,fade=t=out:st=3.750:d=0.25[outv]"
         );
         assert!(!args.iter().any(|a| a == "-vf"), "overlays need -filter_complex: {args:?}");
@@ -2507,7 +2545,7 @@ mod tests {
             "[0:v]setpts=PTS-STARTPTS,fps=25,\
              crop=w=min(iw\\,2*trunc(ih*9/32)):h=ih:x=2*trunc(clip(0.5*iw-ow/2\\,0\\,iw-ow)/2):y=0,\
              scale=1080:1920:flags=lanczos,setsar=1[v0];\
-             [v0][1:v]overlay=0:0:enable=between(t\\,0.000\\,2.000)[v1];\
+             [v0][1:v]overlay=0:0:enable=gte(t\\,0.000)*lt(t\\,2.000)[v1];\
              [v1]fade=t=in:st=0:d=0.25,fade=t=out:st=1.750:d=0.25[outv]"
         );
         assert_eq!(arg_after(&args, "-pix_fmt"), "yuv420p");
@@ -2524,8 +2562,8 @@ mod tests {
         let graph = arg_after(&args, "-filter_complex");
         assert!(
             graph.contains(
-                "[v0];[v0][1:v]overlay=0:0:enable=between(t\\,0.500\\,2.000)[v1];\
-                 [v1][2:v]overlay=0:0:enable=between(t\\,1.000\\,3.250)[v2];[v2]fade=t=in"
+                "[v0];[v0][1:v]overlay=0:0:enable=gte(t\\,0.500)*lt(t\\,2.000)[v1];\
+                 [v1][2:v]overlay=0:0:enable=gte(t\\,1.000)*lt(t\\,3.250)[v2];[v2]fade=t=in"
             ),
             "{graph}"
         );
@@ -2570,8 +2608,8 @@ mod tests {
              [a0]atrim=end=1.000,asetpts=PTS-STARTPTS,apad=pad_dur=2.000[q0];\
              [a1]atrim=start=1.000,asetpts=PTS-STARTPTS[q1];\
              [p0][q0][p1][q1]concat=n=2:v=1:a=1[v0][outa];\
-             [v0][1:v]overlay=0:0:enable=between(t\\,1.000\\,2.999)[v1];\
-             [v1][2:v]overlay=0:0:enable=between(t\\,0.000\\,6.000)[v2];\
+             [v0][1:v]overlay=0:0:enable=gte(t\\,1.000)*lt(t\\,2.999)[v1];\
+             [v1][2:v]overlay=0:0:enable=gte(t\\,0.000)*lt(t\\,6.000)[v2];\
              [v2]fade=t=in:st=0:d=0.25,fade=t=out:st=5.750:d=0.25[outv]"
         );
         let maps: Vec<&str> = args.windows(2).filter(|w| w[0] == "-map").map(|w| w[1].as_str()).collect();
@@ -2611,8 +2649,8 @@ mod tests {
              [b0][b1]concat=n=2:v=0:a=1,apad=whole_dur=1.500000,atrim=duration=1.500000,apad=pad_dur=2.000[q0];\
              [a2]atrim=start=1.000,asetpts=PTS-STARTPTS[q1];\
              [p0][q0][p1][q1]concat=n=2:v=1:a=1[v0][outa];\
-             [v0][1:v]overlay=0:0:enable=between(t\\,1.500\\,3.499)[v1];\
-             [v1][2:v]overlay=0:0:enable=between(t\\,0.000\\,6.500)[v2];\
+             [v0][1:v]overlay=0:0:enable=gte(t\\,1.500)*lt(t\\,3.499)[v1];\
+             [v1][2:v]overlay=0:0:enable=gte(t\\,0.000)*lt(t\\,6.500)[v2];\
              [v2]fade=t=in:st=0:d=0.25,fade=t=out:st=6.250:d=0.25[outv] \
              -map [outv] -map [outa] -c:v libx264 -preset fast -crf 23 -c:a aac -b:a 128k /tmp/seg.mp4"
         );
@@ -3365,6 +3403,75 @@ mod tests {
         let (first, last) = (right_edge(0.0), right_edge(3.96));
         assert!(first.0 > 180 && first.2 < 80, "zoomed in from the first frame: {first:?}");
         assert!(last.0 > 180 && last.2 < 80, "and to the last: {last:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_looped_overlay_repeats_until_its_window_ends() {
+        let ov = OverlayInput { png: "/tmp/ov_%03d.png", looped: true, from: 1.0, to: 4.999 };
+        let args = clip_segment_args("/v.mp4", 0.0, 8.0, None, &[ov], &[], false, "25", "/o.mp4").join(" ");
+        assert!(args.contains("-stream_loop -1 -framerate 25 -itsoffset 0.990 -t 4.099 -i /tmp/ov_%03d.png -filter_complex"), "{args}");
+    }
+
+    /// A moving overlay during a hold: it changes while the footage stands
+    /// still, comes round again after a loop, and neither outlasts its window
+    /// nor lengthens the clip.
+    #[test]
+    #[ignore = "needs the untracked ffmpeg sidecar in src-tauri/binaries"]
+    fn export_with_a_looped_overlay_moves_during_the_hold() {
+        let ffmpeg = sidecar_ffmpeg().expect("bundled ffmpeg missing in src-tauri/binaries");
+        let dir = scratch("export_loop_e2e");
+        let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        ramp_source(&ffmpeg, &p("src.mp4"));
+        // A one second loop: the box for the first half, nothing for the second.
+        for n in 0..25 {
+            let path = dir.join(format!("l_{n:03}.png"));
+            if n < 13 { white_box_png(&path) } else { image::RgbaImage::new(1280, 720).save(&path).unwrap() }
+        }
+        let pattern = p("l_%03d.png");
+        let ov = OverlayInput { png: &pattern, looped: true, from: 1.0, to: 3.999 };
+        let c1 = p("c1.mp4");
+        run_ffmpeg_blocking(&ffmpeg, &clip_segment_args(
+            &p("src.mp4"), 2.0, 6.0, None, &[ov], &[piece(0.0, 1.0, 1.0, 3.0), piece(1.0, 4.0, 1.0, 0.0)], false, "25", &c1,
+        ));
+        assert_eq!(frame_count(&ffmpeg, &c1), 175, "a 4 s clip with a 3 s hold");
+        let boxed = |at: f64| luma_at(&ffmpeg, &dir, &c1, at, 100, 80) > 200.0;
+        assert!(boxed(1.2) && !boxed(1.8) && boxed(2.2) && !boxed(2.8) && boxed(3.2), "the loop repeats during the hold");
+        assert!(!boxed(0.2) && !boxed(4.2), "and only then");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A drawing that comes one by one is many overlays end to end: no frame
+    /// at a seam is without one, at 30 fps too, where frames fall on thirds.
+    #[test]
+    #[ignore = "needs the untracked ffmpeg sidecar in src-tauri/binaries"]
+    fn export_with_overlays_end_to_end_leaves_no_frame_bare() {
+        let ffmpeg = sidecar_ffmpeg().expect("bundled ffmpeg missing in src-tauri/binaries");
+        let dir = scratch("export_seams_e2e");
+        let p = |name: &str| dir.join(name).to_str().unwrap().to_string();
+        ramp_source(&ffmpeg, &p("src.mp4"));
+        white_box_png(&dir.join("still.png"));
+        for n in 0..14 {
+            white_box_png(&dir.join(format!("l_{n:03}.png")));
+        }
+        let (still, pattern) = (p("still.png"), p("l_%03d.png"));
+        let seams = [1.0, 1.52, 5.0 / 3.0, 1.96667, 7.0 / 3.0, 2.8, 2.999];
+        let overlays: Vec<OverlayInput> = seams
+            .windows(2)
+            .enumerate()
+            .map(|(k, w)| OverlayInput { png: if k % 2 == 0 { &pattern } else { &still }, looped: k % 2 == 0, from: w[0], to: w[1] })
+            .collect();
+        for rate in ["25", "30"] {
+            let out = p(&format!("c{rate}.mp4"));
+            run_ffmpeg_blocking(&ffmpeg, &clip_segment_args(
+                &p("src.mp4"), 2.0, 6.0, None, &overlays, &[piece(0.0, 1.0, 1.0, 2.0), piece(1.0, 4.0, 1.0, 0.0)], false, rate, &out,
+            ));
+            let fps: f64 = rate.parse().unwrap();
+            for n in (fps as usize)..(3 * fps as usize) {
+                let at = (n as f64 + 0.25) / fps - 0.5 / fps;
+                assert!(luma_at(&ffmpeg, &dir, &out, at.max(1.0), 100, 80) > 200.0, "frame {n} at {rate} fps is bare");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

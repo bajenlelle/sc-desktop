@@ -30,6 +30,7 @@ import { SettingsPage } from "@/pages/settings";
 import { MoveToClubPage } from "@/pages/move-to-club";
 import { ProfilePage } from "@/pages/profile";
 import { OrganizationPage } from "@/pages/organization";
+import { HelpPage } from "@/pages/help";
 import { LoginPage } from "@/pages/auth/login";
 import { SignupPage } from "@/pages/auth/signup";
 import { ForgotPasswordPage } from "@/pages/auth/forgot-password";
@@ -320,6 +321,9 @@ export default function App() {
               <Route path="/settings/move-to-club" element={<ProtectedRoute><MoveToClubPage /></ProtectedRoute>} />
               <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
               <Route path="/organization" element={<ProtectedRoute><OrganizationPage /></ProtectedRoute>} />
+              <Route path="/help" element={<ProtectedRoute><HelpPage /></ProtectedRoute>} />
+              <Route path="/help/c/:category" element={<ProtectedRoute><HelpPage /></ProtectedRoute>} />
+              <Route path="/help/:slug" element={<ProtectedRoute><HelpPage /></ProtectedRoute>} />
             </Route>
           </Routes>
         </BrowserRouter>

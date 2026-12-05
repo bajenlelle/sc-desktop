@@ -44,7 +44,7 @@ import { DrawBar } from "@/components/editor/draw-bar";
 import { SlowBar } from "@/components/editor/slow-bar";
 import { useDrawSession } from "@/components/editor/use-draw-session";
 import { useClipEffects, type EffectDrawing } from "@/lib/use-clip-effects";
-import { HOLD_DEFAULT, withDrawing, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
+import { drawingStep, HOLD_DEFAULT, withDrawing, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import {
   SLOW_MAX_LENGTH,
   clampSlowLength,
@@ -2108,7 +2108,7 @@ export function PlaylistsPage() {
     if (start === null || end === null || !drawings) return [];
     return drawings
       .filter((d) => d.t > start + 0.1 && d.t < end - 0.1)
-      .map((d) => ({ id: d.id, at: d.t, hold: d.hold, shapes: d.shapes }));
+      .map((d) => ({ id: d.id, at: d.t, hold: d.hold, shapes: d.shapes, ...(d.stepped ? { stepped: true as const } : {}) }));
   }, [activeClipCrop]);
   const effectSlows = useMemo<SlowSpan[]>(
     () => (activeClipCrop.slowMotion ?? []).map((s) => ({ at: s.t, length: s.length, rate: s.rate })),
@@ -2216,8 +2216,13 @@ export function PlaylistsPage() {
         shapes: d.shapes.length,
         spotlights: d.shapes.filter((s) => s.kind === "spotlight").length,
         arrows: d.shapes.filter((s) => s.kind === "arrow").length,
-        texts: d.shapes.filter((s) => s.kind === "text").length,
+        zones: d.shapes.filter((s) => s.kind === "zone").length,
+        walls: d.shapes.filter((s) => s.kind === "wall").length,
+        visions: d.shapes.filter((s) => s.kind === "vision").length,
+        texts: d.shapes.filter((s) => s.kind === "text" && s.number === undefined).length,
+        names: d.shapes.filter((s) => s.kind === "text" && s.number !== undefined).length,
         hold_seconds: d.hold,
+        stepped: !!d.stepped,
         drawings_on_clip: next.length,
         removed: d.shapes.length === 0,
       });
@@ -5984,6 +5989,9 @@ export function PlaylistsPage() {
             {draw.session && (
               <DrawOverlay
                 session={draw.session}
+                match={activeClipKey ? matchLookup.get(activeClipKey.matchId) : undefined}
+                eventId={activeClipKey?.eventId ?? null}
+                leagues={leagues}
                 onAdd={draw.addShape}
                 onUpdate={draw.updateShape}
                 onRecord={draw.pushHistory}
@@ -5998,7 +6006,7 @@ export function PlaylistsPage() {
             )}
             {/* A drawing while its frame is held (or the playhead stands on it). */}
             {!draw.session && clipEffects.shown && !cardOnStage && (
-              <DrawingLayer key={clipEffects.shown.id} shapes={clipEffects.shown.shapes} />
+              <DrawingLayer key={clipEffects.shown.id} shapes={clipEffects.shown.shapes} step={drawingStep(clipEffects.shown)} />
             )}
             {/* The note as the players and the export see it, following every keystroke. */}
             {activeEventId !== null && !cardOnStage && !draw.session && clipNote.trim() && (
@@ -6029,12 +6037,19 @@ export function PlaylistsPage() {
             {draw.session && (
               <DrawBar
                 session={draw.session}
+                match={activeClipKey ? matchLookup.get(activeClipKey.matchId) : undefined}
+                eventId={activeClipKey?.eventId ?? null}
+                leagues={leagues}
                 canUndo={draw.canUndo}
                 canRedo={draw.canRedo}
                 onTool={draw.setTool}
+                onLook={draw.setLook}
+                onName={draw.setName}
                 onArrowKind={draw.setArrowKind}
+                onVisionSpread={draw.setVisionSpread}
                 onColor={draw.setColor}
                 onHold={draw.setHold}
+                onStepped={draw.setStepped}
                 onUndo={draw.undo}
                 onRedo={draw.redo}
                 onRemove={() => finishDraw({ remove: true })}

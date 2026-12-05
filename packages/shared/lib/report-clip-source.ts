@@ -84,7 +84,7 @@ export function clipEffectsInWindow(item: Pick<PlaylistClipItem, "drawings" | "s
   const drawings = (item.drawings ?? [])
     .filter((d) => d.t > start + EDGE_SECONDS && d.t < end - EDGE_SECONDS)
     .sort((a, b) => a.t - b.t)
-    .map((d) => ({ id: d.id, at: d.t, hold: d.hold, shapes: d.shapes }));
+    .map((d) => ({ id: d.id, at: d.t, hold: d.hold, shapes: d.shapes, ...(d.stepped ? { stepped: true as const } : {}) }));
   const slows = (item.slowMotion ?? [])
     .map((s) => {
       const at = Math.max(s.t, start);

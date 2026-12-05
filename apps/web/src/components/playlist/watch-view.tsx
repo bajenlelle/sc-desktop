@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
+import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { eventColors, eventLabel, formatGameClock, playerName } from "@scoutable/shared/lib/events";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import {
@@ -317,7 +318,7 @@ export function WatchView({
                   </div>
                 )}
                 {clipEffects.shown && !activeCard && (
-                  <DrawingLayer key={clipEffects.shown.id} shapes={clipEffects.shown.shapes} />
+                  <DrawingLayer key={clipEffects.shown.id} shapes={clipEffects.shown.shapes} step={drawingStep(clipEffects.shown)} />
                 )}
                 {activeClip?.note && !activeCard && <ClipCaption key={activeClip.key} text={activeClip.note} />}
                 {/* Narrow, the controls' own centre button plays instead. */}

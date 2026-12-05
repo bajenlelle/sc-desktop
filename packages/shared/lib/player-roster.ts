@@ -164,3 +164,52 @@ export function rosterByTeam(roster: readonly PlayerChoice[]): { teamName: strin
     .sort((a, b) => b.clips - a.clips || Number(a.teamName === "") - Number(b.teamName === "") || a.teamName.localeCompare(b.teamName))
     .map(({ teamName, players }) => ({ teamName, players }));
 }
+
+export interface GamePlayer {
+  playerId: string;
+  name: string;
+  number: string | null;
+}
+
+/**
+ * Everyone in one game by team and shirt number, for a name plate: the plays'
+ * people and, once read, the box score's. With the clip's play, its team
+ * comes first and its player first in it.
+ */
+export function gameRoster(
+  match: StoredMatch,
+  opts: { boxScore?: GameStats | null; play?: PlayByPlayEvent } = {},
+): { teamName: string; players: GamePlayer[] }[] {
+  const people = new Map<string, GamePlayer & { side: "home" | "away" }>();
+  for (const [playerId, p] of eventPeople(match)) people.set(playerId, { playerId, name: p.name, number: p.number, side: p.side });
+  for (const o of opts.boxScore?.players ?? []) {
+    const known = people.get(o.player.id);
+    people.set(o.player.id, {
+      playerId: o.player.id,
+      name: known?.name ?? o.player.name,
+      number: known?.number ?? o.player.number,
+      side: known?.side ?? o.side,
+    });
+  }
+  const first = opts.play ? personKey(opts.play) : null;
+  const playSide = first ? people.get(first)?.side : opts.play?.eventTeam ? (opts.play.eventTeam.teamNumber === 2 ? "away" : "home") : undefined;
+  const sides = playSide === "away" ? (["away", "home"] as const) : (["home", "away"] as const);
+  return sides
+    .map((side) => ({
+      teamName: side === "home" ? match.homeTeam.name : match.awayTeam.name,
+      players: [...people.values()]
+        .filter((p) => p.side === side)
+        .sort(
+          (a, b) =>
+            Number(b.playerId === first) - Number(a.playerId === first) || jersey(a.number) - jersey(b.number) || a.name.localeCompare(b.name),
+        )
+        .map(({ playerId, name, number }): GamePlayer => ({ playerId, name, number })),
+    }))
+    .filter((t) => t.players.length > 0);
+}
+
+/** Whether a player answers a search: part of the name, or the shirt number ("7" or "#7"). */
+export function playerMatches(p: { name: string; number: string | null }, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return !q || p.name.toLowerCase().includes(q) || (p.number !== null && p.number === q.replace(/^#/, ""));
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PenLine, Scissors, Snail, Tag } from "lucide-react";
-import { HOLD_DEFAULT, withDrawing, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
+import { drawingStep, HOLD_DEFAULT, withDrawing, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { SLOW_MAX_LENGTH, clampSlowLength, slowAtPlayhead, slowRoom, slowStartingAt, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { eventLabel, playClock, playerName } from "@scoutable/shared/lib/events";
@@ -28,6 +28,7 @@ import { trackEvent } from "@/lib/analytics";
 import { streamFileSrc } from "@/lib/stream";
 import { useClipEffects, type EffectDrawing } from "@/lib/use-clip-effects";
 import type { useClipEdit } from "@/lib/use-clip-edit";
+import type { League } from "@scoutable/shared/types/league";
 import type { PlayByPlayEvent, PlaylistClipItem, StoredMatch } from "@/types/match";
 
 export interface ReportClipEditorProps {
@@ -36,6 +37,8 @@ export interface ReportClipEditorProps {
   clip: PlaylistClipItem;
   event: PlayByPlayEvent | undefined;
   match: StoredMatch | undefined;
+  /** For a name plate's players (the game's box score). */
+  leagues: League[];
   /** The game's video file when it is on this computer, else null. */
   videoPath: string | null;
   /** The section the clip is in, for the header. */
@@ -130,7 +133,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
   // The clip's drawings and slow motion as it plays: frozen frames and slowed stretches.
   const effectDrawings = useMemo<EffectDrawing[]>(() => {
     if (!span || !clip.drawings) return [];
-    return clip.drawings.filter((d) => d.t > span.start + 0.1 && d.t < span.end - 0.1).map((d) => ({ id: d.id, at: d.t, hold: d.hold, shapes: d.shapes }));
+    return clip.drawings.filter((d) => d.t > span.start + 0.1 && d.t < span.end - 0.1).map((d) => ({ id: d.id, at: d.t, hold: d.hold, shapes: d.shapes, ...(d.stepped ? { stepped: true as const } : {}) }));
   }, [clip.drawings, span]);
   const effectSlows = useMemo(() => (clip.slowMotion ?? []).map((s) => ({ at: s.t, length: s.length, rate: s.rate })), [clip.slowMotion]);
   const fx = useClipEffects(video, { drawings: effectDrawings, slows: effectSlows }, speed, !!src && !busy);
@@ -166,8 +169,13 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
         shapes: d.shapes.length,
         spotlights: d.shapes.filter((s) => s.kind === "spotlight").length,
         arrows: d.shapes.filter((s) => s.kind === "arrow").length,
-        texts: d.shapes.filter((s) => s.kind === "text").length,
+        zones: d.shapes.filter((s) => s.kind === "zone").length,
+        walls: d.shapes.filter((s) => s.kind === "wall").length,
+        visions: d.shapes.filter((s) => s.kind === "vision").length,
+        texts: d.shapes.filter((s) => s.kind === "text" && s.number === undefined).length,
+        names: d.shapes.filter((s) => s.kind === "text" && s.number !== undefined).length,
         hold_seconds: d.hold,
+        stepped: !!d.stepped,
         drawings_on_clip: next.length,
         removed: d.shapes.length === 0,
       });
@@ -368,6 +376,9 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
               {draw.session && (
                 <DrawOverlay
                   session={draw.session}
+                  match={match}
+                  eventId={clip.eventId}
+                  leagues={props.leagues}
                   onAdd={draw.addShape}
                   onUpdate={draw.updateShape}
                   onRecord={draw.pushHistory}
@@ -380,7 +391,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
                   onDone={() => finishDraw()}
                 />
               )}
-              {!draw.session && fx.shown && <DrawingLayer key={fx.shown.id} shapes={fx.shown.shapes} />}
+              {!draw.session && fx.shown && <DrawingLayer key={fx.shown.id} shapes={fx.shown.shapes} step={drawingStep(fx.shown)} />}
               {!draw.session && note.trim() && <ClipCaption text={note} preview />}
             </PlayerStage>
           </div>
@@ -393,12 +404,19 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
         {draw.session && (
           <DrawBar
             session={draw.session}
+            match={match}
+            eventId={clip.eventId}
+            leagues={props.leagues}
             canUndo={draw.canUndo}
             canRedo={draw.canRedo}
             onTool={draw.setTool}
+            onLook={draw.setLook}
+            onName={draw.setName}
             onArrowKind={draw.setArrowKind}
+            onVisionSpread={draw.setVisionSpread}
             onColor={draw.setColor}
             onHold={draw.setHold}
+            onStepped={draw.setStepped}
             onUndo={draw.undo}
             onRedo={draw.redo}
             onRemove={() => finishDraw({ remove: true })}

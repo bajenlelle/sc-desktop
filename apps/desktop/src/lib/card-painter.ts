@@ -16,23 +16,36 @@ import {
   type MeasureText,
 } from "@scoutable/shared/lib/card-layout";
 import {
-  arrowHead,
-  arrowPolyline,
   DEFAULT_DRAWING_COLOR,
   DRAWING_COLORS,
-  DRAWING_HALO,
+  DRAWING_AT_REST,
+  drawingIntro,
   drawingMetrics,
+  drawingOrder,
+  drawingParts,
+  drawingTurnCount,
+  drawingTurns,
+  labelFont,
+  LAMP_LIGHT,
+  LAMP_POOL_STOPS,
+  LAMP_RIM,
+  lampGeometry,
+  mapPoints,
+  plateParts,
+  RING_LOOP,
+  DRAWING_INK,
   LABEL_BACKGROUND,
   LABEL_COLOR,
   LABEL_EM,
-  screenBar,
-  shaftPolyline,
   SPOTLIGHT_DIM,
   SPOTLIGHT_SOFT_FROM,
   spotlightEllipse,
+  stepDraw,
+  steppedIn,
   toCropFrame,
-  zigzag,
+  type DrawingClock,
   type DrawingMetrics,
+  type DrawingPart,
   type DrawingPoint,
   type DrawingShape,
 } from "@scoutable/shared/lib/clip-drawing";
@@ -150,76 +163,83 @@ function tracePath(ctx: CanvasRenderingContext2D, pts: DrawingPoint[]): void {
   pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
 }
 
-function strokePath(
-  ctx: CanvasRenderingContext2D,
-  pts: DrawingPoint[],
-  width: number,
-  color: string,
-  cap: CanvasLineCap,
-  dash: number[] = [],
-): void {
-  tracePath(ctx, pts);
-  ctx.lineWidth = width;
-  ctx.strokeStyle = color;
-  ctx.lineCap = cap;
-  ctx.lineJoin = "round";
-  ctx.setLineDash(dash);
-  ctx.stroke();
+/** A drawing's filled outlines (drawingParts), as the players' SVG fills them. */
+function paintParts(ctx: CanvasRenderingContext2D, parts: DrawingPart[]): void {
+  ctx.save();
+  for (const part of parts) {
+    ctx.globalAlpha = part.opacity ?? 1;
+    ctx.fillStyle = part.fill;
+    ctx.beginPath();
+    for (const outline of part.outlines) {
+      outline.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
-/** An arrow as the players' SVG draws it (drawing-svg.tsx): the dark halo, then the line, the head or the bar. */
-function paintArrow(
+/** A lamp's light as the players' SVG draws it (LampLight in drawing-svg.tsx). */
+function paintLampLight(
   ctx: CanvasRenderingContext2D,
-  a: Extract<DrawingShape, { kind: "arrow" }>,
+  s: Extract<DrawingShape, { kind: "spotlight" }>,
   frame: { width: number; height: number },
-  m: DrawingMetrics,
 ): void {
-  const color = DRAWING_COLORS[a.color ?? DEFAULT_DRAWING_COLOR];
-  const line = arrowPolyline(a, frame);
-  const head = arrowHead(line, m, a.arrow);
-  const shaft = shaftPolyline(line, m, !!head);
-  const pts = a.arrow === "dribble" ? zigzag(shaft, m) : shaft;
-  const pass = a.arrow === "pass";
-  const cap: CanvasLineCap = pass ? "butt" : "round";
-  const dash = pass ? [...m.dash] : [];
-  const bar = a.arrow === "screen" ? screenBar(line, m) : null;
-  const triangle = () => head && tracePath(ctx, [head.tip, head.left, head.right]);
-  strokePath(ctx, pts, m.halo, DRAWING_HALO, cap, dash);
-  if (bar) strokePath(ctx, bar, m.halo, DRAWING_HALO, "round");
-  if (head) {
-    triangle();
-    ctx.closePath();
-    ctx.fillStyle = DRAWING_HALO;
-    ctx.fill();
-    ctx.lineWidth = m.halo - m.stroke;
-    ctx.strokeStyle = DRAWING_HALO;
-    ctx.lineJoin = "round";
-    ctx.setLineDash([]);
-    ctx.stroke();
+  const { pool, layers, rim } = lampGeometry(s, frame);
+  // The beam's shape first, then its light within the shape: light this faint, laid on in layers, would band.
+  const shape = document.createElement("canvas");
+  shape.width = frame.width;
+  shape.height = frame.height;
+  const sctx = shape.getContext("2d");
+  if (!sctx) throw new Error("Couldn't draw the lamp");
+  for (const l of layers) {
+    sctx.fillStyle = `rgba(255,255,255,${l.cover})`;
+    tracePath(sctx, l.points);
+    sctx.fill();
   }
-  strokePath(ctx, pts, m.stroke, color, cap, dash);
-  if (bar) strokePath(ctx, bar, m.stroke, color, "round");
-  if (head) {
-    triangle();
+  const beam = sctx.createLinearGradient(0, 0, 0, pool.cy);
+  beam.addColorStop(0, `rgba(255,255,255,${LAMP_LIGHT.top})`);
+  beam.addColorStop(1, `rgba(255,255,255,${LAMP_LIGHT.floor})`);
+  sctx.globalCompositeOperation = "source-in";
+  sctx.fillStyle = beam;
+  sctx.fillRect(0, 0, frame.width, frame.height);
+  ctx.drawImage(shape, 0, 0);
+  ctx.save();
+  ctx.translate(pool.cx, pool.cy);
+  ctx.scale(1, pool.ry / pool.rx);
+  const floor = ctx.createRadialGradient(0, 0, 0, 0, 0, pool.rx);
+  for (const [offset, opacity] of LAMP_POOL_STOPS) floor.addColorStop(offset, `rgba(255,255,255,${opacity})`);
+  ctx.fillStyle = floor;
+  ctx.beginPath();
+  ctx.arc(0, 0, pool.rx, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  ctx.beginPath();
+  for (const outline of rim) {
+    outline.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
     ctx.closePath();
-    ctx.fillStyle = color;
-    ctx.fill();
   }
+  ctx.fillStyle = LAMP_RIM;
+  ctx.fill("evenodd");
 }
 
-/** A label as the players draw it: the note's pill, small, with an edge in its colour. */
+/** A label as the players draw it: the note's pill, small, with an edge in its colour; a name plate's number stands on that colour. */
 function paintLabel(
   ctx: CanvasRenderingContext2D,
   s: Extract<DrawingShape, { kind: "text" }>,
   frame: { width: number; height: number },
   m: DrawingMetrics,
 ): void {
-  const px = m.labelFont;
+  const px = labelFont(s, m);
   ctx.font = font(px, "bold");
   const padX = LABEL_EM.padX * px;
   const padY = LABEL_EM.padY * px;
   const lineHeight = LABEL_EM.lineHeight * px;
-  const w = ctx.measureText(s.text).width + 2 * padX;
+  const plate = plateParts(s);
+  const color = s.color ?? DEFAULT_DRAWING_COLOR;
+  const numberW = plate ? ctx.measureText(plate.number).width + 2 * padX : 0;
+  const nameW = ctx.measureText(plate ? plate.name : s.text).width + 2 * padX;
+  const w = numberW + nameW;
   const h = lineHeight + 2 * padY;
   const cx = s.at.x * frame.width;
   const cy = s.at.y * frame.height;
@@ -230,14 +250,25 @@ function paintLabel(
   const edge = Math.max(1, m.stroke / 2);
   roundedRect(ctx, cx - w / 2 + edge / 2, cy - h / 2 + edge / 2, w - edge, h - edge, radius - edge / 2);
   ctx.lineWidth = edge;
-  ctx.strokeStyle = DRAWING_COLORS[s.color ?? DEFAULT_DRAWING_COLOR];
+  ctx.strokeStyle = DRAWING_COLORS[color];
   ctx.setLineDash([]);
   ctx.stroke();
-  ctx.fillStyle = LABEL_COLOR;
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   // Caps centred in the line, as card-layout places text (cap height 0.72 em).
-  ctx.fillText(s.text, cx, cy + 0.36 * px);
+  const baseline = cy + 0.36 * px;
+  if (plate) {
+    ctx.save();
+    roundedRect(ctx, cx - w / 2, cy - h / 2, w, h, radius);
+    ctx.clip();
+    ctx.fillStyle = DRAWING_COLORS[color];
+    ctx.fillRect(cx - w / 2, cy - h / 2, numberW, h);
+    ctx.restore();
+    ctx.fillStyle = DRAWING_INK[color];
+    ctx.fillText(plate.number, cx - w / 2 + numberW / 2, baseline);
+  }
+  ctx.fillStyle = LABEL_COLOR;
+  ctx.fillText(plate ? plate.name : s.text, cx + numberW / 2, baseline);
 }
 
 /**
@@ -251,6 +282,7 @@ export function paintClipDrawing(
   aspect: CardAspect,
   cropCx?: number,
   canvas = document.createElement("canvas"),
+  clock: DrawingClock = DRAWING_AT_REST,
   zoom?: DrawingZoom,
 ): HTMLCanvasElement {
   const frame = CARD_SIZE[aspect];
@@ -260,9 +292,7 @@ export function paintClipDrawing(
   if (!ctx) throw new Error("Couldn't draw the drawing");
   ctx.clearRect(0, 0, frame.width, frame.height);
   const place = (p: DrawingPoint) => (cropCx === undefined ? p : toCropFrame(p, cropCx));
-  const placed = shapes.map((s): DrawingShape =>
-    s.kind === "arrow" ? { ...s, from: place(s.from), to: place(s.to) } : { ...s, at: place(s.at) },
-  );
+  const placed = shapes.map((s) => mapPoints(s, place));
   const m = drawingMetrics(frame);
   // A highlight zoomed in where the frame is held: the drawing enlarged around the same point as the picture
   // (highlight-zoom.ts), as the preview's transform enlarges both together. The dimming still covers the whole frame.
@@ -271,13 +301,27 @@ export function paintClipDrawing(
   };
 
   // The dimming, then each spotlight's soft hole cut out of it: overlapping holes stay holes.
-  const spots = placed.filter((s): s is Extract<DrawingShape, { kind: "spotlight" }> => s.kind === "spotlight");
+  const spots = placed.filter((s): s is Extract<DrawingShape, { kind: "spotlight" }> => s.kind === "spotlight" && s.look !== "ring");
+  // In a stepped drawing each shape has come this far.
+  const order = drawingOrder(placed);
+  const come = (s: DrawingShape) => steppedIn(order[placed.indexOf(s)], clock);
   if (spots.length > 0) {
+    ctx.globalAlpha = come(spots[0]);
     ctx.fillStyle = SPOTLIGHT_DIM;
     ctx.fillRect(0, 0, frame.width, frame.height);
     ctx.globalCompositeOperation = "destination-out";
     zoomed();
     for (const s of spots) {
+      // The first comes with the dimming; a later one opens in it.
+      ctx.globalAlpha = s === spots[0] ? 1 : come(s);
+      if (s.look === "lamp") {
+        for (const l of lampGeometry(s, frame).layers) {
+          ctx.fillStyle = `rgba(0,0,0,${l.cover})`;
+          tracePath(ctx, l.points);
+          ctx.fill();
+        }
+        continue;
+      }
       const e = spotlightEllipse(s, frame);
       ctx.save();
       ctx.translate(e.cx, e.cy);
@@ -293,10 +337,20 @@ export function paintClipDrawing(
       ctx.restore();
     }
     ctx.globalCompositeOperation = "source-over";
+    for (const s of spots) {
+      ctx.globalAlpha = come(s);
+      if (s.look === "lamp") paintLampLight(ctx, s, frame);
+    }
+    ctx.globalAlpha = 1;
   }
   zoomed();
-  for (const s of placed) if (s.kind === "arrow") paintArrow(ctx, s, frame, m);
-  for (const s of placed) if (s.kind === "text") paintLabel(ctx, s, frame, m);
+  paintParts(ctx, drawingParts(placed, frame, clock));
+  for (const s of placed) {
+    if (s.kind !== "text") continue;
+    ctx.globalAlpha = come(s);
+    paintLabel(ctx, s, frame, m);
+  }
+  ctx.globalAlpha = 1;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   return canvas;
 }
@@ -332,7 +386,6 @@ export async function clipCaptionPngBase64(text: string, aspect: CardAspect): Pr
   return blobToBase64(await canvasToBlob(paintClipCaption(text, aspect)));
 }
 
-/** A drawing as a PNG for the exporter (base64, the export's own size, transparent elsewhere). */
 /** A zoom where a drawing's frame is held: how much larger, and the visible part's top-left as a fraction of the frame. */
 export interface DrawingZoom {
   z: number;
@@ -340,9 +393,72 @@ export interface DrawingZoom {
   oy: number;
 }
 
+/** A drawing as a PNG for the exporter (base64, the export's own size, transparent elsewhere). */
 export async function clipDrawingPngBase64(shapes: DrawingShape[], aspect: CardAspect, cropCx?: number, zoom?: DrawingZoom): Promise<string> {
   await loadCardFonts();
-  return blobToBase64(await canvasToBlob(paintClipDrawing(shapes, aspect, cropCx, undefined, zoom)));
+  return blobToBase64(await canvasToBlob(paintClipDrawing(shapes, aspect, cropCx, undefined, undefined, zoom)));
+}
+
+/** Frames a second of a turning drawing in the export; the exporter's input rate (lib.rs OVERLAY_LOOP_FPS) is the same. */
+const DRAWING_LOOP_FPS = 25;
+
+/** One stretch of a drawing's time on screen, from `from` seconds in until the next: a still, or frames that repeat. */
+export interface DrawingPhase {
+  from: number;
+  png: string;
+  frames?: string[];
+}
+
+/**
+ * A drawing over its hold for the exporter, as PNGs like
+ * clipDrawingPngBase64's: each movement (everything drawn out at once, or
+ * with `step` each shape at its time), then what it goes on with until the
+ * next: its rings' loop, or a still.
+ */
+export async function clipDrawingPhases(
+  shapes: DrawingShape[],
+  aspect: CardAspect,
+  cropCx: number | undefined,
+  hold: number,
+  step?: number,
+  zoom?: DrawingZoom,
+): Promise<DrawingPhase[]> {
+  await loadCardFonts();
+  const canvas = document.createElement("canvas");
+  const turns = drawingTurns(shapes);
+  const order = drawingOrder(shapes);
+  // toDataURL, not toBlob: Chromium (the Windows app) puts toBlob off until the page is idle, up to a second a frame.
+  const paint = async (at: number, since = at) => {
+    const url = paintClipDrawing(shapes, aspect, cropCx, canvas, { turn: turns ? at : 0, since, step }, zoom).toDataURL("image/png");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return url.slice(url.indexOf(",") + 1);
+  };
+  const frame = (n: number) => n / DRAWING_LOOP_FPS;
+  const phases: DrawingPhase[] = [];
+  const moves = step === undefined ? (drawingIntro(shapes) > 0 ? 1 : 0) : drawingTurnCount(shapes);
+  if (moves === 0) return [{ from: 0, png: await paint(0, Infinity) }];
+  for (let k = 0; k < moves; k++) {
+    const from = k * (step ?? 0);
+    const next = k + 1 < moves ? from + step! : hold;
+    const count = Math.ceil((step === undefined ? drawingIntro(shapes) : stepDraw(step)) * DRAWING_LOOP_FPS);
+    const moving: string[] = [];
+    // One frame more than it shows, for a rate that doesn't divide evenly.
+    for (let i = 0; i <= count; i++) moving.push(await paint(from + frame(i)));
+    phases.push({ from, png: moving[moving.length - 1], frames: moving });
+    const rest = from + frame(count);
+    if (rest >= next) continue;
+    if (!drawingTurns(step === undefined ? shapes : shapes.filter((_, i) => order[i] <= k))) {
+      phases.push({ from: rest, png: moving[moving.length - 1] });
+      continue;
+    }
+    // What is there stands; its rings turn on from where they were.
+    const loop: string[] = [];
+    const loopFrames = Math.min(Math.round(RING_LOOP * DRAWING_LOOP_FPS), Math.ceil((next - rest) * DRAWING_LOOP_FPS) + 1);
+    const settled = k + 1 < moves ? next - 0.001 : Infinity;
+    for (let i = 0; i < loopFrames; i++) loop.push(await paint(rest + frame(i), settled));
+    phases.push({ from: rest, png: loop[0], frames: loop });
+  }
+  return phases;
 }
 
 /** The card as an object URL for an <img>; revoke it when it's replaced. */
