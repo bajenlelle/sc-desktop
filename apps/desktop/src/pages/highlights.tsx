@@ -6,7 +6,7 @@
  * space that's the player the account is (asked once); in a club, the staff pick a team in its games (the space's
  * own team first) and the whole team or one of its players. With no highlight yet, New highlight is the page.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, type Variants } from "framer-motion";
 import { toast } from "sonner";
@@ -102,6 +102,8 @@ export function HighlightsPage() {
   const [creating, setCreating] = useState(false);
   /** The game a suggestion is being made from. */
   const [making, setMaking] = useState<string | null>(null);
+  /** One highlight made at a time: a second click while one is saving does nothing. */
+  const makingRef = useRef(false);
   const [renaming, setRenaming] = useState<HighlightProjectRow | null>(null);
   usePageTitle("Highlights");
 
@@ -148,7 +150,8 @@ export function HighlightsPage() {
     games: readonly MyGame[],
     opened?: { hero: boolean },
   ) => {
-    if (!activeOrgId) return;
+    if (!activeOrgId || makingRef.current) return;
+    makingRef.current = true;
     setCreating(true);
     if (opened) setMaking(gameIds[0]);
     try {
@@ -169,6 +172,7 @@ export function HighlightsPage() {
       Sentry.captureException(err, { tags: { feature: "highlights", step: "create" } });
       toast.error("Couldn't create the highlight", { description: err instanceof Error ? err.message : String(err) });
     } finally {
+      makingRef.current = false;
       setCreating(false);
       setMaking(null);
     }
@@ -337,7 +341,7 @@ export function HighlightsPage() {
         mine={g.mine}
         missingVideo={g.missingVideo}
         creating={creating}
-        onChangePlayer={() => setChoosing(true)}
+        onChangePlayer={() => { setNewOpen(false); setChoosing(true); }}
         onCreate={(c) => void create(c)}
         onCancel={newOpen ? () => setNewOpen(false) : undefined}
       />
@@ -346,7 +350,7 @@ export function HighlightsPage() {
 
   // The page is a column (the picker, or the form while nothing can be suggested); else the wide library.
   const picking = !club && (!g.player || choosing);
-  const narrow = !loading && g.games.length > 0 && (picking || (!suggestions && empty));
+  const narrow = !loading && g.games.length > 0 && (picking || (!club && g.mine.length === 0) || (!suggestions && empty));
 
   const body = () => {
     if (loading) {
@@ -394,7 +398,7 @@ export function HighlightsPage() {
       <div className="flex flex-col gap-10">
         {hero && (
           <div className="flex flex-col gap-4">
-            <SuggestionHero v={hero} own={own} making={making === hero.s.game.id} onMake={() => makeFrom(hero.s.game.id, true)} />
+            <SuggestionHero v={hero} own={own} making={creating} onMake={() => makeFrom(hero.s.game.id, true)} />
             {own && asPlayer()}
           </div>
         )}
@@ -406,7 +410,7 @@ export function HighlightsPage() {
             />
             <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
               {rest.map((v) => (
-                <SuggestionCard key={v.s.game.id} v={v} making={making === v.s.game.id} onMake={() => makeFrom(v.s.game.id, false)} />
+                <SuggestionCard key={v.s.game.id} v={v} busy={creating} making={making === v.s.game.id} onMake={() => makeFrom(v.s.game.id, false)} />
               ))}
             </div>
           </section>
@@ -441,7 +445,7 @@ export function HighlightsPage() {
       <span className="text-callout text-muted-foreground">
         Your plays as {g.player.number ? `#${g.player.number} ` : ""}
         {g.player.name}
-        <Button variant="link" size="sm" className="ml-1 h-auto p-0 align-baseline" onClick={() => setChoosing(true)}>
+        <Button variant="link" size="sm" className="ml-1 h-auto p-0 align-baseline" onClick={() => { setNewOpen(false); setChoosing(true); }}>
           Change
         </Button>
       </span>

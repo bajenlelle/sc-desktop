@@ -14,20 +14,27 @@ import { Sentry } from "@/lib/sentry";
 import { isLocalPath } from "@/lib/stream";
 import { probeMatches } from "@/lib/video-probe";
 
-type Read = { game: StoredMatch | null; missing: boolean };
+type Read = { game: StoredMatch; missing: boolean };
 
-/** Games read by id this session: one read per game, null for a game that can't be read. */
-const read = new Map<string, Read>();
+/**
+ * Games read by id: only reads that found the game are kept, and only for a little while, so a moment offline, a
+ * relink or a re-sync elsewhere is read again on the next visit.
+ */
+const read = new Map<string, Read & { at: number }>();
+const KEEP_MS = 60_000;
+const fresh = (id: string) => {
+  const r = read.get(id);
+  return !!r && Date.now() - r.at < KEEP_MS;
+};
 
 async function readGames(ids: string[]): Promise<void> {
   const rows = await listMatchesByIds(ids);
   const events = await listEventsForMatches(rows.map((m) => m.id));
   const games = rows.map((m) => ({ ...m, events: events[m.id] ?? [] }));
   const status = await probeMatches(games);
-  for (const id of ids) {
-    const game = games.find((m) => m.id === id) ?? null;
-    const local = !!game?.videoUrl && isLocalPath(game.videoUrl);
-    read.set(id, { game, missing: !game || !local || status.get(id) !== "ok" });
+  for (const game of games) {
+    const local = !!game.videoUrl && isLocalPath(game.videoUrl);
+    read.set(game.id, { game, missing: !local || status.get(game.id) !== "ok", at: Date.now() });
   }
 }
 
@@ -39,36 +46,34 @@ export function useProjectGames(
   const known = useMemo(() => new Set(base.games.map((m) => m.id)), [base.games]);
   const others = ids && !base.loading ? ids.filter((id) => !known.has(id)) : null;
   const key = others ? others.join(",") : null;
-  const [, setRead] = useState(0);
+  // Asked for on this visit (found or not): what the page waits for. A game not found is left out, not kept.
+  const [tried, setTried] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     if (!key) return;
-    const todo = key.split(",").filter((id) => !read.has(id));
-    if (todo.length === 0) return;
+    const todo = key.split(",").filter((id) => !fresh(id));
+    if (todo.length === 0) return setTried((t) => new Set([...t, ...key.split(",")]));
     let live = true;
     readGames(todo)
-      .catch((err) => {
-        Sentry.captureException(err, { tags: { feature: "highlights", step: "project_games" } });
-        for (const id of todo) if (!read.has(id)) read.set(id, { game: null, missing: true });
-      })
-      .finally(() => live && setRead((n) => n + 1));
+      .catch((err) => Sentry.captureException(err, { tags: { feature: "highlights", step: "project_games" } }))
+      .finally(() => live && setTried((t) => new Set([...t, ...key.split(",")])));
     return () => {
       live = false;
     };
   }, [key]);
 
-  const ready = !!others && others.every((id) => read.has(id));
-  const extra = ready && others ? others.flatMap((id) => (read.get(id)?.game ? [read.get(id)!] : [])) : [];
-  const extraKey = extra.map((r) => r.game!.id).join(",");
+  const ready = !!others && others.every((id) => tried.has(id));
+  const extra = ready && others ? others.flatMap((id) => (read.get(id) ? [read.get(id)!] : [])) : [];
+  const extraKey = extra.map((r) => `${r.game.id}:${r.at}`).join(",");
   const games = useMemo(
-    () => (extra.length ? [...base.games, ...extra.map((r) => r.game!)] : base.games),
+    () => (extra.length ? [...base.games, ...extra.map((r) => r.game)] : base.games),
     // The reads stand for themselves once made.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [base.games, extraKey],
   );
   const missingVideo = useMemo(() => {
     const out = new Set(base.missingVideo);
-    for (const r of extra) if (r.missing) out.add(r.game!.id);
+    for (const r of extra) if (r.missing) out.add(r.game.id);
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [base.missingVideo, extraKey]);

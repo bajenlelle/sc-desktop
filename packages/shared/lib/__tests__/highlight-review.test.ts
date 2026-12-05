@@ -171,6 +171,8 @@ describe("a video made from a playlist's clips", () => {
     expect(framingWindow({ in: 90, out: 103, source: { anchorAt: 100 } })).toEqual({ start: 102.5 - 10.75, end: 102.5 });
     expect(framingWindow({ in: 98, out: 101, source: { anchorAt: 100 } })).toEqual({ start: 98, end: 101 });
     expect(framingWindow({ in: 10, out: 14, source: { anchorAt: null } })).toEqual({ start: 10, end: 14 });
+    // Trimmed to start after its play: never backwards.
+    expect(framingWindow({ in: 110, out: 115, source: { anchorAt: 100 } })).toEqual({ start: 110, end: 115 });
   });
 
   it("ends without the end card when the plan says so", () => {

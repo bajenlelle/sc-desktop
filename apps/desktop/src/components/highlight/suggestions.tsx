@@ -67,13 +67,13 @@ export function SuggestionHero({ v, own, making, onMake }: { v: SuggestionView; 
 }
 
 /** A game's video as a card: its still, the line, who against and when, how long. The whole card makes it. */
-export function SuggestionCard({ v, making, onMake }: { v: SuggestionView; making: boolean; onMake: () => void }) {
+export function SuggestionCard({ v, making, busy = false, onMake }: { v: SuggestionView; making: boolean; /** Another highlight is being made. */ busy?: boolean; onMake: () => void }) {
   const { s } = v;
   return (
     <button
       type="button"
       onClick={onMake}
-      disabled={making}
+      disabled={making || busy}
       aria-label={`Make a highlight of ${v.against}, ${formatDate(s.game.date)}: ${playsText(s.plays)}, ${formatLength(s.seconds)}`}
       className="group relative block w-full overflow-hidden rounded-xl text-left outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-default"
       data-suggestion={s.game.id}

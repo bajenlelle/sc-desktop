@@ -261,6 +261,8 @@ const CANDIDATE_TYPES = new Set(["2pt", "3pt", "block", "steal"]);
  */
 export function framingWindow(clip: { in: number; out: number; source: { anchorAt: number | null } }): { start: number; end: number } {
   const end = clip.source.anchorAt != null ? Math.min(clip.out, clip.source.anchorAt + AFTER_S) : clip.out;
+  // A clip trimmed to start after its play: its own first frames.
+  if (end <= clip.in) return { start: clip.in, end: Math.min(clip.out, clip.in + MAX_WINDOW_S) };
   return { start: Math.max(clip.in, end - MAX_WINDOW_S), end };
 }
 

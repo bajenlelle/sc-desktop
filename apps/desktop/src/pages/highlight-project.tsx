@@ -166,8 +166,13 @@ interface Cutting {
   added?: { label: string; seconds: number } | null;
 }
 
+/** One editor per highlight: another one opened in its place (Back, ⌘K) starts fresh, its games read again. */
 export function HighlightProjectPage() {
   const { projectId = "" } = useParams();
+  return <HighlightProjectEditor key={projectId} projectId={projectId} />;
+}
+
+function HighlightProjectEditor({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const location = useLocation();
   const routeState = (location.state ?? null) as HighlightRouteState | null;
@@ -195,7 +200,9 @@ export function HighlightProjectPage() {
   // Whose plays: the project's player, or every player of its team.
   const subjectKey = doc ? JSON.stringify(whoOf(doc.subject)) : null;
   const who = useMemo(() => (subjectKey ? (JSON.parse(subjectKey) as Who) : null), [subjectKey]);
-  const projectGames = useMemo(() => (doc ? doc.games.flatMap((pg) => matchById.get(pg.matchId) ?? []) : []), [doc, matchById]);
+  // By the games' ids, not the doc: an edit doesn't work out every game's plays again.
+  const docGameIds = doc ? doc.games.map((pg) => pg.matchId).join(",") : "";
+  const projectGames = useMemo(() => (docGameIds ? docGameIds.split(",").flatMap((id) => matchById.get(id) ?? []) : []), [docGameIds, matchById]);
   const subjectGamesOf = useMemo(() => (who ? subjectGames(projectGames, who) : []), [projectGames, who]);
   const playsByGame = useMemo(() => new Map(projectGames.map((m) => [m.id, who ? subjectPlays(m, who) : []])), [projectGames, who]);
   const playByKey = useMemo(() => new Map([...playsByGame.values()].flat().map((pl) => [pl.key, pl])), [playsByGame]);
@@ -369,6 +376,8 @@ export function HighlightProjectPage() {
   }, [framingClip]);
   const closeFraming = useCallback(() => {
     const id = framingId;
+    // Stopped first: in Review the change back to the whole video would otherwise play on from the clip's second.
+    player.pause();
     setFramingId(null);
     setFullFrame(false);
     player.setRateScale(1);

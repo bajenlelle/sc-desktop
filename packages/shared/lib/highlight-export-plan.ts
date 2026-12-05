@@ -191,7 +191,7 @@ export function resolveProject(
     let overlay: HighlightOverlay | null = null;
     if (graphic === "hook") overlay = hookOverlay(candidate, game, ctx.player);
     // A team's video says whose play it is.
-    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate, { withPlayer: doc.subject.kind === "team" });
+    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate, { withPlayer: doc.subject.kind !== "player" });
     // The user's own words for the hook or the label.
     const own = (item.texts ?? []).find((x) => (overlay?.kind === "hook" ? x.role === "hook" : x.role === "label"));
     if (overlay && own?.text.trim()) {
