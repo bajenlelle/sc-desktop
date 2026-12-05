@@ -5,25 +5,68 @@
  */
 import { MIN_CLIP_SECONDS, type HighlightClipItem, type HighlightProjectDoc } from "./highlight-project";
 
-/** The closest and the furthest zoom, pixels per second. */
+/**
+ * The furthest zoom when nothing else is known, and the closest, pixels per second. The editor's real floor is the
+ * zoom that fits the whole video (fitScale), so zooming out stops where the video fills the view.
+ */
 export const MIN_PPS = 4;
 export const MAX_PPS = 320;
 /** Neither half of a split may be shorter than this, seconds. */
 export const MIN_SPLIT_PART = 0.3;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
-export const clampPps = (pps: number) => Math.min(MAX_PPS, Math.max(MIN_PPS, pps));
+export const clampPps = (pps: number, minPps = MIN_PPS) => Math.min(MAX_PPS, Math.max(Math.min(minPps, MAX_PPS), pps));
 
-/** The zoom that shows the whole video in `width` pixels, with `pad` to spare. */
+/** The zoom that shows the whole video in `width` pixels, with `pad` to spare: however long the video is. */
 export function fitScale(duration: number, width: number, pad = 32): number {
-  return clampPps((Math.max(1, width - pad)) / Math.max(1, duration));
+  return Math.min(MAX_PPS, Math.max(1, width - pad) / Math.max(1, duration));
 }
 
-/** A new zoom that keeps the second under `anchorX` (pixels from the view's left edge) where it is. */
-export function zoomAround(view: { pps: number; scrollLeft: number }, nextPps: number, anchorX: number): { pps: number; scrollLeft: number } {
-  const pps = clampPps(nextPps);
-  const t = (view.scrollLeft + anchorX) / view.pps;
-  return { pps, scrollLeft: Math.max(0, t * pps - anchorX) };
+/** What is on screen: the zoom and how far the view is scrolled, px. */
+export interface ZoomView {
+  pps: number;
+  scrollLeft: number;
+}
+
+/** `pad`: px before second 0 on the track. `minPps`: the furthest zoom out (the fit). */
+export interface ZoomBounds {
+  pad?: number;
+  minPps?: number;
+}
+
+/** The view that puts second `t` at `x` px from the view's left edge (never scrolled before the start). */
+export function viewAt(t: number, x: number, pps: number, pad = 0): ZoomView {
+  return { pps, scrollLeft: Math.max(0, pad + t * pps - x) };
+}
+
+/**
+ * A pointer zoom (a pinch, ⌘-scroll): the second under `anchorX` (px from the view's left edge) stays exactly where
+ * it is, so the place you're looking at holds still while everything spreads out from it.
+ */
+export function zoomAround(view: ZoomView, nextPps: number, anchorX: number, { pad = 0, minPps }: ZoomBounds = {}): ZoomView {
+  const t = (view.scrollLeft + anchorX - pad) / view.pps;
+  return viewAt(t, anchorX, clampPps(nextPps, minPps), pad);
+}
+
+/**
+ * A key or button zoom, around the playhead at second `t` (2026-12-05, as Premiere's and Resolve's keys do): a
+ * playhead in view keeps its place; one out of view comes to the middle, so the moment you're working on is
+ * always what you zoom into.
+ */
+export function zoomAtTime(view: ZoomView, nextPps: number, t: number, { width, pad = 0, minPps }: ZoomBounds & { width: number }): ZoomView {
+  const x = pad + t * view.pps - view.scrollLeft;
+  const anchor = x >= 0 && x <= width ? x : width / 2;
+  return viewAt(t, anchor, clampPps(nextPps, minPps), pad);
+}
+
+/**
+ * The step `k` (0 to 1) of an animated zoom, a second moving from screen place `from.x` to `to.x`: the scale moves
+ * evenly in proportion (×2 then ×2, not +10 then +10), so a zoom feels the same speed all the way.
+ */
+export function zoomBetween(from: { pps: number; x: number }, to: { pps: number; x: number }, k: number): { pps: number; x: number } {
+  if (k <= 0) return from;
+  if (k >= 1) return to;
+  return { pps: from.pps * Math.pow(to.pps / from.pps, k), x: from.x + (to.x - from.x) * k };
 }
 
 const STEPS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];

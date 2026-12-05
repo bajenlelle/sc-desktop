@@ -6,26 +6,30 @@
  * space that's the player the account is (asked once); in a club, the staff pick a team in its games (the space's
  * own team first) and the whole team or one of its players. With no highlight yet, New highlight is the page.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, type Variants } from "framer-motion";
 import { toast } from "sonner";
 import { Film, MoreHorizontal, Plus } from "lucide-react";
 import { cropWidthFrac, cxAt } from "@scoutable/shared/lib/crop-path";
 import { ownTeamGuess, subjectGames, teamPlayers, teamsInGames, type MyGame, type Who } from "@scoutable/shared/lib/highlight-games";
-import { finalScore } from "@scoutable/shared/lib/highlight-render";
+import { finalScore, HIGHLIGHT_END_CARD_SECONDS } from "@scoutable/shared/lib/highlight-render";
+import { highlightEndCard } from "@scoutable/shared/lib/player-access";
+import { gameSuggestions, madeGameIds } from "@scoutable/shared/lib/highlight-suggestions";
 import {
   clipKeyframes,
   createProject,
   defaultProjectTitle,
   projectSeconds,
   type HighlightClipItem,
+  type HighlightPreset,
   type HighlightSubject,
   type ProjectGameInput,
 } from "@scoutable/shared/lib/highlight-project";
 import type { StoredMatch } from "@scoutable/shared/types/match";
 import { formatLength, PlayerPicker, playName } from "@/components/highlight/highlight-parts";
 import { CLUB_PLAYER_KINDS, ClubWho, NewHighlightForm, TEAM_KINDS, type NewHighlightChoice } from "@/components/highlight/new-highlight";
+import { BlockedGames, SuggestionCard, SuggestionHero } from "@/components/highlight/suggestions";
 import { EmptyState } from "@/components/empty-state";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
@@ -46,11 +50,13 @@ import {
   type HighlightProjectRow,
 } from "@/lib/highlight-projects-db";
 import { useHighlightStill } from "@/lib/highlight-stills";
+import { getExportWatermarkDisabled } from "@/lib/prefs";
 import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
 import { useHighlightGames } from "@/lib/use-highlight-games";
 import { useSpaceTeam } from "@/lib/use-my-team-ids";
 import { forgetHighlightProject } from "@/lib/use-highlight-project";
+import type { HighlightRouteState } from "@/pages/highlight-project";
 
 const CROP_W = cropWidthFrac(1920, 1080);
 
@@ -96,6 +102,10 @@ export function HighlightsPage() {
   const [newOpen, setNewOpen] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [creating, setCreating] = useState(false);
+  /** The game a suggestion is being made from. */
+  const [making, setMaking] = useState<string | null>(null);
+  /** One highlight made at a time: a second click while one is saving does nothing. */
+  const makingRef = useRef(false);
   const [renaming, setRenaming] = useState<HighlightProjectRow | null>(null);
   usePageTitle("Highlights");
 
@@ -127,37 +137,93 @@ export function HighlightsPage() {
   /** The subject's games: the club's choice, or the account's own player's. */
   const subjectList = club ? clubGames : g.mine;
 
+  /** The account's own player as a highlight's subject. */
+  const ownPlayer = (): HighlightSubject | null => {
+    if (!g.player) return null;
+    const teamName = g.players.find((p) => p.personId === g.player!.personId)?.teamName ?? null;
+    return { kind: "player", personKey: g.player.personId, name: g.player.name, number: g.player.number, teamName };
+  };
+
+  /** A project made and saved, then opened (in Review, playing, when a suggestion made it). */
+  const make = async (
+    subject: HighlightSubject,
+    preset: HighlightPreset,
+    gameIds: string[],
+    games: readonly MyGame[],
+    opened?: { hero: boolean },
+  ) => {
+    if (!activeOrgId || makingRef.current) return;
+    makingRef.current = true;
+    setCreating(true);
+    if (opened) setMaking(gameIds[0]);
+    try {
+      const inputs = gameInputs(gameIds, g.games, (id) => games.find((m) => m.id === id));
+      const framing = highlightFramingEnabled();
+      const content = createProject({ preset, subject, games: inputs, framing, newId });
+      const firstClip = content.items.find((i): i is HighlightClipItem => i.kind === "clip");
+      const first = firstClip?.source.playKey ?? null;
+      const firstPlay = first ? games.flatMap((m) => m.candidates).find((c) => c.key === first) : undefined;
+      const title = defaultProjectTitle(preset, content.games, firstPlay ? playName(firstPlay) : undefined);
+      const row = await createHighlightProject({ orgId: activeOrgId, title, content });
+      const clips = content.items.filter((i) => i.kind === "clip").length;
+      trackEvent("highlight_project_created", { preset, clips: content.items.length, games: content.games.length, framing, subject: subject.kind });
+      if (opened) trackEvent("highlight_suggestion_opened", { preset, hero: opened.hero, plays: clips, seconds: Math.round(projectSeconds(content)) });
+      const state: HighlightRouteState | undefined = opened ? { view: "review", play: true } : undefined;
+      navigate(`/highlights/${row.id}`, { state });
+    } catch (err) {
+      Sentry.captureException(err, { tags: { feature: "highlights", step: "create" } });
+      toast.error("Couldn't create the highlight", { description: err instanceof Error ? err.message : String(err) });
+    } finally {
+      makingRef.current = false;
+      setCreating(false);
+      setMaking(null);
+    }
+  };
+
   const create = async (choice: NewHighlightChoice) => {
-    if (!activeOrgId) return;
-    let subject: HighlightSubject;
+    let subject: HighlightSubject | null;
     if (club) {
       if (!team) return;
       subject = clubPlayer
         ? { kind: "player", personKey: clubPlayer.personId, name: clubPlayer.name, number: clubPlayer.number, teamName: team }
         : { kind: "team", teamName: team, ...(spaceTeam && ownTeamIn(teams, spaceTeam.name) === team ? { leagueTeamId: spaceTeam.id } : {}) };
     } else {
-      if (!g.player) return;
-      const teamName = g.players.find((p) => p.personId === g.player!.personId)?.teamName ?? null;
-      subject = { kind: "player", personKey: g.player.personId, name: g.player.name, number: g.player.number, teamName };
+      subject = ownPlayer();
     }
-    setCreating(true);
-    try {
-      const inputs = gameInputs(choice.gameIds, g.games, (id) => subjectList.find((m) => m.id === id));
-      const framing = highlightFramingEnabled();
-      const content = createProject({ preset: choice.preset, subject, games: inputs, framing, newId });
-      const firstClip = content.items.find((i): i is HighlightClipItem => i.kind === "clip");
-      const first = firstClip?.source.playKey ?? null;
-      const firstPlay = first ? subjectList.flatMap((m) => m.candidates).find((c) => c.key === first) : undefined;
-      const title = defaultProjectTitle(choice.preset, content.games, firstPlay ? playName(firstPlay) : undefined);
-      const row = await createHighlightProject({ orgId: activeOrgId, title, content });
-      trackEvent("highlight_project_created", { preset: choice.preset, clips: content.items.length, games: content.games.length, framing, subject: subject.kind });
-      navigate(`/highlights/${row.id}`);
-    } catch (err) {
-      Sentry.captureException(err, { tags: { feature: "highlights", step: "create" } });
-      toast.error("Couldn't create the highlight", { description: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setCreating(false);
-    }
+    if (subject) await make(subject, choice.preset, choice.gameIds, subjectList);
+  };
+
+  // Suggestions: a game recap of each of the player's games, or a team recap of each of the club's own team's.
+  const ownName = club ? ownTeamIn(teams, spaceTeam?.name ?? null) : null;
+  const suggestPreset: HighlightPreset = club ? "team_recap" : "game_recap";
+  const suggestSubject: HighlightSubject | null = club
+    ? ownName
+      ? { kind: "team", teamName: ownName, ...(spaceTeam ? { leagueTeamId: spaceTeam.id } : {}) }
+      : null
+    : ownPlayer();
+  const suggestKey = suggestSubject ? JSON.stringify(suggestSubject) : "";
+  const suggestGames = useMemo(
+    () => (club ? (ownName ? subjectGames(g.games, { kind: "team", teamName: ownName }) : []) : g.mine),
+    [club, ownName, g.games, g.mine],
+  );
+  const suggestions = useMemo(() => {
+    if (!suggestKey || !projects) return null;
+    const subject = JSON.parse(suggestKey) as HighlightSubject;
+    return gameSuggestions({
+      games: suggestGames,
+      inputOf: (id) => gameInputs([id], g.games, (gid) => suggestGames.find((m) => m.id === gid))[0] ?? null,
+      subject,
+      preset: suggestPreset,
+      missingVideo: g.missingVideo,
+      made: madeGameIds(projects, suggestPreset, subject),
+    });
+  }, [suggestKey, projects, suggestGames, g.games, g.missingVideo, suggestPreset]);
+  /** "vs Borås Basket": the other side from the subject's team, else the game. */
+  const against = (m: MyGame) => {
+    const side = suggestSubject?.kind === "team" ? suggestSubject.teamName : suggestSubject?.kind === "player" ? suggestSubject.teamName : null;
+    if (side === m.homeTeam) return `vs ${m.awayTeam}`;
+    if (side === m.awayTeam) return `vs ${m.homeTeam}`;
+    return `${m.homeTeam} – ${m.awayTeam}`;
   };
 
   const remove = useCallback(
@@ -236,7 +302,7 @@ export function HighlightsPage() {
           missingVideo={g.missingVideo}
           creating={creating}
           onCreate={(c) => void create(c)}
-          onCancel={empty ? undefined : () => setNewOpen(false)}
+          onCancel={newOpen ? () => setNewOpen(false) : undefined}
         />
       );
     }
@@ -277,18 +343,22 @@ export function HighlightsPage() {
         mine={g.mine}
         missingVideo={g.missingVideo}
         creating={creating}
-        onChangePlayer={() => setChoosing(true)}
+        onChangePlayer={() => { setNewOpen(false); setChoosing(true); }}
         onCreate={(c) => void create(c)}
-        onCancel={empty ? undefined : () => setNewOpen(false)}
+        onCancel={newOpen ? () => setNewOpen(false) : undefined}
       />
     );
   };
 
+  // The page is a column (the picker, or the form while nothing can be suggested); else the wide library.
+  const picking = !club && (!g.player || choosing);
+  const narrow = !loading && g.games.length > 0 && (picking || (!club && g.mine.length === 0) || (!suggestions && empty));
+
   const body = () => {
     if (loading) {
       return (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-5" aria-busy="true">
-          {[0, 1, 2].map((i) => <div key={i} className="aspect-[9/16] animate-pulse rounded-xl bg-fill-1" />)}
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5" aria-busy="true">
+          {[0, 1, 2].map((i) => <div key={i} className="aspect-[3/4] animate-pulse rounded-xl bg-fill-1" />)}
         </div>
       );
     }
@@ -302,25 +372,95 @@ export function HighlightsPage() {
         />
       );
     }
-    if (empty) {
-      return (
-        <div className="flex flex-col gap-6">
-          <div className="px-1">
-            <h2 className="text-title-3">Make your first highlight</h2>
-            <p className="mt-1 text-sm text-muted-foreground">{club ? "The best plays land on a timeline. Move them, cut them and make the video." : "Your best plays land on a timeline. Move them, cut them and make the video."}</p>
+    // A player says who they are first; Change brings the picker back in the page's place.
+    if (!club && (!g.player || choosing)) return newHighlight();
+    if (!club && g.mine.length === 0) return personalForm();
+    // A club whose own team isn't in its games: no suggestions, so the form is the page until a highlight is made.
+    if (!suggestions) {
+      if (empty) {
+        return (
+          <div className="flex flex-col gap-6">
+            <div className="px-1">
+              <h2 className="text-title-3">Make your first highlight</h2>
+              <p className="mt-1 text-sm text-muted-foreground">The best plays are picked for you. Change anything before you make the video.</p>
+            </div>
+            {newHighlight()}
           </div>
-          {newHighlight()}
-        </div>
-      );
+        );
+      }
+      return savedGrid();
     }
+    const own = !club;
+    const views = suggestions.ready.map((s) => ({ s, against: against(s.game), path: videoOf.get(s.game.id) ?? null }));
+    const hero = empty ? views.find((v) => v.s.game.id === suggestions.heroId) : undefined;
+    const rest = views.filter((v) => v !== hero);
+    const subject = suggestSubject!;
+    const makeFrom = (gameId: string, isHero: boolean) => void make(subject, suggestPreset, [gameId], suggestGames, { hero: isHero });
     return (
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-x-5 gap-y-6">
-        {projects!.map((p) => (
-          <ProjectCard key={p.id} row={p} videoOf={videoOf} onRename={() => setRenaming(p)} onDelete={() => void remove(p)} />
-        ))}
+      <div className="flex flex-col gap-10">
+        {hero && (
+          <div className="flex flex-col gap-4">
+            <SuggestionHero v={hero} own={own} making={creating} onMake={() => makeFrom(hero.s.game.id, true)} />
+            {own && asPlayer()}
+          </div>
+        )}
+        {rest.length > 0 && (
+          <section aria-label={hero ? "Your other games" : own ? "From your games" : "From the team's games"}>
+            <SectionHead
+              title={hero ? (own ? "Your other games" : "The team's other games") : own ? "From your games" : "From the team's games"}
+              aside={!hero && own ? asPlayer() : undefined}
+            />
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-5">
+              {rest.map((v) => (
+                <SuggestionCard key={v.s.game.id} v={v} busy={creating} making={making === v.s.game.id} onMake={() => makeFrom(v.s.game.id, false)} />
+              ))}
+            </div>
+          </section>
+        )}
+        {!empty && (
+          <section aria-label={own ? "Your highlights" : "Highlights"}>
+            <SectionHead title={own ? "Your highlights" : "Highlights"} />
+            {savedGrid()}
+          </section>
+        )}
+        <BlockedGames
+          own={own}
+          games={suggestions.blocked.map((b) => ({ id: b.game.id, label: against(b.game), date: b.game.date, reason: b.reason }))}
+          onFix={(id) => navigate(`/matches/${id}`)}
+        />
+        {views.length === 0 && empty && suggestions.blocked.length === 0 && (
+          <EmptyState
+            icon={<Film />}
+            title={own ? "Every game has its highlight" : "Every game has its recap"}
+            body="Import your next game and its best plays are picked for you."
+            action={<Button asChild variant="outline"><Link to="/upload">Import game</Link></Button>}
+          />
+        )}
       </div>
     );
   };
+
+  /** "As #21 Michael Graham · Change": whose plays the suggestions are. */
+  const asPlayer = () => {
+    if (!g.player) return null;
+    return (
+      <span className="text-callout text-muted-foreground">
+        Your plays as {g.player.number ? `#${g.player.number} ` : ""}
+        {g.player.name}
+        <Button variant="link" size="sm" className="ml-1 h-auto p-0 align-baseline" onClick={() => { setNewOpen(false); setChoosing(true); }}>
+          Change
+        </Button>
+      </span>
+    );
+  };
+
+  const savedGrid = () => (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-x-5 gap-y-6">
+      {projects!.map((p) => (
+        <ProjectCard key={p.id} row={p} videoOf={videoOf} onRename={() => setRenaming(p)} onDelete={() => void remove(p)} />
+      ))}
+    </div>
+  );
 
   return (
     <Page>
@@ -335,7 +475,7 @@ export function HighlightsPage() {
                 <Link to="/highlights/sequence-lab">Sequence lab</Link>
               </Button>
             )}
-            {!empty && !loading && g.games.length > 0 && (
+            {!loading && g.games.length > 0 && !narrow && (
               <Button onClick={() => { setChoosing(false); setNewOpen(true); }}>
                 <Plus />
                 New highlight
@@ -344,8 +484,8 @@ export function HighlightsPage() {
           </>
         }
       />
-      <PageContent width={empty ? "medium" : "wide"}>{body()}</PageContent>
-      <Dialog open={newOpen && !empty} onOpenChange={setNewOpen}>
+      <PageContent width={narrow ? "medium" : "wide"}>{body()}</PageContent>
+      <Dialog open={newOpen && !narrow} onOpenChange={setNewOpen}>
         <DialogContent className="max-h-[85vh] max-w-xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>New highlight</DialogTitle>
@@ -372,16 +512,20 @@ function ProjectCard({ row, videoOf, onRename, onDelete }: {
   const at = first ? Math.min(first.out, Math.max(first.in, (first.source.anchorAt ?? (first.in + first.out) / 2) - 0.8)) : 0;
   const vertical = doc.format === "9:16";
   const still = useHighlightStill(first && path ? { path, at, crop: vertical ? { cx: cxAt(clipKeyframes(first), at), w: CROP_W } : null } : null);
-  const seconds = projectSeconds(doc);
+  const { activeOrgPlan } = useAuth();
+  // As long as the video plays: the end card counted, as the editor counts it.
+  const seconds = projectSeconds(doc) + (clips.length > 0 && highlightEndCard(doc.preset, activeOrgPlan, getExportWatermarkDisabled()) ? HIGHLIGHT_END_CARD_SECONDS : 0);
   const edited = relativeTime(row.updatedAt);
   return (
     <div className="group relative flex flex-col gap-2">
       <Link
         to={`/highlights/${row.id}`}
         aria-label={row.title}
-        className={`relative block w-full overflow-hidden rounded-xl bg-fill-1 outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection ${vertical ? "aspect-[9/16]" : "aspect-video"}`}
+        // One card shape for every video (as the suggestions above): a row of cards keeps its titles in line.
+        className="relative block aspect-[3/4] w-full overflow-hidden rounded-xl bg-fill-1 outline-none transition-transform duration-100 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection"
       >
         {still && <img src={still} alt="" draggable={false} className="absolute inset-0 size-full object-cover" />}
+        {!vertical && <span className="absolute bottom-2 left-2 rounded-md bg-black/55 px-1.5 text-[11px] leading-[18px] font-medium text-white backdrop-blur-sm">16:9</span>}
       </Link>
       <div className="flex items-start gap-1 px-0.5">
         <div className="min-w-0 flex-1 text-xs leading-tight">
@@ -403,6 +547,16 @@ function ProjectCard({ row, videoOf, onRename, onDelete }: {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+    </div>
+  );
+}
+
+/** A section's heading, with something of its own on the right. */
+function SectionHead({ title, aside }: { title: string; aside?: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 px-1 pb-3">
+      <h2 className="text-title-3 text-foreground">{title}</h2>
+      {aside}
     </div>
   );
 }

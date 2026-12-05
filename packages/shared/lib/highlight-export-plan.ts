@@ -139,6 +139,8 @@ export const KIND_OVERLAYS: Record<HighlightPreset, { hook: boolean; labels: boo
   team_recap: { hook: false, labels: true },
   // The card says who and how; the plays are labelled.
   potg: { hook: false, labels: true },
+  // A playlist's clips: the coach's own words (its notes, copied as text) say what each is.
+  custom: { hook: false, labels: false },
 };
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -152,7 +154,8 @@ export function resolveProject(
     games: ReadonlyMap<string, PlanGame>;
     candidateOf: (playKey: string) => HighlightCandidate | undefined;
     player: { name: string; number: string | null };
-    endCard: { line: string; seconds: number };
+    /** The end card, or null for none (a playlist's video from a plan without the watermark). */
+    endCard: { line: string; seconds: number } | null;
   },
 ): HighlightPlan {
   const rules = labelRules(doc);
@@ -188,7 +191,7 @@ export function resolveProject(
     let overlay: HighlightOverlay | null = null;
     if (graphic === "hook") overlay = hookOverlay(candidate, game, ctx.player);
     // A team's video says whose play it is.
-    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate, { withPlayer: doc.subject.kind === "team" });
+    else if (graphic === "label" && candidate) overlay = labelOverlay(candidate, { withPlayer: doc.subject.kind !== "player" });
     // The user's own words for the hook or the label.
     const own = (item.texts ?? []).find((x) => (overlay?.kind === "hook" ? x.role === "hook" : x.role === "label"));
     if (overlay && own?.text.trim()) {
@@ -239,7 +242,7 @@ export function resolveProject(
       seconds += long;
     }
   }
-  if (segments.some((s) => s.kind === "clip")) {
+  if (ctx.endCard && segments.some((s) => s.kind === "clip")) {
     segments.push({ kind: "end", line: ctx.endCard.line, seconds: ctx.endCard.seconds });
     seconds += ctx.endCard.seconds;
   }

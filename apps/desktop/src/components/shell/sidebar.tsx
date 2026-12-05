@@ -186,6 +186,7 @@ function edgeMask({ top, bottom }: { top: boolean; bottom: boolean }): React.CSS
 export function Sidebar() {
   const {
     user,
+    profile,
     profileLoading,
     myOrgs,
     activeOrg,
@@ -280,7 +281,7 @@ export function Sidebar() {
 
   // The rows, and the pages the person keeps under More (Edit sidebar…; a player starts with Reports and Teams there).
   const hidden = useSidebarHidden();
-  const who = { staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE, hidden };
+  const who = { staff: isCoachOrAdmin, personal: activeOrgIsPersonal, highlights: HIGHLIGHTS_PAGE, hidden, player: profile?.declaredRole === "player" };
   const layout = sidebarLayout(who);
   const keys = goKeyOrder(who);
   /** The pages of this space that Edit sidebar can move under More. */

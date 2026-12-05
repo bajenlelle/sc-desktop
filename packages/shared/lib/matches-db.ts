@@ -814,6 +814,18 @@ export async function listMatchesByIds(supabase: SupabaseClient, ids: readonly s
   return (data as MatchRow[]).map((row) => rowToStoredMatch(row, []));
 }
 
+/** Whether the space has a game of the caller's own (not the sample game, not archived): one row read at most. */
+export async function hasOwnGameIn(supabase: SupabaseClient, orgId: string): Promise<boolean> {
+  const { count, error } = await supabase
+    .from("matches")
+    .select("id", { count: "exact", head: true })
+    .eq("org_id", orgId)
+    .eq("is_demo", false)
+    .is("archived_at", null);
+  if (error) reportDbError("hasOwnGameIn", error);
+  return (count ?? 0) > 0;
+}
+
 export async function countMatchesThisMonth(supabase: SupabaseClient): Promise<number> {
   const now = new Date();
   const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();

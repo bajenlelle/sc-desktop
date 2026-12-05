@@ -196,6 +196,15 @@ describe("sidebarLayout", () => {
     expect(sidebarLayout(player)).toEqual({ rows: ["go-playlists", "go-library"], more: ["go-reports", "go-teams"] });
   });
 
+  it("leads a player's own space with Highlights, and gives it ⌘1", () => {
+    const withHighlights = { ...player, highlights: true, player: true };
+    expect(sidebarLayout(withHighlights).rows).toEqual(["go-highlights", "go-playlists", "go-library"]);
+    expect(goKeyOrder(withHighlights)[0]).toBe("go-highlights");
+    // A coach's own space, and a build without the page, keep the usual order.
+    expect(sidebarLayout({ ...withHighlights, player: false }).rows[0]).toBe("go-playlists");
+    expect(sidebarLayout({ ...player, player: true }).rows).toEqual(["go-playlists", "go-library"]);
+  });
+
   it("has nothing under More when nothing is hidden", () => {
     expect(sidebarLayout(coachInClub).more).toEqual([]);
   });

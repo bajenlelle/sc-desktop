@@ -38,11 +38,21 @@ export const HIGHLIGHT_PROJECT_MAX_BYTES = 524288;
 export const HIGHLIGHT_PROJECT_MAX_ITEMS = 200;
 
 export type HighlightFormat = "9:16" | "16:9";
-export type HighlightPreset = "game_recap" | "single_play" | "mix" | "recruiting" | "team_recap" | "potg";
+/** "custom": a video made from a playlist's clips (2026-12-05), not a suggestion of anyone's plays. */
+export type HighlightPreset = "game_recap" | "single_play" | "mix" | "recruiting" | "team_recap" | "potg" | "custom";
 
+/** Whose plays: one player's, a team's, or (a video made from a playlist) any clips, of either team. */
 export type HighlightSubject =
   | { kind: "player"; personKey: string; name: string; number: string | null; teamName: string | null }
-  | { kind: "team"; teamName: string; leagueTeamId?: string };
+  | { kind: "team"; teamName: string; leagueTeamId?: string }
+  | { kind: "clips" };
+
+/** Where a project came from when it wasn't suggested: the playlist its clips were copied from. */
+export interface ProjectOrigin {
+  kind: "playlist";
+  id: string;
+  name: string;
+}
 
 /** A game the project cuts from. `sourceGameId` finds it again after a merge into a club or a re-import. */
 export interface ProjectGame {
@@ -159,6 +169,8 @@ export interface HighlightProjectDoc {
   targetSeconds: number;
   /** Labels on the plays after the first, when the user chose; otherwise the kind of video decides. */
   labels?: boolean;
+  /** The playlist it was made from, if it was. */
+  origin?: ProjectOrigin;
 }
 
 export interface PresetDefaults {
@@ -178,6 +190,8 @@ export const PRESETS: Record<HighlightPreset, PresetDefaults> = {
   recruiting: { format: "16:9", targetSeconds: 180, min: 12, max: 40, games: "many" },
   team_recap: { format: "9:16", targetSeconds: 45, min: 5, max: 12, games: "one" },
   potg: { format: "9:16", targetSeconds: 20, min: 3, max: 5, games: "one" },
+  // No suggestion and no length to aim at: the clips are the playlist's.
+  custom: { format: "16:9", targetSeconds: 0, min: 0, max: 0, games: "many" },
 };
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -553,7 +567,7 @@ export function potgCard(subject: Extract<HighlightSubject, { kind: "player" }>,
 
 /** A game's result, the subject's team marked. */
 export function resultCard(result: { home: string; away: string; score: string | null }, subject: HighlightSubject, id: string): HighlightCardItem {
-  const team = subject.teamName;
+  const team = subject.kind === "clips" ? null : subject.teamName;
   const ours = team === result.home ? "home" : team === result.away ? "away" : undefined;
   return { kind: "card", id, seconds: CARD_SECONDS.result, card: { type: "result", home: result.home, away: result.away, score: result.score ?? "", ...(ours ? { ours } : {}) } };
 }
@@ -692,6 +706,12 @@ export function clipKeyframes(clip: HighlightClipItem): CropKeyframe[] {
 }
 
 /** The suggestions already on the timeline. */
+/** Every game the project cuts from: its games and the game of each clip, once each, in that order. */
+export function projectGameIds(doc: HighlightProjectDoc): string[] {
+  const ids = [...doc.games.map((g) => g.matchId), ...doc.items.flatMap((i) => (i.kind === "clip" ? [i.source.matchId] : []))];
+  return [...new Set(ids)];
+}
+
 export function playKeysInProject(doc: HighlightProjectDoc): Set<string> {
   return new Set(doc.items.flatMap((i) => (i.kind === "clip" && i.source.playKey ? [i.source.playKey] : [])));
 }
@@ -835,6 +855,7 @@ function readItem(raw: unknown): HighlightItem | null {
 /** The stored document, or null when it isn't one this build reads. An item it can't read is left out. */
 export function parseProject(raw: unknown): HighlightProjectDoc | null {
   if (!isObj(raw) || raw.v !== HIGHLIGHT_PROJECT_VERSION || !Array.isArray(raw.items) || !Array.isArray(raw.games) || !isObj(raw.subject)) return null;
+  if (raw.subject.kind !== "player" && raw.subject.kind !== "team" && raw.subject.kind !== "clips") return null;
   const format: HighlightFormat = raw.format === "16:9" ? "16:9" : "9:16";
   const preset = (Object.keys(PRESETS) as HighlightPreset[]).includes(raw.preset as HighlightPreset) ? (raw.preset as HighlightPreset) : "game_recap";
   return {
@@ -849,6 +870,9 @@ export function parseProject(raw: unknown): HighlightProjectDoc | null {
     transitions: raw.transitions === "fade" ? "fade" : "cut",
     targetSeconds: isNum(raw.targetSeconds) ? raw.targetSeconds : PRESETS[preset].targetSeconds,
     ...(typeof raw.labels === "boolean" ? { labels: raw.labels } : {}),
+    ...(isObj(raw.origin) && raw.origin.kind === "playlist" && typeof raw.origin.id === "string" && typeof raw.origin.name === "string"
+      ? { origin: { kind: "playlist" as const, id: raw.origin.id, name: raw.origin.name } }
+      : {}),
   };
 }
 
@@ -881,5 +905,6 @@ export function defaultProjectTitle(preset: HighlightPreset, games: readonly Pro
 
 /** Whose plays the project is about, as the game logic reads it (highlight-games.ts). */
 export function whoOf(subject: HighlightSubject): Who {
+  if (subject.kind === "clips") return { kind: "all" };
   return subject.kind === "player" ? { kind: "player", personKey: subject.personKey } : { kind: "team", teamName: subject.teamName };
 }

@@ -180,12 +180,25 @@ export function canExport(tier: OrgPlanTier, access: PlayerAccess | null): boole
 }
 
 /**
+ * Whether a highlight may be saved or sent to the phone: every suggestion may, on every plan; a video made from a
+ * playlist's clips (preset "custom") is that playlist's export, so it follows canExport.
+ */
+export function highlightExportAllowed(preset: string, tier: OrgPlanTier, access: PlayerAccess | null): boolean {
+  return preset !== "custom" || canExport(tier, access);
+}
+
+/**
  * Whether a player's highlight video (the Highlights page: saved or sent to the phone) carries the watermark.
  * Highlights are open on every plan, unlike canExport: what limits them is the games a player can import. Free
  * highlights always carry the watermark; Pro and Franchise may turn it off in Settings, as with every export.
  */
 export function highlightWatermark(tier: OrgPlanTier, watermarkDisabled: boolean): boolean {
   return !((tier === "pro" || tier === "franchise") && watermarkDisabled);
+}
+
+/** Whether a highlight ends on the Scoutable end card: always, except a video made from a playlist without the watermark. */
+export function highlightEndCard(preset: string, tier: OrgPlanTier, watermarkDisabled: boolean): boolean {
+  return preset !== "custom" || highlightWatermark(tier, watermarkDisabled);
 }
 
 /**

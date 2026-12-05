@@ -7,7 +7,11 @@ import {
   snapBlock,
   MAX_PPS,
   MIN_PPS,
+  clampPps,
   fitScale,
+  viewAt,
+  zoomAtTime,
+  zoomBetween,
   rulerLabel,
   rulerStep,
   rulerTicks,
@@ -41,17 +45,70 @@ const doc = (...items: HighlightClipItem[]): HighlightProjectDoc => ({
 });
 
 describe("zoom", () => {
-  it("fits the whole video and stays within its bounds", () => {
+  /** The second at `x` pixels from the view's left edge. */
+  const timeAt = (v: { pps: number; scrollLeft: number }, x: number, pad = 0) => (v.scrollLeft + x - pad) / v.pps;
+  /** Where second `t` is, pixels from the view's left edge. */
+  const xOf = (v: { pps: number; scrollLeft: number }, t: number, pad = 0) => pad + t * v.pps - v.scrollLeft;
+
+  it("fits the whole video, however long, and stays within its bounds", () => {
     expect(fitScale(30, 632)).toBe(20);
-    expect(fitScale(10_000, 600)).toBe(MIN_PPS);
+    // A video longer than the closest zoom allows still fits.
+    expect(fitScale(10_000, 600)).toBeCloseTo(568 / 10_000, 6);
     expect(fitScale(0.1, 6000)).toBe(MAX_PPS);
   });
 
-  it("keeps the second under the pointer where it is", () => {
-    const next = zoomAround({ pps: 20, scrollLeft: 100 }, 40, 200);
-    // 15 s was under the pointer: (100 + 200) / 20.
-    expect((next.scrollLeft + 200) / next.pps).toBeCloseTo(15, 6);
+  it("goes no further out than the floor it is given", () => {
+    expect(clampPps(1)).toBe(MIN_PPS);
+    expect(clampPps(5, 12)).toBe(12);
+    expect(clampPps(400, 12)).toBe(MAX_PPS);
+    expect(zoomAround({ pps: 20, scrollLeft: 0 }, 2, 50, { minPps: 15 }).pps).toBe(15);
+  });
+
+  it("keeps the second under the pointer where it is, the padding counted", () => {
+    const next = zoomAround({ pps: 20, scrollLeft: 100 }, 40, 200, { pad: 12 });
+    expect(timeAt(next, 200, 12)).toBeCloseTo(timeAt({ pps: 20, scrollLeft: 100 }, 200, 12), 9);
     expect(zoomAround({ pps: 20, scrollLeft: 0 }, 10, 50).scrollLeft).toBe(0);
+  });
+
+  it("zooms in small steps to the same place as in one", () => {
+    let v = { pps: 20, scrollLeft: 300 };
+    for (let k = 0; k < 10; k++) v = zoomAround(v, v.pps * 1.1, 250, { pad: 12 });
+    const once = zoomAround({ pps: 20, scrollLeft: 300 }, 20 * 1.1 ** 10, 250, { pad: 12 });
+    expect(v.pps).toBeCloseTo(once.pps, 9);
+    expect(v.scrollLeft).toBeCloseTo(once.scrollLeft, 6);
+  });
+
+  it("keeps a playhead in view where it is", () => {
+    const view = { pps: 20, scrollLeft: 200 };
+    // 18 s sits at 12 + 360 - 200 = 172 px.
+    const next = zoomAtTime(view, 60, 18, { width: 600, pad: 12 });
+    expect(next.pps).toBe(60);
+    expect(xOf(next, 18, 12)).toBeCloseTo(172, 9);
+  });
+
+  it("brings a playhead out of view to the middle", () => {
+    const view = { pps: 20, scrollLeft: 0 };
+    // 50 s is at 1012 px, past a 600 px view.
+    const next = zoomAtTime(view, 40, 50, { width: 600, pad: 12 });
+    expect(xOf(next, 50, 12)).toBeCloseTo(300, 9);
+    // At the start the view can't scroll before 0.
+    expect(zoomAtTime({ pps: 20, scrollLeft: 500 }, 40, 1, { width: 600, pad: 12 }).scrollLeft).toBe(0);
+  });
+
+  it("moves between two zooms evenly in scale", () => {
+    const from = { pps: 10, x: 100 };
+    const to = { pps: 40, x: 300 };
+    expect(zoomBetween(from, to, 0)).toEqual(from);
+    expect(zoomBetween(from, to, 1)).toEqual(to);
+    // Halfway in scale is ×2, not the average 25.
+    const mid = zoomBetween(from, to, 0.5);
+    expect(mid.pps).toBeCloseTo(20, 9);
+    expect(mid.x).toBeCloseTo(200, 9);
+  });
+
+  it("puts a second at a place in the view", () => {
+    expect(viewAt(10, 100, 20, 12)).toEqual({ pps: 20, scrollLeft: 112 });
+    expect(viewAt(1, 300, 20, 12).scrollLeft).toBe(0);
   });
 });
 

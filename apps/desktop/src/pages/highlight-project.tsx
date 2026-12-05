@@ -1,23 +1,29 @@
 /**
- * One highlight, open in the editor (2026-12-02, the highlight editor, step 4).
+ * One highlight, open in the editor (2026-12-02, the highlight editor, step 4; the Review view 2026-12-05).
  *
- * Plays on the left (every play of the subject's in the project's games, and a way to cut any stretch of a game),
- * the preview in the middle in the video's own shape (lib/sequence-player.ts, one video element, the export's own
- * graphics), the inspector on the right (the selected clip, or the whole video), the clips in order below.
+ * Two views of the same video, switched at the toolbar's leading edge and remembered per user:
+ * - Plays (Review, the default): the plays in the video as a list beside a large preview, more of the subject's best
+ *   plays, and three switches (components/highlight/review-view.tsx).
+ * - Timeline: plays on the left (every play of the subject's in the project's games, and a way to cut any stretch of
+ *   a game), the preview in the middle, the inspector on the right (the selected clip, or the whole video), the
+ *   clips in order below.
+ * The preview (lib/sequence-player.ts, one video element, the export's own graphics) is one element in both: only
+ * its neighbours change, so a switch never stops the video.
  *
  * Everything edits the saved project (lib/use-highlight-project.ts), each change a step of ⌘Z / ⇧⌘Z, saved a moment
  * later. Clips are framed with Claude as they come (lib/use-project-framing.ts) and centred until then. The
  * timeline (components/highlight/timeline.tsx) moves, trims, splits and zooms (step 5).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { MoreHorizontal, Redo2, Smartphone, Sparkles, Undo2 } from "lucide-react";
-import { placeAt, thinPoints, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
+import { Download, MoreHorizontal, Redo2, Smartphone, Undo2 } from "lucide-react";
+import { cropWidthFrac, cxAt, placeAt, thinPoints, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { playClock } from "@scoutable/shared/lib/events";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
-import { clipIdOf, planSequenceItems, renderedTimeOf, replayId, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
+import { clipIdOf, labelRules, planSequenceItems, renderedTimeOf, replayId, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
+import { bestClipId, bestReplayOn, clipPosterTime, gameSoundOn, nextBestPlays, setBestReplay, setGameSound } from "@scoutable/shared/lib/highlight-review";
 import { nearestPlay, subjectGames, subjectPlays, type SubjectPlay, type Who } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
@@ -29,10 +35,12 @@ import {
   projectUsage,
   duplicateItem,
   fillToTarget,
+  moveItem,
   introCard,
   potgCard,
   resultCard,
   playKeysInProject,
+  projectGameIds,
   projectSeconds,
   defaultReplay,
   removeDrawing,
@@ -71,7 +79,7 @@ import { ZoomPoint } from "@/components/highlight/zoom-point";
 import { EffectInspector } from "@/components/highlight/effect-inspector";
 import type { EffectsLaneActions } from "@/components/highlight/effects-lane";
 import { segmentTimeline, slowAtPlayhead } from "@scoutable/shared/lib/clip-timeline";
-import { highlightWatermark } from "@scoutable/shared/lib/player-access";
+import { highlightEndCard, highlightExportAllowed, highlightWatermark } from "@scoutable/shared/lib/player-access";
 import { FramingBar } from "@/components/framing/framing-bar";
 import { FramingOverlay } from "@/components/framing/framing-overlay";
 import { useFramingEditor, type FramingClock } from "@/components/framing/use-framing-editor";
@@ -85,10 +93,17 @@ import { CardInspector, ClipInspector, VideoInspector } from "@/components/highl
 import { formatLength, MadeDialog } from "@/components/highlight/highlight-parts";
 import { PlaysPanel, subjectPlayName, type PlaysPanelGame } from "@/components/highlight/plays-panel";
 import { clockText, ProjectPreview } from "@/components/highlight/project-preview";
-import { cardName, Timeline } from "@/components/highlight/timeline";
+import { ReviewPanel, type ReviewRow } from "@/components/highlight/review-view";
+import { HighlightViewSwitch } from "@/components/highlight/highlight-view-switch";
+import { cardName, Timeline, type TimelineZoomKeys } from "@/components/highlight/timeline";
+import { PanelEdge } from "@/components/highlight/panel-edge";
+import { PANEL_LIMITS, usePanelWidths } from "@/components/highlight/use-panel-widths";
 import { SendToPhoneDialog } from "@/components/send-to-phone-dialog";
+import { PurchaseSheet } from "@/components/purchase-sheet";
+import { UpgradeDialog } from "@/components/upgrade-dialog";
+import { usePlayerAccess } from "@/lib/player-access";
 import { Page } from "@/components/shell/page";
-import { Toolbar } from "@/components/shell/toolbar";
+import { Toolbar, ToolbarAction } from "@/components/shell/toolbar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -102,11 +117,12 @@ import { planSegments, projectPlan, savedRender, saveHighlightVideo } from "@/li
 import { createHighlightProject, deleteHighlightProject } from "@/lib/highlight-projects-db";
 import { useHotkeys, useKeyScope, useSpaceToPlay } from "@/lib/key-scope";
 import { usePageTitle } from "@/lib/nav-history";
-import { getExportWatermarkDisabled } from "@/lib/prefs";
+import { getExportWatermarkDisabled, getHighlightView, setHighlightView, type HighlightView } from "@/lib/prefs";
 import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
 import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
+import { useProjectGames } from "@/lib/use-project-games";
 import { forgetHighlightProject, useHighlightProject } from "@/lib/use-highlight-project";
 import { usePlanImages, usePlanTexts } from "@/lib/use-plan-images";
 import { usePreviewSound } from "@/lib/use-preview-sound";
@@ -117,6 +133,7 @@ import { probeVideo } from "@/lib/video-frames";
 import { RenameDialog } from "@/pages/highlights";
 import { finalScore } from "@scoutable/shared/lib/highlight-render";
 import { IS_MACOS } from "@/lib/platform";
+import { cn } from "@/lib/utils";
 
 const HIGHLIGHTS_FALLBACK = { label: "Highlights", path: "/highlights" };
 /** One frame of a 25 fps game: what the arrow keys step while paused. */
@@ -126,6 +143,17 @@ const NO_IMAGES: ReadonlyMap<string, string> = new Map();
 const NO_TEXTS: ReadonlyMap<string, never[]> = new Map();
 /** What `selected` holds when the song is selected on the timeline. */
 const MUSIC_ID = "music";
+/** A 9:16 still's window width on the app's 1920×1080 game video (as the Highlights page's cards). */
+const CROP_W = cropWidthFrac(1920, 1080);
+/** Highlights that have played by themselves once, as they were opened just after being made: never again. */
+const autoplayed = new Set<string>();
+
+/** What the Highlights page hands over when it opens a highlight it just made. */
+export interface HighlightRouteState {
+  view?: HighlightView;
+  /** Play it once, as it opens. */
+  play?: boolean;
+}
 
 /** Cutting a stretch of one game by hand: the whole game in the preview, with the marks set so far. */
 interface Cutting {
@@ -140,20 +168,43 @@ interface Cutting {
   added?: { label: string; seconds: number } | null;
 }
 
+/** One editor per highlight: another one opened in its place (Back, ⌘K) starts fresh, its games read again. */
 export function HighlightProjectPage() {
   const { projectId = "" } = useParams();
+  return <HighlightProjectEditor key={projectId} projectId={projectId} />;
+}
+
+function HighlightProjectEditor({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
-  const { activeOrgId, activeOrgPlan } = useAuth();
-  const g = useHighlightGames();
-  const p = useHighlightProject(projectId, g.loading ? null : g.games);
+  const location = useLocation();
+  const routeState = (location.state ?? null) as HighlightRouteState | null;
+  const { activeOrgId, activeOrgPlan, activeOrgIsPersonal, user } = useAuth();
+  // The view: what the page that opened it asked for, else the one used last, else Review.
+  const [view, setViewState] = useState<HighlightView>(() => routeState?.view ?? getHighlightView(user?.id));
+  const review = view === "review";
+  // The space's games, and any other game the project cuts from (an archived one, a playlist's), read by id.
+  const spaceGames = useHighlightGames();
+  const [gameIds, setGameIds] = useState<string[] | null>(null);
+  const pg = useProjectGames(spaceGames, gameIds);
+  const g = useMemo(
+    () => ({ ...spaceGames, loading: spaceGames.loading || (gameIds !== null && !pg.ready), games: pg.games, missingVideo: pg.missingVideo }),
+    [spaceGames, gameIds, pg.ready, pg.games, pg.missingVideo],
+  );
+  const p = useHighlightProject(projectId, pg.ready ? pg.games : null);
   const doc = p.doc;
+  const gameIdsKey = doc ? projectGameIds(doc).join(",") : null;
+  useEffect(() => {
+    if (gameIdsKey !== null) setGameIds(gameIdsKey ? gameIdsKey.split(",") : []);
+  }, [gameIdsKey]);
   usePageTitle(p.title || null);
 
   const matchById = useMemo(() => new Map(g.games.map((m) => [m.id, m])), [g.games]);
   // Whose plays: the project's player, or every player of its team.
   const subjectKey = doc ? JSON.stringify(whoOf(doc.subject)) : null;
   const who = useMemo(() => (subjectKey ? (JSON.parse(subjectKey) as Who) : null), [subjectKey]);
-  const projectGames = useMemo(() => (doc ? doc.games.flatMap((pg) => matchById.get(pg.matchId) ?? []) : []), [doc, matchById]);
+  // By the games' ids, not the doc: an edit doesn't work out every game's plays again.
+  const docGameIds = doc ? doc.games.map((pg) => pg.matchId).join(",") : "";
+  const projectGames = useMemo(() => (docGameIds ? docGameIds.split(",").flatMap((id) => matchById.get(id) ?? []) : []), [docGameIds, matchById]);
   const subjectGamesOf = useMemo(() => (who ? subjectGames(projectGames, who) : []), [projectGames, who]);
   const playsByGame = useMemo(() => new Map(projectGames.map((m) => [m.id, who ? subjectPlays(m, who) : []])), [projectGames, who]);
   const playByKey = useMemo(() => new Map([...playsByGame.values()].flat().map((pl) => [pl.key, pl])), [playsByGame]);
@@ -169,11 +220,13 @@ export function HighlightProjectPage() {
   const seconds = doc ? projectSeconds(doc) : 0;
   const vertical = doc?.format !== "16:9";
 
+  // A playlist's video ends without the end card when its export has no watermark (Pro, Franchise); others keep it.
+  const endCardOn = highlightEndCard(doc?.preset ?? "", activeOrgPlan, getExportWatermarkDisabled());
   // The video as it would render now, and as the preview plays it.
   const lines = useMemo(() => new Map(subjectGamesOf.map((sg) => [sg.id, sg.line])), [subjectGamesOf]);
   const plan = useMemo(
-    () => (doc ? projectPlan(doc, { matchById, missingVideo: g.missingVideo, candidateByKey, lines }) : null),
-    [doc, matchById, g.missingVideo, candidateByKey, lines],
+    () => (doc ? projectPlan(doc, { matchById, missingVideo: g.missingVideo, candidateByKey, lines, endCard: endCardOn }) : null),
+    [doc, matchById, g.missingVideo, candidateByKey, lines, endCardOn],
   );
   const images = usePlanImages(plan);
   const textImages = usePlanTexts(plan);
@@ -202,7 +255,7 @@ export function HighlightProjectPage() {
     [framingId, framingFile, framingIn, framingOut],
   );
   const sequence = cutSequence ?? framingSequence ?? projectSequence;
-  const { player, videos, snapshot } = useSequencePlayer(sequence);
+  const { player, videos, snapshot } = useSequencePlayer(sequence, 1, { keepPlaying: review });
   // Something just added and selected (a play, a cut, a card, a copy, a replay, an effect): the playhead goes to its
   // start once the edit is in, ready to play from there; an effect, where selecting it puts the playhead (seekEffect).
   // While cutting it waits for Done, the game's own video being on the player. After useSequencePlayer's own effect,
@@ -325,6 +378,8 @@ export function HighlightProjectPage() {
   }, [framingClip]);
   const closeFraming = useCallback(() => {
     const id = framingId;
+    // Stopped first: in Review the change back to the whole video would otherwise play on from the clip's second.
+    player.pause();
     setFramingId(null);
     setFullFrame(false);
     player.setRateScale(1);
@@ -391,7 +446,11 @@ export function HighlightProjectPage() {
       const match = matchById.get(pl.matchId);
       const clip = match ? clipFromPlay(pl, match.syncPoint, highlightFramingEnabled(), newId()) : null;
       if (!clip) return;
-      p.edit(`Add ${subjectPlayName(pl)}`, (d) => addClip(d, clip));
+      // Before a closing result card: the video still ends on the result.
+      p.edit(`Add ${subjectPlayName(pl)}`, (d) => {
+        const last = d.items.at(-1);
+        return addClip(d, clip, last?.kind === "card" && last.card.type === "result" ? d.items.length - 1 : undefined);
+      });
       setSelected(clip.id);
       seekOnAdd.current = { item: clip.id };
       revealItem(clip.id);
@@ -632,7 +691,16 @@ export function HighlightProjectPage() {
     const all = [...candidateByKey.values()];
     p.edit("Add your next best plays", (d) => fillToTarget(d, all, (id) => matchById.get(id)?.syncPoint, highlightFramingEnabled(), newId));
   };
-  const canFill = [...candidateByKey.keys()].some((k) => !inProject.has(k));
+  const custom = doc?.preset === "custom";
+  const canFill = !custom && [...candidateByKey.keys()].some((k) => !inProject.has(k));
+  /** A playlist's video in 9:16: the clips that can follow their player and don't yet (asked for: each is a model call). */
+  const followable = custom && vertical && highlightFramingEnabled() ? clips.filter((c) => c.source.playKey && candidateByKey.has(c.source.playKey) && c.crop.mode === "centre") : [];
+  const followAll = followable.length
+    ? () => {
+        const ids = followable.map((c) => c.id);
+        p.edit("Follow the players", (d) => ids.reduce((x, id) => setCrop(x, id, { mode: "pending" }), d));
+      }
+    : null;
 
   // How long each game's video is: how far a clip's end may be dragged.
   const [durations, setDurations] = useState<ReadonlyMap<string, number>>(new Map());
@@ -663,7 +731,115 @@ export function HighlightProjectPage() {
     trackEvent("highlight_clip_split");
   }, [projectSequence, player, p]);
 
+  // ── The Review view ──
+
+  /** The other view: what only the timeline has (cutting, drawing, an effect on its own) is left first. */
+  const changeView = (next: HighlightView) => {
+    if (next === view) return;
+    if (drawingClip) finishDraw();
+    setCutting(null);
+    setEffectSel(null);
+    setViewState(next);
+    setHighlightView(user?.id, next);
+    trackEvent("highlight_view_changed", { view: next });
+  };
+
+  // Opened just after it was made (a suggestion on the Highlights page): it plays once, by itself.
+  const playOnOpen = !!routeState?.play;
+  useEffect(() => {
+    if (!playOnOpen || autoplayed.has(projectId) || !p.settled || sequence !== projectSequence || projectSequence.duration <= 0) return;
+    autoplayed.add(projectId);
+    player.play();
+  }, [playOnOpen, projectId, p.settled, sequence, projectSequence, player]);
+
+  /** What an item is called in the Review list and its messages. */
+  const itemName = useCallback(
+    (item: HighlightClipItem | HighlightCardItem) => {
+      if (item.kind === "card") return cardName(item);
+      const pl = item.source.playKey ? playByKey.get(item.source.playKey) : undefined;
+      return pl ? subjectPlayName(pl) : "Your cut";
+    },
+    [playByKey],
+  );
+
+  /** An item one place up or down the video. */
+  const moveBy = (id: string, by: -1 | 1) => {
+    const at = doc?.items.findIndex((i) => i.id === id) ?? -1;
+    const item = at >= 0 ? doc?.items[at] : undefined;
+    if (!item || at + by < 0 || at + by >= (doc?.items.length ?? 0)) return;
+    p.edit(`Move ${itemName(item)}`, (d) => moveItem(d, id, at + by));
+  };
+
+  /** Out of the video, with an Undo on the message that puts it back where it was (not ⌘Z: other edits may follow). */
+  const removeWithUndo = (id: string) => {
+    const index = doc?.items.findIndex((i) => i.id === id) ?? -1;
+    const item = index >= 0 ? doc?.items[index] : undefined;
+    if (!item) return;
+    const name = itemName(item);
+    if (item.kind === "clip") remove(item);
+    else removeCard(item);
+    toast(`Removed ${name}`, {
+      action: { label: "Undo", onClick: () => p.edit(`Put back ${name}`, (d) => (d.items.some((i) => i.id === id) ? d : addClip(d, item, index))) },
+    });
+  };
+
+  const scoreOf = useCallback((k: string) => candidateByKey.get(k)?.score, [candidateByKey]);
+  const reviewRows: ReviewRow[] = useMemo(() => {
+    if (!doc) return [];
+    const many = doc.games.length > 1;
+    return doc.items.map((item): ReviewRow => {
+      const range = projectSequence.itemRange.get(item.id);
+      const length = range ? range[1] - range[0] : item.kind === "card" ? item.seconds : item.out - item.in;
+      if (item.kind === "card") {
+        return { id: item.id, kind: "card", name: cardName(item), detail: "Card", seconds: length, still: null, framing: null, canFrame: false, missing: false };
+      }
+      const pl = item.source.playKey ? playByKey.get(item.source.playKey) : undefined;
+      const match = matchById.get(item.source.matchId);
+      const missing = !match?.videoUrl || g.missingVideo.has(item.source.matchId);
+      const clock = pl ? playClock(pl.anchor) : match ? cutClock(item, match.events) : null;
+      const game = many && match ? `${match.homeTeam.name} – ${match.awayTeam.name}` : null;
+      const at = clipPosterTime(item);
+      const busy = !!item.source.playKey && framing.framing.has(item.source.playKey);
+      const crop = item.crop;
+      const status: ReviewRow["framing"] = !vertical
+        ? null
+        : busy
+          ? { label: "Following…", attention: false, busy: true }
+          : crop.mode === "auto" && (crop.check || crop.shotMissing)
+            ? { label: "Check framing", attention: true, busy: false }
+            : crop.mode === "centre" && crop.reason === "failed"
+              ? { label: "Couldn't follow. Centred", attention: false, busy: false }
+              : null;
+      return {
+        id: item.id,
+        kind: "clip",
+        name: pl ? subjectPlayName(pl) : "Your cut",
+        detail: [clock, game].filter(Boolean).join(" · ") || null,
+        seconds: length,
+        still: missing || !match?.videoUrl ? null : { path: match.videoUrl, at, crop: vertical ? { cx: cxAt(clipKeyframes(item), at), w: CROP_W } : null },
+        framing: status,
+        canFrame: vertical && !missing,
+        missing,
+      };
+    });
+  }, [doc, projectSequence, playByKey, matchById, g.missingVideo, framing.framing, vertical]);
+
+  const morePlays = useMemo(() => {
+    if (!doc || doc.preset === "custom") return [];
+    const many = doc.games.length > 1;
+    const usable = (id: string) => {
+      const m = matchById.get(id);
+      return !!m?.videoUrl && !!m.syncPoint && !g.missingVideo.has(id);
+    };
+    return nextBestPlays(doc, [...playsByGame.values()].flat(), (pl) => usable(pl.matchId), 5).map((pl) => {
+      const m = matchById.get(pl.matchId);
+      return { key: pl.key, name: subjectPlayName(pl), detail: [playClock(pl.anchor), many && m ? `${m.homeTeam.name} – ${m.awayTeam.name}` : null].filter(Boolean).join(" · ") };
+    });
+  }, [doc, playsByGame, matchById, g.missingVideo]);
+
   useUnstickClicks();
+  const zoomKeys = useRef<TimelineZoomKeys>(null);
+  const panels = usePanelWidths();
   useKeyScope("highlight-project");
   // Space plays and pauses wherever focus is on the page (key-scope.ts), not only when nothing has it.
   useSpaceToPlay("highlight-project", () => player.toggle());
@@ -680,11 +856,19 @@ export function HighlightProjectPage() {
       } else if (k === "d" && selected && !cutting) {
         duplicate(selected);
         done = true;
-      } else if (k === "b" && !cutting) {
+      } else if (k === "b" && !cutting && !review) {
         split();
         done = true;
       }
       if (done) e.preventDefault();
+      return;
+    }
+    // ⌥↑ / ⌥↓: the selected clip or card one place up or down (the Review list's keys; the timeline's too).
+    if (e.altKey && !mod && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      if (selected && selected !== MUSIC_ID && !cutting) {
+        e.preventDefault();
+        moveBy(selected, e.key === "ArrowUp" ? -1 : 1);
+      }
       return;
     }
     if (e.altKey || mod) return;
@@ -700,7 +884,7 @@ export function HighlightProjectPage() {
         return;
       case "s":
       case "S":
-        if (!cutting) split();
+        if (!cutting && !review) split();
         return;
       case "j":
       case "J":
@@ -735,7 +919,19 @@ export function HighlightProjectPage() {
         return;
       case "z":
       case "Z":
-        if (!cutting && !framingSequence && !draw.session) addZoom();
+        if (cutting || framingSequence || draw.session || review) return;
+        // Shift+Z shows the whole timeline (Final Cut's key); Z alone zooms the picture at the playhead.
+        if (e.shiftKey) zoomKeys.current?.fit();
+        else addZoom();
+        return;
+      // The timeline's zoom, around the playhead: + (= on a US keyboard) and −.
+      case "+":
+      case "=":
+      case "-":
+        if (cutting || review) return;
+        e.preventDefault();
+        if (e.key === "-") zoomKeys.current?.zoomOut();
+        else zoomKeys.current?.zoomIn();
         return;
       case "Backspace":
       case "Delete":
@@ -745,6 +941,9 @@ export function HighlightProjectPage() {
         } else if (musicSelected && !cutting) {
           e.preventDefault();
           p.edit("Remove music", (d) => setMusic(d, null));
+        } else if (review && (selectedClip || selectedCard) && !framingSequence) {
+          e.preventDefault();
+          removeWithUndo((selectedClip ?? selectedCard)!.id);
         } else if (selectedClip && !cutting) {
           e.preventDefault();
           remove(selectedClip);
@@ -768,8 +967,14 @@ export function HighlightProjectPage() {
   const blockedBy = renderable === 0 ? (clips.length === 0 ? "Add plays to the video first" : "The games' videos aren't on this computer") : undefined;
   const watermark = highlightWatermark(activeOrgPlan, getExportWatermarkDisabled());
 
+  // A playlist's video is that playlist's export: on a plan without export, the same sheet the playlist shows.
+  const { access: playerAccess, playerMode } = usePlayerAccess();
+  const [upsell, setUpsell] = useState<"save" | "send" | null>(null);
+  const exportAllowed = highlightExportAllowed(doc?.preset ?? "", activeOrgPlan, playerAccess);
+
   const sendToPhone = async () => {
     if (!canCreate || !plan) return;
+    if (!exportAllowed) return setUpsell("send");
     player.pause();
     try {
       const segments = await planSegments(plan);
@@ -782,6 +987,7 @@ export function HighlightProjectPage() {
 
   const create = async () => {
     if (!canCreate || !plan) return;
+    if (!exportAllowed) return setUpsell("save");
     player.pause();
     const stop = new AbortController();
     stopRef.current = stop;
@@ -952,6 +1158,7 @@ export function HighlightProjectPage() {
           onAddResult={!doc.items.some((i) => i.kind === "card" && i.card.type === "result") ? () => addCard("result") : null}
           onAddText={() => addCard("text")}
           onLabels={(on) => p.edit(on ? "Labels on" : "Labels off", (d) => setLabels(d, on))}
+          onFollowAll={followAll}
         >
           <VideoSoundSection
             gameVolume={doc.audio.gameVolume}
@@ -1002,6 +1209,7 @@ export function HighlightProjectPage() {
         onDuplicate={() => duplicate(selectedClip.id)}
         onRemove={() => remove(selectedClip)}
         onBack={() => setSelected(null)}
+        own={doc.subject.kind === "player" && activeOrgIsPersonal}
       >
         <EffectsSection
           clip={selectedClip}
@@ -1065,28 +1273,99 @@ export function HighlightProjectPage() {
     if (!doc || g.loading) {
       return <div className="m-6 h-64 animate-pulse rounded-xl bg-fill-1" aria-busy="true" />;
     }
+    // One grid for both views, the preview always its second child: switching keeps the same element, its stage and
+    // the video in it. In Review, framing a clip gives the whole width to the picture.
+    const own = activeOrgIsPersonal;
+    // The side panels as wide as they were dragged (use-panel-widths.ts), the preview taking the rest.
+    const listOnly = review && !framingSequence;
+    const [reviewList] = listOnly ? panels.shown(["review-list"]) : [0];
+    const [timelinePlays, timelineInspector] = review ? [0, 0] : panels.shown(["timeline-plays", "timeline-inspector"]);
+    const columns = review
+      ? framingSequence
+        ? "minmax(0,1fr)"
+        : `${reviewList}px minmax(0,1fr)`
+      : `${timelinePlays}px minmax(0,1fr) ${timelineInspector}px`;
     return (
-      <div className="grid min-h-0 flex-1 grid-cols-[18rem_minmax(0,1fr)_16rem] grid-rows-[minmax(0,1fr)_auto]">
-        <aside className="min-h-0 border-r border-separator">
-          <PlaysPanel
-            games={panelGames}
-            withPlayer={doc.subject.kind === "team"}
-            inProject={inProject}
-            onAdd={add}
-            onShow={(pl) => {
-              const clip = clips.find((c) => c.source.playKey === pl.key);
-              if (clip) select(clip.id);
-            }}
-            onCut={(id) => void startCutting(id)}
-            onShowCut={(id) => {
-              setCutting(null);
-              select(id);
-              revealItem(id);
-            }}
-          />
-        </aside>
+      <div
+        ref={panels.ref}
+        data-view={view}
+        style={{ gridTemplateColumns: columns }}
+        className={cn("grid min-h-0 flex-1", review ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[minmax(0,1fr)_auto]")}
+      >
+        {!review ? (
+          <aside className="relative min-h-0 border-r border-separator">
+            <PanelEdge
+              label="Resize the plays"
+              side="left"
+              width={timelinePlays}
+              min={PANEL_LIMITS["timeline-plays"].min}
+              max={panels.maxFor("timeline-plays", timelineInspector)}
+              onWidth={(w, done) => panels.setWidth("timeline-plays", w, done)}
+              onReset={() => panels.setWidth("timeline-plays", PANEL_LIMITS["timeline-plays"].default, true)}
+            />
+            <PlaysPanel
+              games={panelGames}
+              withPlayer={doc.subject.kind !== "player"}
+              inProject={inProject}
+              onAdd={add}
+              onShow={(pl) => {
+                const clip = clips.find((c) => c.source.playKey === pl.key);
+                if (clip) select(clip.id);
+              }}
+              onCut={(id) => void startCutting(id)}
+              onShowCut={(id) => {
+                setCutting(null);
+                select(id);
+                revealItem(id);
+              }}
+            />
+          </aside>
+        ) : framingSequence ? null : (
+          <aside className="relative min-h-0 border-r border-separator">
+            <PanelEdge
+              label="Resize the list"
+              side="left"
+              width={reviewList}
+              min={PANEL_LIMITS["review-list"].min}
+              max={panels.maxFor("review-list", 0)}
+              onWidth={(w, done) => panels.setWidth("review-list", w, done)}
+              onReset={() => panels.setWidth("review-list", PANEL_LIMITS["review-list"].default, true)}
+            />
+            <ReviewPanel
+              title={own && doc.subject.kind === "player" ? "In your video" : "In the video"}
+              rows={reviewRows}
+              clips={clips.length}
+              seconds={plan?.seconds ?? seconds}
+              vertical={vertical}
+              selected={selected}
+              playing={snapshot.itemId ? clipIdOf(snapshot.itemId) : null}
+              onSelect={select}
+              onRemove={removeWithUndo}
+              onMove={moveBy}
+              onReorder={(ids) => p.edit("Move clip", (d) => reorderItems(d, ids))}
+              onFraming={openFraming}
+              moreTitle={own ? "More of your plays" : "More plays"}
+              more={morePlays}
+              onAdd={(key) => {
+                const pl = playByKey.get(key);
+                if (pl) add(pl);
+              }}
+              settings={{ labels: labelRules(doc).labels, replay: clips.length > 0 ? bestReplayOn(doc, scoreOf) : null, sound: gameSoundOn(doc) }}
+              replayLabel={own && doc.subject.kind === "player" ? "Your best play again, slowed down" : "The best play again, slowed down"}
+              onLabels={(on) => p.edit(on ? "Text on plays" : "No text on plays", (d) => setLabels(d, on))}
+              onReplay={(on) => {
+                const best = bestClipId(doc, scoreOf);
+                p.edit(on ? "Slow-mo replay" : "Remove replay", (d) => setBestReplay(d, on, scoreOf));
+                // Switched on: the playhead to the replay, to watch what it adds.
+                if (on && best) seekOnAdd.current = { item: replayId(best) };
+              }}
+              onSound={(on) => p.edit(on ? "Game sound on" : "Game sound off", (d) => setGameSound(d, on))}
+              onFollowAll={followAll}
+            />
+          </aside>
+        )}
         <main
-          className="min-h-0 min-w-0 p-3"
+          className={cn("min-h-0 min-w-0", review ? "p-4" : "p-3")}
           aria-label="Preview"
           // The space around the picture is empty space too: a click there shows the whole video's settings.
           onPointerDown={(e) => {
@@ -1177,10 +1456,24 @@ export function HighlightProjectPage() {
                 cutBar
               )
             }
+            startGlyph={review}
           />
         </main>
-        <aside className="min-h-0 overflow-y-auto border-l border-separator">{inspector()}</aside>
-        <div className="col-span-3 border-t border-separator">
+        {!review && (
+          <aside className="relative min-h-0 border-l border-separator">
+            <div className="h-full overflow-y-auto">{inspector()}</div>
+            <PanelEdge
+              label="Resize the inspector"
+              side="right"
+              width={timelineInspector}
+              min={PANEL_LIMITS["timeline-inspector"].min}
+              max={panels.maxFor("timeline-inspector", timelinePlays)}
+              onWidth={(w, done) => panels.setWidth("timeline-inspector", w, done)}
+              onReset={() => panels.setWidth("timeline-inspector", PANEL_LIMITS["timeline-inspector"].default, true)}
+            />
+          </aside>
+        )}
+        {!review && <div className="col-span-3 border-t border-separator">
           {doc.items.length === 0 ? (
             <p className="px-4 py-6 text-center text-sm text-muted-foreground">No clips in the video. Add plays from the list on the left.</p>
           ) : (
@@ -1220,9 +1513,10 @@ export function HighlightProjectPage() {
                 if (r) p.edit("Change the replay", (d) => setReplay(d, id, { ...r, from, to }));
               }}
               onSplit={split}
+              zoomKeys={zoomKeys}
             />
           )}
-        </div>
+        </div>}
       </div>
     );
   };
@@ -1234,7 +1528,18 @@ export function HighlightProjectPage() {
         variant="static"
         back={HIGHLIGHTS_FALLBACK}
         title={p.title || "Highlight"}
-        subtitle={unsaved ? "Not saved" : undefined}
+        subtitle={
+          unsaved ? (
+            "Not saved"
+          ) : doc?.origin ? (
+            // A playlist's video says where it came from, and goes back there.
+            <Link to="/playlists" state={{ restore: { playlistId: doc.origin.id } }} className="min-w-0 truncate hover:text-foreground hover:underline">
+              {p.title === doc.origin.name ? "From the playlist" : `From ${doc.origin.name}`}
+            </Link>
+          ) : undefined
+        }
+        leading={doc && p.status === "ready" ? <HighlightViewSwitch value={view} onChange={changeView} /> : undefined}
+        compactBelow="auto"
         actions={
           <>
             <Tooltip>
@@ -1265,14 +1570,23 @@ export function HighlightProjectPage() {
                 <DropdownMenuItem className="text-destructive focus:bg-destructive/10 focus:text-destructive" onSelect={() => void deleteProject()}>Delete highlight</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button variant="ghost" disabled={!canCreate} onClick={() => void sendToPhone()} title={blockedBy}>
-              <Smartphone />
-              Send to phone
-            </Button>
-            <Button disabled={!canCreate} onClick={() => void create()} title={blockedBy}>
-              <Sparkles />
-              Create video
-            </Button>
+            {/* One primary action: the phone for a player's own video, the file for a club's. */}
+            <ToolbarAction label={blockedBy ?? "Send to phone"}>
+              {(compact) => (
+                <Button variant={activeOrgIsPersonal ? "default" : "ghost"} size={compact ? "icon-sm" : "default"} aria-label="Send to phone" disabled={!canCreate} onClick={() => void sendToPhone()} title={compact ? undefined : blockedBy}>
+                  <Smartphone />
+                  {!compact && "Send to phone"}
+                </Button>
+              )}
+            </ToolbarAction>
+            <ToolbarAction label={blockedBy ?? "Save video"}>
+              {(compact) => (
+                <Button variant={activeOrgIsPersonal ? "ghost" : "default"} size={compact ? "icon-sm" : "default"} aria-label="Save video" disabled={!canCreate} onClick={() => void create()} title={compact ? undefined : blockedBy}>
+                  <Download />
+                  {!compact && "Save video"}
+                </Button>
+              )}
+            </ToolbarAction>
           </>
         }
       />
@@ -1297,7 +1611,7 @@ export function HighlightProjectPage() {
           </DialogContent>
         </Dialog>
       )}
-      {made && <MadeDialog path={made} onClose={() => setMade(null)} onSend={() => { setMade(null); void sendToPhone(); }} />}
+      {made && <MadeDialog path={made} vertical={vertical} onClose={() => setMade(null)} onSend={() => { setMade(null); void sendToPhone(); }} />}
       <SendToPhoneDialog
         open={!!sending}
         onClose={() => setSending(null)}
@@ -1308,6 +1622,21 @@ export function HighlightProjectPage() {
         isSelection={false}
         vertical={vertical}
         highlight={sending ? { watermark: sending.watermark, savedRender, music: sending.music } : undefined}
+      />
+      <PurchaseSheet
+        open={!!upsell && playerMode}
+        onClose={() => setUpsell(null)}
+        title={upsell === "send" ? "Send the video to your phone" : "Save the video as an MP4"}
+        surface={upsell === "send" ? "send_to_phone" : "export_playlist"}
+        game={null}
+        analyticsFeature={upsell === "send" ? "send_to_phone" : "export_playlist"}
+        onPurchased={() => setUpsell(null)}
+      />
+      <UpgradeDialog
+        open={!!upsell && !playerMode}
+        onClose={() => setUpsell(null)}
+        featureName={upsell === "send" ? "Send the video to your phone" : "Save the video as an MP4"}
+        analyticsFeature={upsell === "send" ? "send_to_phone" : "export_playlist"}
       />
       {renaming && <RenameDialog title={p.title} onClose={() => setRenaming(false)} onSave={(t) => { setRenaming(false); void p.rename(t); }} />}
     </Page>

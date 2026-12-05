@@ -4,7 +4,7 @@
  */
 import { useMemo, useState } from "react";
 import { Check, Plus, Scissors } from "lucide-react";
-import { playClock } from "@scoutable/shared/lib/events";
+import { eventLabel, playClock } from "@scoutable/shared/lib/events";
 import type { SubjectPlay, SubjectPlayKind } from "@scoutable/shared/lib/highlight-games";
 import { formatLength, playName } from "@/components/highlight/highlight-parts";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ const FILTERS: { id: Filter; label: string; kinds: SubjectPlayKind[] | null }[] 
 /** What a play is called in the list. */
 export function subjectPlayName(p: SubjectPlay): string {
   if (p.candidate) return playName(p.candidate);
+  if (p.kind === "other") return eventLabel(p.anchor);
   if (p.kind === "assist") return "Assist";
   const sub = p.anchor.subType?.toLowerCase() ?? "";
   return sub.startsWith("off") ? "Offensive rebound" : "Rebound";

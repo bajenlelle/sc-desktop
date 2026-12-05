@@ -56,12 +56,12 @@ const nav = (page: Page) => page.getByRole("navigation", { name: "Main" });
 const rows = (page: Page) => nav(page).getByRole("link");
 const more = (page: Page) => nav(page).getByRole("button", { name: "More", exact: true });
 
-test("a player sees Playlists and Games, with Reports and Teams under More", async ({ page, browserName }) => {
+test("a player sees Highlights first, then Playlists and Games, with Reports and Teams under More", async ({ page, browserName }) => {
   const answers: Answers = { declared_role: "player", sidebar_hidden: null };
   await answerProfile(page, answers);
   await page.goto("/playlists");
   await expect(more(page), "More is there").toBeVisible({ timeout: 30_000 });
-  await expect(rows(page)).toHaveText(["Playlists", "Games", "Highlights"]);
+  await expect(rows(page)).toHaveText(["Highlights", "Playlists", "Games"]);
 
   await more(page).click();
   const menu = page.getByRole("menu");
@@ -72,10 +72,11 @@ test("a player sees Playlists and Games, with Reports and Teams under More", asy
   await expect(page).toHaveURL(/\/teams$/);
   await expect(more(page), "More is selected while one of its pages is shown").toHaveAttribute("aria-current", "page");
 
-  // The pages under More keep the keys after the rows: Ctrl+4 is Reports (Ctrl+3 without Highlights).
+  // The pages under More keep the keys after the rows: Ctrl+4 is Reports (Ctrl+3 without Highlights); Highlights,
+  // a player's first row, is Ctrl+1.
   await page.keyboard.press("Control+4");
   await expect(page).toHaveURL(/\/reports$/);
-  await page.keyboard.press("Control+2");
+  await page.keyboard.press("Control+3");
   await expect(page).toHaveURL(/\/matches$/);
   await expect(more(page)).not.toHaveAttribute("aria-current", "page");
 });
@@ -99,14 +100,14 @@ test("Edit sidebar… puts a page back as a row, and turning every page on remov
   // The dialog hides the page behind it from the accessibility tree: read the rows once it closes.
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
-  await expect(rows(page)).toHaveText(["Playlists", "Games", "Teams", "Highlights"]);
+  await expect(rows(page)).toHaveText(["Highlights", "Playlists", "Games", "Teams"]);
 
   await more(page).click();
   await page.getByRole("menuitem", { name: "Edit sidebar…" }).click();
   await dialog.getByRole("switch", { name: "Show Reports in the sidebar" }).click();
   expect(answers.sidebar_hidden).toEqual([]);
   await page.keyboard.press("Escape");
-  await expect(rows(page)).toHaveText(["Playlists", "Reports", "Games", "Teams", "Highlights"]);
+  await expect(rows(page)).toHaveText(["Highlights", "Playlists", "Reports", "Games", "Teams"]);
   await expect(more(page), "nothing is hidden, so there is no More").toHaveCount(0);
 
   // With nothing under More, Edit sidebar… is a right-click on the rows.

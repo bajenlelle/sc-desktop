@@ -489,16 +489,16 @@ const chooserRow = cn(
 );
 
 /** The finished video, playing, with a way to it on disk. */
-export function MadeDialog({ path, onClose, onSend }: { path: string; onClose: () => void; onSend: () => void }) {
+export function MadeDialog({ path, vertical = true, onClose, onSend }: { path: string; vertical?: boolean; onClose: () => void; onSend: () => void }) {
   const name = path.split(/[/\\]/).pop() ?? path;
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent className={vertical ? "max-w-md" : "max-w-2xl"}>
         <DialogHeader>
           <DialogTitle>Your highlight is ready</DialogTitle>
           <DialogDescription className="truncate">{name}</DialogDescription>
         </DialogHeader>
-        <div className="mx-auto aspect-[9/16] h-[60vh] max-h-[560px] overflow-hidden rounded-xl bg-black">
+        <div className={cn("mx-auto overflow-hidden rounded-xl bg-black", vertical ? "aspect-[9/16] h-[60vh] max-h-[560px]" : "aspect-video w-full")}>
           <video src={streamFileSrc(path)} className="size-full" controls autoPlay playsInline />
         </div>
         <DialogFooter>

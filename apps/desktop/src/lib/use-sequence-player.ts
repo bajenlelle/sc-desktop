@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import type { Sequence } from "@scoutable/shared/lib/highlight-sequence";
 import { releaseVideo } from "@/lib/release-video";
 import { SequencePlayer, type SequenceSnapshot } from "@/lib/sequence-player";
@@ -17,12 +17,22 @@ function makeVideo(): HTMLVideoElement {
  * and takes them off the page again (preview-stage.tsx); once they are off,
  * their decoders are given back (release-video.ts).
  */
-export function useSequencePlayer(sequence: Sequence, elements: 1 | 2 = 1): { player: SequencePlayer; videos: HTMLVideoElement[]; snapshot: SequenceSnapshot } {
+export function useSequencePlayer(
+  sequence: Sequence,
+  elements: 1 | 2 = 1,
+  opts: { keepPlaying?: boolean } = {},
+): { player: SequencePlayer; videos: HTMLVideoElement[]; snapshot: SequenceSnapshot } {
   const videos = useMemo(() => Array.from({ length: elements }, makeVideo), [elements]);
   const player = useMemo(() => new SequencePlayer(videos, streamFileSrc), [videos]);
+  const keepPlaying = useRef(opts.keepPlaying ?? false);
+  keepPlaying.current = opts.keepPlaying ?? false;
 
   useEffect(() => {
+    // A new sequence stops the player. With keepPlaying (the highlight's Review view) it plays on from the same
+    // second: a play removed, a replay switched on or a framing that came in doesn't stop the video being watched.
+    const playing = keepPlaying.current && player.getSnapshot().playing;
     player.setSequence(sequence);
+    if (playing) player.play();
   }, [player, sequence]);
 
   useEffect(

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activePass,
   canExport,
+  highlightEndCard,
   highlightWatermark,
   formatKronor,
   gameBadge,
@@ -265,5 +266,14 @@ describe("highlightWatermark", () => {
     expect(highlightWatermark("pro", false)).toBe(true);
     expect(highlightWatermark("pro", true)).toBe(false);
     expect(highlightWatermark("franchise", true)).toBe(false);
+  });
+});
+
+describe("highlightEndCard", () => {
+  it("ends every highlight on the card, except a playlist video without the watermark", () => {
+    expect(highlightEndCard("game_recap", "franchise", true)).toBe(true);
+    expect(highlightEndCard("custom", "free", true)).toBe(true);
+    expect(highlightEndCard("custom", "franchise", false)).toBe(true);
+    expect(highlightEndCard("custom", "franchise", true)).toBe(false);
   });
 });

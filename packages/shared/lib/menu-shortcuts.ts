@@ -30,6 +30,8 @@ export interface SidebarFor {
   highlights?: boolean;
   /** The pages the person keeps under More (`hiddenPages`); only those in `HIDEABLE_PAGES` count. */
   hidden?: readonly GoPage[];
+  /** Signed up as a player (`declared_role`): in their personal space Highlights leads, what they come for. */
+  player?: boolean;
 }
 
 /**
@@ -67,9 +69,11 @@ export function storedHidden(pages: readonly GoPage[]): string[] {
 
 /** The pages the space offers this person, shown or under More, in the sidebar's order. */
 function availablePages(who: SidebarFor): GoPage[] {
-  return GO_PAGES.filter((id) =>
+  const pages = GO_PAGES.filter((id) =>
     id === "go-my-playlists" ? !who.personal : id === "go-highlights" ? (who.personal || who.staff) && who.highlights === true : who.staff,
   );
+  // A player's own space opens with their highlights: the row comes first, and ⌘1 with it.
+  return who.player && who.personal && pages.includes("go-highlights") ? ["go-highlights", ...pages.filter((id) => id !== "go-highlights")] : pages;
 }
 
 function isHidden(who: SidebarFor, id: GoPage): boolean {

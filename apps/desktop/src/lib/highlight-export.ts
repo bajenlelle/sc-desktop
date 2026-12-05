@@ -27,6 +27,8 @@ export function projectPlan(
     candidateByKey: ReadonlyMap<string, HighlightCandidate>;
     /** The subject's line per game ("22 pts · 6 reb"). */
     lines: ReadonlyMap<string, string>;
+    /** The end card after the last clip; on unless said (a playlist's video without the watermark has none). */
+    endCard?: boolean;
   },
 ): HighlightPlan {
   const games = new Map<string, PlanGame>();
@@ -42,12 +44,17 @@ export function projectPlan(
       finalScore: finalScore(m.events),
     });
   }
-  const player = doc.subject.kind === "player" ? { name: doc.subject.name, number: doc.subject.number } : { name: doc.subject.teamName, number: null };
+  const player =
+    doc.subject.kind === "player"
+      ? { name: doc.subject.name, number: doc.subject.number }
+      : doc.subject.kind === "team"
+        ? { name: doc.subject.teamName, number: null }
+        : { name: "", number: null };
   return resolveProject(doc, {
     games,
     candidateOf: (k) => ctx.candidateByKey.get(k),
     player,
-    endCard: { line: END_CARD_LINE, seconds: HIGHLIGHT_END_CARD_SECONDS },
+    endCard: ctx.endCard === false ? null : { line: END_CARD_LINE, seconds: HIGHLIGHT_END_CARD_SECONDS },
   });
 }
 

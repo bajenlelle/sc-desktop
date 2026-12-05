@@ -78,6 +78,7 @@ export const listFolders = (orgId?: string, opts?: { includeUnscoped?: boolean }
 export const createFolder = (name: string, parentId?: string, orgId?: string) => db.createFolder(c(), name, parentId, orgId);
 export const updateFolder = (id: string, patch: { name?: string; sortOrder?: number; parentId?: string | null }) => db.updateFolder(c(), id, patch);
 export const deleteFolder = (id: string) => db.deleteFolder(c(), id);
+export const hasOwnGameIn = (orgId: string) => db.hasOwnGameIn(c(), orgId);
 export const listMatchesLight = (orgId?: string, opts?: { ownOnly?: boolean; includeUnscoped?: boolean; withEventCount?: boolean }) =>
   db.listMatchesLight(c(), orgId, opts);
 export const listMatchesByIds = (ids: readonly string[]) => db.listMatchesByIds(c(), ids);

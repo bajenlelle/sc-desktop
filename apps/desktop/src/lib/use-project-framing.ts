@@ -14,6 +14,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { cropWidthFrac } from "@scoutable/shared/lib/crop-path";
+import { framingWindow } from "@scoutable/shared/lib/highlight-games";
 import type { HighlightCandidate } from "@scoutable/shared/lib/highlight-picks";
 import { applyFraming, framingFailed, setCrop, type FramingResult, type HighlightProjectDoc } from "@scoutable/shared/lib/highlight-project";
 import type { StoredMatch } from "@scoutable/shared/types/match";
@@ -172,7 +173,7 @@ export function useProjectFraming({
       if (inflight.current.has(key) || seen.has(key)) continue;
       const match = matchById.get(c.source.matchId)!;
       seen.add(key);
-      jobs.push({ candidate: candidateByKey.get(key)!, videoPath: match.videoUrl!, window: { start: c.in, end: c.out }, teams: { home: match.homeTeam.name, away: match.awayTeam.name } });
+      jobs.push({ candidate: candidateByKey.get(key)!, videoPath: match.videoUrl!, window: framingWindow(c), teams: { home: match.homeTeam.name, away: match.awayTeam.name } });
     }
     if (jobs.length === 0) return;
     for (const j of jobs) inflight.current.add(j.candidate.key);

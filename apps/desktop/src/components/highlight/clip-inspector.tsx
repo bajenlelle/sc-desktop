@@ -84,17 +84,18 @@ function TrimEnd({ edge, onLonger, onShorter }: { edge: "Start" | "End"; onLonge
 }
 
 /** What the clip's framing is, in words. */
-function framingText(clip: HighlightClipItem, framing: boolean): string {
-  if (framing) return "Following you…";
+function framingText(clip: HighlightClipItem, framing: boolean, own: boolean): string {
+  const who = own ? "you" : "the player";
+  if (framing) return `Following ${who}…`;
   switch (clip.crop.mode) {
     case "auto":
-      return clip.crop.check ? "Follows you. Check it" : "Follows you";
+      return clip.crop.check ? `Follows ${who}. Check it` : `Follows ${who}`;
     case "manual":
       return "Set by you";
     case "pending":
-      return "Waiting to follow you";
+      return `Waiting to follow ${who}`;
     case "centre":
-      return clip.crop.reason === "failed" ? "Centred. Couldn't follow you" : "Centred";
+      return clip.crop.reason === "failed" ? `Centred. Couldn't follow ${who}` : "Centred";
   }
 }
 
@@ -112,9 +113,12 @@ export function ClipInspector({
   onDuplicate,
   onRemove,
   onBack,
+  own = true,
   children,
 }: {
   clip: HighlightClipItem;
+  /** The video is of the account's own plays: the framing says "you". */
+  own?: boolean;
   title: string;
   subtitle: string | null;
   /** Its framing is running now. */
@@ -143,7 +147,7 @@ export function ClipInspector({
       </div>
       {vertical && (
         <Section title="Framing">
-          <p className="text-sm">{framingText(clip, framing)}</p>
+          <p className="text-sm">{framingText(clip, framing, own)}</p>
           {auto?.shotMissing && (
             <p className="flex items-start gap-1 text-xs font-medium text-warning">
               <AlertTriangle className="mt-px size-3 shrink-0" />
@@ -272,7 +276,7 @@ const FORMATS: { value: HighlightFormat; label: string }[] = [
   { value: "16:9", label: "Wide 16:9" },
 ];
 
-export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddPotg, onAddResult, onAddText, onLabels, children }: {
+export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat, onAddIntro, onAddPotg, onAddResult, onAddText, onLabels, onFollowAll, children }: {
   doc: HighlightProjectDoc;
   seconds: number;
   clips: number;
@@ -289,6 +293,8 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
   onAddText: () => void;
   /** Labels on every play, or none. */
   onLabels: (on: boolean) => void;
+  /** A playlist's video in 9:16: every clip's window follows its player (one framing each, asked for). */
+  onFollowAll?: (() => void) | null;
   /** Sound and music, before the tips. */
   children?: ReactNode;
 }) {
@@ -301,13 +307,26 @@ export function VideoInspector({ doc, seconds, clips, onFill, canFill, onFormat,
       </div>
       <Section title="Shape">
         <SegmentedControl aria-label="Shape" value={doc.format} onValueChange={(v) => onFormat(v as HighlightFormat)} options={FORMATS} />
-        <p className="text-xs text-muted-foreground">{doc.format === "9:16" ? "For Reels, TikTok and Shorts. The picture follows you." : "The whole court, for coaches and recruiting."}</p>
+        <p className="text-xs text-muted-foreground">
+          {doc.format === "9:16" ? (doc.subject.kind === "player" ? "For Reels, TikTok and Shorts. The picture follows you." : "For Reels, TikTok and Shorts.") : "The whole court, for coaches and recruiting."}
+        </p>
+        {onFollowAll && (
+          <Button variant="outline" size="xs" className="self-start" onClick={onFollowAll}>
+            Follow the players
+          </Button>
+        )}
       </Section>
       <Section title="Length">
-        <p className="text-sm nums">{formatLength(seconds)} <span className="text-muted-foreground">of about {formatLength(doc.targetSeconds)}</span></p>
-        <div className="h-1 overflow-hidden rounded-full bg-fill-3">
-          <div className="h-full origin-left bg-primary" style={{ transform: `scaleX(${Math.min(1, seconds / Math.max(1, doc.targetSeconds))})` }} />
-        </div>
+        {doc.targetSeconds > 0 ? (
+          <>
+            <p className="text-sm nums">{formatLength(seconds)} <span className="text-muted-foreground">of about {formatLength(doc.targetSeconds)}</span></p>
+            <div className="h-1 overflow-hidden rounded-full bg-fill-3">
+              <div className="h-full origin-left bg-primary" style={{ transform: `scaleX(${Math.min(1, seconds / Math.max(1, doc.targetSeconds))})` }} />
+            </div>
+          </>
+        ) : (
+          <p className="text-sm nums">{formatLength(seconds)}</p>
+        )}
         {short && canFill && (
           <Button variant="outline" size="xs" className="self-start" onClick={onFill}>
             <Plus />Add your next best plays
