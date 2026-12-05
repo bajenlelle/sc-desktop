@@ -195,11 +195,13 @@ export function ProjectPreview({
         {card && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full object-contain" data-preview-card={id === END_CARD_ID ? "end" : id} />}
         {!card && !fullFrame && image && <img src={image} alt="" draggable={false} className="absolute inset-0 size-full object-fill" data-preview-overlay />}
         {!card && !fullFrame && id && textImages.get(id) && <TimedImages player={player} images={textImages.get(id)!} />}
+        {/* Where Instagram and TikTok put their own bar (above the top line) and caption and buttons (below the lower):
+            shown only while the pointer is over the picture (its box is the parent of the stage's overlay layer). */}
         {stageFormat === "9:16" && !card && (
-          <>
+          <div className="absolute inset-0 opacity-0 transition-opacity duration-150 motion-reduce:transition-none [:hover>*>&]:opacity-100" data-safe-guides>
             <div className="absolute inset-x-0 top-[14%] border-t border-dashed border-white/25" />
             <div className="absolute inset-x-0 bottom-[35%] border-t border-dashed border-white/25" />
-          </>
+          </div>
         )}
         {/* The end card shows the brand itself: no watermark over it, as in the export. */}
         {watermark && !fullFrame && !(card && id === END_CARD_ID) && (
