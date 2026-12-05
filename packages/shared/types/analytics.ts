@@ -74,6 +74,7 @@ export type AnalyticsEvent =
   | "highlight_format_changed"
   | "highlight_view_changed" // view (review | timeline)
   | "highlight_suggestion_opened" // preset, hero (the large card), plays, seconds: a suggestion on the Highlights page made and opened
+  | "highlight_made_from_playlist" // clips, cards, format, selection, and what was left out (unplaced, sample, statsCards, overLimit): Make a video… in a playlist
   // Quarter-by-quarter sync, for a video that skips the breaks (desktop). surface: import | game_page | editor
   | "sync_cut_detected" // surface, overrun_s
   | "sync_cut_mode_toggled" // surface, on, detected

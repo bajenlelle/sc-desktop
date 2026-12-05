@@ -173,6 +173,9 @@ import { onUploaded, shipScheduler } from "@/lib/background-ship";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import type { Playlist, PlaylistFolder, PlaylistItem, PlaylistClipItem, PlaylistTextCard, PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
 import { isClipItem, isReportClips } from "@/types/match";
+import { projectFromPlaylist, type PlaylistGame } from "@scoutable/shared/lib/highlight-from-playlist";
+import { createHighlightProject } from "@/lib/highlight-projects-db";
+import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 import { toast } from "sonner";
 import { readRecentOpens, recentOpensScope, rememberOpened } from "@/lib/recent-opens";
 import { lastOpenedPlaylist } from "@scoutable/shared/lib/recent-opens";
@@ -513,6 +516,7 @@ export function PlaylistsPage() {
     setResumeExport(null);
     const vertical = format === "9:16";
     if (action === "save") void handleExport(vertical);
+    else if (action === "video") void handleMakeVideo(format);
     else handleSendToPhone(vertical);
     // handleExport/handleSendToPhone read the current render's state
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3591,7 +3595,65 @@ export function PlaylistsPage() {
     setUpsellContext({ action, format });
     const vertical = format === "9:16";
     if (action === "save") void handleExport(vertical);
+    else if (action === "video") void handleMakeVideo(format);
     else handleSendToPhone(vertical);
+  }
+
+  /**
+   * Make a video…: the clips (the selection, else all) copied into a new highlight video, opened in its editor's
+   * Review. The playlist isn't changed. Locked as the export is: it is this playlist's export, made in the editor.
+   */
+  const makingVideo = useRef(false);
+  async function handleMakeVideo(format: "16:9" | "9:16") {
+    if (!exportAllowed) {
+      setUpgradeDialogOpen(true);
+      return;
+    }
+    const pl = selectedRef.current;
+    if (!pl || makingVideo.current) return;
+    const queue = selectedClipIds.size > 0 ? queueItems.filter((item) => selectedClipIds.has(itemKey(item))) : queueItems;
+    const clipOf = new Map(pl.items.filter(isClipItem).map((c) => [`${c.matchId}:${c.eventId}`, c]));
+    const items: PlaylistItem[] = queue.map((item): PlaylistItem => {
+      if (isTextCard(item)) return item as PlaylistTextCard;
+      const qi = item as QueueItem;
+      return clipOf.get(`${qi.matchId}:${qi.event.eventId}`) ?? { type: "clip", matchId: qi.matchId, eventId: qi.event.eventId };
+    });
+    const games = new Map<string, PlaylistGame>();
+    for (const item of queue) {
+      if (isTextCard(item)) continue;
+      const qi = item as QueueItem;
+      const m = matchLookup.get(qi.matchId);
+      if (!m) continue;
+      const g = games.get(m.id) ?? { id: m.id, sourceGameId: m.sourceGameId, homeTeam: m.homeTeam, awayTeam: m.awayTeam, date: m.date, syncPoint: m.syncPoint, isDemo: m.isDemo, events: [] as PlayByPlayEvent[] };
+      (g.events as PlayByPlayEvent[]).push(qi.event);
+      games.set(m.id, g);
+    }
+    const made = projectFromPlaylist({ items, games, preRoll, postRoll, format, origin: { id: pl.id, name: pl.name }, newId: () => crypto.randomUUID() });
+    if (made.copied.clips === 0) {
+      toast.error("None of these clips can be placed in their game's video", { description: "Check that the games are synced." });
+      return;
+    }
+    makingVideo.current = true;
+    try {
+      const row = await createHighlightProject({ orgId: pl.orgId ?? activeOrgId!, title: pl.name, content: made.doc });
+      trackEvent("highlight_made_from_playlist", { clips: made.copied.clips, cards: made.copied.cards, format, selection: selectedClipIds.size > 0, ...made.left });
+      handleStop();
+      videoRef.current?.pause();
+      if (playerFs.active) void playerFs.exit();
+      navigate(`/highlights/${row.id}`, { state: { view: "review" } });
+      const out = [
+        made.left.statsCards && (made.left.statsCards === 1 ? "1 stats card" : `${made.left.statsCards} stats cards`),
+        made.left.sample && (made.left.sample === 1 ? "1 clip from the sample game" : `${made.left.sample} clips from the sample game`),
+        made.left.unplaced && (made.left.unplaced === 1 ? "1 clip not placed in its video" : `${made.left.unplaced} clips not placed in their video`),
+        made.left.overLimit && `${made.left.overLimit} past the video's 200 items`,
+      ].filter(Boolean);
+      if (out.length) toast(`Left out ${out.join(", ")}`);
+    } catch (e) {
+      console.error("[highlight] couldn't make the video:", e);
+      toast.error("Couldn’t make the video. Check your connection and try again.");
+    } finally {
+      makingVideo.current = false;
+    }
   }
 
   // Pan coverage for the format dialog — same set buildExportSegments uses.
@@ -6572,6 +6634,7 @@ export function PlaylistsPage() {
         }
         highlightExport={onboardingHighlight === "export"}
         onExport={openExportPicker}
+        canMakeVideo={HIGHLIGHTS_PAGE}
         onExportMenuOpen={() => setOnboardingHighlight(null)}
         // A report's own clips reach players as the report, never as a playlist (report_not_shareable).
         shareVisible={userTeams.length > 0 && !isReportClips(selected)}

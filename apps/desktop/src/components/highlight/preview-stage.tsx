@@ -158,8 +158,9 @@ export function PreviewStage({
     return () => cancelAnimationFrame(raf);
   }, [player, format, stageW, stageH, zoomPeek]);
 
+  // A wide picture sits on the controls under it (a tall room would leave a gap between them); a tall one fills.
   return (
-    <div ref={roomRef} className={cn("flex h-full min-h-0 w-full min-w-0 items-center justify-center", className)}>
+    <div ref={roomRef} className={cn("flex h-full min-h-0 w-full min-w-0 justify-center", format === "16:9" ? "items-end" : "items-center", className)}>
       <div
         className={cn("dark relative touch-none overflow-hidden rounded-xl bg-black select-none", onReframe && format === "9:16" && "cursor-grab active:cursor-grabbing")}
         style={{ width: stageW, height: stageH }}

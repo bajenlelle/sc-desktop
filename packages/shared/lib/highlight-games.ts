@@ -81,8 +81,11 @@ export interface MyGame {
   synced: boolean;
 }
 
-/** Whose highlight: one player (by `personKey`), or a whole team (by its name in the games). */
-export type Who = { kind: "player"; personKey: string } | { kind: "team"; teamName: string };
+/**
+ * Whose highlight: one player (by `personKey`), a whole team (by its name in the games), or everyone's plays (a video
+ * made from a playlist's clips, which may hold any player of either team).
+ */
+export type Who = { kind: "player"; personKey: string } | { kind: "team"; teamName: string } | { kind: "all" };
 
 /** The team's side in a game (1 home, 2 away), or null when it didn't play in it. */
 export function teamSide(game: Pick<GameWithEvents, "homeTeam" | "awayTeam">, teamName: string): 1 | 2 | null {
@@ -91,6 +94,7 @@ export function teamSide(game: Pick<GameWithEvents, "homeTeam" | "awayTeam">, te
 
 /** The test for the subject's plays in one game, or null when the subject has none there. */
 export function playsOfIn(game: Pick<GameWithEvents, "homeTeam" | "awayTeam" | "events">, who: Who): PlaysOf | null {
+  if (who.kind === "all") return () => true;
   if (who.kind === "player") return game.events.some((e) => personKey(e) === who.personKey) ? who.personKey : null;
   const side = teamSide(game, who.teamName);
   return side === null ? null : (e: PlayByPlayEvent) => e.player?.teamNumber === side;
@@ -126,6 +130,9 @@ export function subjectGames(games: GameWithEvents[], who: Who): MyGame[] {
       if ((l.ast ?? 0) >= 4) parts.push(`${l.ast} ast`);
       line = parts.join(" · ");
       points = l.pts;
+    } else if (who.kind === "all") {
+      line = "";
+      points = 0;
     } else {
       const r = teamResult(g, who.teamName);
       line = r?.line ?? "";
@@ -195,8 +202,8 @@ export function candidateWindow(c: HighlightCandidate, sync: SyncPoint | undefin
   return { start, end };
 }
 
-/** What a play in the Plays panel is: a suggestion's kind, or an assist or a rebound of the player's. */
-export type SubjectPlayKind = HighlightKind | "assist" | "rebound";
+/** What a play in the Plays panel is: a suggestion's kind, an assist or a rebound, or (everyone's plays) any other. */
+export type SubjectPlayKind = HighlightKind | "assist" | "rebound" | "other";
 
 /** A play of the subject's that can go in a highlight: every suggestion, plus their assists and rebounds. */
 export interface SubjectPlay {
@@ -214,6 +221,7 @@ const wall = (e: PlayByPlayEvent) => (e.realWorldTime ? Date.parse(e.realWorldTi
 /** Every play of the subject's (a player by `personKey`, or a team) in the game that a highlight can show, in game order. */
 export function subjectPlays(game: Pick<GameWithEvents, "id" | "events"> & Partial<Pick<GameWithEvents, "homeTeam" | "awayTeam">>, who: string | Who): SubjectPlay[] {
   const w: Who = typeof who === "string" ? { kind: "player", personKey: who } : who;
+  if (w.kind === "all") return everyPlay(game);
   const of = w.kind === "player" ? w.personKey : game.homeTeam && game.awayTeam ? playsOfIn({ homeTeam: game.homeTeam, awayTeam: game.awayTeam, events: game.events }, w) : null;
   if (of === null) return [];
   const mine = typeof of === "function" ? (e: PlayByPlayEvent) => !!e.player && of(e) : (e: PlayByPlayEvent) => personKey(e) === String(of);
@@ -226,6 +234,34 @@ export function subjectPlays(game: Pick<GameWithEvents, "id" | "events"> & Parti
     plays.push({ key: `${game.id}:${e.eventId}`, matchId: game.id, kind: e.type, anchor: e, candidate: null });
   }
   return plays.sort((a, b) => a.anchor.period - b.anchor.period || wall(a.anchor) - wall(b.anchor) || a.anchor.eventId - b.anchor.eventId);
+}
+
+/**
+ * Every play of the game a video can show, one per event (a steal and the basket after it are two): what a video
+ * made from a playlist's clips lists, since its clips may be any player's. A made basket, a block or a steal carries
+ * its own candidate (its score, and what framing follows); everything else is "other".
+ */
+function everyPlay(game: Pick<GameWithEvents, "id" | "events">): SubjectPlay[] {
+  const plays: SubjectPlay[] = [];
+  for (const e of game.events) {
+    if (!e.player || isBookkeepingEvent(e) || !Number.isFinite(wall(e))) continue;
+    const key = `${game.id}:${e.eventId}`;
+    const candidate = CANDIDATE_TYPES.has(e.type) ? (highlightCandidates({ matchId: game.id, events: game.events }, (x) => x.eventId === e.eventId)[0] ?? null) : null;
+    const kind: SubjectPlayKind = candidate ? candidate.kind : e.type === "assist" || e.type === "rebound" ? e.type : "other";
+    plays.push({ key, matchId: game.id, kind, anchor: e, candidate: candidate ? { ...candidate, key } : null });
+  }
+  return plays.sort((a, b) => a.anchor.period - b.anchor.period || wall(a.anchor) - wall(b.anchor) || a.anchor.eventId - b.anchor.eventId);
+}
+const CANDIDATE_TYPES = new Set(["2pt", "3pt", "block", "steal"]);
+
+/**
+ * The stretch of a clip its framing looks at: at most the frames one framing call takes, ending a little after its
+ * play (the shot lands there), inside the clip. A clip from a playlist starts long before its play; the first frames
+ * of it would stop before the shot.
+ */
+export function framingWindow(clip: { in: number; out: number; source: { anchorAt: number | null } }): { start: number; end: number } {
+  const end = clip.source.anchorAt != null ? Math.min(clip.out, clip.source.anchorAt + AFTER_S) : clip.out;
+  return { start: Math.max(clip.in, end - MAX_WINDOW_S), end };
 }
 
 /** Where a single play sits in the video: the same window a suggestion gets, around that one play. */

@@ -15,6 +15,7 @@ import { useListDrag } from "@/components/editor/use-list-drag";
 import { formatLength } from "@/components/highlight/highlight-parts";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
 import { GroupedList } from "@/components/ui/group";
 import { Switch } from "@/components/ui/switch";
 import { useHighlightStill, type StillRequest } from "@/lib/highlight-stills";
@@ -78,6 +79,7 @@ export function ReviewPanel({
   onLabels,
   onReplay,
   onSound,
+  onFollowAll,
 }: {
   /** "In your video", or "In the video" for a coach's. */
   title: string;
@@ -103,6 +105,8 @@ export function ReviewPanel({
   onLabels: (on: boolean) => void;
   onReplay: (on: boolean) => void;
   onSound: (on: boolean) => void;
+  /** A playlist's video in 9:16: every clip's window follows its player (one framing each, asked for). */
+  onFollowAll?: (() => void) | null;
 }) {
   const reduced = useReducedMotionSafe();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -222,6 +226,14 @@ export function ReviewPanel({
           />
           <SettingRow label="Game sound" checked={settings.sound} onChange={onSound} />
         </GroupedList>
+        {onFollowAll && (
+          <div className="flex items-center justify-between gap-3 px-3 pt-3">
+            <span className="text-callout text-muted-foreground">The clips are centred. Each can follow its player.</span>
+            <Button variant="outline" size="sm" onClick={onFollowAll}>
+              Follow the players
+            </Button>
+          </div>
+        )}
       </section>
     </div>
   );

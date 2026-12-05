@@ -5,6 +5,7 @@ import {
   BarChart3,
   ChevronDown,
   CircleX,
+  Clapperboard,
   Columns2,
   FileDown,
   Loader2,
@@ -156,6 +157,8 @@ export interface EditorToolbarProps {
   exportLabel: string;
   highlightExport: boolean;
   onExport: (action: ExportAction) => void;
+  /** Make a video… in the Export menu (the clips copied into a highlight video); absent where Highlights isn't released. */
+  canMakeVideo?: boolean;
   onExportMenuOpen: () => void;
 
   /** Switches to the playlist's scouting report (the view switch beside the title). */
@@ -434,6 +437,15 @@ export function EditorToolbar(p: EditorToolbarProps) {
                     <Smartphone className="text-muted-foreground" />
                     Send to my phone…
                   </DropdownMenuItem>
+                  {p.canMakeVideo && (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem onSelect={() => p.onExport("video")}>
+                        <Clapperboard className="text-muted-foreground" />
+                        Make a video…
+                      </DropdownMenuItem>
+                    </>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </Explained>

@@ -135,3 +135,47 @@ describe("a clip's poster", () => {
     expect(at).toBeCloseTo((clip.source.anchorAt ?? 0) - 0.8, 5);
   });
 });
+
+describe("the games a project cuts from", () => {
+  it("are its games and every clip's game, once each", async () => {
+    const { projectGameIds, customClip, addClip } = await import("../highlight-project");
+    const doc = addClip(project(), customClip("m2", 10, 16, null, "cut-m2"));
+    expect(projectGameIds(doc)).toEqual(["m1", "m2"]);
+  });
+});
+
+describe("a video made from a playlist's clips", () => {
+  it("is read back with its subject, kind and origin", async () => {
+    const { parseProject } = await import("../highlight-project");
+    const doc = { ...project(), subject: { kind: "clips" as const }, preset: "custom" as const, origin: { kind: "playlist" as const, id: "pl1", name: "Defence" } };
+    const back = parseProject(JSON.parse(JSON.stringify(doc)));
+    expect(back?.subject).toEqual({ kind: "clips" });
+    expect(back?.preset).toBe("custom");
+    expect(back?.origin).toEqual({ kind: "playlist", id: "pl1", name: "Defence" });
+    expect(parseProject({ ...doc, subject: { kind: "nobody" } })).toBeNull();
+  });
+
+  it("lists every play of either team, one per event, with a candidate where a basket, block or steal is", async () => {
+    const { subjectPlays } = await import("../highlight-games");
+    const other = play(130, "turnover", { isSuccessful: 0, player: { playerId: 12, pno: 12, firstName: "Away", familyName: "Guard", teamNumber: 2 } });
+    const plays = subjectPlays({ id: "m1", events: [...events, other] }, { kind: "all" });
+    expect(plays.map((p) => p.key)).toEqual([...events, other].map((e) => `m1:${e.eventId}`).sort((a, b) => plays.findIndex((p) => p.key === a) - plays.findIndex((p) => p.key === b)));
+    const turnover = plays.find((p) => p.anchor.eventId === other.eventId)!;
+    expect(turnover).toMatchObject({ kind: "other", candidate: null });
+    const dunk = plays.find((p) => p.kind === "dunk")!;
+    expect(dunk.candidate?.key).toBe(dunk.key);
+  });
+
+  it("frames the stretch that ends just after its play", async () => {
+    const { framingWindow } = await import("../highlight-games");
+    expect(framingWindow({ in: 90, out: 103, source: { anchorAt: 100 } })).toEqual({ start: 102.5 - 10.75, end: 102.5 });
+    expect(framingWindow({ in: 98, out: 101, source: { anchorAt: 100 } })).toEqual({ start: 98, end: 101 });
+    expect(framingWindow({ in: 10, out: 14, source: { anchorAt: null } })).toEqual({ start: 10, end: 14 });
+  });
+
+  it("ends without the end card when the plan says so", () => {
+    const game: PlanGame = { id: "m1", videoPath: "/games/m1.mp4", homeTeam: "Home Club", awayTeam: "Away Club", line: "", finalScore: "70–60" };
+    const plan = resolveProject(project(), { games: new Map([["m1", game]]), candidateOf: () => undefined, player: { name: "", number: null }, endCard: null });
+    expect(plan.segments.some((s) => s.kind === "end")).toBe(false);
+  });
+});

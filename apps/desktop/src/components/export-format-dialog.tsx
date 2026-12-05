@@ -4,7 +4,7 @@
  * immediately, no extra confirm. The 9:16 card reports how many clips carry
  * a custom pan so a centered-crop surprise never ships silently.
  */
-import { Monitor, RectangleVertical, Smartphone } from "lucide-react";
+import { Clapperboard, Monitor, RectangleVertical, Smartphone } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -14,7 +14,8 @@ import {
 } from "@/components/ui/dialog";
 import { getLastExportFormat, setLastExportFormat, type ExportFormat } from "@/lib/prefs";
 
-export type ExportAction = "save" | "send";
+/** "video": the clips copied into a new highlight video, opened in its editor (Make a video…). */
+export type ExportAction = "save" | "send" | "video";
 
 export function ExportFormatDialog({
   action,
@@ -54,8 +55,9 @@ export function ExportFormatDialog({
       format: "9:16",
       icon: RectangleVertical,
       title: "Vertical 9:16",
-      body:
-        clipCount > 0 && pannedClipCount < clipCount
+      body: action === "video"
+        ? "For Instagram, TikTok and Shorts. Clips with a vertical crop keep it; the rest start centred, and can follow their player."
+        : clipCount > 0 && pannedClipCount < clipCount
           ? pannedClipCount === 0
             ? "For Instagram, TikTok and Shorts. No clips have a crop pan yet — everything exports center-cropped. Set pans with Vertical crop under the player."
             : `For Instagram, TikTok and Shorts. ${pannedClipCount} of ${clipCount} clips have a crop pan — the rest export center-cropped.`
@@ -70,12 +72,16 @@ export function ExportFormatDialog({
           <DialogTitle className="flex items-center gap-2">
             {action === "send" ? (
               <Smartphone className="size-4 text-primary" />
+            ) : action === "video" ? (
+              <Clapperboard className="size-4 text-primary" />
             ) : (
               <Monitor className="size-4 text-primary" />
             )}
-            {action === "send" ? "Send to your phone" : "Save to computer"}
+            {action === "send" ? "Send to your phone" : action === "video" ? "Make a video" : "Save to computer"}
           </DialogTitle>
-          <DialogDescription>Choose a format to continue.</DialogDescription>
+          <DialogDescription>
+            {action === "video" ? "A copy of the clips opens in the video editor. The playlist stays as it is." : "Choose a format to continue."}
+          </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
           {options.map((o) => (
