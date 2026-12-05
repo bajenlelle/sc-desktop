@@ -313,7 +313,7 @@ const r3Point = (p: DrawingPoint): DrawingPoint => ({ x: r3(p.x), y: r3(p.y) });
 function compactShape(s: DrawingShape, id: string): DrawingShape {
   switch (s.kind) {
     case "spotlight":
-      return { kind: "spotlight", id, at: r3Point(s.at), r: r3(s.r) };
+      return { kind: "spotlight", id, at: r3Point(s.at), r: r3(s.r), ...(s.look ? { look: s.look } : {}), ...(s.look === "ring" && s.color ? { color: s.color } : {}), ...(s.look === "ring" && s.flat !== undefined ? { flat: r3(s.flat) } : {}) };
     case "arrow":
       return {
         kind: "arrow",
@@ -324,8 +324,15 @@ function compactShape(s: DrawingShape, id: string): DrawingShape {
         ...(s.bend !== undefined ? { bend: r3(s.bend) } : {}),
         ...(s.color ? { color: s.color } : {}),
       };
+    // `text: ""` for released apps (clip-drawing.ts, the zone's type).
+    case "zone":
+      return { kind: "zone", id, at: r3Point(s.at), more: s.more.map(r3Point), ...(s.color ? { color: s.color } : {}), text: "" };
+    case "vision":
+      return { kind: "vision", id, at: r3Point(s.at), to: r3Point(s.to), spread: r3(s.spread), ...(s.flat !== undefined ? { flat: r3(s.flat) } : {}), ...(s.color ? { color: s.color } : {}), text: "" };
+    case "wall":
+      return { kind: "wall", id, at: r3Point(s.at), to: r3Point(s.to), h: r3(s.h), ...(s.color ? { color: s.color } : {}), text: "" };
     case "text":
-      return { kind: "text", id, at: r3Point(s.at), text: s.text, ...(s.color ? { color: s.color } : {}) };
+      return { kind: "text", id, at: r3Point(s.at), text: s.text, ...(s.color ? { color: s.color } : {}), ...(s.number !== undefined ? { number: s.number } : {}), ...(s.scale !== undefined ? { scale: r3(s.scale) } : {}), ...(s.tied ? { tied: true as const } : {}) };
   }
 }
 
@@ -340,7 +347,7 @@ function reportEffects(item: PlaylistClipItem, r2Url: string): Pick<ReportClip, 
   const drawings = (fx.drawings ?? [])
     .filter((d) => d.shapes.length > 0)
     .slice(0, REPORT_MAX_DRAWINGS)
-    .map((d, i) => ({ id: `d${i + 1}`, at: d.at, hold: d.hold, shapes: d.shapes.slice(0, REPORT_MAX_SHAPES).map((s, j) => compactShape(s, `s${j + 1}`)) }));
+    .map((d, i) => ({ id: `d${i + 1}`, at: d.at, hold: d.hold, shapes: d.shapes.slice(0, REPORT_MAX_SHAPES).map((s, j) => compactShape(s, `s${j + 1}`)), ...(d.stepped ? { stepped: true as const } : {}) }));
   const slowMotion = (fx.slowMotion ?? []).slice(0, REPORT_MAX_SLOWS).map((s, i) => ({ id: `w${i + 1}`, at: s.at, length: s.length, rate: s.rate }));
   return effectsOf(drawings, slowMotion);
 }
@@ -493,7 +500,7 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
  */
 function effectsKeyOf(b: ReportClip): { d?: string; w?: string } {
   return {
-    ...(b.drawings?.length ? { d: b.drawings.map((d) => `${d.at}@${d.hold}:${d.shapes.map(drawingShapeKey).join(",")}`).join("/") } : {}),
+    ...(b.drawings?.length ? { d: b.drawings.map((d) => `${d.at}@${d.hold}${d.stepped ? "+" : ""}:${d.shapes.map(drawingShapeKey).join(",")}`).join("/") } : {}),
     ...(b.slowMotion?.length ? { w: b.slowMotion.map((s) => `${s.at}+${s.length}@${s.rate}`).join(",") } : {}),
   };
 }
@@ -598,7 +605,7 @@ function parseDrawings(raw: unknown): WatchDrawing[] {
       const shape = parseDrawingShape(s, `s${shapes.length + 1}`);
       if (shape) shapes.push(shape);
     }
-    if (shapes.length > 0) read.push({ at: d.at, hold: Math.min(HOLD_MAX, Math.max(HOLD_MIN, d.hold)), shapes });
+    if (shapes.length > 0) read.push({ at: d.at, hold: Math.min(HOLD_MAX, Math.max(HOLD_MIN, d.hold)), shapes, ...(d.stepped === true ? { stepped: true as const } : {}) });
   }
   return read
     .sort((a, b) => a.at - b.at)

@@ -175,6 +175,14 @@ describe("buildWatchItems and a clip's effects", () => {
     expect((item as { slowMotion: unknown[] }).slowMotion).toHaveLength(1);
   });
 
+  it("keeps a drawing that comes one by one so", () => {
+    const [item] = buildWatchItems(
+      playlist(clip("m1", 1, { r2Url: shipped, drawings: [{ id: "d", t: 102.5, hold: 4, shapes, stepped: true }] })),
+      events,
+    );
+    expect(item).toMatchObject({ drawings: [{ id: "d", stepped: true }] });
+  });
+
   it("drops drawings past the file's end and cuts slow motion there", () => {
     // The file runs at most pre + post = 13 s (its key's totals).
     const [item] = buildWatchItems(

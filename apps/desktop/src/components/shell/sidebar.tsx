@@ -2,7 +2,7 @@ import * as React from "react";
 import { motion } from "framer-motion";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { markNextNavRoot } from "@/lib/nav-history";
-import { BookOpen, Ellipsis, FileText, Film, ListVideo, Plus, Search, Share2, Shield, Sparkles } from "lucide-react";
+import { BookOpen, Ellipsis, FileText, Film, LifeBuoy, ListVideo, Plus, Search, Share2, Shield, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -400,6 +400,13 @@ export function Sidebar() {
         <div className="mt-auto flex flex-col gap-2 px-2 pt-4 empty:hidden">
           {ready && <GettingStartedCard />}
           <UpdateCard />
+          {/* The help center (pages/help.tsx), for everyone: at the foot of the list, where Featurebase and
+              Linear keep theirs, as Help ▸ Scoutable Help is the last menu. */}
+          {ready && (
+            <nav aria-label="Help" className="flex flex-col">
+              <NavItem to="/help" icon={LifeBuoy} label="Help" active={pathname.startsWith("/help")} />
+            </nav>
+          )}
         </div>
         </div>
         </div>

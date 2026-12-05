@@ -8,7 +8,7 @@
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { Maximize2, Minimize2, Pause, Play } from "lucide-react";
-import type { DrawingShape } from "@scoutable/shared/lib/clip-drawing";
+import { drawingStep, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import type { ZoomSection } from "@scoutable/shared/lib/highlight-zoom";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import { END_CARD_ID } from "@scoutable/shared/lib/highlight-export-plan";
@@ -127,7 +127,7 @@ export function ProjectPreview({
   bridgeStill,
   images,
   textImages,
-  holdShapes,
+  holdDrawing,
   drawOverlay,
   watermark,
   onReframe,
@@ -157,7 +157,7 @@ export function ProjectPreview({
   /** The user's text on each clip, shown between its source seconds. */
   textImages: ReadonlyMap<string, TimedImage[]>;
   /** The drawing over the frame being held, if one is. */
-  holdShapes: DrawingShape[] | null;
+  holdDrawing: ClipDrawing | null;
   /** In full frame: draw on the frame instead of moving the window. */
   drawOverlay?: ReactNode;
   watermark: boolean;
@@ -188,7 +188,7 @@ export function ProjectPreview({
         bridgeStill={bridgeStill}
         onReframe={stageFormat === "9:16" ? onReframe : undefined}
         onPress={fullFrame ? undefined : () => player.toggle()}
-        frameOverlay={holdShapes && !drawOverlay ? <DrawingLayer key={snapshot.holdDrawingId ?? "hold"} shapes={holdShapes} /> : null}
+        frameOverlay={holdDrawing && !drawOverlay ? <DrawingLayer key={snapshot.holdDrawingId ?? "hold"} shapes={holdDrawing.shapes} step={drawingStep(holdDrawing)} /> : null}
         className="flex-1"
       >
         {card && <div className="absolute inset-0 bg-[#161b24]" />}

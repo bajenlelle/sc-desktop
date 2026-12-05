@@ -122,6 +122,7 @@ import { highlightFramingEnabled } from "@/lib/release-flags";
 import { Sentry } from "@/lib/sentry";
 import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
+import { useLeagues } from "@/lib/use-leagues";
 import { useProjectGames } from "@/lib/use-project-games";
 import { forgetHighlightProject, useHighlightProject } from "@/lib/use-highlight-project";
 import { usePlanImages, usePlanTexts } from "@/lib/use-plan-images";
@@ -635,7 +636,9 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
 
   // Freezing a frame and drawing on it, with the playlist editor's own tools, on the whole picture.
   const draw = useDrawSession();
+  const leagues = useLeagues();
   const [drawingClip, setDrawingClip] = useState<{ clipId: string; existing: boolean } | null>(null);
+  const drawSource = drawingClip ? clipById.get(drawingClip.clipId)?.source : undefined;
   const startDraw = (clip: HighlightClipItem, existing: ClipDrawing | null, at?: number) => {
     player.pause();
     const t = existing?.t ?? at ?? playheadIn(clip) ?? Math.min(clip.out - 0.2, Math.max(clip.in + 0.2, (clip.source.anchorAt ?? clip.in) - 0.6));
@@ -681,10 +684,10 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
     };
   }, [doc, selected, clipById, matchById, g.missingVideo, candidateByKey, lines]);
 
-  const holdShapes = useMemo(() => {
+  const holdDrawing = useMemo(() => {
     const id = snapshot.holdDrawingId;
     if (!id || !snapshot.itemId) return null;
-    return clipById.get(clipIdOf(snapshot.itemId))?.drawings?.find((d) => d.id === id)?.shapes ?? null;
+    return clipById.get(clipIdOf(snapshot.itemId))?.drawings?.find((d) => d.id === id) ?? null;
   }, [snapshot.holdDrawingId, snapshot.itemId, clipById]);
 
   const fill = () => {
@@ -1412,13 +1415,16 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
             bridgeStill={bridgeStill}
             images={aside ? NO_IMAGES : images}
             textImages={aside ? NO_TEXTS : textImages}
-            holdShapes={aside ? null : holdShapes}
+            holdDrawing={aside ? null : holdDrawing}
             drawOverlay={
               framingSequence ? (
                 <FramingOverlay editor={framer} />
               ) : draw.session ? (
                 <DrawOverlay
                   session={draw.session}
+                  match={drawSource ? matchById.get(drawSource.matchId) : undefined}
+                  eventId={drawSource?.anchorEventId ?? null}
+                  leagues={leagues}
                   onAdd={draw.addShape}
                   onUpdate={draw.updateShape}
                   onRecord={draw.pushHistory}
@@ -1441,12 +1447,19 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
               ) : draw.session ? (
                 <DrawBar
                   session={draw.session}
+                  match={drawSource ? matchById.get(drawSource.matchId) : undefined}
+                  eventId={drawSource?.anchorEventId ?? null}
+                  leagues={leagues}
                   canUndo={draw.canUndo}
                   canRedo={draw.canRedo}
                   onTool={draw.setTool}
+                  onLook={draw.setLook}
+                  onName={draw.setName}
                   onArrowKind={draw.setArrowKind}
+                  onVisionSpread={draw.setVisionSpread}
                   onColor={draw.setColor}
                   onHold={draw.setHold}
+                  onStepped={draw.setStepped}
                   onUndo={draw.undo}
                   onRedo={draw.redo}
                   onRemove={() => finishDraw({ remove: true })}

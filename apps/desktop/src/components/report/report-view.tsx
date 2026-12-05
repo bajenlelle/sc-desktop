@@ -1320,6 +1320,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 clip={editClip}
                 event={eventByKey.get(itemKey(editClip))}
                 match={matchLookup.get(editClip.matchId)}
+                leagues={leagues}
                 videoPath={localVideoPath(editClip.matchId)}
                 sectionLabel={editAt === undefined ? null : editAt === LEFT_OUT ? "Not in report" : sectionName(editAt)}
                 position={editIndex >= 0 ? { index: editIndex, total: readingOrder.length } : null}

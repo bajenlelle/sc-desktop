@@ -92,7 +92,7 @@ function effectsKey(drawings: ClipDrawing[] | undefined, slows: SlowSection[] | 
   const shown = (drawings ?? [])
     .filter((d) => d.t > window.start + 0.1 && d.t < window.end - 0.1)
     .sort((a, b) => a.t - b.t)
-    .map((d) => `${d.t.toFixed(2)}@${d.hold}:${d.shapes.map(drawingShapeKey).join(",")}`)
+    .map((d) => `${d.t.toFixed(2)}@${d.hold}${d.stepped ? "+" : ""}:${d.shapes.map(drawingShapeKey).join(",")}`)
     .join("/");
   const slowed = (slows ?? [])
     .filter((s) => s.t < window.end && s.t + s.length > window.start)

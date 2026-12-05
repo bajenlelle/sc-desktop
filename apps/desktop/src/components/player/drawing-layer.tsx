@@ -10,7 +10,16 @@ import { useReducedMotionSafe } from "@/lib/motion";
 import { DrawingLabels, DrawingShapes } from "./drawing-svg";
 import { useFrameBox } from "./frame-box";
 
-export function DrawingLayer({ shapes, animate = true }: { shapes: DrawingShape[]; animate?: boolean }) {
+export function DrawingLayer({
+  shapes,
+  step,
+  animate = true,
+}: {
+  shapes: DrawingShape[];
+  /** Seconds between the shapes when they come one by one (drawingStep). */
+  step?: number;
+  animate?: boolean;
+}) {
   const [ref, frame] = useFrameBox();
   const id = useId();
   const reduced = useReducedMotionSafe();
@@ -19,12 +28,14 @@ export function DrawingLayer({ shapes, animate = true }: { shapes: DrawingShape[
     void loadCardFonts().catch(() => {});
   }, []);
   const motion = animate && !reduced;
+  // Reduced motion keeps the order, and has each shape there at once.
+  const steps = animate && step !== undefined ? { step, still: reduced } : null;
   return (
     <div ref={ref} aria-hidden className="pointer-events-none absolute inset-0 z-[10]">
       {frame && shapes.length > 0 && (
         <div className="absolute inset-0 m-auto" style={{ width: frame.width, height: frame.height }}>
-          <DrawingShapes shapes={shapes} frame={frame} animate={motion} idPrefix={`dl${id}`} />
-          <DrawingLabels shapes={shapes} frame={frame} animate={motion} />
+          <DrawingShapes shapes={shapes} frame={frame} animate={motion} turning={!reduced} steps={steps} idPrefix={`dl${id}`} />
+          <DrawingLabels shapes={shapes} frame={frame} animate={motion} steps={steps} />
         </div>
       )}
     </div>

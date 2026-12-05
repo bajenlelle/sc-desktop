@@ -5,6 +5,7 @@ import { GlassBackButton } from "@/components/shell/GlassButton";
 import { useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import {
   buildWatchItems,
@@ -335,7 +336,7 @@ export default function WatchScreen() {
           cover={<WatchCover color={teamColor} playLabel={idleLabel ?? "Play"} onPlay={items.length > 0 ? playOrResume : undefined} />}
         >
           {activeCard && <CardStage key={queue.activeKey} card={activeCard} fullscreen={fullscreen.active} />}
-          {queue.shownDrawing && !activeCard && <DrawingLayer key={queue.shownDrawing.id} shapes={queue.shownDrawing.shapes} />}
+          {queue.shownDrawing && !activeCard && <DrawingLayer key={queue.shownDrawing.id} shapes={queue.shownDrawing.shapes} step={drawingStep(queue.shownDrawing)} />}
           {activeClip?.note && !activeCard && <ClipCaption key={activeClip.key} text={activeClip.note} />}
         </PlayerStage>
       </View>

@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, View, type LayoutChangeEvent } from "react-nati
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useReducedMotion } from "react-native-reanimated";
+import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { eventHue, eventShortLabel } from "@scoutable/shared/lib/events";
 import { MEDIA_BASE } from "@scoutable/shared/lib/player-photos";
 import { reportJumpItems, reportSectionTitle } from "@scoutable/shared/lib/scouting-report";
@@ -209,7 +210,7 @@ export default function ReportClipsScreen() {
           drawings={activeClip?.drawings}
           slows={activeClip?.slowMotion}
         >
-          {queue.shownDrawing && <DrawingLayer key={queue.shownDrawing.id} shapes={queue.shownDrawing.shapes} />}
+          {queue.shownDrawing && <DrawingLayer key={queue.shownDrawing.id} shapes={queue.shownDrawing.shapes} step={drawingStep(queue.shownDrawing)} />}
           {activeClip?.clip.note ? <ClipCaption key={activeClip.key} text={activeClip.clip.note} /> : null}
         </PlayerStage>
       </View>
