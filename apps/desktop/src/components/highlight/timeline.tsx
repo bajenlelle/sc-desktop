@@ -214,21 +214,35 @@ export function Timeline({
     const rect = el.getBoundingClientRect();
     player.seek((clientX - rect.left + el.scrollLeft - PAD) / pps);
   };
-  const scrubbing = useRef<number | null>(null);
+  // A click on the ruler or the empty track moves the playhead and playing goes on from there, as a click on a clip
+  // does. A drag scrubs: playing pauses while the pointer moves and goes on from where it's let go.
+  const scrubbing = useRef<{ id: number; x: number; dragging: boolean; resume: boolean } | null>(null);
+  const endScrub = () => {
+    const s = scrubbing.current;
+    scrubbing.current = null;
+    if (s?.resume) player.play();
+  };
   const scrubHandlers = {
     onPointerDown: (e: React.PointerEvent) => {
       if (e.button !== 0 || e.target !== e.currentTarget) return;
-      player.pause();
-      scrubbing.current = e.pointerId;
+      scrubbing.current = { id: e.pointerId, x: e.clientX, dragging: false, resume: false };
       e.currentTarget.setPointerCapture(e.pointerId);
       scrubAt(e.clientX);
     },
     onPointerMove: (e: React.PointerEvent) => {
-      if (scrubbing.current === e.pointerId) scrubAt(e.clientX);
+      const s = scrubbing.current;
+      if (s?.id !== e.pointerId) return;
+      if (!s.dragging && Math.abs(e.clientX - s.x) > 3) {
+        s.dragging = true;
+        if (player.getSnapshot().playing) {
+          player.pause();
+          s.resume = true;
+        }
+      }
+      if (s.dragging) scrubAt(e.clientX);
     },
-    onPointerUp: () => {
-      scrubbing.current = null;
-    },
+    onPointerUp: endScrub,
+    onPointerCancel: endScrub,
   };
 
   const ticks = useMemo(() => rulerTicks(pps, duration), [pps, duration]);
