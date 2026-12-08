@@ -37,7 +37,8 @@ import type { Playlist, PlayByPlayEvent, StoredMatch } from "@scoutable/shared/t
 import type { OrgTeam, UserProfile } from "@scoutable/shared/types/org";
 
 export function useSharedPlaylists() {
-  const { activeOrgId, activeOrgIsPersonal, isPlayerOnly, myOrgs, profileLoading, setActiveOrg } = useAuth();
+  const { activeOrgId, activeOrgIsPersonal, isPlayerOnly, myOrgs, profile, profileLoading, setActiveOrg } = useAuth();
+  const declaredRole = profile?.declaredRole ?? null;
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -55,10 +56,11 @@ export function useSharedPlaylists() {
     // Player-only users always see the aggregated feed — their film lives
     // here regardless of which space happens to be "active".
     if (isPlayerOnly) return;
-    // A personal-only user has nothing to watch here — send them to the
-    // get-started page (the desktop app is their product), not the profile.
-    if (activeOrgIsPersonal) router.replace("/get-started");
-  }, [activeOrgIsPersonal, isPlayerOnly, profileLoading, router]);
+    // A personal-only user has nothing to watch here: a player goes to their
+    // own league games, anyone else to the get-started page (the desktop app
+    // is their product), never the profile.
+    if (activeOrgIsPersonal) router.replace(declaredRole === "player" ? "/my-games" : "/get-started");
+  }, [activeOrgIsPersonal, declaredRole, isPlayerOnly, profileLoading, router]);
 
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [directPlaylists, setDirectPlaylists] = useState<Playlist[]>([]);

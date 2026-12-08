@@ -4,6 +4,7 @@ import { LogoMark } from "@/components/logo";
 import { GroupFooter, GroupHeader, GroupedList } from "@/components/ui/group";
 import { GetStartedWelcome } from "@/components/get-started-welcome";
 import { RolePrompt } from "@/components/role-prompt";
+import { PlayerHomeRedirect } from "@/components/my-games/player-home-redirect";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 
@@ -38,6 +39,7 @@ export default function GetStartedPage() {
 
   return (
     <Page width="narrow">
+      <PlayerHomeRedirect />
       <Toolbar title="Get started" />
       <PageContent className="space-y-7">
         <RolePrompt />
