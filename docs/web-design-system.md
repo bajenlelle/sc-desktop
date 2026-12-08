@@ -37,9 +37,10 @@ Before shipping a screen, check:
 Tokens live in `apps/web/src/app/globals.css` (base theme; the optional themes in `themes.css`
 keep their own palettes).
 
-- **Ground:** warm near-neutral grey, never navy. Dark `oklch(0.17 0.004 70)` with surfaces
-  that differ by lightness only; light is white with warm near-black text (`oklch(0.235 0.004 70)`, Airbnb's #222).
-  The sidebar is a notch dimmer than the page.
+- **Ground:** near-neutral grey, never navy. Dark follows Notion's shades: the page
+  `oklch(0.218 0.002 70)` (#191919), the sidebar and cards a step lighter (#202020), menus and
+  popovers another (#252525); surfaces differ by lightness only. Light is white with warm
+  near-black text (`oklch(0.235 0.004 70)`, Airbnb's #222).
 - **Ink is the action colour.** Primary buttons (`Button` default and `size="xl"`) are
   foreground on background: black in light, white in dark.
 - **Selected state is ink:**

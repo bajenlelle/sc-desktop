@@ -253,36 +253,36 @@
 
 .dark {
   color-scheme: dark;
-  --background: oklch(0.17 0.004 70);    /* warm near-neutral grey (Linear 2026), not navy: surfaces differ by lightness only */
-  --foreground: oklch(0.93 0.004 80);
-  --card: oklch(0.205 0.004 70);         /* one step above the floor */
-  --card-foreground: oklch(0.93 0.004 80);
-  --popover: oklch(0.22 0.004 70);
-  --popover-foreground: oklch(0.93 0.004 80);
+  --background: oklch(0.218 0.002 70);   /* Notion's dark (#191919): near-neutral grey, not navy; surfaces differ by lightness only */
+  --foreground: oklch(0.91 0.003 80);
+  --card: oklch(0.25 0.002 70);          /* one step above the floor (#202020) */
+  --card-foreground: oklch(0.91 0.003 80);
+  --popover: oklch(0.268 0.002 70);      /* #252525 */
+  --popover-foreground: oklch(0.91 0.003 80);
   --primary: oklch(0.72 0.15 210);       /* #00BCD8 sky blue */
-  --primary-foreground: oklch(0.17 0.004 70);
-  --secondary: oklch(0.25 0.004 70);
-  --secondary-foreground: oklch(0.93 0.004 80);
-  --muted: oklch(0.25 0.004 70);
-  --muted-foreground: oklch(0.69 0.006 75);
+  --primary-foreground: oklch(0.218 0.002 70);
+  --secondary: oklch(0.29 0.002 70);
+  --secondary-foreground: oklch(0.91 0.003 80);
+  --muted: oklch(0.29 0.002 70);
+  --muted-foreground: oklch(0.68 0.004 75);
   --accent: oklch(0.76 0.17 70);         /* #F49A00 amber */
   --accent-foreground: oklch(0.1 0.01 240);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(0.29 0.004 70);
-  --input: oklch(0.29 0.004 70);
+  --border: oklch(0.32 0.002 70);
+  --input: oklch(0.32 0.002 70);
   --ring: oklch(0.72 0.15 210);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.155 0.004 70);      /* a notch dimmer than the page (Linear): the rail recedes */
-  --sidebar-foreground: oklch(0.93 0.004 80);
+  --sidebar: oklch(0.25 0.002 70);       /* a notch lighter than the page, as Notion's (#202020) */
+  --sidebar-foreground: oklch(0.91 0.003 80);
   --sidebar-primary: oklch(0.72 0.15 210);
-  --sidebar-primary-foreground: oklch(0.17 0.004 70);
-  --sidebar-accent: oklch(0.23 0.004 70);
-  --sidebar-accent-foreground: oklch(0.93 0.004 80);
-  --sidebar-border: oklch(0.25 0.004 70);
+  --sidebar-primary-foreground: oklch(0.218 0.002 70);
+  --sidebar-accent: oklch(0.29 0.002 70);
+  --sidebar-accent-foreground: oklch(0.91 0.003 80);
+  --sidebar-border: oklch(0.29 0.002 70);
   --sidebar-ring: oklch(0.72 0.15 210);
 
   --fill-1: color-mix(in oklab, var(--foreground) 5%, transparent);
@@ -299,9 +299,9 @@
   --selection-foreground: var(--primary-foreground);
   --selection-inactive: var(--fill-3);
   --success: oklch(0.76 0.15 152);
-  --success-foreground: oklch(0.17 0.004 70);
+  --success-foreground: oklch(0.218 0.002 70);
   --warning: oklch(0.8 0.14 72);
-  --warning-foreground: oklch(0.17 0.004 70);
+  --warning-foreground: oklch(0.218 0.002 70);
   --shadow-menu: 0 0 0 1px var(--separator), 0 8px 24px -6px rgb(0 0 0 / 0.5);
   --shadow-dialog: 0 0 0 1px var(--separator), 0 24px 64px -16px rgb(0 0 0 / 0.6);
   --shadow-sheet: 0 0 0 1px var(--separator), 0 18px 48px -12px rgb(0 0 0 / 0.55);
