@@ -11,7 +11,7 @@ import { TeamCrest } from "@/components/team-picker";
 import { Button } from "@/components/ui/button";
 import { HairlineList } from "@/components/ui/hairline-list";
 import { trackEvent } from "@/lib/analytics";
-import { GET_STARTED_STEPS, useGetStartedProgress, type GetStartedProgress, type GetStartedStep } from "@/lib/get-started-progress";
+import { GET_STARTED_STEPS, TRACKED_STEPS, useGetStartedProgress, type GetStartedProgress, type GetStartedStep } from "@/lib/get-started-progress";
 import { useHandheld } from "@/lib/handheld";
 import { useCopy } from "@/lib/i18n";
 import { COACH_COPY } from "@/lib/i18n/messages/coach";
@@ -85,7 +85,7 @@ function StepAction({ step, handheld, t }: { step: GetStartedStep; handheld: boo
       </div>
     );
   }
-  // Importing, sharing and inviting happen in the desktop app: a phone says
+  // Importing, making a playlist and exporting happen in the desktop app: a phone says
   // so, a computer opens it (any scoutable:// link only brings it forward).
   return handheld ? (
     <p className="text-callout text-muted-foreground">{t.inDesktopApp}</p>
@@ -146,17 +146,18 @@ function DoneStep({ step, t }: { step: GetStartedStep; t: T }) {
 
 /**
  * Get started for a coach in their personal space: their team leads (crest
- * and name), then how far they are (four segments) and the steps read from
- * their own data (the desktop app, the first game, a shared playlist, the
- * players invited). A step still to do is a big number, a short line and a
+ * and name), then how far they are and the steps: the desktop app, the first
+ * game and a playlist, read from their own data, and exporting it, which the
+ * web can't see (shown, never ticked or counted). Sharing and inviting belong
+ * to club spaces. A step still to do is a big number, a short line and a
  * picture from the app; a finished one folds to a line. Only the first step
  * not done carries an action. Joining with a code and the plan are quiet rows
  * at the end.
  */
 export function GetStartedWelcome() {
   const handheld = useHandheld();
-  const progress = useGetStartedProgress();
   const { activeOrgId } = useAuth();
+  const progress = useGetStartedProgress(activeOrgId ?? null);
   const { choices } = useMyTeam();
   const choice = choices.find((c) => c.orgId === activeOrgId && (c.team || c.unlistedTeam)) ?? choices.find((c) => c.team) ?? null;
   const team = choice?.team ?? null;
@@ -186,8 +187,10 @@ export function GetStartedView({
   const reduced = useReducedMotionSafe();
   const crest: Crest = { name: teamName ?? t.yourTeam, logoUrl: team?.logoUrl ?? null };
 
-  const next = progress ? (GET_STARTED_STEPS.find((s) => !progress[s]) ?? null) : null;
-  const doneCount = progress ? GET_STARTED_STEPS.filter((s) => progress[s]).length : 0;
+  // Export is never known to be done, so it is the next step once the others are.
+  const isDone = (s: GetStartedStep) => s !== "export" && !!progress?.[s];
+  const next = progress ? (GET_STARTED_STEPS.find((s) => !isDone(s)) ?? null) : null;
+  const doneCount = progress ? TRACKED_STEPS.filter((s) => progress[s]).length : 0;
 
   return (
     <div className="space-y-9 pb-4">
@@ -216,13 +219,13 @@ export function GetStartedView({
           <h3 className="type-title text-[22px] text-foreground">{t.checklistTitle}</h3>
           {progress && (
             <span className="shrink-0 text-callout font-medium text-muted-foreground nums">
-              {t.progress(doneCount, GET_STARTED_STEPS.length)}
+              {t.progress(doneCount, TRACKED_STEPS.length)}
             </span>
           )}
         </div>
         <div aria-hidden className="mt-3 flex gap-1.5 px-0.5">
           {/* Filled from the left, as many as are done, whichever steps they were. */}
-          {GET_STARTED_STEPS.map((step, i) => (
+          {TRACKED_STEPS.map((step, i) => (
             <span
               key={step}
               className={cn("h-1 flex-1 rounded-full transition-colors duration-300", i < doneCount ? "bg-foreground" : "bg-fill-3")}
@@ -236,14 +239,13 @@ export function GetStartedView({
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2, ease: "easeOut" }}>
               <HairlineList>
                 {GET_STARTED_STEPS.map((step, i) =>
-                  progress[step] ? (
+                  isDone(step) ? (
                     <DoneStep key={step} step={step} t={t} />
                   ) : (
                     <OpenStep key={step} step={step} index={i} isNext={step === next} handheld={handheld} t={t} />
                   ),
                 )}
               </HairlineList>
-              {next === null && <p className="px-0.5 pt-3 text-callout text-muted-foreground">{t.allDone}</p>}
             </motion.div>
           )}
         </div>
