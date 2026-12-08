@@ -1,5 +1,6 @@
 "use client";
 
+import { RolePicture } from "@/components/onboarding/role-picture";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence } from "framer-motion";
 import { Loader2 } from "lucide-react";
@@ -61,8 +62,8 @@ function RoleStep({ step, steps, onChosen }: { step: number; steps: number; onCh
         value={role}
         onChange={setRole}
         options={[
-          { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint },
-          { value: "coach", title: t.roleCoach, hint: t.roleCoachHint },
+          { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint, picture: <RolePicture role="player" /> },
+          { value: "coach", title: t.roleCoach, hint: t.roleCoachHint, picture: <RolePicture role="coach" /> },
         ]}
       />
     </FocusedStep>
@@ -104,23 +105,22 @@ function TeamScreen({
   const t = a.t;
   const roleKey = role ?? "none";
 
+  const chosen =
+    !a.noteMode && a.selected ? (
+      <div className="flex items-center gap-3">
+        <TeamCrest team={a.selected} size={32} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-semibold text-foreground">{a.selected.name}</span>
+          <span className="block truncate text-callout text-muted-foreground">{a.selected.leagueName}</span>
+        </span>
+      </div>
+    ) : null;
+
   const action = (
-    <div className="flex w-full flex-col gap-3">
-      {!a.noteMode && a.selected && (
-        <div className="flex items-center gap-3 rounded-[14px] bg-fill-1 px-3.5 py-3">
-          <TeamCrest team={a.selected} size={40} />
-          <span className="min-w-0 flex-1">
-            <span className="block text-caption font-semibold tracking-wide text-muted-foreground uppercase">{t.chosen}</span>
-            <span className="block truncate text-[16px] font-semibold text-foreground">{a.selected.name}</span>
-            <span className="block truncate text-callout text-muted-foreground">{a.selected.leagueName}</span>
-          </span>
-        </div>
-      )}
-      <Button size="xl" disabled={!a.canSave || a.saving} onClick={() => void a.saveAnswer()}>
-        {a.saving && <Loader2 className="animate-spin" />}
-        {a.noteMode ? t.send : t.continue}
-      </Button>
-    </div>
+    <Button size="xl" disabled={!a.canSave || a.saving} onClick={() => void a.saveAnswer()}>
+      {a.saving && <Loader2 className="animate-spin" />}
+      {a.noteMode ? t.send : t.continue}
+    </Button>
   );
 
   return (
@@ -132,6 +132,7 @@ function TeamScreen({
       backLabel={t.back}
       title={t.teamTitle[roleKey]}
       subtitle={org.isPersonal ? t.teamSubtitleStep[roleKey] : `${t.forSpace(org.orgName)} ${t.teamSubtitleStep[roleKey]}`}
+      above={chosen}
       action={action}
       secondary={
         <div className="flex flex-wrap items-center justify-center">

@@ -2,6 +2,7 @@
 
 export const dynamic = "force-dynamic";
 
+import { RolePicture } from "@/components/onboarding/role-picture";
 import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -155,8 +156,8 @@ function SignupContent() {
           value={declaredRole}
           onChange={setDeclaredRole}
           options={[
-            { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint },
-            { value: "coach", title: t.roleCoach, hint: t.roleCoachHint },
+            { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint, picture: <RolePicture role="player" /> },
+            { value: "coach", title: t.roleCoach, hint: t.roleCoachHint, picture: <RolePicture role="coach" /> },
           ]}
         />
         <FieldGroup className="mt-2">

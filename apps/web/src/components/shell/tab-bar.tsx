@@ -39,10 +39,11 @@ export function TabBar() {
               aria-current={current ? "page" : undefined}
               className={cn(
                 "flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg text-[10px] leading-3 font-medium outline-none transition-[color,transform] duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection sm:flex-row sm:gap-1.5 sm:text-[13px]",
-                current ? "text-primary" : "text-muted-foreground",
+                // Dimmed at rest, ink when current (Linear): the bar doesn't compete with the page.
+                current ? "text-foreground" : "text-muted-foreground/75 hover:text-muted-foreground",
               )}
             >
-              <Icon className="size-6 shrink-0 stroke-[1.75] sm:size-5" />
+              <Icon className={cn("size-[22px] shrink-0 sm:size-5", current ? "stroke-[2.25]" : "stroke-[1.6]")} />
               <span className="max-w-full truncate">{nav.destination[tab.id]}</span>
             </Link>
           );

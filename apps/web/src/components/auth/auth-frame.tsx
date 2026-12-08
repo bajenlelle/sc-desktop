@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { Check, Eye, EyeOff } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { Wordmark } from "@/components/logo";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
@@ -35,14 +35,12 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** The screen's headline in the display face, with one line on what you get. */
+/** The screen's headline, with one line on what you get. */
 export function AuthHeading({ title, description }: { title: string; description?: React.ReactNode }) {
   return (
     <div className="mb-7">
-      <h1 className="font-[family-name:var(--font-display)] text-[clamp(36px,10vw,46px)] leading-[0.94] font-extrabold tracking-[-0.01em] text-foreground [font-stretch:72%]">
-        {title}
-      </h1>
-      {description && <p className="mt-3 text-body text-muted-foreground">{description}</p>}
+      <h1 className="type-title text-[clamp(30px,8.4vw,36px)] text-foreground">{title}</h1>
+      {description && <p className="mt-2.5 text-body text-muted-foreground">{description}</p>}
     </div>
   );
 }
@@ -95,7 +93,11 @@ export function PasswordField({
   );
 }
 
-/** Two large, tappable choices (who you are), the chosen one filled neutral with a check. */
+/**
+ * Two large, tappable choices (who you are), after Airbnb's hosting flow: a
+ * picture of what you get above the title, the chosen one outlined in ink
+ * (2 px, no fill) rather than tinted.
+ */
 export function ChoiceTiles<T extends string>({
   label,
   value,
@@ -105,10 +107,10 @@ export function ChoiceTiles<T extends string>({
   label: string;
   value: T | null;
   onChange: (v: T) => void;
-  options: { value: T; title: string; hint: string }[];
+  options: { value: T; title: string; hint: string; picture?: React.ReactNode }[];
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="grid grid-cols-2 gap-2.5">
+    <div role="radiogroup" aria-label={label} className="grid grid-cols-2 gap-3">
       {options.map((o) => {
         const on = value === o.value;
         return (
@@ -119,20 +121,18 @@ export function ChoiceTiles<T extends string>({
             aria-checked={on}
             onClick={() => onChange(o.value)}
             className={cn(
-              "relative flex min-h-[92px] flex-col items-start justify-between rounded-[14px] px-4 py-3.5 text-left outline-none ring-1 transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection",
-              on ? "bg-fill-2 ring-foreground/70" : "bg-transparent ring-separator hover:bg-fill-1",
+              "relative flex flex-col items-start overflow-hidden rounded-[14px] text-left outline-none transition-[box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+              on ? "shadow-[inset_0_0_0_2px_var(--foreground)]" : "shadow-[inset_0_0_0_1px_var(--separator-strong)] hover:shadow-[inset_0_0_0_1px_var(--foreground)]",
             )}
           >
-            <span className="pr-6 text-[16px] leading-tight font-semibold text-foreground">{o.title}</span>
-            <span className="text-callout leading-snug text-muted-foreground">{o.hint}</span>
-            <span
-              aria-hidden
-              className={cn(
-                "absolute top-3 right-3 flex size-5 items-center justify-center rounded-full transition-[opacity,transform] duration-150",
-                on ? "scale-100 bg-foreground text-background opacity-100" : "scale-75 opacity-0",
-              )}
-            >
-              <Check className="size-3 stroke-[3]" />
+            {o.picture && (
+              <span aria-hidden className="pointer-events-none flex h-[92px] w-full items-end overflow-hidden px-3.5 pt-3.5">
+                {o.picture}
+              </span>
+            )}
+            <span className={cn("flex w-full flex-col gap-0.5 px-3.5 pb-3.5", o.picture ? "pt-3" : "min-h-[92px] justify-between pt-3.5")}>
+              <span className="text-[16px] leading-tight font-semibold text-foreground">{o.title}</span>
+              <span className="text-callout leading-snug text-muted-foreground">{o.hint}</span>
             </span>
           </button>
         );

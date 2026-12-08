@@ -40,6 +40,12 @@ const sv = {
   alsoUse: (name: string) => `Använd laget även i ${name}`,
   personalSpace: "ditt personliga utrymme",
   chosen: "Ditt lag",
+  // The pictures on the role tiles: the app's own parts
+  picturePts: "PTS",
+  pictureClips: [
+    { play: "Trea", time: "P2 04:15" },
+    { play: "Retur", time: "P3 08:02" },
+  ],
 };
 
 const en: typeof sv = {
@@ -78,6 +84,11 @@ const en: typeof sv = {
   alsoUse: (name) => `Also use this team in ${name}`,
   personalSpace: "your personal space",
   chosen: "Your team",
+  picturePts: "PTS",
+  pictureClips: [
+    { play: "Three", time: "Q2 04:15" },
+    { play: "Rebound", time: "Q3 08:02" },
+  ],
 };
 
 export const ONBOARDING_COPY: Copy<typeof sv> = { sv, en };

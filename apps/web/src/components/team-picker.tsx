@@ -152,8 +152,9 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
                   role="option"
                   aria-selected={selected}
                   className={cn(
-                    "flex min-h-[60px] w-full cursor-default items-center gap-3.5 px-5 py-2 text-left outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
-                    selected && "bg-fill-2 hover:bg-fill-2",
+                    "relative flex min-h-[60px] w-full cursor-default items-center gap-3.5 px-5 py-2 text-left outline-none transition-[background-color,box-shadow] duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
+                    // The chosen team is outlined in ink, as Airbnb marks a choice; no tint.
+                    selected && "z-[1] rounded-[12px] shadow-[inset_0_0_0_2px_var(--foreground)] hover:bg-transparent",
                   )}
                 >
                   <TeamCrest team={team} size={38} />

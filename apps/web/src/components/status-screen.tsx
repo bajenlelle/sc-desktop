@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 /**
  * A whole-view state: something is missing, blocked or broken, and here is
  * what to do about it. Built like the signed-out screens (auth-frame.tsx): the
- * wordmark at the top, a large title in the display face, one sentence, and
+ * wordmark at the top, a large title, one sentence, and
  * one action first with an optional quiet second. Left-aligned like a
  * statement, and it enters once.
  *
@@ -65,7 +65,7 @@ export function StatusScreen({
               {icon}
             </span>
           )}
-          <h1 className="font-[family-name:var(--font-display)] text-[clamp(40px,11vw,56px)] leading-[0.92] font-extrabold tracking-[-0.01em] text-foreground [font-stretch:70%] [text-wrap:balance]">
+          <h1 className="type-title text-[clamp(30px,8.4vw,40px)] text-foreground">
             {title}
           </h1>
           {body && <div className="mt-3 text-body text-muted-foreground [text-wrap:pretty]">{body}</div>}

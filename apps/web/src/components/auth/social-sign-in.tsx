@@ -47,14 +47,11 @@ export function SocialSignIn({
   };
   return (
     <div className="grid gap-2">
-      <button
-        type="button"
-        onClick={go("apple")}
-        className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full bg-black text-[16px] font-semibold text-white outline-none transition-[background-color,transform] duration-100 hover:bg-black/85 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 dark:bg-white dark:text-black dark:hover:bg-white/90"
-      >
+      {/* Apple's outlined style (allowed by its guidelines): the ink button above stays the one primary. */}
+      <Button variant="outline" type="button" size="xl" className="shadow-none" onClick={go("apple")}>
         <AppleLogo />
         {t.continueApple}
-      </button>
+      </Button>
       <Button variant="outline" type="button" size="xl" className="shadow-none" onClick={go("google")}>
         <GoogleLogo />
         {t.continueGoogle}

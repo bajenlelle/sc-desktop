@@ -44,7 +44,7 @@ function ClubBadge({ name, team }: { name: string; team?: string | null }) {
         {initials}
       </span>
       <span className="min-w-0">
-        <span className="block truncate font-[family-name:var(--font-display)] text-[28px] leading-tight font-extrabold text-foreground [font-stretch:75%]">
+        <span className="type-title block truncate text-[26px] text-foreground">
           {name}
         </span>
         {team && <span className="block truncate text-callout text-muted-foreground">{team}</span>}

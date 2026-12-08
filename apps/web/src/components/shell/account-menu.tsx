@@ -61,7 +61,7 @@ export function AccountMenu() {
           >
             <Avatar className="size-7">
               {profile?.avatarUrl && <AvatarImage src={profile.avatarUrl} alt="" className="object-cover" />}
-              <AvatarFallback className="bg-primary/15 text-[11px] font-semibold text-primary">
+              <AvatarFallback className="bg-fill-2 text-[11px] font-semibold text-muted-foreground">
                 {initials(name)}
               </AvatarFallback>
             </Avatar>

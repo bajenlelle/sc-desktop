@@ -32,10 +32,11 @@ function NavItem({
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex h-7 items-center gap-2 rounded-md px-2 text-sm font-medium outline-none transition-[background-color,transform] duration-100 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-selection pointer-coarse:h-10",
-        active ? "bg-selection text-selection-foreground" : "text-foreground hover:bg-fill-1 active:bg-fill-2",
+        // A neutral fill for where you are; the rail stays quiet (Linear).
+        active ? "bg-fill-2 text-foreground" : "text-foreground/80 hover:bg-fill-1 hover:text-foreground active:bg-fill-2",
       )}
     >
-      <Icon className={cn("size-4 shrink-0", active ? "text-selection-foreground" : "text-primary")} />
+      <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted-foreground")} />
       <span className="truncate">{label}</span>
     </Link>
   );
@@ -56,7 +57,7 @@ function DesktopAppCard() {
       className="group block rounded-lg bg-fill-1 p-3 outline-none transition-[background-color,transform] duration-100 hover:bg-fill-2 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-selection"
     >
       <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-        <Laptop className="size-4 text-primary" />
+        <Laptop className="size-4 text-muted-foreground" />
         {nav.desktopApp}
         <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />
       </span>

@@ -17,8 +17,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
+        // Ink, not the brand colour: the action is the darkest thing on a
+        // light page and the lightest on a dark one (Airbnb's black Next,
+        // Linear's neutral buttons). The accent is kept for what is yours.
         default:
-          "bg-primary text-primary-foreground hover:bg-primary/90 active:bg-primary/80 disabled:hover:bg-primary [&_svg]:stroke-2",
+          "bg-foreground text-background hover:bg-foreground/88 active:bg-foreground/78 disabled:hover:bg-foreground [&_svg]:stroke-2",
         destructive:
           "bg-destructive text-white hover:bg-destructive/90 active:bg-destructive/80 disabled:hover:bg-destructive [&_svg]:stroke-2",
         outline:
@@ -33,8 +36,9 @@ const buttonVariants = cva(
         xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3 pointer-coarse:h-9 pointer-coarse:px-3",
         sm: "h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5 pointer-coarse:h-10 pointer-coarse:px-4",
         lg: "h-10 rounded-md px-6 has-[>svg]:px-4 pointer-coarse:h-12",
-        // The one primary action of a focused flow: full width, a pill, iOS's 50 pt.
-        xl: "h-[50px] w-full rounded-full px-6 text-[16px] font-semibold has-[>svg]:px-5 [&_svg:not([class*='size-'])]:size-[18px] disabled:bg-fill-2 disabled:text-muted-foreground disabled:opacity-100 disabled:hover:bg-fill-2",
+        // The one primary action of a focused flow: full width, iOS's 50 pt, a
+        // 12 px corner rather than the stock pill.
+        xl: "h-[50px] w-full rounded-[12px] px-6 text-[16px] font-semibold has-[>svg]:px-5 [&_svg:not([class*='size-'])]:size-[18px] disabled:bg-fill-2 disabled:text-muted-foreground disabled:opacity-100 disabled:hover:bg-fill-2",
         icon: "size-9 pointer-coarse:size-11",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3 pointer-coarse:size-9",
         "icon-sm": "size-8 pointer-coarse:size-10",

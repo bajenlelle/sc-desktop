@@ -9,7 +9,7 @@ export function PersonAvatar({ name, url, className }: { name?: string | null; u
   return (
     <Avatar className={cn("size-6", className)}>
       {url && <AvatarImage src={url} alt="" className="object-cover" />}
-      <AvatarFallback className="bg-primary/15 text-caption font-semibold text-primary">{initials(name)}</AvatarFallback>
+      <AvatarFallback className="bg-fill-2 text-caption font-semibold text-muted-foreground">{initials(name)}</AvatarFallback>
     </Avatar>
   );
 }
