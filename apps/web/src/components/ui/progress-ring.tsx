@@ -34,7 +34,7 @@ export function ProgressRing({
       style={{ width: size, height: size }}
     >
       {done ? (
-        <span className="flex size-full items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <span className="flex size-full items-center justify-center rounded-full bg-foreground text-background">
           <Check className="size-[62%] stroke-[3]" />
         </span>
       ) : (

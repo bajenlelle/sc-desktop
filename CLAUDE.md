@@ -129,11 +129,14 @@ playlists, and share them with teams; players watch on web/mobile.
 - **Errors**: Sentry on all three apps (org `scoutable`, EU). DSNs are
   hardcoded (public); desktop/mobile dev builds are offline unless the DSN
   env var is set. Don't add error tracking dependencies to `packages/shared`.
-- **UI copy** is English, sentence case, remaining-oriented for quotas
-  ("2 of 3 imports left").
+- **UI copy** is sentence case, remaining-oriented for quotas ("2 of 3
+  imports left"). The desktop app is English; the web app is Swedish and
+  English through `useCopy` (`docs/web-design-system.md`, section 7).
 - **UI design**: before designing, building or reviewing any UI (layout,
   colour, motion, menus, toolbars, lists), invoke the `apple-design` skill
-  (`.claude/skills/apple-design`) and follow it.
+  (`.claude/skills/apple-design`) and follow it. On the web, also follow
+  `docs/web-design-system.md` (a picture on every row, one hero, ink for
+  actions and selection, cyan only for the brand).
 - Never commit `.env*` files or secrets; DSNs are the only allowed
   hardcoded identifier.
 
@@ -200,6 +203,9 @@ playlists, and share them with teams; players watch on web/mobile.
   orders it, what it reads and when.
 - `docs/maintenance.md`: the bug pipeline, and every secret: where it lives
   and what reads it.
+- `docs/web-design-system.md`: the web app's design system since December 2026:
+  the test every screen passes, colour, type, shape, the shared components and
+  where pictures come from.
 - `docs/desktop-design-audit.md`, `docs/web-design-audit.md`: the redesign
   of each app against Apple's interface principles. `docs/mobile-design-audit.md`:
   the mobile app in the same calm (its own chrome on iOS and Android).
