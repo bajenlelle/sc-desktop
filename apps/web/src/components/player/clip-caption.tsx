@@ -24,6 +24,8 @@ import {
 } from "@scoutable/shared/lib/clip-caption";
 import { loadCardFonts } from "@/lib/card-painter";
 import { useReducedMotionSafe } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { PLAYER_CHROME_COPY } from "@/lib/i18n/messages/playlists";
 
 const RATIO: Record<CardAspect, number> = { "16:9": 16 / 9, "9:16": 9 / 16 };
 const MIN_FONT_PX = 12;
@@ -38,6 +40,7 @@ export function ClipCaption({ text, aspect = "16:9" }: { text: string; aspect?: 
   const ref = React.useRef<HTMLDivElement>(null);
   const [stage, setStage] = React.useState<{ width: number; height: number } | null>(null);
   const reduced = useReducedMotionSafe();
+  const t = useCopy(PLAYER_CHROME_COPY);
 
   React.useLayoutEffect(() => {
     const el = ref.current;
@@ -78,7 +81,7 @@ export function ClipCaption({ text, aspect = "16:9" }: { text: string; aspect?: 
               fontFamily: '"Scoutable Card", system-ui, sans-serif',
             }}
           >
-            <span className="sr-only">Note from your coach: </span>
+            <span className="sr-only">{t.coachNote}</span>
             <div
               className="overflow-hidden whitespace-pre-wrap [display:-webkit-box] [-webkit-box-orient:vertical]"
               style={{ overflowWrap: "anywhere", WebkitLineClamp: CAPTION_MAX_LINES }}

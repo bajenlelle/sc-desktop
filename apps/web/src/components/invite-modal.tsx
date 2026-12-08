@@ -2,18 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronLeft, Link2, Loader2, X } from "lucide-react";
+import { Check, ChevronLeft, Copy, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import {
   classifyInviteEmails,
-  inviteSummary,
   isValidEmail,
   MAX_INVITES_PER_SEND,
   parseEmailList,
-  skippedSummary,
   type InviteEntry,
 } from "@scoutable/shared/lib/email-list";
-import { seatsLeftLabel } from "@scoutable/shared/lib/license-state";
 import {
   sendEmailInvites,
   resendOrgInvite,
@@ -26,6 +23,8 @@ import {
 import type { OrgInvite, OrgTeam, UserProfile } from "@scoutable/shared/types/org";
 import { trackEvent } from "@/lib/analytics";
 import { fadeVariants } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { CLUB_COPY, inviteCounts } from "@/lib/i18n/messages/club";
 import { cn } from "@/lib/utils";
 import { AutoHeight } from "@/components/ui/auto-height";
 import { Button } from "@/components/ui/button";
@@ -52,11 +51,7 @@ interface InviteModalProps {
   playerSeatLimit?: number | null;
 }
 
-const EXPIRY_OPTIONS = [
-  { value: String(7 * 24), label: "7 days" },
-  { value: String(30 * 24), label: "30 days" },
-  { value: "never", label: "Never" },
-] as const;
+const EXPIRY_VALUES = [String(7 * 24), String(30 * 24), "never"] as const;
 
 /** Not expired and not used up: the invite still blocks a second one. */
 function isLiveInvite(i: OrgInvite, now = Date.now()): boolean {
@@ -74,8 +69,9 @@ const NO_TEAM = "none";
 
 /**
  * Inviting people to a club: by email (a token field that takes a pasted
- * list) or with a link anyone can use. The link's settings are a second page
- * of the same dialog that cross-fades in, rather than a second dialog.
+ * list) or with a link anyone can use, its code shown large so it can be read
+ * out at practice. The link's settings are a second page of the same dialog
+ * that cross-fades in, rather than a second dialog. One primary action: Send.
  */
 export function InviteModal({
   open,
@@ -91,6 +87,7 @@ export function InviteModal({
   coachSeatLimit,
   playerSeatLimit,
 }: InviteModalProps) {
+  const t = useCopy(CLUB_COPY);
   const [selectedRole, setSelectedRole] = useState<Role>(initialRole ?? "coach");
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(initialTeamId ?? null);
   const [emails, setEmails] = useState<string[]>([]);
@@ -239,7 +236,7 @@ export function InviteModal({
       await resendOrgInvite(invite.id);
       removeEmail(email);
       window.dispatchEvent(new CustomEvent("org-setup-changed"));
-      toast.success(`Invite resent to ${email}`);
+      toast.success(t.resent(email));
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -263,13 +260,15 @@ export function InviteModal({
         pasted: pastedRef.current,
       });
       window.dispatchEvent(new CustomEvent("org-setup-changed"));
-      const description = skippedSummary(result.skipped) ?? undefined;
+      const statusOf = { invalid: "invalid", already_member: "member", already_invited: "invited" } as const;
+      const description =
+        result.skipped.length > 0 ? t.skippedSummary(inviteCounts(result.skipped.map((x) => ({ status: statusOf[x.reason] })))) : undefined;
       if (sent > 0) {
-        toast.success(`${sent} invite${sent === 1 ? "" : "s"} sent`, { description });
+        toast.success(t.sentToast(sent), { description });
         setEmails([]);
         onClose();
       } else {
-        toast.error("No invites sent", { description });
+        toast.error(t.noneSent, { description });
       }
     } catch (e) {
       toast.error((e as Error).message);
@@ -296,7 +295,7 @@ export function InviteModal({
     setSavingSettings(true);
     try {
       await updateOrgInviteExpiry(linkInvite.id, settingsExpiryHours);
-      toast.success("Link settings saved");
+      toast.success(t.linkSaved);
       setPage("main");
       await loadLinkInvite(selectedRole, selectedTeamId);
     } catch (e) {
@@ -312,7 +311,7 @@ export function InviteModal({
     try {
       await deleteOrgInvite(linkInvite.id);
       setPage("main");
-      toast.success("Invite link turned off");
+      toast.success(t.linkOff);
       await loadLinkInvite(selectedRole, selectedTeamId);
     } catch (e) {
       toast.error((e as Error).message);
@@ -322,26 +321,30 @@ export function InviteModal({
   }
 
   const roleOptions: { value: Role; label: string }[] = [
-    { value: "coach", label: "Coach" },
-    { value: "player", label: "Player" },
-    ...(isAdmin ? [{ value: "admin" as Role, label: "Admin" }] : []),
+    { value: "coach", label: t.role.coach },
+    { value: "player", label: t.role.player },
+    ...(isAdmin ? [{ value: "admin" as Role, label: t.role.admin }] : []),
   ];
+  const expiryOptions = EXPIRY_VALUES.map((value) => ({
+    value,
+    label: value === "never" ? t.never : t.days(Number(value) / 24),
+  }));
+  const counts = inviteCounts(entries);
   const teamOptions = [
-    { value: NO_TEAM, label: "No specific team" },
+    { value: NO_TEAM, label: t.noTeam },
     ...orgTeams.map((t) => ({ value: t.id, label: t.season ? `${t.name} (${t.season})` : t.name })),
   ];
   const selectedTeamName = orgTeams.find((t) => t.id === selectedTeamId)?.name ?? null;
-  const roleWord = roleOptions.find((o) => o.value === selectedRole)?.label ?? "Coach";
 
   const expiryText = (() => {
-    if (!linkInvite?.expiresAt) return "Never expires";
+    if (!linkInvite?.expiresAt) return t.neverExpires;
     const daysLeft = Math.ceil((new Date(linkInvite.expiresAt).getTime() - Date.now()) / 86400000);
-    if (daysLeft <= 0) return "Expired";
-    return `Expires in ${daysLeft} day${daysLeft !== 1 ? "s" : ""}`;
+    if (daysLeft <= 0) return t.expired;
+    return t.expiresIn(daysLeft);
   })();
 
   const rolePopUp = (id: string) => (
-    <PopUpButton id={id} aria-label="Role" value={selectedRole} onValueChange={setSelectedRole} options={roleOptions} />
+    <PopUpButton id={id} aria-label={t.roleLabel} value={selectedRole} onValueChange={setSelectedRole} options={roleOptions} />
   );
 
   return (
@@ -352,25 +355,25 @@ export function InviteModal({
             {page === "link" ? (
               <motion.div key="link" variants={fadeVariants} initial="hidden" animate="visible" exit="exit" className="grid gap-4">
                 <DialogHeader>
-                  <DialogTitle>Invite link settings</DialogTitle>
-                  <DialogDescription>Anyone with the link can join {orgName} as a {roleWord.toLowerCase()}.</DialogDescription>
+                  <DialogTitle>{t.linkSettingsTitle}</DialogTitle>
+                  <DialogDescription>{t.linkSettingsBody(orgName, selectedRole)}</DialogDescription>
                 </DialogHeader>
                 <GroupedList>
-                  <FormRow label="Role" htmlFor="invite-link-role">
+                  <FormRow label={t.roleLabel} htmlFor="invite-link-role">
                     {rolePopUp("invite-link-role")}
                   </FormRow>
-                  <FormRow label="Expires after" htmlFor="invite-link-expiry">
+                  <FormRow label={t.expiresAfter} htmlFor="invite-link-expiry">
                     <PopUpButton
                       id="invite-link-expiry"
-                      aria-label="Expires after"
+                      aria-label={t.expiresAfter}
                       value={
                         settingsExpiryHours === null
                           ? "never"
-                          : (EXPIRY_OPTIONS.find((o) => o.value === String(settingsExpiryHours))?.value ?? null)
+                          : (EXPIRY_VALUES.find((v) => v === String(settingsExpiryHours)) ?? null)
                       }
-                      placeholder={settingsExpiryHours === null ? "Never" : `${Math.round(settingsExpiryHours / 24)} days`}
+                      placeholder={settingsExpiryHours === null ? t.never : t.days(Math.round(settingsExpiryHours / 24))}
                       onValueChange={(v) => setSettingsExpiryHours(v === "never" ? null : Number(v))}
-                      options={EXPIRY_OPTIONS}
+                      options={expiryOptions}
                     />
                   </FormRow>
                 </GroupedList>
@@ -382,41 +385,38 @@ export function InviteModal({
                     disabled={deactivating || !linkInvite}
                   >
                     {deactivating && <Loader2 className="animate-spin" />}
-                    Turn off link
+                    {t.turnOffLink}
                   </Button>
-                  <Button variant="outline" onClick={() => setPage("main")}>
+                  <Button variant="ghost" onClick={() => setPage("main")}>
                     <ChevronLeft />
-                    Back
+                    {t.back}
                   </Button>
                   <Button onClick={handleSaveSettings} disabled={savingSettings || !linkInvite}>
                     {savingSettings && <Loader2 className="animate-spin" />}
-                    Save
+                    {t.save}
                   </Button>
                 </DialogFooter>
               </motion.div>
             ) : (
               <motion.div key="main" variants={fadeVariants} initial="hidden" animate="visible" exit="exit" className="grid gap-4">
                 <DialogHeader>
-                  <DialogTitle>Invite people to {orgName}</DialogTitle>
-                  <DialogDescription>
-                    Each person gets an email with a link to join. Coaches can invite players and other coaches
-                    themselves.
-                  </DialogDescription>
+                  <DialogTitle>{t.inviteTitle(orgName)}</DialogTitle>
+                  <DialogDescription>{t.inviteBody}</DialogDescription>
                 </DialogHeader>
 
                 {licenseExpired && (
-                  <Callout tone="destructive">Inviting is paused until the license is renewed.</Callout>
+                  <Callout tone="destructive">{t.invitePausedCallout}</Callout>
                 )}
 
                 <GroupedList>
-                  <FormRow label="Role" htmlFor="invite-role">
+                  <FormRow label={t.roleLabel} htmlFor="invite-role">
                     {rolePopUp("invite-role")}
                   </FormRow>
                   {orgTeams.length > 0 && (
-                    <FormRow label="Team" htmlFor="invite-team">
+                    <FormRow label={t.team} htmlFor="invite-team">
                       <PopUpButton
                         id="invite-team"
-                        aria-label="Team"
+                        aria-label={t.team}
                         value={selectedTeamId ?? NO_TEAM}
                         onValueChange={(v) => setSelectedTeamId(v === NO_TEAM ? null : v)}
                         options={teamOptions}
@@ -429,12 +429,12 @@ export function InviteModal({
                 <div className="grid gap-1.5">
                   <div className="flex items-baseline justify-between px-1">
                     <label htmlFor="invite-emails" className="text-headline">
-                      Email addresses
+                      {t.emails}
                       {emails.length > 0 && <span className="font-normal text-muted-foreground nums"> {emails.length}</span>}
                     </label>
                     {emails.length > 0 && (
                       <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setEmails([])}>
-                        Clear all
+                        {t.clearAll}
                       </Button>
                     )}
                   </div>
@@ -446,6 +446,7 @@ export function InviteModal({
                       <EmailChip
                         key={entry.email}
                         entry={entry}
+                        t={t}
                         onRemove={() => removeEmail(entry.email)}
                         onEdit={() => editEmail(entry.email)}
                         onResend={() => handleResend(entry.email)}
@@ -464,14 +465,14 @@ export function InviteModal({
                       onKeyDown={handleKeyDown}
                       onPaste={handlePaste}
                       onBlur={handleBlur}
-                      placeholder={emails.length === 0 ? "Paste a list or type an address" : ""}
+                      placeholder={emails.length === 0 ? t.emailPlaceholder : ""}
                       className="min-w-40 flex-1 bg-transparent py-0.5 text-sm outline-none placeholder:text-muted-foreground"
                     />
                   </div>
                   <p className="px-1 text-callout text-muted-foreground">
                     {entries.length > 0 ? (
                       <>
-                        {inviteSummary(entries)}
+                        {t.inviteSummary(counts)}
                         {invalidCount > 0 && (
                           <>
                             {" · "}
@@ -480,67 +481,61 @@ export function InviteModal({
                               className="text-primary outline-none hover:underline focus-visible:underline"
                               onClick={() => setEmails((prev) => prev.filter(isValidEmail))}
                             >
-                              Remove the ones that aren&apos;t valid
+                              {t.removeInvalid}
                             </button>
                           </>
                         )}
                       </>
                     ) : (
-                      "From a spreadsheet, an email or a file; or type an address and press Return."
+                      t.emailHint
                     )}
                   </p>
                   {overCap && (
-                    <Callout tone="destructive">
-                      You can send up to {MAX_INVITES_PER_SEND} invites at a time. Remove some, or send the rest
-                      afterwards.
-                    </Callout>
+                    <Callout tone="destructive">{t.overCap(MAX_INVITES_PER_SEND)}</Callout>
                   )}
                   {!overCap && overSeats && (
-                    <Callout tone="warning">
-                      {toInvite.length} {seatRole} invites, {seatsLeftLabel(seatsUsed, seatLimit, seatRole)}. Invites past
-                      the limit can&apos;t be accepted until seats free up.
-                    </Callout>
+                    <Callout tone="warning">{t.overSeats(toInvite.length, seatRole, seatsLeft ?? 0, seatLimit ?? 0)}</Callout>
                   )}
                 </div>
 
-                {/* The reusable link */}
+                {/* The reusable link: its code large, so it can be read out or typed at /onboarding. */}
                 {!licenseExpired && (
-                  <div className="grid gap-1.5">
-                    <p className="px-1 text-headline">Or share a link</p>
-                    <GroupedList>
-                      <div className="flex min-h-11 items-center gap-3 px-3 py-2">
-                        <Link2 className="size-4 shrink-0 text-muted-foreground" />
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-sm">
-                            {roleWord} link{selectedTeamName ? ` to ${selectedTeamName}` : ""}
+                  <div className="grid gap-2 border-t border-separator pt-4">
+                    <div className="flex items-baseline justify-between gap-3 px-1">
+                      <p className="text-headline">{t.orShareLink}</p>
+                      <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setPage("link")} disabled={!linkInvite}>
+                        {t.linkSettings}
+                      </Button>
+                    </div>
+                    <div className="flex items-center gap-3 px-1">
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="text-callout text-muted-foreground">{t.linkFor(selectedRole, selectedTeamName)}</span>
+                        {linkInvite && !loadingLink ? (
+                          <span className="flex items-baseline gap-2">
+                            <span className="font-[family-name:var(--font-display)] text-[30px] leading-none font-extrabold tracking-[0.04em] text-foreground select-all [font-stretch:75%]">
+                              {linkInvite.code}
+                            </span>
+                            <span className="truncate text-callout text-muted-foreground nums">{expiryText}</span>
                           </span>
-                          <span className="text-callout text-muted-foreground nums">
-                            {loadingLink ? "Getting the link…" : linkInvite ? expiryText : "No link available"}
-                          </span>
-                        </div>
-                        <Button variant="ghost" size="xs" onClick={() => setPage("link")} disabled={!linkInvite}>
-                          Settings…
-                        </Button>
-                        <Button size="xs" variant="secondary" onClick={handleCopyLink} disabled={!linkInvite || loadingLink}>
-                          {copiedLink ? <Check className="text-success" /> : <Link2 />}
-                          {copiedLink ? "Copied" : "Copy"}
-                        </Button>
+                        ) : (
+                          <span className="text-callout text-muted-foreground">{loadingLink ? t.gettingLink : t.noLink}</span>
+                        )}
                       </div>
-                    </GroupedList>
+                      <Button size="sm" variant="secondary" onClick={handleCopyLink} disabled={!linkInvite || loadingLink}>
+                        {copiedLink ? <Check className="text-success" /> : <Copy />}
+                        {copiedLink ? t.copied : t.copyLink}
+                      </Button>
+                    </div>
                   </div>
                 )}
 
                 <DialogFooter>
-                  <Button variant="outline" onClick={onClose}>
-                    Cancel
+                  <Button variant="ghost" onClick={onClose}>
+                    {t.cancel}
                   </Button>
                   <Button onClick={handleSend} disabled={toInvite.length === 0 || overCap || sending || licenseExpired}>
                     {sending && <Loader2 className="animate-spin" />}
-                    {sending
-                      ? "Sending…"
-                      : toInvite.length > 0
-                        ? `Send ${toInvite.length} invite${toInvite.length === 1 ? "" : "s"}`
-                        : "Send"}
+                    {sending ? t.sending : toInvite.length > 0 ? t.sendN(toInvite.length) : t.send}
                   </Button>
                 </DialogFooter>
               </motion.div>
@@ -555,11 +550,13 @@ export function InviteModal({
 /** One address in the token field, tinted by what will happen to it. */
 function EmailChip({
   entry,
+  t,
   onRemove,
   onEdit,
   onResend,
 }: {
   entry: InviteEntry;
+  t: (typeof CLUB_COPY)["sv"];
   onRemove: () => void;
   onEdit: () => void;
   onResend: () => void;
@@ -568,7 +565,7 @@ function EmailChip({
     <span
       className={cn(
         "inline-flex max-w-full items-center gap-1 rounded-full py-0.5 pr-1 pl-2.5 text-callout font-medium",
-        entry.status === "new" && "bg-primary/12 text-primary",
+        entry.status === "new" && "bg-fill-2 text-foreground",
         entry.status === "invalid" && "bg-destructive/10 text-destructive ring-1 ring-inset ring-destructive/30",
         (entry.status === "member" || entry.status === "invited") && "bg-fill-2 text-muted-foreground",
       )}
@@ -577,7 +574,7 @@ function EmailChip({
         <button
           type="button"
           className="truncate outline-none"
-          aria-label={`${entry.email} isn't a valid address; edit it`}
+          aria-label={t.invalidEdit(entry.email)}
           onClick={(e) => {
             e.stopPropagation();
             onEdit();
@@ -588,19 +585,19 @@ function EmailChip({
       ) : (
         <span className="truncate">{entry.email}</span>
       )}
-      {entry.status === "member" && <span className="font-normal">· already a member</span>}
+      {entry.status === "member" && <span className="font-normal">· {t.alreadyMember}</span>}
       {entry.status === "invited" && (
         <>
-          <span className="font-normal">· invited</span>
+          <span className="font-normal">· {t.invited}</span>
           <button
             type="button"
-            className="font-normal text-primary outline-none hover:underline"
+            className="font-normal text-foreground underline-offset-2 outline-none hover:underline"
             onClick={(e) => {
               e.stopPropagation();
               onResend();
             }}
           >
-            Resend
+            {t.resend}
           </button>
         </>
       )}
@@ -611,7 +608,7 @@ function EmailChip({
           e.stopPropagation();
           onRemove();
         }}
-        aria-label={`Remove ${entry.email}`}
+        aria-label={t.removeEmail(entry.email)}
       >
         <X className="size-3" />
       </button>

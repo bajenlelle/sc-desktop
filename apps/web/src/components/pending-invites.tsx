@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Mail, MoreHorizontal } from "lucide-react";
+import { Loader2, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
+import { PersonAvatar } from "@/components/person-avatar";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -11,19 +12,21 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { GroupHeader, GroupedList } from "@/components/ui/group";
+import { HairlineList, HairlineRow, SectionLabel } from "@/components/ui/hairline-list";
 import { listOrgInvites, resendOrgInvite, revokeOrgInvite } from "@/lib/profile-db";
-import { roleLabel } from "@/lib/roles";
-import { relativeTime } from "@/lib/format-date";
+import { useCopy, useLang } from "@/lib/i18n";
+import { CLUB_COPY, inviteDaysLeft } from "@/lib/i18n/messages/club";
+import { formatAgo } from "@/lib/i18n/messages/coach";
 import { cn } from "@/lib/utils";
-import { canManageInvite, inviteExpiryLabel, pendingEmailInvites } from "@scoutable/shared/lib/pending-invites";
+import { canManageInvite, pendingEmailInvites } from "@scoutable/shared/lib/pending-invites";
 import type { OrgInvite, OrgTeam } from "@scoutable/shared/types/org";
 
 const COLLAPSED_COUNT = 5;
 
 /**
- * Emailed invites nobody has accepted yet, under the members. Refreshes on
- * org-setup-changed, which the invite dialog fires after every send.
+ * Emailed invites nobody has accepted yet, under the members: each address
+ * as a row with its initials, who it invites and when it runs out.
+ * Refreshes on org-setup-changed, which the invite dialog fires after every send.
  */
 export function PendingInvites({
   orgId,
@@ -34,6 +37,8 @@ export function PendingInvites({
   orgTeams: OrgTeam[];
   isAdmin: boolean;
 }) {
+  const t = useCopy(CLUB_COPY);
+  const { lang } = useLang();
   const [invites, setInvites] = useState<OrgInvite[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -55,10 +60,10 @@ export function PendingInvites({
     try {
       if (action === "resend") {
         await resendOrgInvite(invite.id);
-        toast.success(`Invite resent to ${invite.email}`);
+        toast.success(t.resent(invite.email ?? ""));
       } else {
         await revokeOrgInvite(invite.id);
-        toast.success(`Invite to ${invite.email} withdrawn`);
+        toast.success(t.withdrawn(invite.email ?? ""));
       }
       window.dispatchEvent(new CustomEvent("org-setup-changed"));
     } catch (e) {
@@ -71,66 +76,76 @@ export function PendingInvites({
   if (invites.length === 0) return null;
 
   const shown = showAll ? invites : invites.slice(0, COLLAPSED_COUNT);
-  const teamName = (id: string | null) => orgTeams.find((t) => t.id === id)?.name ?? null;
+  const teamName = (id: string | null) => orgTeams.find((team) => team.id === id)?.name ?? null;
+
+  function expiryOf(expiresAt: string | null): { text: string; expired: boolean } {
+    const days = inviteDaysLeft(expiresAt);
+    if (days === null) return { text: t.noExpiry, expired: false };
+    if (days < 0) return { text: t.expired, expired: true };
+    return { text: days === 0 ? t.expiresToday : t.expiresIn(days), expired: false };
+  }
 
   return (
     <section>
-      <GroupHeader
+      <SectionLabel
         title={
           <>
-            Pending invites <span className="font-normal text-muted-foreground nums">{invites.length}</span>
+            {t.pendingTitle} <span className="font-normal nums">{invites.length}</span>
           </>
         }
-        action={
+        trailing={
           invites.length > COLLAPSED_COUNT && (
             <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setShowAll((v) => !v)}>
-              {showAll ? "Show fewer" : `Show all ${invites.length}`}
+              {showAll ? t.showFewer : t.showAll(invites.length)}
             </Button>
           )
         }
       />
-      <GroupedList>
+      <HairlineList>
         {shown.map((invite) => {
-          const expiry = inviteExpiryLabel(invite.expiresAt);
-          const expired = expiry === "Expired";
-          const team = teamName(invite.teamId);
+          const expiry = expiryOf(invite.expiresAt);
+          const ago = formatAgo(invite.createdAt, lang);
+          const role = t.role[invite.role];
           return (
-            <div key={invite.id} className="flex min-h-11 items-center gap-3 px-4 py-2">
-              <Mail className="size-4 shrink-0 text-muted-foreground" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm">{invite.email}</span>
-                <span className="truncate text-callout text-muted-foreground nums">
-                  {[roleLabel(invite.role), team, `sent ${relativeTime(invite.createdAt)}`].filter(Boolean).join(" · ")}
+            <HairlineRow
+              key={invite.id}
+              leading={<PersonAvatar name={invite.email} className="size-10" />}
+              title={invite.email}
+              subtitle={
+                <>
+                  {[role, teamName(invite.teamId), ago && t.sentAgo(ago)].filter(Boolean).join(" · ")}
                   {" · "}
-                  <span className={cn(expired && "text-destructive")}>{expiry}</span>
-                </span>
-              </div>
-              {canManageInvite(invite, isAdmin) &&
+                  <span className={cn(expiry.expired && "text-destructive")}>{expiry.text}</span>
+                </>
+              }
+              trailing={
+                canManageInvite(invite, isAdmin) &&
                 (busyId === invite.id ? (
                   <Loader2 className="size-4 animate-spin text-muted-foreground" />
                 ) : (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${invite.email}`}>
+                      <Button size="icon-xs" variant="ghost" aria-label={t.actionsFor(invite.email ?? "")}>
                         <MoreHorizontal />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => void act(invite, "resend")}>Resend invite</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => void act(invite, "resend")}>{t.resendInvite}</DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         className="text-destructive focus:bg-destructive focus:text-white"
                         onSelect={() => void act(invite, "revoke")}
                       >
-                        Withdraw invite
+                        {t.withdrawInvite}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                ))}
-            </div>
+                ))
+              }
+            />
           );
         })}
-      </GroupedList>
+      </HairlineList>
     </section>
   );
 }

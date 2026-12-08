@@ -1,31 +1,36 @@
 "use client";
 
 import { useState } from "react";
-import { GroupedList, GroupFooter, GroupHeader, GroupRow } from "@/components/ui/group";
+import { GroupedList, GroupFooter } from "@/components/ui/group";
+import { SectionLabel } from "@/components/ui/hairline-list";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-context";
 import { useMyTeam } from "@/lib/my-team";
-import { TeamCrest, TeamLabel } from "@/components/team-picker";
+import { TeamCrest } from "@/components/team-picker";
 import { TeamDialog } from "@/components/team-dialog";
 import {
   groupChoicesForProfile,
-  spaceListLabel,
   spacesSharingAnswer,
   teamRoleIn,
-  teamRoleLine,
   teamSpaces,
   type ProfileTeamRow,
 } from "@scoutable/shared/lib/league-teams";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
+import { cn } from "@/lib/utils";
 
 /**
  * Profile › Your team. One row while every space uses the same team; one row
- * per answer once they differ. Each row's Change re-opens the picker with the
- * spaces sharing that answer pre-ticked.
+ * per answer once they differ. The team's crest, its full name (it wraps
+ * rather than truncates: "Sollentuna Basket Herr" is the point of the row)
+ * and its league; Change re-opens the picker with the spaces sharing that
+ * answer pre-ticked.
  */
 export function MyTeamCard() {
   const { myOrgs, profile } = useAuth();
   const { choices, loaded } = useMyTeam();
+  const t = useCopy(PROFILE_COPY);
   const [editing, setEditing] = useState<ProfileTeamRow | null>(null);
 
   const spaces = sortOrgsClubFirst(teamSpaces(myOrgs));
@@ -38,41 +43,38 @@ export function MyTeamCard() {
 
   return (
     <section>
-      <GroupHeader title="Your team" />
+      <SectionLabel title={t.teamHeader} />
       <GroupedList>
         {rows.map((row) => {
-          const roleLine = teamRoleLine(teamRoleIn(row.orgs[0], profile?.declaredRole));
-          const used = `${single ? "Used in" : "In"} ${spaceListLabel(row.orgs)}`;
+          const roleLine = t.roleLine(teamRoleIn(row.orgs[0], profile?.declaredRole));
+          const used = t.usedIn(single, row.orgs.map((o) => (o.isPersonal ? t.personalSpace : o.orgName)));
+          const meta = row.team
+            ? [row.team.leagueName, roleLine, used]
+            : row.unlistedTeam
+              ? [t.unlisted, used]
+              : [used];
           return (
-            <GroupRow
-              key={row.key}
-              leading={row.team ? <TeamCrest team={row.team} size={28} /> : undefined}
-              label={
-                row.team ? (
-                  <TeamLabel team={row.team} className="text-sm" />
-                ) : row.unlistedTeam ? (
-                  row.unlistedTeam
-                ) : (
-                  <span className="text-muted-foreground">No team yet</span>
-                )
-              }
-              description={
-                <>
-                  {row.team ? roleLine : row.unlistedTeam ? "Not in a league we cover yet" : null}
-                  {(row.team ? roleLine : row.unlistedTeam) ? " · " : ""}
-                  {used}
-                </>
-              }
-              trailing={
-                <Button variant="outline" size="sm" onClick={() => setEditing(row)}>
-                  {row.team || row.unlistedTeam ? "Change…" : "Choose team…"}
-                </Button>
-              }
-            />
+            <div key={row.key} className="flex items-center gap-3 px-4 py-3">
+              {row.team && <TeamCrest team={row.team} size={40} />}
+              <div className="min-w-0 flex-1">
+                <p
+                  className={cn(
+                    "text-[15px] leading-snug [overflow-wrap:anywhere]",
+                    row.team || row.unlistedTeam ? "font-semibold text-foreground" : "text-muted-foreground",
+                  )}
+                >
+                  {row.team?.name ?? row.unlistedTeam ?? t.noTeam}
+                </p>
+                <p className="mt-0.5 text-callout text-muted-foreground">{meta.filter(Boolean).join(" · ")}</p>
+              </div>
+              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => setEditing(row)}>
+                {row.team || row.unlistedTeam ? t.change : t.chooseTeam}
+              </Button>
+            </div>
           );
         })}
       </GroupedList>
-      <GroupFooter>The team you coach or play for. It finds your games when you import.</GroupFooter>
+      <GroupFooter>{t.teamFooter}</GroupFooter>
 
       {editing && editOrg && (
         <TeamDialog

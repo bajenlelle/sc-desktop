@@ -33,6 +33,8 @@ import { useAuth } from "@/components/auth-context";
 import type { SourceOption } from "@/components/playlist/PlaylistFeed";
 import { listMyClipViews, markClipWatched, clipViewKey } from "@/lib/clip-views-db";
 import { trackEvent } from "@/lib/analytics";
+import { useCopy } from "@/lib/i18n";
+import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import type { Playlist, PlayByPlayEvent, StoredMatch } from "@scoutable/shared/types/match";
 import type { OrgTeam, UserProfile } from "@scoutable/shared/types/org";
 
@@ -41,6 +43,7 @@ export function useSharedPlaylists() {
   const declaredRole = profile?.declaredRole ?? null;
   const router = useRouter();
   const searchParams = useSearchParams();
+  const t = useCopy(PLAYLISTS_COPY);
 
   // Which playlist is open lives in the URL rather than component state, so
   // a phone's back gesture returns to the feed instead of leaving the page,
@@ -330,9 +333,9 @@ export function useSharedPlaylists() {
    * shares). Only teams that actually have playlists appear.
    */
   const sourceOptions = useMemo<SourceOption[]>(() => {
-    const opts: SourceOption[] = [{ value: "all", label: "All teams" }];
+    const opts: SourceOption[] = [{ value: "all", label: t.allTeams }];
     if (receivedDirectPlaylists.length > 0) {
-      opts.push({ value: "direct", label: "Shared with me" });
+      opts.push({ value: "direct", label: t.directShares });
     }
     for (const [teamId, team] of teamMap) {
       if (receivedTeamPlaylists.some((p) => (p.teamIds ?? []).includes(teamId))) {
@@ -340,7 +343,7 @@ export function useSharedPlaylists() {
       }
     }
     return opts;
-  }, [receivedDirectPlaylists, receivedTeamPlaylists, teamMap]);
+  }, [receivedDirectPlaylists, receivedTeamPlaylists, teamMap, t]);
 
   /**
    * The open playlist as its watch view needs it: what can be watched, how

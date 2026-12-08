@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { createClient } from "@/lib/supabase/client";
 import { Switch } from "@/components/ui/switch";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 import { getMarketingEmailsOn, setMarketingEmailsOn } from "@scoutable/shared/lib/email-preferences";
 
 /**
@@ -14,6 +16,7 @@ import { getMarketingEmailsOn, setMarketingEmailsOn } from "@scoutable/shared/li
 export function MarketingEmailToggle() {
   const [consent, setConsent] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
+  const t = useCopy(PROFILE_COPY);
 
   useEffect(() => {
     getMarketingEmailsOn(createClient())
@@ -37,9 +40,9 @@ export function MarketingEmailToggle() {
   return (
     <label htmlFor="marketing-emails" className="flex min-h-11 cursor-default items-center gap-4 px-4 py-2">
       <span className="min-w-0 flex-1">
-        <span className="block text-sm">Tips and offers by email</span>
+        <span className="block text-sm">{t.marketingLabel}</span>
         <span className="block text-callout text-muted-foreground">
-          Product tips, offers and free-import top-ups. Account emails, like playlists shared with you, arrive either way.
+          {t.marketingBody}
         </span>
       </span>
       <Switch

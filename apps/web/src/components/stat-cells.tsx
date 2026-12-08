@@ -1,49 +1,38 @@
-import { cn } from "@/lib/utils";
-import { GroupedList } from "@/components/ui/group";
+"use client";
 
-export interface StatCell {
+import { Fragment, useCallback } from "react";
+import { cn } from "@/lib/utils";
+import { DisplayNumber } from "@/components/ui/display-number";
+
+export interface Figure {
   value: number;
+  /** The words after the number, in the reader's language: "spellistor", "spelare har tittat". */
   label: string;
-  /** Tints the figure as a warning (someone is behind). */
-  warn?: boolean;
-  /** Makes the cell a button, e.g. to filter by what it counts. */
-  onClick?: () => void;
-  title?: string;
 }
 
 /**
- * A row of figures in one group, separated by hairlines: the summary at the
- * top of Home's engagement section and of the Shared by me dashboard.
+ * A summary as one sentence of figures: "12 spellistor · 214 klipp · 31
+ * spelare har tittat". The numbers are the picture, in the display face; the
+ * words stay in the body face. No tiles, no card. Wraps between figures, never
+ * inside one.
  */
-export function StatCells({ cells, className }: { cells: StatCell[]; className?: string }) {
+export function FigureLine({ figures, locale, className }: { figures: Figure[]; locale: string; className?: string }) {
+  const format = useCallback((v: number) => Math.round(v).toLocaleString(locale), [locale]);
   return (
-    <GroupedList className={cn("divide-y-0", className)}>
-      <div className="grid divide-x divide-separator" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}>
-        {cells.map((c) => {
-          const body = (
-            <>
-              <div className={cn("text-title-2 nums", c.warn ? "text-warning" : "text-foreground")}>{c.value}</div>
-              {/* Wraps rather than truncates: three cells share a phone's width. */}
-              <div className="text-callout text-muted-foreground">{c.label}</div>
-            </>
-          );
-          return c.onClick ? (
-            <button
-              key={c.label}
-              type="button"
-              onClick={c.onClick}
-              title={c.title}
-              className="px-4 py-3 text-left outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
-            >
-              {body}
-            </button>
-          ) : (
-            <div key={c.label} className="px-4 py-3">
-              {body}
-            </div>
-          );
-        })}
-      </div>
-    </GroupedList>
+    <p className={cn("flex flex-wrap items-baseline gap-x-2.5 gap-y-1 px-0.5 text-body text-muted-foreground", className)}>
+      {figures.map((f, i) => (
+        <Fragment key={f.label}>
+          {i > 0 && (
+            <span aria-hidden className="text-muted-foreground/50">
+              ·
+            </span>
+          )}
+          <span className="inline-flex items-baseline gap-1.5 whitespace-nowrap">
+            <DisplayNumber value={f.value} format={format} className="text-[40px] text-foreground" />
+            <span>{f.label}</span>
+          </span>
+        </Fragment>
+      ))}
+    </p>
   );
 }

@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Building2, ChevronRight, Loader2, MoreHorizontal, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
-import { teamDeleteWarning, type TeamDeleteImpact } from "@scoutable/shared/lib/team-delete";
+import type { TeamDeleteImpact } from "@scoutable/shared/lib/team-delete";
 import type { OrgContext, OrgTeam, UserProfile } from "@scoutable/shared/types/org";
 import { AddMembersToTeamModal } from "@/components/add-members-to-team-modal";
 import { AdminSetupCard } from "@/components/admin-setup-card";
@@ -19,7 +19,7 @@ import { PendingInvites } from "@/components/pending-invites";
 import { PersonAvatar } from "@/components/person-avatar";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
-import { Badge } from "@/components/ui/badge";
+import { TeamCrest } from "@/components/team-picker";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -29,12 +29,14 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { GroupFooter, GroupHeader, GroupedList } from "@/components/ui/group";
+import { HairlineList, HairlineRow, SectionLabel } from "@/components/ui/hairline-list";
 import { PopUpButton } from "@/components/ui/pop-up-button";
 import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { trackEvent } from "@/lib/analytics";
-import { springs } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { CLUB_COPY } from "@/lib/i18n/messages/club";
+import { springs, useReducedMotionSafe } from "@/lib/motion";
 import {
   getOrgContext,
   getOrgContextForOrg,
@@ -46,14 +48,50 @@ import {
   deleteTeam,
   getTeamDeleteImpact,
 } from "@/lib/profile-db";
-import { roleLabel } from "@/lib/roles";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 type View = "teams" | "members";
 type RoleFilter = "all" | "admin" | "coach" | "player";
+type ClubCopy = (typeof CLUB_COPY)["sv"];
+type RoleSplit = { players: number; coaches: number };
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const ROLES = ["admin", "coach", "player"] as const;
+
+/** Stops a click on a row's own controls (or their portalled menus) from also toggling the row. */
+function Inert({ children, className }: { children: React.ReactNode; className?: string }) {
+  return (
+    <span className={className} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {children}
+    </span>
+  );
+}
+
+/** The club's own mark: its logo, else its initial on a square tile (clubs are spaces, and spaces are square). */
+function ClubMark({ name, logoUrl, size = 56 }: { name: string; logoUrl: string | null; size?: number }) {
+  const [broken, setBroken] = useState(false);
+  const style = { width: size, height: size };
+  if (logoUrl && !broken) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- club logos from storage, sized by CSS
+      <img
+        src={logoUrl}
+        alt=""
+        style={style}
+        onError={() => setBroken(true)}
+        className="shrink-0 rounded-[14px] bg-white object-contain p-1 ring-1 ring-separator"
+      />
+    );
+  }
+  return (
+    <span
+      style={style}
+      className="flex shrink-0 items-center justify-center rounded-[14px] bg-[#161b24] font-[family-name:var(--font-display)] text-[28px] font-extrabold text-white [font-stretch:75%] dark:bg-[#f1f5f9] dark:text-[#161b24]"
+    >
+      {name.trim().charAt(0).toUpperCase() || "?"}
+    </span>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Members
@@ -66,6 +104,7 @@ function MemberRow({
   busy,
   onPromote,
   onRemove,
+  t,
 }: {
   member: UserProfile;
   showEmail: boolean;
@@ -73,46 +112,43 @@ function MemberRow({
   busy: boolean;
   onPromote: () => void;
   onRemove: () => void;
+  t: ClubCopy;
 }) {
   const name = member.fullName ?? member.email ?? member.id.slice(0, 8);
   return (
-    <div className="flex min-h-12 items-center gap-3 px-4 py-2">
-      <PersonAvatar name={name} url={member.avatarUrl} className="size-7" />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{name}</span>
-        {showEmail && member.fullName && member.email && (
-          <span className="truncate text-callout text-muted-foreground">{member.email}</span>
-        )}
-      </div>
-      {member.isPlatformAdmin ? (
-        <Badge variant="destructive">{roleLabel(member.role, true)}</Badge>
-      ) : (
-        <span className="shrink-0 text-callout text-muted-foreground">{roleLabel(member.role)}</span>
-      )}
-      {canAct &&
-        (busy ? (
-          <Loader2 className="size-4 animate-spin text-muted-foreground" />
-        ) : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${name}`}>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {member.role === "coach" && (
-                <>
-                  <DropdownMenuItem onSelect={onPromote}>Make admin</DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              <DropdownMenuItem className="text-destructive focus:bg-destructive focus:text-white" onSelect={onRemove}>
-                Remove from club…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ))}
-    </div>
+    <HairlineRow
+      leading={<PersonAvatar name={name} url={member.avatarUrl} className="size-10" />}
+      title={name}
+      subtitle={showEmail && member.fullName && member.email ? member.email : undefined}
+      trailing={
+        <>
+          {member.isPlatformAdmin && <span className="font-medium text-foreground">{t.platformAdmin}</span>}
+          {canAct &&
+            (busy ? (
+              <Loader2 className="size-4 animate-spin text-muted-foreground" />
+            ) : (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon-xs" variant="ghost" aria-label={t.actionsFor(name)}>
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {member.role === "coach" && (
+                    <>
+                      <DropdownMenuItem onSelect={onPromote}>{t.makeAdmin}</DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem className="text-destructive focus:bg-destructive focus:text-white" onSelect={onRemove}>
+                    {t.removeFromClub}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ))}
+        </>
+      }
+    />
   );
 }
 
@@ -120,7 +156,7 @@ function MemberRow({
 // Teams
 // ---------------------------------------------------------------------------
 
-/** A team's members, loaded when its row opens. */
+/** A team's members, loaded when its row opens: faces and roles, indented under the crest. */
 function TeamMembers({
   team,
   orgMembers,
@@ -130,6 +166,7 @@ function TeamMembers({
   onChanged,
   onInvite,
   onAddMembers,
+  t,
 }: {
   team: OrgTeam;
   orgMembers: UserProfile[];
@@ -139,6 +176,7 @@ function TeamMembers({
   onChanged: () => void;
   onInvite: () => void;
   onAddMembers: (currentIds: Set<string>) => void;
+  t: ClubCopy;
 }) {
   const [members, setMembers] = useState<{ userId: string; role: string }[] | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -167,7 +205,7 @@ function TeamMembers({
     setRemovingId(userId);
     try {
       await removeTeamMember(userId, team.id);
-      toast.success("Removed from the team");
+      toast.success(t.removedFromTeam);
       onChanged();
       await load();
     } catch (e) {
@@ -177,38 +215,43 @@ function TeamMembers({
     }
   }
 
+  // Players first, then coaches: who the team is for.
+  const sorted = members ? [...members].sort((a, b) => (a.role === b.role ? 0 : a.role === "player" ? -1 : 1)) : null;
+  const indent = "pl-[72px] pr-4 lg:pl-[60px] lg:pr-1";
+
   return (
-    <div className="border-t border-separator bg-fill-1/50">
-      {members === null ? (
+    <div className="pb-2">
+      {sorted === null ? (
         [0, 1].map((i) => (
-          <div key={i} className="flex min-h-11 items-center gap-3 py-2 pr-4 pl-12" aria-hidden>
-            <span className="size-6 rounded-full bg-fill-2" />
+          <div key={i} className={cn("flex min-h-12 items-center gap-3 py-2", indent)} aria-hidden>
+            <span className="size-8 rounded-full bg-fill-2" />
             <span className="h-3 w-40 rounded bg-fill-2" />
           </div>
         ))
-      ) : members.length === 0 ? (
-        <p className="py-3 pr-4 pl-12 text-callout text-muted-foreground">No one is on this team yet.</p>
+      ) : sorted.length === 0 ? (
+        <p className={cn("py-3 text-callout text-muted-foreground", indent)}>{t.teamEmpty}</p>
       ) : (
-        members.map((tm) => {
+        sorted.map((tm) => {
           const profile = orgMembers.find((m) => m.id === tm.userId);
           const name = profile?.fullName ?? profile?.email ?? tm.userId.slice(0, 8);
+          const role = tm.role === "admin" || tm.role === "coach" || tm.role === "player" ? t.role[tm.role] : t.member;
           return (
-            <div key={tm.userId} className="flex min-h-11 items-center gap-3 py-1.5 pr-4 pl-12">
-              <PersonAvatar name={name} url={profile?.avatarUrl} />
+            <div key={tm.userId} className={cn("flex min-h-12 items-center gap-3 py-1.5", indent)}>
+              <PersonAvatar name={name} url={profile?.avatarUrl} className="size-8" />
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-sm">{name}</span>
+                <span className="truncate text-sm font-medium text-foreground">{name}</span>
                 {canManage && profile?.fullName && profile.email && (
                   <span className="truncate text-callout text-muted-foreground">{profile.email}</span>
                 )}
               </div>
-              <span className="shrink-0 text-callout text-muted-foreground">{roleLabel(tm.role)}</span>
+              <span className="shrink-0 text-callout text-muted-foreground">{role}</span>
               {isAdmin &&
                 (removingId === tm.userId ? (
                   <Loader2 className="size-4 animate-spin text-muted-foreground" />
                 ) : (
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${name}`}>
+                      <Button size="icon-xs" variant="ghost" aria-label={t.actionsFor(name)}>
                         <MoreHorizontal />
                       </Button>
                     </DropdownMenuTrigger>
@@ -217,7 +260,7 @@ function TeamMembers({
                         className="text-destructive focus:bg-destructive focus:text-white"
                         onSelect={() => void handleRemove(tm.userId)}
                       >
-                        Remove from team
+                        {t.removeFromTeam}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -227,27 +270,21 @@ function TeamMembers({
         })
       )}
       {canManage && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-separator py-2 pr-4 pl-12">
+        <div className={cn("flex flex-wrap items-center gap-1 pt-1", "pl-[62px] pr-4 lg:pl-[50px] lg:pr-1")}>
           <Button
-            size="xs"
+            size="sm"
             variant="ghost"
-            className="text-primary"
             onClick={onInvite}
             disabled={inviteDisabled}
-            title={inviteDisabled ? "The license has expired, so inviting is paused" : undefined}
+            title={inviteDisabled ? t.invitePaused : undefined}
           >
             <UserPlus />
-            Invite to team…
+            {t.inviteToTeam}
           </Button>
           {isAdmin && members && (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="text-primary"
-              onClick={() => onAddMembers(new Set(members.map((m) => m.userId)))}
-            >
+            <Button size="sm" variant="ghost" onClick={() => onAddMembers(new Set(members.map((m) => m.userId)))}>
               <Users />
-              Add members…
+              {t.addFromClub}
             </Button>
           )}
         </div>
@@ -256,62 +293,73 @@ function TeamMembers({
   );
 }
 
+/** A team as a row: the club's crest, the name, who is on it; it opens to the members. */
 function TeamRow({
   team,
-  memberCount,
-  myRole,
+  crestUrl,
+  counts,
   expanded,
   onToggle,
   isAdmin,
   onDelete,
   children,
+  t,
 }: {
   team: OrgTeam;
-  memberCount: number;
-  myRole: string;
+  crestUrl: string | null;
+  counts: string;
   expanded: boolean;
   onToggle: () => void;
   isAdmin: boolean;
   onDelete: () => void;
   children: React.ReactNode;
+  t: ClubCopy;
 }) {
   return (
     <div>
-      <div className="flex min-h-12 items-center gap-2 py-2 pr-3 pl-2">
-        <button
-          type="button"
-          onClick={onToggle}
-          aria-expanded={expanded}
-          aria-label={expanded ? `Hide ${team.name}'s members` : `Show ${team.name}'s members`}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection pointer-coarse:size-9"
-        >
-          <ChevronRight className={cn("size-4 transition-transform duration-200 ease-spring", expanded && "rotate-90")} />
-        </button>
-        {/* A pointer target only: the chevron is the keyboard control. */}
-        <div onClick={onToggle} className="flex min-w-0 flex-1 flex-col pl-1">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-medium">{team.name}</span>
-            {team.season && <Badge variant="outline">{team.season}</Badge>}
-          </span>
-          <span className="truncate text-callout text-muted-foreground nums">
-            {plural(memberCount, "member")} · You&apos;re{" "}
-            {myRole === "admin" ? "an admin" : `a ${roleLabel(myRole).toLowerCase()}`}
-          </span>
-        </div>
-        {isAdmin && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="icon-xs" variant="ghost" aria-label={`Actions for ${team.name}`}>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem className="text-destructive focus:bg-destructive focus:text-white" onSelect={onDelete}>
-                Delete team…
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+      <div
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        aria-label={expanded ? t.hideMembers(team.name) : t.showMembers(team.name)}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+        className={cn(
+          "flex min-h-[68px] cursor-default items-center gap-3 px-4 py-2.5 outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection lg:px-1",
+          expanded && "bg-fill-1",
         )}
+      >
+        <TeamCrest team={{ name: team.name, logoUrl: crestUrl }} size={44} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-[17px] font-semibold text-foreground">{team.name}</span>
+          <span className="truncate text-callout text-muted-foreground nums">{counts}</span>
+        </span>
+        {isAdmin && (
+          <Inert className="shrink-0">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon-xs" variant="ghost" aria-label={t.actionsFor(team.name)}>
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem className="text-destructive focus:bg-destructive focus:text-white" onSelect={onDelete}>
+                  {t.deleteTeam}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </Inert>
+        )}
+        <ChevronRight
+          aria-hidden
+          className={cn("size-4 shrink-0 text-muted-foreground/60 transition-transform duration-200 ease-spring", expanded && "rotate-90")}
+        />
       </div>
       <AnimatePresence initial={false}>
         {expanded && (
@@ -335,7 +383,15 @@ function TeamRow({
 // Page
 // ---------------------------------------------------------------------------
 
+/**
+ * The club: its mark and size lead, the seats as a sentence for admins, then
+ * the teams as crest rows (opening to their members) or the members with
+ * their faces, and the invites still waiting. Invite is the page's one
+ * primary action; everything else is quiet.
+ */
 export default function OrganizationPage() {
+  const t = useCopy(CLUB_COPY);
+  const reduced = useReducedMotionSafe();
   const { user, activeOrgId, activeOrgRole, activeOrgIsPersonal, profileLoading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -351,6 +407,8 @@ export default function OrganizationPage() {
   const [ctx, setCtx] = useState<OrgContext | null>(null);
   const [loading, setLoading] = useState(true);
   const [memberCounts, setMemberCounts] = useState<Record<string, number>>({});
+  /** Players and coaches per team, where the reader may see the team's rows. */
+  const [roleSplits, setRoleSplits] = useState<Record<string, RoleSplit>>({});
   const [myTeamRoles, setMyTeamRoles] = useState<Record<string, string>>({});
   const [view, setView] = useState<View>("teams");
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
@@ -386,14 +444,29 @@ export default function OrganizationPage() {
       const context = orgId ? await getOrgContextForOrg(orgId) : await getOrgContext();
       setCtx(context);
       if (context.org) setMemberCounts(await getTeamMemberCounts(context.org.id));
+      const supabase = createClient();
+      // The split by role reads team_members directly, so it only covers the
+      // rows RLS lets the reader see; a team whose split doesn't add up to its
+      // count shows the plain count instead (see `teamLine`).
+      const teamIds = context.allOrgTeams.map((team) => team.id);
+      if (teamIds.length > 0) {
+        const { data } = await supabase.from("team_members").select("team_id, role").in("team_id", teamIds);
+        const splits: Record<string, RoleSplit> = {};
+        for (const row of (data ?? []) as { team_id: string; role: string }[]) {
+          const s = (splits[row.team_id] ??= { players: 0, coaches: 0 });
+          if (row.role === "player") s.players += 1;
+          else s.coaches += 1;
+        }
+        setRoleSplits(splits);
+      }
       if (user && context.myTeams.length > 0) {
-        const { data } = await createClient().from("team_members").select("team_id, role").eq("user_id", user.id);
+        const { data } = await supabase.from("team_members").select("team_id, role").eq("user_id", user.id);
         const roles: Record<string, string> = {};
         for (const row of (data ?? []) as { team_id: string; role: string }[]) roles[row.team_id] = row.role;
         setMyTeamRoles(roles);
       }
     } catch {
-      toast.error("Couldn't load the club");
+      toast.error(t.loadFailed);
     } finally {
       setLoading(false);
     }
@@ -401,6 +474,7 @@ export default function OrganizationPage() {
 
   useEffect(() => {
     if (canAccess) void load(activeOrgId ?? undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- load reads the latest state; it reruns per space
   }, [activeOrgId, canAccess]);
 
   const reload = () => void load(activeOrgId ?? undefined);
@@ -429,7 +503,7 @@ export default function OrganizationPage() {
     setDeletingTeam(true);
     try {
       await deleteTeam(team.id);
-      toast.success("Team deleted");
+      toast.success(t.teamDeleted);
       setDeleteTeamTarget(null);
       await load(activeOrgId ?? undefined);
     } catch (e) {
@@ -443,7 +517,7 @@ export default function OrganizationPage() {
     setJoiningTeamId(teamId);
     try {
       await joinOrgTeam(teamId);
-      toast.success("You joined the team");
+      toast.success(t.joinedTeam);
       await load(activeOrgId ?? undefined);
     } catch (e) {
       toast.error((e as Error).message);
@@ -458,7 +532,7 @@ export default function OrganizationPage() {
     try {
       await promoteToAdmin(userId, orgId);
       trackEvent("member_promoted");
-      toast.success("Now an admin");
+      toast.success(t.nowAdmin);
       await load(activeOrgId ?? undefined);
     } catch (e) {
       toast.error((e as Error).message);
@@ -473,7 +547,7 @@ export default function OrganizationPage() {
     try {
       await removeOrgMember(member.id, orgId);
       trackEvent("member_removed");
-      toast.success(`${member.fullName ?? member.email ?? "Member"} removed from the club`);
+      toast.success(t.removedFromClub(member.fullName ?? member.email ?? t.member));
       setRemoveTarget(null);
       await load(activeOrgId ?? undefined);
     } catch (e) {
@@ -496,7 +570,7 @@ export default function OrganizationPage() {
   if (loading || !ctx || ctx.org === null) {
     return (
       <Page width="medium">
-        <Toolbar title="Club" />
+        <Toolbar title={t.title} />
         <PageContent>
           {loading ? (
             <div className="flex h-64 items-center justify-center">
@@ -505,8 +579,8 @@ export default function OrganizationPage() {
           ) : !ctx ? (
             <EmptyState
               icon={<Building2 />}
-              title="Couldn't load the club"
-              body="Check your connection and try again."
+              title={t.loadFailed}
+              body={t.loadFailedBody}
               action={
                 <Button
                   variant="outline"
@@ -516,19 +590,19 @@ export default function OrganizationPage() {
                     void load(activeOrgId ?? undefined);
                   }}
                 >
-                  Try again
+                  {t.tryAgain}
                 </Button>
               }
             />
           ) : (
             <EmptyState
               icon={<Building2 />}
-              title="No club yet"
-              body="You don't belong to a club yet."
+              title={t.noClub}
+              body={t.noClubBody}
               action={
                 ctx.profile.isPlatformAdmin ? (
                   <Button variant="outline" size="sm" asChild>
-                    <Link href="/admin">Open Admin</Link>
+                    <Link href="/admin">{t.openAdmin}</Link>
                   </Button>
                 ) : undefined
               }
@@ -543,26 +617,35 @@ export default function OrganizationPage() {
   const isAdmin = profile.role === "admin";
   const canManageTeams = profile.role === "admin" || profile.role === "coach";
   const org = ctx.org;
-  const myTeams = ctx.myTeams.filter((t) => t.orgId === org.id);
-  const myTeamIds = new Set(myTeams.map((t) => t.id));
-  const otherTeams = ctx.allOrgTeams.filter((t) => !myTeamIds.has(t.id));
+  const myTeams = ctx.myTeams.filter((team) => team.orgId === org.id);
+  const myTeamIds = new Set(myTeams.map((team) => team.id));
+  const otherTeams = ctx.allOrgTeams.filter((team) => !myTeamIds.has(team.id));
   const licenseExpired = !!org.expiresAt && new Date(org.expiresAt).getTime() < Date.now();
   const roleCount = (r: RoleFilter) => (r === "all" ? ctx.orgMembers.length : ctx.orgMembers.filter((m) => m.role === r).length);
+  const memberTotal = ctx.orgMembers.length;
+  const teamTotal = ctx.allOrgTeams.length;
+
+  /** "12 spelare · 2 tränare", else the plain count when the split can't be read in full. */
+  function teamLine(team: OrgTeam, extra: (string | null)[] = []): string {
+    const total = memberCounts[team.id] ?? 0;
+    const split = roleSplits[team.id];
+    const who = split && split.players + split.coaches === total ? t.teamCounts(split.players, split.coaches) : t.memberCount(total);
+    return [who, team.season, ...extra].filter(Boolean).join(" · ");
+  }
 
   return (
     <Page width="medium">
       <Toolbar
         title={org.name}
-        subtitle={`${plural(ctx.orgMembers.length, "member")} · ${plural(ctx.allOrgTeams.length, "team")}`}
         principal={
           canManageTeams ? (
             <SegmentedControl
-              aria-label="Show"
+              aria-label={t.show}
               value={view}
               onValueChange={setView}
               options={[
-                { value: "teams", label: "Teams" },
-                { value: "members", label: "Members" },
+                { value: "teams", label: t.viewTeams },
+                { value: "members", label: t.viewMembers },
               ]}
             />
           ) : undefined
@@ -570,8 +653,8 @@ export default function OrganizationPage() {
         search={
           view === "members" ? (
             <SearchField
-              placeholder="Search members"
-              aria-label="Search members"
+              placeholder={t.searchMembers}
+              aria-label={t.searchMembers}
               value={memberSearch}
               onChange={(e) => setMemberSearch(e.target.value)}
             />
@@ -583,26 +666,54 @@ export default function OrganizationPage() {
               size="sm"
               onClick={() => setInvite({})}
               disabled={licenseExpired}
-              aria-label="Invite people"
-              title={licenseExpired ? "The license has expired, so inviting is paused" : undefined}
+              aria-label={t.invite}
+              title={licenseExpired ? t.invitePaused : undefined}
             >
               <UserPlus />
-              <span className="hidden sm:inline">Invite people</span>
+              <span className="hidden sm:inline">{t.invite}</span>
             </Button>
           )
         }
       />
-      <PageContent className="space-y-7">
-        {isAdmin && (
-          <OrgLicenseCard
-            orgId={org.id}
-            coachSeatLimit={org.coachSeatLimit}
-            playerSeatLimit={org.playerSeatLimit}
-            expiresAt={org.expiresAt}
-            coachCount={ctx.orgMembers.filter((m) => m.role !== "player").length}
-            playerCount={ctx.orgMembers.filter((m) => m.role === "player").length}
-          />
-        )}
+      <PageContent className="space-y-9">
+        {/* The one entrance on this page: the club's mark and size settle into place. */}
+        <motion.section
+          initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={springs.gentle}
+          className="space-y-4"
+        >
+          <div className="flex items-center gap-4">
+            <ClubMark name={org.name} logoUrl={org.logoUrl} />
+            <p className="flex flex-wrap items-baseline gap-x-2.5 text-body text-muted-foreground">
+              <span className="inline-flex items-baseline gap-1.5">
+                <span className="font-[family-name:var(--font-display)] text-[40px] leading-[0.9] font-extrabold text-foreground tabular-nums [font-stretch:62%]">
+                  {memberTotal}
+                </span>
+                {t.membersWord(memberTotal)}
+              </span>
+              <span aria-hidden className="text-muted-foreground/50">
+                ·
+              </span>
+              <span className="inline-flex items-baseline gap-1.5">
+                <span className="font-[family-name:var(--font-display)] text-[40px] leading-[0.9] font-extrabold text-foreground tabular-nums [font-stretch:62%]">
+                  {teamTotal}
+                </span>
+                {t.teamsWord(teamTotal)}
+              </span>
+            </p>
+          </div>
+          {isAdmin && (
+            <OrgLicenseCard
+              orgId={org.id}
+              coachSeatLimit={org.coachSeatLimit}
+              playerSeatLimit={org.playerSeatLimit}
+              expiresAt={org.expiresAt}
+              coachCount={ctx.orgMembers.filter((m) => m.role !== "player").length}
+              playerCount={ctx.orgMembers.filter((m) => m.role === "player").length}
+            />
+          )}
+        </motion.section>
 
         {/* First-run setup checklist: gates itself on the admin role and the
             shared onboarding flag, and follows this page's reloads. */}
@@ -611,47 +722,40 @@ export default function OrganizationPage() {
         {view === "teams" ? (
           <>
             <section>
-              <GroupHeader
-                title="Your teams"
-                action={
+              <SectionLabel
+                title={t.yourTeams}
+                trailing={
                   isAdmin && (
-                    <Button size="xs" variant="ghost" className="text-primary" onClick={() => setShowCreateTeam(true)}>
-                      New team…
+                    <Button size="xs" variant="ghost" className="text-muted-foreground" onClick={() => setShowCreateTeam(true)}>
+                      {t.newTeam}
                     </Button>
                   )
                 }
               />
               {myTeams.length === 0 ? (
-                <GroupedList>
-                  <div className="flex min-h-12 items-center justify-between gap-3 px-4 py-2.5">
-                    <span className="text-callout text-muted-foreground">
-                      {isAdmin && ctx.allOrgTeams.length === 0
-                        ? "No teams yet. Invites can name a team, so new members land in the right place."
-                        : canManageTeams
-                          ? ctx.allOrgTeams.length === 0
-                            ? "No teams yet. Your admin can create one."
-                            : "You're not on a team yet."
-                          : "You're not on a team yet. Ask your coach to add you."}
-                    </span>
-                    {isAdmin && ctx.allOrgTeams.length === 0 && (
-                      <Button size="sm" onClick={() => setShowCreateTeam(true)}>
-                        New team
-                      </Button>
-                    )}
-                  </div>
-                </GroupedList>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-y border-separator py-4 lg:px-1">
+                  <p className="text-callout text-muted-foreground">
+                    {isAdmin && teamTotal === 0 ? t.noTeamsAdmin : canManageTeams && teamTotal === 0 ? t.noTeamsCoach : t.notOnTeam}
+                  </p>
+                  {isAdmin && teamTotal === 0 && (
+                    <Button size="sm" variant="secondary" onClick={() => setShowCreateTeam(true)}>
+                      {t.newTeam}
+                    </Button>
+                  )}
+                </div>
               ) : (
-                <GroupedList>
+                <HairlineList>
                   {myTeams.map((team) => (
                     <TeamRow
                       key={team.id}
                       team={team}
-                      memberCount={memberCounts[team.id] ?? 0}
-                      myRole={myTeamRoles[team.id] ?? profile.role}
+                      crestUrl={org.logoUrl}
+                      counts={teamLine(team, [t.youAre(myTeamRoles[team.id] ?? profile.role)])}
                       expanded={expandedTeamId === team.id}
                       onToggle={() => setExpandedTeamId((id) => (id === team.id ? null : team.id))}
                       isAdmin={isAdmin}
                       onDelete={() => requestDeleteTeam(team)}
+                      t={t}
                     >
                       <TeamMembers
                         team={team}
@@ -662,71 +766,78 @@ export default function OrganizationPage() {
                         onChanged={reload}
                         onInvite={() => setInvite({ teamId: team.id })}
                         onAddMembers={(currentIds) => setAddMembers({ team, currentIds })}
+                        t={t}
                       />
                     </TeamRow>
                   ))}
-                </GroupedList>
+                </HairlineList>
               )}
             </section>
 
             {canManageTeams && otherTeams.length > 0 && (
               <section>
-                <GroupHeader title="Other teams in the club" />
-                <GroupedList>
+                <SectionLabel title={t.otherTeams} />
+                <HairlineList>
                   {otherTeams.map((team) => (
-                    <div key={team.id} className="flex min-h-12 items-center gap-3 px-4 py-2">
-                      <Users className="size-4 shrink-0 text-muted-foreground" />
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="flex min-w-0 items-center gap-2">
-                          <span className="truncate text-sm">{team.name}</span>
-                          {team.season && <Badge variant="outline">{team.season}</Badge>}
-                        </span>
-                        <span className="text-callout text-muted-foreground nums">{plural(memberCounts[team.id] ?? 0, "member")}</span>
-                      </div>
-                      <Button size="xs" variant="outline" disabled={joiningTeamId === team.id} onClick={() => void handleJoinTeam(team.id)}>
-                        {joiningTeamId === team.id && <Loader2 className="animate-spin" />}
-                        Join
-                      </Button>
-                    </div>
+                    <HairlineRow
+                      key={team.id}
+                      leading={<TeamCrest team={{ name: team.name, logoUrl: org.logoUrl }} size={44} />}
+                      title={team.name}
+                      subtitle={teamLine(team)}
+                      trailing={
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={joiningTeamId === team.id}
+                          onClick={() => void handleJoinTeam(team.id)}
+                        >
+                          {joiningTeamId === team.id && <Loader2 className="animate-spin" />}
+                          {t.join}
+                        </Button>
+                      }
+                    />
                   ))}
-                </GroupedList>
+                </HairlineList>
               </section>
             )}
           </>
         ) : (
           <>
-            <div className="flex justify-end">
+            <div className="-mb-5 flex justify-end">
               <PopUpButton
                 size="sm"
-                aria-label="Role"
+                aria-label={t.roleFilter}
                 align="end"
                 value={roleFilter}
                 onValueChange={setRoleFilter}
-                options={(["all", "admin", "coach", "player"] as const).map((r) => ({
+                options={(["all", ...ROLES] as const).map((r) => ({
                   value: r,
-                  label: `${r === "all" ? "Everyone" : r === "admin" ? "Admins" : r === "coach" ? "Coaches" : "Players"} (${roleCount(r)})`,
+                  label: `${r === "all" ? t.everyone : t.roleGroup[r]} (${roleCount(r)})`,
                 }))}
               />
             </div>
-            {ctx.orgMembers.length === 0 ? (
-              <EmptyState icon={<Users />} title="No members yet" body="Invite coaches and players to the club." />
+            {memberTotal === 0 ? (
+              <EmptyState
+                picture={<ClubMark name={org.name} logoUrl={org.logoUrl} size={64} />}
+                title={t.noMembers}
+                body={t.noMembersBody}
+              />
             ) : filteredMembers.length === 0 ? (
-              <EmptyState title="No one found" body="No members match your search." />
+              <EmptyState title={t.noOneFound} body={t.noOneFoundBody} />
             ) : (
-              (["admin", "coach", "player"] as const).map((role) => {
+              ROLES.map((role) => {
                 const group = filteredMembers.filter((m) => m.role === role);
                 if (group.length === 0) return null;
-                const label = role === "admin" ? "Admins" : role === "coach" ? "Coaches" : "Players";
                 return (
                   <section key={role}>
-                    <GroupHeader
+                    <SectionLabel
                       title={
                         <>
-                          {label} <span className="font-normal text-muted-foreground nums">{group.length}</span>
+                          {t.roleGroup[role]} <span className="font-normal nums">{group.length}</span>
                         </>
                       }
                     />
-                    <GroupedList>
+                    <HairlineList>
                       {group.map((m) => (
                         <MemberRow
                           key={m.id}
@@ -736,9 +847,10 @@ export default function OrganizationPage() {
                           busy={removingMemberId === m.id}
                           onPromote={() => void handlePromote(m.id)}
                           onRemove={() => setRemoveTarget(m)}
+                          t={t}
                         />
                       ))}
-                    </GroupedList>
+                    </HairlineList>
                   </section>
                 );
               })
@@ -748,13 +860,13 @@ export default function OrganizationPage() {
         )}
 
         {profile.isPlatformAdmin && (
-          <GroupFooter>
-            Every club on the platform is in{" "}
-            <Link href="/admin" className="font-medium text-primary underline-offset-2 hover:underline">
-              Admin
+          <p className="px-0.5 text-callout text-muted-foreground">
+            {t.adminFooter}{" "}
+            <Link href="/admin" className="font-medium text-foreground underline-offset-2 hover:underline">
+              {t.adminLink}
             </Link>
             .
-          </GroupFooter>
+          </p>
         )}
       </PageContent>
 
@@ -796,20 +908,16 @@ export default function OrganizationPage() {
       <Dialog open={!!removeTarget} onOpenChange={(o) => !o && !removingMemberId && setRemoveTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>
-              Remove {removeTarget?.fullName ?? removeTarget?.email} from {org.name}?
-            </DialogTitle>
-            <DialogDescription>
-              They lose access to the club&apos;s teams and shared playlists. You can invite them again later.
-            </DialogDescription>
+            <DialogTitle>{t.removeTitle(removeTarget?.fullName ?? removeTarget?.email ?? t.member, org.name)}</DialogTitle>
+            <DialogDescription>{t.removeBody}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" disabled={!!removingMemberId} onClick={() => setRemoveTarget(null)}>
-              Cancel
+            <Button variant="ghost" disabled={!!removingMemberId} onClick={() => setRemoveTarget(null)}>
+              {t.cancel}
             </Button>
             <Button variant="destructive" disabled={!!removingMemberId} onClick={() => void confirmRemoveMember()}>
               {removingMemberId && <Loader2 className="animate-spin" />}
-              Remove
+              {t.remove}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -819,16 +927,14 @@ export default function OrganizationPage() {
       <Dialog open={!!deleteTeamTarget} onOpenChange={(o) => !o && !deletingTeam && setDeleteTeamTarget(null)}>
         <DialogContent className="max-w-sm">
           <DialogHeader>
-            <DialogTitle>Delete “{deleteTeamTarget?.name}”?</DialogTitle>
+            <DialogTitle>{t.deleteTitle(deleteTeamTarget?.name ?? "")}</DialogTitle>
             <DialogDescription>
-              {deleteTeamTarget && deleteImpact?.teamId === deleteTeamTarget.id
-                ? teamDeleteWarning(deleteImpact.impact)
-                : "Checking what this affects…"}
+              {deleteTeamTarget && deleteImpact?.teamId === deleteTeamTarget.id ? t.deleteWarning(deleteImpact.impact) : t.deleteChecking}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" disabled={deletingTeam} onClick={() => setDeleteTeamTarget(null)}>
-              Cancel
+            <Button variant="ghost" disabled={deletingTeam} onClick={() => setDeleteTeamTarget(null)}>
+              {t.cancel}
             </Button>
             <Button
               variant="destructive"
@@ -836,7 +942,7 @@ export default function OrganizationPage() {
               onClick={() => void confirmDeleteTeam()}
             >
               {deletingTeam && <Loader2 className="animate-spin" />}
-              Delete team
+              {t.deleteConfirm}
             </Button>
           </DialogFooter>
         </DialogContent>

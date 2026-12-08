@@ -7,7 +7,11 @@ import { classifyMediaError, type MediaFailure } from "@scoutable/shared/lib/med
 import { Button } from "@/components/ui/button";
 import { PortalContainerProvider } from "@/lib/portal-container";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { PLAYER_CHROME_COPY } from "@/lib/i18n/messages/playlists";
 import { cn } from "@/lib/utils";
+
+type PlayerChromeCopy = (typeof PLAYER_CHROME_COPY)["sv"];
 import { ClipProgress, ClipScrubber, type TimelineDrawing, type TimelineSlow } from "./clip-scrubber";
 import {
   ControlButton,
@@ -24,10 +28,8 @@ const IDLE_MS = 2500;
 const COMPACT_WIDTH = 560;
 
 /** What a recipient is told when a clip can't be shown: they can't fix the file, only retry. */
-function failureMessage(kind: MediaFailure): string {
-  return kind === "unavailable"
-    ? "Can't load this clip. Check your connection and try again."
-    : "This clip can't be played in this browser.";
+function failureMessage(kind: MediaFailure, t: PlayerChromeCopy): string {
+  return kind === "unavailable" ? t.cantLoad : t.cantPlay;
 }
 
 /** Whether an element is narrower than `width`, kept current as it resizes. */
@@ -132,6 +134,7 @@ export function PlayerStage({
   const paused = useMediaPaused(video);
   const compact = useNarrowerThan(stage, COMPACT_WIDTH);
   const reduced = useReducedMotionSafe();
+  const t = useCopy(PLAYER_CHROME_COPY);
   const [buffering, setBuffering] = React.useState(false);
   const [failure, setFailure] = React.useState<MediaFailure | null>(null);
   const [flash, setFlash] = React.useState<{ id: number; kind: "play" | "pause" } | null>(null);
@@ -256,7 +259,7 @@ export function PlayerStage({
   React.useImperativeHandle(handleRef, () => ({ togglePlay }), [togglePlay]);
 
   const transportProps: TransportProps = { ...transport, paused: effectivePaused, onTogglePlay: togglePlay };
-  const readout = position && position.total > 0 ? `${position.index + 1} of ${position.total}` : undefined;
+  const readout = position && position.total > 0 ? t.position(position.index + 1, position.total) : undefined;
   const scrubber =
     video && duration !== null && !playback ? (
       canScrub ? (
@@ -338,7 +341,7 @@ export function PlayerStage({
             role="alert"
             className="absolute inset-0 z-[13] flex items-center justify-center bg-black/80 p-6 text-center text-sm text-white"
           >
-            <p className="max-w-sm">{failureMessage(failure)}</p>
+            <p className="max-w-sm">{failureMessage(failure, t)}</p>
           </div>
         )}
 
@@ -384,19 +387,19 @@ export function PlayerStage({
                 <div className="absolute inset-0 flex items-center justify-center gap-8">
                   {!single && (
                     <div className="pointer-events-auto" {...stopBubbling}>
-                      <ControlButton label="Previous clip" onClick={transport.onPrev} disabled={!transport.canPrev} className="size-11 [&_svg]:size-6">
+                      <ControlButton label={t.previousClip} onClick={transport.onPrev} disabled={!transport.canPrev} className="size-11 [&_svg]:size-6">
                         <SkipBack className="fill-current" />
                       </ControlButton>
                     </div>
                   )}
                   <div className="pointer-events-auto" {...stopBubbling}>
-                    <ControlButton label={effectivePaused ? "Play" : "Pause"} onClick={togglePlay} size="xl">
+                    <ControlButton label={effectivePaused ? t.play : t.pause} onClick={togglePlay} size="xl">
                       <PlayPauseGlyph paused={effectivePaused} />
                     </ControlButton>
                   </div>
                   {!single && (
                     <div className="pointer-events-auto" {...stopBubbling}>
-                      <ControlButton label="Next clip" onClick={transport.onNext} disabled={!transport.canNext} className="size-11 [&_svg]:size-6">
+                      <ControlButton label={t.nextClip} onClick={transport.onNext} disabled={!transport.canNext} className="size-11 [&_svg]:size-6">
                         <SkipForward className="fill-current" />
                       </ControlButton>
                     </div>
@@ -480,7 +483,7 @@ export function PlayerStage({
                   onClick={() => fullscreen.exit()}
                 >
                   <X />
-                  Done
+                  {t.done}
                 </Button>
                 {title && <span className="truncate text-sm font-medium text-white">{title}</span>}
                 {readout && <span className="shrink-0 text-xs nums text-white/70">{readout}</span>}

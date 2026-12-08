@@ -2,10 +2,12 @@
 
 import { motion } from "framer-motion";
 import { Check, MessageSquare, PenLine, Play, Type } from "lucide-react";
-import { eventColors, eventLabel, formatGameClock, playerName } from "@scoutable/shared/lib/events";
+import { eventColors, formatGameClock, playerName } from "@scoutable/shared/lib/events";
 import type { PlayByPlayEvent, PlaylistTextCard } from "@scoutable/shared/types/match";
 import { pressable } from "@/lib/pressable";
 import { springs } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import { cn } from "@/lib/utils";
 
 const rowClass =
@@ -21,7 +23,7 @@ function ActiveRowPill() {
       layoutId="active-row"
       transition={springs.standard}
       aria-hidden
-      className="pointer-events-none absolute inset-y-0.5 inset-x-1 rounded-md bg-primary/12"
+      className="pointer-events-none absolute inset-y-0.5 inset-x-1 rounded-md bg-fill-2"
     />
   );
 }
@@ -58,6 +60,7 @@ export function WatchClipRow({
   onPlay: () => void;
 }) {
   const colors = eventColors(event);
+  const t = useCopy(PLAYLISTS_COPY);
   return (
     <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={rowClass}>
       {active && <ActiveRowPill />}
@@ -65,12 +68,12 @@ export function WatchClipRow({
       <span className="relative z-10 flex min-w-0 flex-1 flex-col justify-center py-1.5 pl-1">
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-[11px] font-medium pointer-coarse:text-xs", colors.badge)}>
-            {eventLabel(event)}
+            {t.eventLabel(event)}
           </span>
           <span className="truncate text-sm font-medium">{playerName(event)}</span>
         </span>
         <span className="flex min-w-0 items-center gap-1 text-subheadline text-muted-foreground nums">
-          <span className="shrink-0">Q{event.period}</span>
+          <span className="shrink-0">{t.period(event.period)}</span>
           <span aria-hidden>·</span>
           <span className="shrink-0">{formatGameClock(event.gameClockTime)}</span>
           {event.eventTeam?.teamName && (
@@ -89,15 +92,15 @@ export function WatchClipRow({
       </span>
       <span className="relative z-10 flex shrink-0 items-center gap-1.5">
         {note && (
-          <MessageSquare aria-label="Note from your coach" className="size-3.5 text-primary/70"><title>{note}</title></MessageSquare>
+          <MessageSquare aria-label={t.noteFromCoach} className="size-3.5 text-muted-foreground"><title>{note}</title></MessageSquare>
         )}
         {drawings > 0 && (
-          <PenLine aria-label="Drawings on this clip" className="size-3.5 text-primary/70"><title>Drawings on this clip</title></PenLine>
+          <PenLine aria-label={t.drawingsOnClip} className="size-3.5 text-muted-foreground"><title>{t.drawingsOnClip}</title></PenLine>
         )}
         {active ? (
-          <Play aria-label="Playing" className="size-3.5 fill-current text-primary" />
+          <Play aria-label={t.playing} className="size-3.5 fill-current text-foreground" />
         ) : watched ? (
-          <Check aria-label="Watched" className="size-3.5 text-muted-foreground" />
+          <Check aria-label={t.watchedMark} className="size-3.5 text-muted-foreground" />
         ) : (
           <span className="size-3.5" aria-hidden />
         )}
@@ -117,17 +120,18 @@ export function WatchTextCardRow({
   active: boolean;
   onPlay: () => void;
 }) {
+  const t = useCopy(PLAYLISTS_COPY);
   return (
     <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={rowClass}>
       {active && <ActiveRowPill />}
       <span className="relative z-10 w-[3px] shrink-0 self-stretch bg-fill-3" aria-hidden />
       <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-1">
         <Type className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="truncate text-sm italic text-muted-foreground">{card.text || "Text card"}</span>
+        <span className="truncate text-sm italic text-muted-foreground">{card.text || t.textCard}</span>
       </span>
       {active && (
         <span className="relative z-10 flex shrink-0 items-center">
-          <Play aria-label="Showing" className="size-3.5 fill-current text-primary" />
+          <Play aria-label={t.showing} className="size-3.5 fill-current text-foreground" />
         </span>
       )}
     </div>

@@ -11,6 +11,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { submitFeedbackReport } from "@scoutable/shared/lib/feedback";
 import { createClient } from "@/lib/supabase/client";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 
 const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024;
 
@@ -27,11 +29,12 @@ export function ReportProblemDialog({ open, onOpenChange }: ReportProblemDialogP
   const [screenshot, setScreenshot] = useState<{ name: string; base64: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const t = useCopy(PROFILE_COPY);
 
   function handleFile(file: File | undefined) {
     if (!file) return setScreenshot(null);
     if (file.size > MAX_SCREENSHOT_BYTES) {
-      toast.error("Screenshot must be under 2 MB");
+      toast.error(t.screenshotTooBig);
       return;
     }
     const reader = new FileReader();
@@ -56,15 +59,15 @@ export function ReportProblemDialog({ open, onOpenChange }: ReportProblemDialogP
     });
     setSubmitting(false);
     if (result.ok) {
-      toast.success("Thanks. We got your feedback.");
+      toast.success(t.feedbackThanks);
       setDescription("");
       setScreenshot(null);
       onOpenChange(false);
     } else {
       toast.error(
         result.error === "too_many_reports"
-          ? "You've sent a few reports recently. Wait a little before sending another."
-          : "Couldn't send the report. Try again.",
+          ? t.feedbackTooMany
+          : t.feedbackFailed,
       );
     }
   }
@@ -73,21 +76,21 @@ export function ReportProblemDialog({ open, onOpenChange }: ReportProblemDialogP
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Send feedback</DialogTitle>
+          <DialogTitle>{t.feedbackTitle}</DialogTitle>
           <DialogDescription>
-            A bug, an idea, something confusing: tell us. The page you&apos;re on is attached automatically.
+            {t.feedbackBody}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
           <div className="grid gap-1.5">
-            <Label htmlFor="report-description">What happened?</Label>
+            <Label htmlFor="report-description">{t.feedbackLabel}</Label>
             <Textarea
               id="report-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={5}
               maxLength={4000}
-              placeholder="The playlist won't play past the second clip…"
+              placeholder={t.feedbackPlaceholder}
             />
           </div>
           <div className="flex items-center gap-3">
@@ -101,16 +104,16 @@ export function ReportProblemDialog({ open, onOpenChange }: ReportProblemDialogP
               tabIndex={-1}
               onChange={(e) => handleFile(e.target.files?.[0])}
             />
-            <Button type="button" variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
               <ImagePlus />
-              {screenshot ? "Change screenshot…" : "Attach screenshot…"}
+              {screenshot ? t.changeScreenshot : t.attachScreenshot}
             </Button>
             {screenshot ? (
               <span className="flex min-w-0 items-center gap-1 rounded-full bg-fill-2 py-0.5 pr-1 pl-2.5 text-callout">
                 <span className="truncate">{screenshot.name}</span>
                 <button
                   type="button"
-                  aria-label="Remove screenshot"
+                  aria-label={t.removeScreenshot}
                   onClick={() => {
                     setScreenshot(null);
                     if (fileRef.current) fileRef.current.value = "";
@@ -121,17 +124,17 @@ export function ReportProblemDialog({ open, onOpenChange }: ReportProblemDialogP
                 </button>
               </span>
             ) : (
-              <span className="text-callout text-muted-foreground">Optional, up to 2 MB</span>
+              <span className="text-callout text-muted-foreground">{t.screenshotOptional}</span>
             )}
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
-            Cancel
+          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={submitting}>
+            {t.cancel}
           </Button>
           <Button onClick={handleSubmit} disabled={!description.trim() || submitting}>
             {submitting && <Loader2 className="animate-spin" />}
-            Send feedback
+            {t.sendFeedbackButton}
           </Button>
         </DialogFooter>
       </DialogContent>

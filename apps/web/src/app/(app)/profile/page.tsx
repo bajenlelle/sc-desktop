@@ -3,41 +3,56 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
+import { motion } from "framer-motion";
 import posthog from "posthog-js";
 import { toast } from "sonner";
-import { ArrowUpRight, Building2, Laptop, Loader2, LogOut, MessageSquarePlus } from "lucide-react";
+import { ArrowUpRight, Laptop, Loader2, LogOut, MessageSquarePlus } from "lucide-react";
 import type { OrgContext } from "@scoutable/shared/types/org";
-import { orgPlanColors, orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
-import { activePass, formatKronor, purchaseLabel, seasonLabel } from "@scoutable/shared/lib/player-access";
+import type { Lang } from "@scoutable/shared/lib/lang";
+import { orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
+import { activePass, formatKronor, seasonLabel } from "@scoutable/shared/lib/player-access";
+import { getMyPlayer, type MyPlayer } from "@scoutable/shared/lib/my-player-db";
+import { fetchPlayerPhotos } from "@scoutable/shared/lib/player-photos";
+import { choiceFor } from "@scoutable/shared/lib/league-teams";
+import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 import { useAuth } from "@/components/auth-context";
 import { DeleteAccountDialog } from "@/components/delete-account-dialog";
 import { DevicesCard } from "@/components/devices-card";
 import { MarketingEmailToggle } from "@/components/marketing-email-toggle";
 import { MyTeamCard } from "@/components/my-team-card";
+import { PlayerAvatar } from "@/components/my-games/player-avatar";
 import { ReportProblemDialog } from "@/components/report-problem-dialog";
+import { TeamCrest } from "@/components/team-picker";
 import { ThemePicker } from "@/components/theme-picker";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { DESKTOP_APP_URL } from "@/components/shell/sidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { GroupFooter, GroupHeader, GroupedList, GroupRow } from "@/components/ui/group";
+import { GroupFooter, GroupedList, GroupRow } from "@/components/ui/group";
+import { SectionLabel } from "@/components/ui/hairline-list";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ProgressBar } from "@/components/ui/progress-bar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { createClient } from "@/lib/supabase/client";
 import { signOutAndLeave } from "@/lib/sign-out";
 import { getOrgContext, updateMyProfile, uploadAvatar, getSubscriptionStatus } from "@/lib/profile-db";
 import { trackEvent } from "@/lib/analytics";
 import { usePlayerAccess } from "@/lib/use-player-access";
-import { roleLabel } from "@/lib/roles";
+import { useMyTeam } from "@/lib/my-team";
+import { useCopy, useLang } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
+import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
-import { formatDate as formatLongDate } from "@/lib/format-date";
 
 // Query params must precede the fragment or the browser drops them.
 const PRICING_URL_BASE = "https://scoutable.se/pricing";
+
+/** Each language named in itself, so whoever reads the other one still finds theirs. */
+const LANG_OPTIONS: { value: Lang; label: string }[] = [
+  { value: "sv", label: "Svenska" },
+  { value: "en", label: "English" },
+];
 
 type SubStatus = {
   isActive: boolean;
@@ -46,21 +61,13 @@ type SubStatus = {
   currentPeriodEnd: string | null;
 };
 
-function formatDate(iso: string | null): string | null {
-  if (!iso) return null;
-  return formatLongDate(iso, "long");
-}
-
-function roleBadgeVariant(role: string, isPlatformAdmin: boolean): "default" | "secondary" | "outline" | "destructive" {
-  if (isPlatformAdmin) return "destructive";
-  if (role === "admin") return "default";
-  if (role === "coach") return "secondary";
-  return "outline";
-}
-
 export default function ProfilePage() {
-  const { user, activeOrgId, activeOrgRole, activeOrgPlan, activeOrgIsPersonal, expectPlanChange } = useAuth();
+  const { user, activeOrgId, activeOrgRole, activeOrgPlan, activeOrgIsPersonal, expectPlanChange, myOrgs } = useAuth();
   const { theme, setTheme } = useTheme();
+  const { lang, setLang } = useLang();
+  const t = useCopy(PROFILE_COPY);
+  const reduced = useReducedMotionSafe();
+  const { choices } = useMyTeam();
 
   const [ctx, setCtx] = useState<OrgContext | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,12 +76,16 @@ export default function ProfilePage() {
   const [importQuota, setImportQuota] = useState<ImportQuota | null>(null);
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [leaguePlayer, setLeaguePlayer] = useState<{ player: MyPlayer; photoKey: string | null } | null>(null);
   const { access: playerAccess } = usePlayerAccess();
 
   const [fullName, setFullName] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const formatDate = (iso: string | null): string | null =>
+    iso ? new Date(iso).toLocaleDateString(t.locale, { day: "numeric", month: "long", year: "numeric" }) : null;
 
   async function load() {
     setLoading(true);
@@ -110,7 +121,7 @@ export default function ProfilePage() {
         );
       }
     } catch {
-      toast.error("Failed to load profile");
+      toast.error(t.loadFailed);
     } finally {
       setLoading(false);
     }
@@ -128,10 +139,32 @@ export default function ProfilePage() {
     load();
   }, [user?.id, activeOrgId, activeOrgIsPersonal]);
 
+  // A player who has picked themself in the league's roster (Your games) is
+  // shown as the league shows them: their photo, name and shirt number.
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    const supabase = createClient();
+    getMyPlayer(supabase)
+      .then(async (player) => {
+        if (!player || cancelled) return;
+        const photos = await fetchPlayerPhotos(supabase, [player.personId]).catch(() => new Map<string, string>());
+        if (!cancelled) setLeaguePlayer({ player, photoKey: photos.get(player.personId) ?? null });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
   function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { toast.error("Avatar must be under 5 MB"); return; }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error(t.photoTooBig);
+      return;
+    }
     setAvatarFile(file);
     setAvatarPreview(URL.createObjectURL(file));
   }
@@ -142,7 +175,7 @@ export default function ProfilePage() {
       let avatarUrl: string | undefined;
       if (avatarFile) avatarUrl = await uploadAvatar(avatarFile);
       await updateMyProfile({ fullName, ...(avatarUrl ? { avatarUrl } : {}) });
-      toast.success("Profile saved");
+      toast.success(t.saved);
       setAvatarFile(null);
       await load();
     } catch (e) {
@@ -156,19 +189,21 @@ export default function ProfilePage() {
     if (!user?.email) return;
     const supabase = createClient();
     await supabase.auth.resetPasswordForEmail(user.email);
-    toast.success("Password reset email sent");
+    toast.success(t.resetSent);
   }
-
 
   async function handleManageSubscription() {
     setLoadingPortal(true);
     try {
       const res = await fetch("/api/billing-portal", { method: "POST" });
       const { url, error } = await res.json();
-      if (error) { toast.error(error); return; }
+      if (error) {
+        toast.error(error);
+        return;
+      }
       if (url) window.location.href = url;
     } catch {
-      toast.error("Failed to open billing portal");
+      toast.error(t.portalFailed);
     } finally {
       setLoadingPortal(false);
     }
@@ -207,7 +242,7 @@ export default function ProfilePage() {
   if (loading) {
     return (
       <Page width="narrow">
-        <Toolbar title="Profile" />
+        <Toolbar title={t.title} />
         <PageContent>
           <div className="flex h-64 items-center justify-center">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
@@ -220,19 +255,19 @@ export default function ProfilePage() {
   if (!ctx) {
     return (
       <Page width="narrow">
-        <Toolbar title="Profile" />
+        <Toolbar title={t.title} />
         <PageContent>
           <div className="flex flex-col items-center gap-3 py-16 text-center">
-            <p className="text-title-3">Couldn&apos;t load your profile</p>
+            <p className="text-title-3">{t.loadFailed}</p>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={() => {
                 setLoading(true);
                 void load();
               }}
             >
-              Try again
+              {t.tryAgain}
             </Button>
           </div>
         </PageContent>
@@ -244,19 +279,23 @@ export default function ProfilePage() {
   const displayRole = activeOrgRole ?? profile.role;
   const initials = (fullName || user?.email || "?").slice(0, 2).toUpperCase();
   const activeOrg = ctx.myOrgs.find((o) => o.orgId === activeOrgId) ?? null;
-  const activeOrgTeams = activeOrgId ? ctx.myTeams.filter((t) => t.orgId === activeOrgId) : [];
+  const activeOrgTeams = activeOrgId ? ctx.myTeams.filter((tm) => tm.orgId === activeOrgId) : [];
   // Managing a club is staff-only; players get the same row read-only.
   const canManageActiveOrg =
     !!activeOrg && !activeOrg.isPersonal && (activeOrg.role === "coach" || activeOrg.role === "admin");
   // Moving content only goes from the personal space into a club you staff.
   const canMoveToClub = ctx.myOrgs.some((o) => !o.isPersonal && (o.role === "coach" || o.role === "admin"));
 
-  const planColors = orgPlanColors(activeOrgPlan);
+  // The league team the player named in "Your team", club spaces first.
+  const myTeam =
+    sortOrgsClubFirst(myOrgs)
+      .map((o) => choiceFor(choices, o.orgId)?.team ?? null)
+      .find((team) => team !== null) ?? null;
+
   const planLabel = orgPlanLabel(activeOrgPlan);
   const isTrialing = sub?.status === "trialing";
   const isFreeOrRookie = activeOrgPlan === "free" || activeOrgPlan === "rookie";
   const periodDate = formatDate(sub?.currentPeriodEnd ?? null);
-  const planStatus = activeOrgIsPersonal ? (sub?.isActive ? (isTrialing ? "Trial" : "Active") : "Free") : "Active";
   // Usage only for personal spaces on limited plans (free / rookie); club
   // spaces have no limit and don't show the count.
   // Player passes (sales on): a Free personal space shows its games below
@@ -271,172 +310,155 @@ export default function ProfilePage() {
   const usageWarn =
     showUsage && !usageAtCap && usageRatio >= (importQuota!.window === "lifetime" ? 0.65 : 0.8);
 
+  // Plan and usage as one sentence.
+  const planSentence = activeOrgIsPersonal
+    ? [
+        isTrialing ? t.planTrial(planLabel) : t.planPersonal(planLabel),
+        periodDate ? (isTrialing ? t.trialEnds(periodDate) : t.renews(periodDate)) : null,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    : t.planClub(planLabel, activeOrg?.orgName ?? "");
+  const usageSentence = showUsage
+    ? importQuota!.window === "lifetime"
+      ? t.importsLifetime(importQuota!.remaining ?? 0, importQuota!.limit ?? 0)
+      : t.importsMonthly(importQuota!.remaining ?? 0, importQuota!.limit ?? 0)
+    : null;
+
+  const headerName = leaguePlayer?.player.name || fullName || user?.email?.split("@")[0] || "—";
+  const leagueNumber = leaguePlayer?.player.number ?? null;
+  const headerMeta = leaguePlayer
+    ? [myTeam?.name, myTeam?.leagueName, leagueNumber ? t.number(leagueNumber) : null]
+    : [
+        !activeOrgIsPersonal || profile.isPlatformAdmin ? t.role(displayRole, profile.isPlatformAdmin) : null,
+        activeOrg && !activeOrg.isPersonal ? activeOrg.orgName : null,
+      ];
+
+  const accountAvatar = (size: string, fallbackText: string) => (
+    <Avatar className={size}>
+      {avatarPreview && <AvatarImage src={avatarPreview} alt="" className="object-cover" />}
+      <AvatarFallback className={cn("bg-fill-2 font-semibold text-foreground", fallbackText)}>{initials}</AvatarFallback>
+    </Avatar>
+  );
+
   return (
     <Page width="narrow">
-      <Toolbar title="Profile" />
-      <PageContent className="space-y-7">
-        {/* ── Identity ── */}
-        <div className="flex items-center gap-4">
-          <button
-            type="button"
-            className="group relative size-16 shrink-0 rounded-full outline-none transition-transform duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Change photo"
-          >
-            <Avatar className="size-16">
-              {avatarPreview && <AvatarImage src={avatarPreview} alt="" className="object-cover" />}
-              <AvatarFallback className="bg-primary/15 text-lg font-semibold text-primary">{initials}</AvatarFallback>
-            </Avatar>
-            <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 text-callout font-medium text-white opacity-0 transition-[background-color,opacity] duration-150 group-hover:bg-black/30 group-hover:opacity-100">
-              Edit
-            </span>
-          </button>
-          <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFileChange} />
+      <Toolbar title={t.title} />
+      <PageContent className="space-y-8">
+        {/* ── Identity: the league's picture of the player when there is one ── */}
+        <motion.div
+          initial={reduced ? false : { opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={springs.gentle}
+          className="flex items-center gap-4"
+        >
+          {leaguePlayer ? (
+            <PlayerAvatar photoKey={leaguePlayer.photoKey} number={leagueNumber} name={leaguePlayer.player.name} size={88} />
+          ) : (
+            <button
+              type="button"
+              className="group relative size-20 shrink-0 rounded-full outline-none transition-transform duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              onClick={() => fileInputRef.current?.click()}
+              aria-label={t.changePhoto}
+            >
+              {accountAvatar("size-20", "text-xl")}
+              <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 text-callout font-medium text-white opacity-0 transition-[background-color,opacity] duration-150 group-hover:bg-black/30 group-hover:opacity-100">
+                {t.edit}
+              </span>
+            </button>
+          )}
           <div className="min-w-0">
-            <p className="truncate text-title-1 text-foreground">{fullName || user?.email?.split("@")[0] || "—"}</p>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-callout text-muted-foreground">
-              {(!activeOrgIsPersonal || profile.isPlatformAdmin) && (
-                <Badge variant={roleBadgeVariant(displayRole, profile.isPlatformAdmin)}>
-                  {roleLabel(displayRole, profile.isPlatformAdmin)}
-                </Badge>
-              )}
-              {activeOrg && !activeOrg.isPersonal && (
-                <span className="flex items-center gap-1">
-                  <Building2 className="size-3" />
-                  {activeOrg.orgName}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* ── Plan and usage ── */}
-        <section>
-          <GroupHeader title="Plan and usage" />
-          <GroupedList>
-            <GroupRow
-              label={
-                <span className="flex items-center gap-2">
-                  <span className={cn("size-2 shrink-0 rounded-full", planColors.dot)} />
-                  <span className="font-medium">{planLabel}</span>
-                  <span className={cn("rounded-full px-2 py-px text-caption", planColors.badge)}>{planStatus}</span>
-                </span>
-              }
-              description={
-                activeOrgIsPersonal
-                  ? periodDate
-                    ? `${isTrialing ? "Trial ends" : "Renews"} ${periodDate}`
-                    : undefined
-                  : "Managed by your club's admin"
-              }
-            />
-            {showUsage && (
-              <div className="px-4 py-3">
-                <div className="flex items-center justify-between gap-3 text-callout">
-                  <span className="text-muted-foreground">
-                    {importQuota!.window === "lifetime" ? "Free game imports" : "Game imports this month"}
-                  </span>
-                  <span className="flex items-center gap-3">
-                    {(usageWarn || usageAtCap) && (
-                      <button type="button" onClick={handleUpgrade} className="font-medium text-primary hover:underline">
-                        Upgrade for unlimited
-                      </button>
-                    )}
-                    <span
-                      className={cn(
-                        "nums",
-                        usageAtCap ? "font-medium text-destructive" : usageWarn ? "font-medium text-warning" : "text-foreground",
-                      )}
-                    >
-                      {importQuota!.remaining} of {importQuota!.limit} left
-                    </span>
-                  </span>
-                </div>
-                <ProgressBar
-                  percent={Math.min(100, usageRatio * 100)}
-                  className="mt-2"
-                  fillClassName={usageAtCap ? "bg-destructive" : usageWarn ? "bg-warning" : undefined}
-                />
-                <p className="mt-1.5 text-subheadline text-muted-foreground">
-                  {importQuota!.window === "lifetime"
-                    ? "Deleting games doesn't restore free imports. Re-importing the same game is always free."
-                    : "Resets on the 1st of every month."}
-                </p>
-              </div>
+            <h1 className="font-[family-name:var(--font-display)] text-[34px] leading-[0.95] font-extrabold tracking-[-0.01em] text-foreground [font-stretch:72%] [overflow-wrap:anywhere]">
+              {headerName}
+            </h1>
+            {headerMeta.some(Boolean) && (
+              <p className="mt-1.5 flex items-center gap-1.5 text-callout text-muted-foreground">
+                {leaguePlayer && myTeam && <TeamCrest team={myTeam} size={18} />}
+                <span className="min-w-0">{headerMeta.filter(Boolean).join(" · ")}</span>
+              </p>
             )}
+          </div>
+        </motion.div>
+        <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFileChange} />
+
+        {/* ── Plan and usage: one sentence, the upgrade a quiet row under it ── */}
+        <section>
+          <SectionLabel title={t.planHeader} />
+          <GroupedList>
+            <p className="px-4 py-3 text-sm text-foreground">
+              {planSentence}
+              {usageSentence && (
+                <>
+                  {" "}
+                  <span
+                    className={cn(
+                      "nums",
+                      usageAtCap ? "font-medium text-destructive" : usageWarn ? "font-medium text-warning" : undefined,
+                    )}
+                  >
+                    {usageSentence}
+                  </span>
+                </>
+              )}
+            </p>
             {activeOrgIsPersonal && sub?.isActive && (
               <GroupRow
-                label="Subscription"
-                description="Billing, invoices and plan changes"
-                trailing={
-                  <Button variant="outline" size="sm" onClick={handleManageSubscription} disabled={loadingPortal}>
-                    {loadingPortal ? <Loader2 className="animate-spin" /> : <ArrowUpRight />}
-                    {loadingPortal ? "Opening…" : "Manage…"}
-                  </Button>
-                }
+                label={loadingPortal ? t.opening : t.manageSubscription}
+                trailing={loadingPortal ? <Loader2 className="size-4 animate-spin" /> : <ArrowUpRight className="size-4" />}
+                onClick={() => void handleManageSubscription()}
+                disabled={loadingPortal}
               />
             )}
             {activeOrgIsPersonal && isFreeOrRookie && (
               <GroupRow
-                label="Upgrade to Pro"
-                description={playerMode ? "Unlimited games of any team" : "More imports and clean exports"}
-                trailing={
-                  <Button size="sm" onClick={handleUpgrade} disabled={loadingPortal}>
-                    <ArrowUpRight />
-                    Upgrade…
-                  </Button>
-                }
+                label={playerMode ? t.upgradePlayer : t.upgradeCoach}
+                trailing={<ArrowUpRight className="size-4" />}
+                onClick={handleUpgrade}
+                disabled={loadingPortal}
               />
             )}
           </GroupedList>
+          {showUsage && (
+            <GroupFooter>{importQuota!.window === "lifetime" ? t.lifetimeNote : t.monthlyNote}</GroupFooter>
+          )}
         </section>
 
         {playerMode && playerAccess && (
           <section>
-            <GroupHeader title="Your games" />
+            <SectionLabel title={t.gamesHeader} />
             <GroupedList>
               {pass && (
-                <GroupRow
-                  label={`Season pass ${seasonLabel(pass.seasonId)}`}
-                  description={`${pass.teamName} · ${pass.leagueName}`}
-                />
+                <GroupRow label={t.seasonPass(seasonLabel(pass.seasonId))} description={`${pass.teamName} · ${pass.leagueName}`} />
               )}
               <GroupRow
-                label="Free games"
-                trailing={
-                  <span className="nums">
-                    {playerAccess.trialLeft} of {playerAccess.trialGames} left
-                  </span>
-                }
+                label={t.freeGames}
+                trailing={<span className="nums">{t.leftOf(playerAccess.trialLeft, playerAccess.trialGames)}</span>}
               />
               {playerAccess.purchases.some((p) => p.kind === "single_game") && (
-                <GroupRow label="Bought games" trailing={<span className="nums">{playerAccess.singlesLeft} left</span>} />
+                <GroupRow label={t.boughtGames} trailing={<span className="nums">{t.left(playerAccess.singlesLeft)}</span>} />
               )}
               {playerAccess.purchases.map((p) => (
                 <GroupRow
                   key={p.id}
-                  label={purchaseLabel(p)}
+                  label={t.purchase(p.kind, p.quantity)}
                   description={[
                     formatDate(p.createdAt),
-                    p.source === "admin" ? "Added by Scoutable" : formatKronor(p.amountTotal),
-                    p.status === "refunded" ? "Refunded" : null,
+                    p.source === "admin" ? t.addedByScoutable : formatKronor(p.amountTotal),
+                    p.status === "refunded" ? t.refunded : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                   trailing={
                     p.receiptUrl ? (
-                      <a href={p.receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-primary hover:underline">
-                        Receipt
+                      <a href={p.receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">
+                        {t.receipt}
                       </a>
                     ) : undefined
                   }
                 />
               ))}
             </GroupedList>
-            <GroupFooter>
-              Buy a single game in the Scoutable desktop app when you import or export, or go Pro for every game.
-              Re-importing a game is always free.
-            </GroupFooter>
+            <GroupFooter>{t.gamesFooter}</GroupFooter>
           </section>
         )}
 
@@ -445,37 +467,37 @@ export default function ProfilePage() {
         {/* ── The active club, read-only for players ── */}
         {activeOrg && !activeOrg.isPersonal && (
           <section>
-            <GroupHeader title="Club" />
+            <SectionLabel title={t.clubHeader} />
             <GroupedList>
-              <GroupRow
-                label={activeOrg.orgName}
-                description={activeOrgTeams.length > 0 ? activeOrgTeams.map((t) => t.name).join(" · ") : undefined}
-                trailing={
-                  <>
-                    <span>{roleLabel(activeOrg.role)}</span>
-                    {activeOrg.isNtOrg && <span>NT</span>}
-                    {canManageActiveOrg && (
-                      <Button variant="outline" size="xs" asChild>
-                        <Link href="/organization">Manage…</Link>
-                      </Button>
-                    )}
-                  </>
-                }
-              />
+              <div className="flex items-center gap-3 px-4 py-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[15px] leading-snug font-semibold text-foreground [overflow-wrap:anywhere]">{activeOrg.orgName}</p>
+                  <p className="mt-0.5 text-callout text-muted-foreground">
+                    {[t.role(activeOrg.role), activeOrg.isNtOrg ? "NT" : null, ...activeOrgTeams.map((tm) => tm.name)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                </div>
+                {canManageActiveOrg && (
+                  <Button variant="ghost" size="sm" className="shrink-0" asChild>
+                    <Link href="/organization">{t.manage}</Link>
+                  </Button>
+                )}
+              </div>
             </GroupedList>
           </section>
         )}
 
         {canMoveToClub && (
           <section>
-            <GroupHeader title="Personal space" />
+            <SectionLabel title={t.personalSpaceHeader} />
             <GroupedList>
               <GroupRow
-                label="Move content to a club"
-                description="Move games and playlists from your personal space into a club"
+                label={t.moveToClub}
+                description={t.moveToClubBody}
                 trailing={
-                  <Button variant="outline" size="xs" asChild>
-                    <Link href="/profile/move-to-club">Choose content…</Link>
+                  <Button variant="ghost" size="sm" asChild>
+                    <Link href="/profile/move-to-club">{t.chooseContent}</Link>
                   </Button>
                 }
               />
@@ -483,46 +505,52 @@ export default function ProfilePage() {
           </section>
         )}
 
-        {/* ── Personal info ── */}
+        {/* ── About you ── */}
         <section>
-          <GroupHeader title="Personal info" />
+          <SectionLabel title={t.personalHeader} />
           <GroupedList>
             <div className="flex min-h-11 items-center gap-4 px-4 py-2">
-              <Label htmlFor="full-name" className="w-24 shrink-0 text-sm text-muted-foreground">
-                Full name
+              <Label htmlFor="full-name" className="w-20 shrink-0 text-sm text-muted-foreground">
+                {t.fullName}
               </Label>
               <Input
                 id="full-name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                placeholder="Your name"
+                placeholder={t.namePlaceholder}
                 className="h-8"
               />
             </div>
-            <GroupRow
-              label="Photo"
-              description="Tap your picture above to change it. Max 5 MB."
-              trailing={
-                <Button size="sm" onClick={handleSaveProfile} disabled={saving}>
-                  {saving && <Loader2 className="animate-spin" />}
-                  Save changes
-                </Button>
-              }
-            />
+            <div className="flex min-h-12 items-center gap-3 px-4 py-2">
+              {accountAvatar("size-9", "text-xs")}
+              <div className="min-w-0 flex-1">
+                <p className="text-sm text-foreground">{t.photo}</p>
+                <p className="text-callout text-muted-foreground">{t.photoHint}</p>
+              </div>
+              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => fileInputRef.current?.click()}>
+                {t.changePhotoButton}
+              </Button>
+            </div>
+            <div className="flex justify-end px-4 py-2.5">
+              <Button size="sm" onClick={handleSaveProfile} disabled={saving}>
+                {saving && <Loader2 className="animate-spin" />}
+                {t.save}
+              </Button>
+            </div>
           </GroupedList>
         </section>
 
         {/* ── Account ── */}
         <section>
-          <GroupHeader title="Account" />
+          <SectionLabel title={t.accountHeader} />
           <GroupedList>
-            <GroupRow label="Email" trailing={<span className="truncate">{user?.email ?? ""}</span>} />
+            <GroupRow label={t.email} trailing={<span className="truncate">{user?.email ?? ""}</span>} />
             <GroupRow
-              label="Password"
-              description="We'll email you a reset link"
+              label={t.password}
+              description={t.passwordHint}
               trailing={
-                <Button variant="outline" size="sm" onClick={handleChangePassword}>
-                  Change password…
+                <Button variant="ghost" size="sm" onClick={handleChangePassword}>
+                  {t.changePassword}
                 </Button>
               }
             />
@@ -530,44 +558,48 @@ export default function ProfilePage() {
           </GroupedList>
         </section>
 
-        {/* ── Appearance: follows the system unless Light or Dark is picked;
-               the choice (and the themes) follow the account to every app. ── */}
+        {/* ── Language and appearance: the language is this browser's (a
+               cookie); the theme follows the account to every app. ── */}
         <section>
-          <GroupHeader title="Appearance" />
+          <SectionLabel title={t.displayHeader} />
           <GroupedList>
+            <div className="flex min-h-11 items-center gap-4 px-4 py-2.5">
+              <span className="min-w-0 flex-1 text-sm text-foreground">{t.language}</span>
+              <SegmentedControl aria-label={t.language} value={lang} onValueChange={setLang} options={LANG_OPTIONS} />
+            </div>
             {/* Beside its label from sm; under it, full width, on a phone. */}
             <div className="flex min-h-11 flex-col gap-3 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4">
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="text-sm text-foreground">Appearance</span>
-                <span className="text-callout text-muted-foreground">Light, dark, or follow the system</span>
+                <span className="text-sm text-foreground">{t.appearance}</span>
+                <span className="text-callout text-muted-foreground">{t.appearanceHint}</span>
               </div>
               <SegmentedControl
-                aria-label="Appearance"
+                aria-label={t.appearance}
                 className="max-sm:w-full max-sm:[&>button]:flex-1"
                 value={(theme as "system" | "light" | "dark" | undefined) ?? "system"}
                 onValueChange={(v) => setTheme(v)}
                 options={[
-                  { value: "system", label: "System" },
-                  { value: "light", label: "Light" },
-                  { value: "dark", label: "Dark" },
+                  { value: "system", label: t.system },
+                  { value: "light", label: t.light },
+                  { value: "dark", label: t.dark },
                 ]}
               />
             </div>
             <div className="px-4 py-3">
-              <p className="mb-3 text-sm text-foreground">Theme</p>
+              <p className="mb-3 text-sm text-foreground">{t.theme}</p>
               <ThemePicker />
             </div>
           </GroupedList>
-          <GroupFooter>Picking a theme applies it right away. Your choice follows you to the desktop and mobile apps.</GroupFooter>
+          <GroupFooter>{t.themeFooter}</GroupFooter>
         </section>
 
         <DevicesCard />
 
         {/* ── Help: beside the sidebar these live in its account menu ── */}
         <section className="lg:hidden">
-          <GroupHeader title="Help" />
+          <SectionLabel title={t.helpHeader} />
           <GroupedList>
-            <GroupRow leading={<MessageSquarePlus />} label="Send feedback…" onClick={() => setFeedbackOpen(true)} chevron />
+            <GroupRow leading={<MessageSquarePlus />} label={t.sendFeedback} onClick={() => setFeedbackOpen(true)} chevron />
             <a
               href={DESKTOP_APP_URL}
               target="_blank"
@@ -575,7 +607,7 @@ export default function ProfilePage() {
               className="flex min-h-11 items-center gap-3 px-4 py-2 text-sm text-foreground outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
             >
               <Laptop className="size-4 shrink-0 text-muted-foreground" />
-              <span className="flex-1">Get the desktop app</span>
+              <span className="flex-1">{t.getDesktopApp}</span>
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground/60" />
             </a>
           </GroupedList>
@@ -586,24 +618,22 @@ export default function ProfilePage() {
           <GroupRow onClick={() => void signOutAndLeave()}>
             <LogOut className="size-4 shrink-0 text-muted-foreground" />
             {/* One string, not text plus an email node: see lib/sign-out.ts. */}
-            <span className="flex-1 text-sm text-foreground">
-              {user?.email ? `Sign out of ${user.email}` : "Sign out"}
-            </span>
+            <span className="flex-1 text-sm text-foreground">{user?.email ? t.signOutOf(user.email) : t.signOut}</span>
           </GroupRow>
         </GroupedList>
 
         <section>
-          <GroupHeader title="Delete account" />
+          <SectionLabel title={t.deleteHeader} />
           <GroupedList>
             <GroupRow
-              label="Delete account"
-              description="Permanently erase your account and everything in it."
+              label={t.deleteRow}
+              description={t.deleteRowBody}
               trailing={
                 <DeleteAccountDialog
                   email={user?.email ?? ""}
                   trigger={
-                    <Button variant="outline" size="sm" className="shrink-0 text-destructive hover:bg-destructive/10">
-                      Delete…
+                    <Button variant="ghost" size="sm" className="shrink-0 text-destructive hover:bg-destructive/10">
+                      {t.deleteButton}
                     </Button>
                   }
                 />

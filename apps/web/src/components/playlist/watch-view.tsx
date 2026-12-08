@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
-import { eventColors, eventLabel, formatGameClock, playerName } from "@scoutable/shared/lib/events";
+import { eventColors, formatGameClock, playerName } from "@scoutable/shared/lib/events";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import {
   NUDGE_FAR_SECONDS,
@@ -21,6 +21,8 @@ import { DrawingLayer } from "@/components/player/drawing-layer";
 import { useClipEffects } from "@/components/player/use-clip-effects";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
+import { useCopy } from "@/lib/i18n";
+import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import { useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { WatchClipRow, WatchTextCardRow } from "./ClipRow";
@@ -84,6 +86,7 @@ export function WatchView({
   const stageHandle = useRef<PlayerStageHandle | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const reduced = useReducedMotionSafe();
+  const t = useCopy(PLAYLISTS_COPY);
   const [speed, setSpeedState] = useState(readSpeed);
   const duration = useMediaDuration(video);
   const fullscreen = useStageFullscreen(stage);
@@ -333,7 +336,7 @@ export function WatchView({
                       className="dark flex items-center gap-2 rounded-full bg-black/55 px-5 py-2.5 text-sm font-medium text-white shadow-menu ring-1 ring-white/15 backdrop-blur-xl transition-[background-color,transform] duration-100 hover:bg-black/70 active:scale-[0.97] pointer-coarse:px-6 pointer-coarse:py-3"
                     >
                       <Play className="size-4 fill-current" />
-                      {progress.watched > 0 && progress.watched < progress.total ? "Resume" : "Play"}
+                      {progress.watched > 0 && progress.watched < progress.total ? t.resume : t.play}
                     </button>
                   </div>
                 )}
@@ -345,13 +348,13 @@ export function WatchView({
             <div className="hidden flex-col gap-2 px-1 @min-[860px]/watch:flex">
               <div className="flex min-w-0 items-center gap-2">
                 <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-callout font-medium", activeColors.badge)}>
-                  {eventLabel(activeClip.event)}
+                  {t.eventLabel(activeClip.event)}
                 </span>
-                <span className="truncate text-title-3">{playerName(activeClip.event)}</span>
+                <span className="truncate font-[family-name:var(--font-display)] text-[26px] leading-tight font-bold [font-stretch:80%]">{playerName(activeClip.event)}</span>
               </div>
               <p className="text-callout text-muted-foreground nums">
                 {[
-                  `Q${activeClip.event.period}`,
+                  t.period(activeClip.event.period),
                   formatGameClock(activeClip.event.gameClockTime),
                   activeClip.event.eventTeam?.teamName,
                   matchTitleFor(activeClip.matchId),
@@ -366,12 +369,12 @@ export function WatchView({
         {/* The list */}
         <div className="flex flex-col @min-[860px]/watch:w-[340px] @min-[860px]/watch:shrink-0">
           <div className="flex items-center gap-3 px-4 pt-4 pb-2 sm:px-6 @min-[860px]/watch:px-3 @min-[860px]/watch:pt-0">
-            <span className="text-headline">Clips</span>
+            <span className="text-subheadline font-semibold text-muted-foreground">{t.clips}</span>
             {progress.total > 0 && (
               <>
-                <ProgressBar percent={pct} className="h-1 flex-1" />
+                <ProgressBar percent={pct} className="h-1 flex-1" fillClassName="bg-foreground/60" />
                 <span className="shrink-0 text-subheadline text-muted-foreground nums">
-                  {progress.watched} of {progress.total} watched
+                  {t.watchedOf(progress.watched, progress.total)}
                 </span>
               </>
             )}

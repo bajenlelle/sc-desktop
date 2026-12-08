@@ -25,10 +25,12 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { signOutAndLeave } from "@/lib/sign-out";
 import { trackEvent } from "@/lib/analytics";
-import { APP_ICON, lastActive } from "@/lib/devices-ui";
+import { APP_ICON } from "@/lib/devices-ui";
 import { useAuth } from "@/components/auth-context";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 import { listMyDevices, removeDevice, type UserDevice } from "@scoutable/shared/lib/devices-db";
-import { appKindLabel, partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
+import { partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
 
 export function DeviceGate({ children }: { children: React.ReactNode }) {
   const { deviceBlocked } = useAuth();
@@ -52,6 +54,7 @@ function GateScreen({ onRemoved }: { onRemoved: () => void }) {
   const [confirmTarget, setConfirmTarget] = useState<UserDevice | null>(null);
   const [removing, setRemoving] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const t = useCopy(PROFILE_COPY);
 
   useEffect(() => {
     listMyDevices(createClient())
@@ -81,7 +84,7 @@ function GateScreen({ onRemoved }: { onRemoved: () => void }) {
       // A slot just freed up — retry immediately; on ok the gate unmounts.
       await retryDeviceGate();
     } catch {
-      toast.error("Couldn't remove the device. Try again.");
+      toast.error(t.removeFailed);
     } finally {
       setRemoving(false);
     }
@@ -97,20 +100,16 @@ function GateScreen({ onRemoved }: { onRemoved: () => void }) {
       <StatusScreen
         className="min-h-[calc(100dvh-var(--tab-bar-height))] pt-[calc(var(--safe-top)+3rem)]"
         icon={<Lock />}
-        title="Device limit reached"
-        body={
-          active.length > 0
-            ? `Your account is signed in on ${active.length} ${active.length === 1 ? "browser or device" : "browsers and devices"}. Remove one you no longer use to continue in this browser.`
-            : "Your account has reached its device limit. Remove a device you no longer use to continue in this browser."
-        }
+        title={t.gateTitle}
+        body={active.length > 0 ? t.gateBody(active.length) : t.gateBodyNone}
         actions={
           <>
             <Button variant="outline" onClick={handleRetry} disabled={retrying}>
               {retrying && <Loader2 className="animate-spin" />}
-              Try again
+              {t.tryAgain}
             </Button>
             <Button variant="ghost" onClick={handleSignOut}>
-              Sign out
+              {t.signOut}
             </Button>
           </>
         }
@@ -128,13 +127,13 @@ function GateScreen({ onRemoved }: { onRemoved: () => void }) {
                   <div key={d.deviceId} className="flex min-h-12 items-center gap-3 px-4 py-2">
                     <Icon className="size-4 shrink-0 text-muted-foreground" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm">{d.deviceName ?? d.platform ?? "Unknown device"}</p>
+                      <p className="truncate text-sm">{d.deviceName ?? d.platform ?? t.unknownDevice}</p>
                       <p className="text-callout text-muted-foreground">
-                        {appKindLabel(d.app)} · Last active {lastActive(d.lastSeen)}
+                        {t.lastActiveLine(t.appKind(d.app), t.lastActive(d.lastSeen))}
                       </p>
                     </div>
-                    <Button variant="outline" size="xs" onClick={() => setConfirmTarget(d)} disabled={removing}>
-                      Remove…
+                    <Button variant="ghost" size="xs" onClick={() => setConfirmTarget(d)} disabled={removing}>
+                      {t.remove}
                     </Button>
                   </div>
                 );
@@ -147,16 +146,14 @@ function GateScreen({ onRemoved }: { onRemoved: () => void }) {
       <Dialog open={confirmTarget !== null} onOpenChange={(open) => !open && setConfirmTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Remove this device?</DialogTitle>
+            <DialogTitle>{t.removeTitle}</DialogTitle>
             <DialogDescription>
-              {confirmTarget
-                ? `${confirmTarget.deviceName ?? confirmTarget.platform ?? "This device"} will lose access the next time it opens Scoutable.`
-                : null}
+              {confirmTarget ? t.removeBody(confirmTarget.deviceName ?? confirmTarget.platform ?? null) : null}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setConfirmTarget(null)} disabled={removing}>
-              Cancel
+            <Button variant="ghost" onClick={() => setConfirmTarget(null)} disabled={removing}>
+              {t.cancel}
             </Button>
             <Button
               variant="destructive"
@@ -164,7 +161,7 @@ function GateScreen({ onRemoved }: { onRemoved: () => void }) {
               disabled={removing}
             >
               {removing && <Loader2 className="animate-spin" />}
-              Remove device
+              {t.removeDevice}
             </Button>
           </DialogFooter>
         </DialogContent>

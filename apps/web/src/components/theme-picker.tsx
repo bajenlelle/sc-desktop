@@ -15,13 +15,18 @@ import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { COLOR_THEMES, type ColorTheme } from "@scoutable/shared/lib/themes";
 import { useColorTheme } from "@/components/color-theme-provider";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 
 function ThemeRow({
+  id,
   heading,
   themes,
   activeThemeId,
   onSelect,
 }: {
+  /** Stable id for the heading, whatever the language. */
+  id: string;
   heading: string;
   themes: ColorTheme[];
   activeThemeId: string;
@@ -29,7 +34,7 @@ function ThemeRow({
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const buttonsRef = useRef(new Map<string, HTMLButtonElement>());
-  const headingId = `theme-row-${heading.toLowerCase()}`;
+  const headingId = `theme-row-${id}`;
 
   // Roving tabindex: the row's single tab stop is the last-focused card,
   // else the active theme (if it lives in this row), else the first card.
@@ -101,7 +106,7 @@ function ThemeRow({
               </div>
               <div className="flex items-center justify-between gap-1 border-t border-separator px-2 py-1.5">
                 <span className="truncate text-callout text-foreground">{theme.label}</span>
-                {active && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+                {active && <Check className="size-3.5 shrink-0 text-foreground" aria-hidden />}
               </div>
             </button>
           );
@@ -113,16 +118,19 @@ function ThemeRow({
 
 export function ThemePicker() {
   const { activeThemeId, setColorTheme } = useColorTheme();
+  const t = useCopy(PROFILE_COPY);
   return (
     <div className="space-y-3">
       <ThemeRow
-        heading="Dark"
+        id="dark"
+        heading={t.darkThemes}
         themes={COLOR_THEMES.filter((t) => t.mode === "dark")}
         activeThemeId={activeThemeId}
         onSelect={setColorTheme}
       />
       <ThemeRow
-        heading="Light"
+        id="light"
+        heading={t.lightThemes}
         themes={COLOR_THEMES.filter((t) => t.mode === "light")}
         activeThemeId={activeThemeId}
         onSelect={setColorTheme}
