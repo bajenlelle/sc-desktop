@@ -308,8 +308,10 @@ export function SharedByMe({
 
   const withIssues = rows.filter((r) => r.uploadingCount > 0).length;
 
-  const hero = visibleRows.length > 0 && statusFilter === "all" && teamFilter === "all" && !query ? visibleRows[0] : null;
-  const listRows = hero ? visibleRows.slice(1) : visibleRows;
+  // The hero is always the latest share, whatever the filters say: filters
+  // narrow the list under it, so the chips never jump when one is picked.
+  const hero = visibleDashboardRows(rows, "all", "recent")[0] ?? null;
+  const listRows = hero ? visibleRows.filter((r) => r.playlist.id !== hero.playlist.id) : visibleRows;
   const chip = (on: boolean) =>
     cn(
       "h-8 shrink-0 rounded-full px-3.5 text-[14px] font-medium outline-none transition-[background-color,color,transform] duration-100 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-selection",
