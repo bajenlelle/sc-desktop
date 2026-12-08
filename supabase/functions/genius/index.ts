@@ -24,6 +24,10 @@
 //                                                    catalogue from every
 //                                                    catalogued season,
 //                                                    platform-admin only
+//   { action: "player_games", personId }           → one player's current-season
+//                                                    games and box-score lines
+//                                                    (hosted pages, no Warehouse
+//                                                    quota), any signed-in user
 //   { action: "sync_rosters", competitionId? }     → league players + photos
 //                                                    (one competition, or every
 //                                                    current season), platform-
@@ -43,7 +47,14 @@ import {
   type PersonRow,
 } from "../../../packages/shared/lib/genius-roster.ts";
 import { seasonPayload } from "../../../packages/shared/lib/season-payload.ts";
-import { hostedPlayerStatsUrl, parseHostedPlayerStats, type HostedSeasonPlayer } from "../../../packages/shared/lib/hosted-stats.ts";
+import {
+  hostedBoxScoreUrl,
+  hostedPlayerStatsUrl,
+  parseHostedBoxScore,
+  parseHostedPlayerStats,
+  type HostedSeasonPlayer,
+} from "../../../packages/shared/lib/hosted-stats.ts";
+import { leagueRanks } from "../../../packages/shared/lib/player-ranks.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -68,6 +79,10 @@ const PAGE_LIMIT = 500; // Warehouse max per page
 const PLAYER_STATS_TTL_MS = 6 * 60 * 60 * 1000;
 const PLAYER_STATS_MAX_BYTES = 3_000_000;
 const PLAYER_STATS_TIMEOUT_MS = 25_000;
+// A game's public box score: fetched once the game is COMPLETE, then kept.
+const BOX_SCORE_TIMEOUT_MS = 10_000;
+const BOX_SCORE_MAX_BYTES = 1_500_000;
+const BOX_SCORE_CONCURRENCY = 6;
 
 // The league catalogue, and the single source of what this function will
 // fetch. Clients read it through the `leagues` action instead of bundling
@@ -148,7 +163,7 @@ const COMPETITIONS = new Set<number>(
 );
 
 /** Actions that address no single competition, so they skip the id guard. */
-const COMPETITION_FREE_ACTIONS = new Set(["competitions", "leagues", "sync_teams", "sync_rosters"]);
+const COMPETITION_FREE_ACTIONS = new Set(["competitions", "leagues", "sync_teams", "sync_rosters", "player_games"]);
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -448,6 +463,61 @@ async function loadPlayerStats(admin: SupabaseClient, competitionId: number): Pr
     console.error("[genius] player stats refresh failed, serving stale:", e instanceof Error ? e.message : String(e));
     return cached.players as Record<string, HostedSeasonPlayer>;
   }
+}
+
+/** One player's line in a box score, as cached and returned by player_games. */
+type BoxEntry = { teamId: string | null; number: string | null; line: Json };
+
+/**
+ * Finished games' box scores (every player of both teams) from
+ * genius_box_score_cache, fetching the public page for the ones not cached
+ * yet. A game whose page fails is left out, so the caller shows its line as
+ * unknown and the next visit tries again.
+ */
+async function loadBoxScores(
+  admin: SupabaseClient,
+  competitionId: number,
+  matchIds: number[],
+): Promise<Map<number, Record<string, BoxEntry>>> {
+  const out = new Map<number, Record<string, BoxEntry>>();
+  if (matchIds.length === 0) return out;
+  const { data: cached, error } = await admin
+    .from("genius_box_score_cache")
+    .select("match_id, players")
+    .in("match_id", matchIds);
+  if (error) throw new Error(`box score cache read failed: ${error.message}`);
+  for (const row of cached ?? []) out.set(Number(row.match_id), row.players as Record<string, BoxEntry>);
+
+  const missing = matchIds.filter((id) => !out.has(id));
+  for (let i = 0; i < missing.length; i += BOX_SCORE_CONCURRENCY) {
+    await Promise.all(
+      missing.slice(i, i + BOX_SCORE_CONCURRENCY).map(async (matchId) => {
+        try {
+          const res = await fetch(hostedBoxScoreUrl(competitionId, matchId), {
+            signal: AbortSignal.timeout(BOX_SCORE_TIMEOUT_MS),
+          });
+          if (!res.ok) throw new Error(`hosted box score ${res.status}`);
+          const html = await res.text();
+          if (html.length > BOX_SCORE_MAX_BYTES) throw new Error("hosted box score too large");
+          const players: Record<string, BoxEntry> = {};
+          for (const team of parseHostedBoxScore(html)) {
+            for (const p of team.players) {
+              if (p.personId) players[p.personId] = { teamId: team.teamId, number: p.number, line: p.line };
+            }
+          }
+          out.set(matchId, players);
+          const { error: upsertError } = await admin.from("genius_box_score_cache").upsert(
+            { match_id: matchId, competition_id: competitionId, players, fetched_at: new Date().toISOString() },
+            { onConflict: "match_id" },
+          );
+          if (upsertError) console.error("[genius] box score cache upsert failed:", upsertError.message);
+        } catch (e) {
+          console.error(`[genius] box score ${matchId} failed:`, e instanceof Error ? e.message : String(e));
+        }
+      }),
+    );
+  }
+  return out;
 }
 
 /** Each competitor once, in the shape sync_league_teams takes. */
@@ -883,6 +953,71 @@ Deno.serve(async (req) => {
       if (!/^[0-9]{1,12}$/.test(personId)) return err(400, "invalid_person");
       const players = await loadPlayerStats(admin, competitionId);
       return ok({ player: players[personId] ?? null });
+    }
+
+    // A player's own season (the web's "Your games"): the current season's
+    // finished games of every team the player is listed on, each with only
+    // that player's box-score line. Any signed-in user; the competitions come
+    // from the catalogue, so nothing outside it is ever fetched. Costs no
+    // Warehouse quota beyond the fixtures' usual 6 h refresh.
+    if (payload.action === "player_games") {
+      const personId = String(payload.personId ?? "");
+      if (!/^[0-9]{1,12}$/.test(personId)) return err(400, "invalid_person");
+      const { data: stints, error: stintError } = await admin
+        .from("league_player_teams")
+        .select("source_team_id, league_id, season_id, shirt_number")
+        .eq("source", "genius")
+        .eq("source_person_id", personId);
+      if (stintError) throw new Error(`league_player_teams read failed: ${stintError.message}`);
+
+      const seasons: Json[] = [];
+      const lines: Record<string, BoxEntry | null> = {};
+      for (const league of CATALOG) {
+        const current = league.seasons[0];
+        const teamIds = (stints ?? [])
+          .filter((s) => s.league_id === league.id && s.season_id === current.id)
+          .map((s) => String(s.source_team_id));
+        if (teamIds.length === 0) continue;
+        const { fixtures } = await loadFixtures(admin, current.competitionId);
+        const played = fixtures.filter(
+          (m) =>
+            m.matchStatus === "COMPLETE" &&
+            (m.competitors ?? []).some((c: Json) => teamIds.includes(String(c.teamId))),
+        );
+        const boxes = await loadBoxScores(admin, current.competitionId, played.map((m) => Number(m.matchId)));
+        // null = the box score is there and the player isn't in it; no key =
+        // the page couldn't be read this time (shown as unknown).
+        for (const m of played) {
+          const box = boxes.get(Number(m.matchId));
+          if (box) lines[String(m.matchId)] = box[personId] ?? null;
+        }
+        // Where the player stands in the league, from the cached season page
+        // (no Warehouse quota). A failed read only drops the ranks.
+        let ranks: Json = {};
+        let season: Json | null = null;
+        try {
+          const players = await loadPlayerStats(admin, current.competitionId);
+          ranks = leagueRanks(Object.values(players), personId);
+          const mine = players[personId];
+          if (mine) {
+            const l = mine.line;
+            season = { gp: l.gp, gs: l.gs, mpg: l.mpg, ppg: l.ppg, rpg: l.rpg, apg: l.apg, spg: l.spg, bpg: l.bpg };
+          }
+        } catch (e) {
+          console.error("[genius] player ranks failed:", e instanceof Error ? e.message : String(e));
+        }
+        seasons.push({
+          leagueId: league.id,
+          leagueName: league.name,
+          seasonId: current.id,
+          competitionId: current.competitionId,
+          teamIds,
+          fixtures: played.map(trimFixture),
+          ranks,
+          season,
+        });
+      }
+      return ok({ seasons, lines });
     }
 
     if (payload.action === "match") {

@@ -37,6 +37,14 @@ describe("sidebarDestinations", () => {
     expect(labels({ ...base, activeOrgIsPersonal: true, activeOrgRole: "admin" })).toEqual(["Get started"]);
   });
 
+  it("sends a player's personal space to their own games", () => {
+    expect(sidebarDestinations({ ...base, activeOrgIsPersonal: true, activeOrgRole: "admin", declaredRole: "player" })).toEqual([
+      { id: "my-games", href: "/my-games", label: "Your games" },
+    ]);
+    expect(labels({ ...base, activeOrgIsPersonal: true, activeOrgRole: "admin", declaredRole: "coach" })).toEqual(["Get started"]);
+    expect(labels({ ...base, activeOrgRole: "player", declaredRole: "player" })).toEqual(["My playlists"]);
+  });
+
   it("adds Admin last for platform admins", () => {
     expect(labels({ ...base, isPlatformAdmin: true })).toEqual(["Shared playlists", "Club", "Admin"]);
     expect(labels({ ...base, activeOrgIsPersonal: true, isPlatformAdmin: true })).toEqual(["Get started", "Admin"]);

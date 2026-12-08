@@ -8,7 +8,8 @@
  * - Everyone else navigates the active space. A club space has its playlists
  *   (staff see them as "Shared playlists", the ones they share) and, for
  *   staff, the club itself; web is where clubs are managed. A personal space
- *   has no playlists to watch on web, so its home is the get-started page.
+ *   has no playlists to watch on web: a player's home there is their own
+ *   league games ("Your games"), anyone else's the get-started page.
  * - Platform admins also get Admin.
  * - Tabs add Profile, which the sidebar keeps in its account menu.
  */
@@ -19,6 +20,7 @@ export type DestinationId =
   | 'shared-playlists'
   | 'highlights'
   | 'get-started'
+  | 'my-games'
   | 'club'
   | 'admin'
   | 'profile';
@@ -37,6 +39,8 @@ export interface NavUser {
   activeOrgIsPersonal: boolean;
   activeOrgRole: OrgMembership['role'] | null;
   isPlatformAdmin: boolean;
+  /** What they said they are at signup (profiles.declared_role); null when not asked. */
+  declaredRole?: 'coach' | 'player' | null;
 }
 
 const PROFILE: Destination = { id: 'profile', href: '/profile', label: 'Profile' };
@@ -52,7 +56,11 @@ export function sidebarDestinations(user: NavUser): Destination[] {
   }
   if (!user.hasSpace) return admin;
   if (user.activeOrgIsPersonal) {
-    return [{ id: 'get-started', href: '/get-started', label: 'Get started' }, ...admin];
+    const home: Destination =
+      user.declaredRole === 'player'
+        ? { id: 'my-games', href: '/my-games', label: 'Your games' }
+        : { id: 'get-started', href: '/get-started', label: 'Get started' };
+    return [home, ...admin];
   }
   const staff = user.activeOrgRole === 'coach' || user.activeOrgRole === 'admin';
   return [
