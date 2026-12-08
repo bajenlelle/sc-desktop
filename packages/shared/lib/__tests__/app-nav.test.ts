@@ -13,12 +13,12 @@ const labels = (user: NavUser) => sidebarDestinations(user).map((d) => d.label);
 const tabs = (user: NavUser) => tabDestinations(user).map((d) => d.label);
 
 describe("sidebarDestinations", () => {
-  it("gives player-only users their playlists and highlights, whatever space is active", () => {
+  it("gives player-only users their playlists and their games, whatever space is active", () => {
     const player = { ...base, isPlayerOnly: true, activeOrgRole: "player" as const };
-    expect(labels(player)).toEqual(["My playlists", "My highlights"]);
+    expect(labels(player)).toEqual(["My playlists", "Your games"]);
     expect(labels({ ...player, activeOrgIsPersonal: true, activeOrgRole: "admin" })).toEqual([
       "My playlists",
-      "My highlights",
+      "Your games",
     ]);
   });
 
@@ -50,7 +50,7 @@ describe("sidebarDestinations", () => {
     expect(labels({ ...base, activeOrgIsPersonal: true, isPlatformAdmin: true })).toEqual(["Get started", "Admin"]);
     expect(labels({ ...base, isPlayerOnly: true, isPlatformAdmin: true })).toEqual([
       "My playlists",
-      "My highlights",
+      "Your games",
       "Admin",
     ]);
   });
@@ -63,13 +63,13 @@ describe("sidebarDestinations", () => {
   it("links each destination to its page", () => {
     const all = sidebarDestinations({ ...base, isPlatformAdmin: true });
     expect(all.map((d) => d.href)).toEqual(["/my-playlists", "/organization", "/admin"]);
-    expect(sidebarDestinations({ ...base, isPlayerOnly: true })[1].href).toBe("/my-highlights");
+    expect(sidebarDestinations({ ...base, isPlayerOnly: true })[1].href).toBe("/my-games");
   });
 });
 
 describe("tabDestinations", () => {
   it("ends with Profile for every user", () => {
-    expect(tabs({ ...base, isPlayerOnly: true })).toEqual(["My playlists", "My highlights", "Profile"]);
+    expect(tabs({ ...base, isPlayerOnly: true })).toEqual(["My playlists", "Your games", "Profile"]);
     expect(tabs(base)).toEqual(["Shared playlists", "Club", "Profile"]);
     expect(tabs({ ...base, isPlatformAdmin: true })).toEqual(["Shared playlists", "Club", "Admin", "Profile"]);
     expect(tabs({ ...base, hasSpace: false, activeOrgRole: null })).toEqual(["Profile"]);

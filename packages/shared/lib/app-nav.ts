@@ -3,8 +3,8 @@
  * screens and the tab bar's tabs on narrow ones. Pure, so the rules can be
  * tested for every kind of user; icons and links stay in the app.
  *
- * - Player-only users navigate by content: their playlists and their
- *   highlights, whichever space is active.
+ * - Player-only users navigate by content: their club's playlists and their
+ *   own games (the league season and Story cards), whichever space is active.
  * - Everyone else navigates the active space. A club space has its playlists
  *   (staff see them as "Shared playlists", the ones they share) and, for
  *   staff, the club itself; web is where clubs are managed. A personal space
@@ -50,7 +50,7 @@ export function sidebarDestinations(user: NavUser): Destination[] {
   if (user.isPlayerOnly) {
     return [
       { id: 'playlists', href: '/my-playlists', label: 'My playlists' },
-      { id: 'highlights', href: '/my-highlights', label: 'My highlights' },
+      { id: 'my-games', href: '/my-games', label: 'Your games' },
       ...admin,
     ];
   }

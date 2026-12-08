@@ -1,17 +1,17 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useLang } from "@/lib/i18n";
+import type { Lang } from "@scoutable/shared/lib/lang";
 import type { LineStat } from "@scoutable/shared/lib/player-games";
 import type { RankedStat, RankLabel } from "@scoutable/shared/lib/player-ranks";
 
 /**
  * Copy for the players' "Who are you?" and "Your games" screens, the only web
  * screens in two languages: the players are Swedish teenagers, while the rest
- * of the app is English. Swedish unless the device's first language is English,
- * since the leagues are Swedish and the landing page's language (signup_lang)
- * says nothing about the reader. A footer switch overrides it per browser.
+ * of the app is English. The language itself is the app's (lib/i18n): Swedish
+ * unless the reader's first language is English or they chose otherwise.
  */
-export type PlayerLang = "sv" | "en";
+export type PlayerLang = Lang;
 
 /** A game's minutes and made/attempted splits ("8/14"), null where the box score has none. */
 export interface Shooting {
@@ -21,7 +21,6 @@ export interface Shooting {
   ft: string | null;
 }
 
-const COOKIE = "sc_player_lang";
 
 /** 1:a, 2:a, 3:e … 21:a, 22:a; 11:e and 12:e. */
 function svOrdinal(n: number): string {
@@ -267,40 +266,8 @@ export const PLAYER_COPY: Record<PlayerLang, PlayerCopy> = { sv, en };
 /** The landing page that an "Ask your coach" message links to. */
 export const ASK_COACH_URL = "https://scoutable.se/players?utm_source=player&utm_campaign=ask_coach";
 
-function readCookie(): PlayerLang | null {
-  try {
-    const m = document.cookie.match(/(?:^|;\s*)sc_player_lang=(sv|en)/);
-    return m ? (m[1] as PlayerLang) : null;
-  } catch {
-    return null;
-  }
-}
-
-function deviceLang(): PlayerLang {
-  const first = (navigator.languages?.[0] ?? navigator.language ?? "").toLowerCase();
-  return first.startsWith("en") ? "en" : "sv";
-}
-
-const listeners = new Set<() => void>();
-const subscribe = (fn: () => void) => {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-};
-/** This tab's choice, so the switch works even where cookies are blocked. */
-let chosen: PlayerLang | null = null;
-const snapshot = (): PlayerLang => chosen ?? readCookie() ?? deviceLang();
-
-/** The reader's language for the player screens, and a setter for the footer switch. */
+/** The reader's language and the player screens' copy (the app-wide language, lib/i18n). */
 export function usePlayerLang(): { lang: PlayerLang; t: PlayerCopy; setLang: (l: PlayerLang) => void } {
-  const lang = useSyncExternalStore(subscribe, snapshot, () => "sv" as PlayerLang);
-  const setLang = useCallback((l: PlayerLang) => {
-    chosen = l;
-    try {
-      document.cookie = `${COOKIE}=${l}; path=/; max-age=31536000; samesite=lax`;
-    } catch {
-      // A blocked cookie only means the choice isn't remembered.
-    }
-    listeners.forEach((fn) => fn());
-  }, []);
+  const { lang, setLang } = useLang();
   return { lang, t: PLAYER_COPY[lang], setLang };
 }

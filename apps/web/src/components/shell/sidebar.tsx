@@ -9,6 +9,8 @@ import { LogoMark, Wordmark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { DESTINATION_ICON, useNavUser } from "./nav";
+import { useCopy } from "@/lib/i18n";
+import { NAV_COPY } from "@/lib/i18n/messages/nav";
 import { SpaceSwitcher } from "./space-switcher";
 
 export const DESKTOP_APP_URL = "https://scoutable.se/en/download";
@@ -71,6 +73,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const { user, activeOrg, isPlayerOnly } = useAuth();
   const navUser = useNavUser();
+  const nav = useCopy(NAV_COPY);
   const destinations = navUser ? sidebarDestinations(navUser) : [];
   const active = activeDestination(pathname, destinations);
 
@@ -91,9 +94,9 @@ export function Sidebar() {
       )}
 
       {destinations.length > 0 && (
-        <nav aria-label="Main" className="mt-3 flex flex-col gap-0.5 px-2">
+        <nav aria-label={nav.main} className="mt-3 flex flex-col gap-0.5 px-2">
           {destinations.map((d) => (
-            <NavItem key={d.id} href={d.href} icon={DESTINATION_ICON[d.id]} label={d.label} active={active === d.id} />
+            <NavItem key={d.id} href={d.href} icon={DESTINATION_ICON[d.id]} label={nav.destination[d.id]} active={active === d.id} />
           ))}
         </nav>
       )}

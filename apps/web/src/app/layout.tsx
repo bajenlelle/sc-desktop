@@ -3,6 +3,9 @@ import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ColorThemeProvider } from "@/components/color-theme-provider";
 import PostHogProvider from "@/components/posthog-provider";
+import { LangProvider } from "@/lib/i18n";
+import { getLang } from "@/lib/i18n/server";
+import { displayFont } from "@/lib/display-font";
 import "./globals.css";
 
 // Anti-flash: apply the stored color theme before first paint (next-themes'
@@ -71,20 +74,23 @@ function ThemedToaster() {
   );
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const lang = await getLang();
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={lang} className={displayFont.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
       </head>
       <body className="antialiased">
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
           <ColorThemeProvider>
-            <PostHogProvider>{children}</PostHogProvider>
+            <LangProvider initial={lang}>
+              <PostHogProvider>{children}</PostHogProvider>
+            </LangProvider>
             <ThemedToaster />
           </ColorThemeProvider>
         </ThemeProvider>

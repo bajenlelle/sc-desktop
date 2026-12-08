@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import { activeDestination, tabDestinations } from "@scoutable/shared/lib/app-nav";
 import { cn } from "@/lib/utils";
 import { DESTINATION_ICON, useNavUser } from "./nav";
+import { useCopy } from "@/lib/i18n";
+import { NAV_COPY } from "@/lib/i18n/messages/nav";
 
 /**
  * iOS's tab bar, under the sidebar's breakpoint: the same destinations plus
@@ -16,13 +18,14 @@ import { DESTINATION_ICON, useNavUser } from "./nav";
 export function TabBar() {
   const pathname = usePathname();
   const navUser = useNavUser();
+  const nav = useCopy(NAV_COPY);
   const tabs = navUser ? tabDestinations(navUser) : [];
   const active = activeDestination(pathname, tabs);
 
   return (
     <nav
       id="tab-bar"
-      aria-label="Main"
+      aria-label={nav.main}
       className="fixed inset-x-0 bottom-0 z-40 border-t border-separator bg-material-toolbar pb-[var(--safe-bottom)] backdrop-blur-xl select-none lg:hidden"
     >
       <div className="mx-auto flex h-[49px] max-w-xl items-stretch px-2">
@@ -40,7 +43,7 @@ export function TabBar() {
               )}
             >
               <Icon className="size-6 shrink-0 stroke-[1.75] sm:size-5" />
-              <span className="max-w-full truncate">{tab.label}</span>
+              <span className="max-w-full truncate">{nav.destination[tab.id]}</span>
             </Link>
           );
         })}

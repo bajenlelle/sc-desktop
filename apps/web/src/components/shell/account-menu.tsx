@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { signOutAndLeave } from "@/lib/sign-out";
 import { cn } from "@/lib/utils";
+import { useCopy } from "@/lib/i18n";
+import { NAV_COPY } from "@/lib/i18n/messages/nav";
 import { useShell } from "./shell-context";
 
 function initials(name: string): string {
@@ -40,10 +42,11 @@ export function AccountMenu() {
   const { user } = useAuth();
   const { profile } = useShell();
   const { theme, setTheme } = useTheme();
+  const nav = useCopy(NAV_COPY);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const email = profile?.email ?? user?.email ?? null;
-  const name = profile?.fullName || email || "Account";
+  const name = profile?.fullName || email || nav.account;
 
   return (
     <>
@@ -75,31 +78,31 @@ export function AccountMenu() {
           <DropdownMenuItem asChild>
             <Link href="/profile">
               <UserRound className="text-muted-foreground" />
-              Profile
+              {nav.profile}
             </Link>
           </DropdownMenuItem>
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>
               <SunMoon className="text-muted-foreground" />
-              Appearance
+              {nav.appearance}
             </DropdownMenuSubTrigger>
             <DropdownMenuSubContent className="w-40">
               <DropdownMenuRadioGroup value={theme ?? "system"} onValueChange={setTheme}>
-                <DropdownMenuRadioItem value="system">System</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="light">Light</DropdownMenuRadioItem>
-                <DropdownMenuRadioItem value="dark">Dark</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="system">{nav.system}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="light">{nav.light}</DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="dark">{nav.dark}</DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => setFeedbackOpen(true)}>
             <MessageSquarePlus className="text-muted-foreground" />
-            Send feedback…
+            {nav.sendFeedback}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem onSelect={() => void signOutAndLeave()}>
             <LogOut className="text-muted-foreground" />
-            Sign out
+            {nav.signOut}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

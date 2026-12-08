@@ -19,13 +19,19 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { useCopy } from "@/lib/i18n";
+import { NAV_COPY } from "@/lib/i18n/messages/nav";
 
-function orgLabel(org: OrgMembership): string {
-  return org.isPersonal ? "Personal" : org.orgName;
+function orgLabel(org: OrgMembership, personal: string): string {
+  return org.isPersonal ? personal : org.orgName;
 }
 
 /** What the switcher says under the space's name: the plan, or the imports left where they're capped. */
-function planLine(org: OrgMembership, importQuota: ImportQuota | null): { text: string; warn: boolean; atCap: boolean } {
+function planLine(
+  org: OrgMembership,
+  importQuota: ImportQuota | null,
+  nav: (typeof NAV_COPY)["sv"],
+): { text: string; warn: boolean; atCap: boolean } {
   // Quota only matters where imports are capped: personal spaces.
   const quota = org.isPersonal ? importQuota : null;
   if (quota == null || quota.limit == null || quota.remaining == null) {
@@ -35,7 +41,7 @@ function planLine(org: OrgMembership, importQuota: ImportQuota | null): { text: 
   // Small lifetime pools warn earlier, as PlanBadge does.
   const warn = !atCap && quota.used / quota.limit >= (quota.window === "lifetime" ? 0.65 : 0.8);
   return {
-    text: atCap ? "Import limit reached" : `${quota.remaining} of ${quota.limit} imports left`,
+    text: atCap ? nav.importLimitReached : nav.importsLeft(quota.remaining, quota.limit),
     warn,
     atCap,
   };
@@ -49,7 +55,8 @@ function planLine(org: OrgMembership, importQuota: ImportQuota | null): { text: 
 function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolean }) {
   const { user, myOrgs, setActiveOrg, expectPlanChange } = useAuth();
   const { profile, importQuota } = useShell();
-  const line = planLine(org, importQuota);
+  const nav = useCopy(NAV_COPY);
+  const line = planLine(org, importQuota, nav);
 
   const canSwitch = myOrgs.length > 1;
   const canManage = !org.isPersonal && (org.role === "coach" || org.role === "admin");
@@ -60,10 +67,10 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
   });
   // Subscribers manage their plan in Stripe's portal (openUpgradeFlow sends them there).
   const upgradeLabel = line.atCap
-    ? "Upgrade to keep importing…"
+    ? nav.upgradeToImport
     : org.planTier === "free" || org.planTier === "rookie"
-      ? "Upgrade plan…"
-      : "Manage subscription…";
+      ? nav.upgradePlan
+      : nav.manageSubscription;
 
   async function upgrade() {
     const err = await openUpgradeFlow(profile?.email ?? user?.email);
@@ -78,7 +85,7 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
           <div className="flex items-center gap-2.5 px-2 py-1.5">
             <SpaceAvatar name={org.orgName} personal={org.isPersonal} />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold text-foreground">{orgLabel(org)}</p>
+              <p className="truncate text-sm font-semibold text-foreground">{orgLabel(org, nav.personal)}</p>
               <p className={cn("truncate text-subheadline nums", line.atCap || line.warn ? "text-warning" : "text-muted-foreground")}>
                 {line.text}
               </p>
@@ -87,14 +94,14 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
           {(canSwitch || canManage || org.isPersonal) && <DropdownMenuSeparator />}
         </>
       )}
-      {canSwitch && <DropdownMenuLabel>Spaces</DropdownMenuLabel>}
+      {canSwitch && <DropdownMenuLabel>{nav.spaces}</DropdownMenuLabel>}
       {canSwitch &&
         sortedOrgs.map((o) => {
           const Icon = o.isPersonal ? User : Building2;
           return (
             <DropdownMenuItem key={o.orgId} onSelect={() => setActiveOrg(o.orgId)}>
               <Icon className="text-muted-foreground" />
-              <span className="flex-1 truncate">{orgLabel(o)}</span>
+              <span className="flex-1 truncate">{orgLabel(o, nav.personal)}</span>
               <PlanBadge tier={o.planTier} size="xs" />
               {o.orgId === org.orgId ? <Check className="size-3.5" /> : <span aria-hidden className="size-3.5" />}
             </DropdownMenuItem>
@@ -106,7 +113,7 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
           <DropdownMenuItem asChild>
             <Link href="/organization">
               <Settings className="text-muted-foreground" />
-              <span className="flex-1 truncate">Manage {org.orgName}…</span>
+              <span className="flex-1 truncate">{nav.manageOrg(org.orgName)}</span>
             </Link>
           </DropdownMenuItem>
         </>
@@ -130,7 +137,8 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
  */
 export function SpaceSwitcher({ org }: { org: OrgMembership }) {
   const { importQuota } = useShell();
-  const line = planLine(org, importQuota);
+  const nav = useCopy(NAV_COPY);
+  const line = planLine(org, importQuota, nav);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -140,7 +148,7 @@ export function SpaceSwitcher({ org }: { org: OrgMembership }) {
         >
           <SpaceAvatar name={org.orgName} personal={org.isPersonal} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-semibold text-foreground">{orgLabel(org)}</span>
+            <span className="block truncate text-sm font-semibold text-foreground">{orgLabel(org, nav.personal)}</span>
             <span
               className={cn(
                 "block truncate text-subheadline nums",
@@ -167,6 +175,7 @@ export function SpaceSwitcher({ org }: { org: OrgMembership }) {
  */
 export function CompactSpaceSwitcher() {
   const { user, profileLoading, activeOrg, isPlayerOnly } = useAuth();
+  const nav = useCopy(NAV_COPY);
   // Player-only users navigate by content; spaces are a staff concept.
   if (!user || profileLoading || !activeOrg || isPlayerOnly) return null;
   return (
@@ -174,7 +183,7 @@ export function CompactSpaceSwitcher() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label={`Space: ${orgLabel(activeOrg)}`}
+          aria-label={`Space: ${orgLabel(activeOrg, nav.personal)}`}
           className="-ml-1 flex h-11 items-center gap-1 rounded-lg px-1 outline-none transition-transform duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection"
         >
           <SpaceAvatar name={activeOrg.orgName} personal={activeOrg.isPersonal} className="size-8 rounded-lg text-xs" />
