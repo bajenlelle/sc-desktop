@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { motion } from "framer-motion";
+import { motion, useMotionTemplate, useMotionValue, useSpring } from "framer-motion";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { JerseyColour } from "@scoutable/shared/lib/jersey-colour";
@@ -17,7 +17,9 @@ function splitName(name: string): [string, string] {
  * The player as a card: a light, physical object in both themes. The league
  * photo is a cut-out on white, so `multiply` lets the card's ground and the
  * big shirt number behind show through; the team-coloured plate carries the
- * name. Enters once: the player rises, the number slides in.
+ * name. Enters once: the player rises, the number slides in. Under a pointer
+ * (or a finger pressed on it) it tilts a few degrees and a sheen follows,
+ * like Airbnb's passport card; at rest under reduced motion.
  */
 export function PlayerCard({
   name,
@@ -46,16 +48,52 @@ export function PlayerCard({
   // No photo: a shorter card with the number as the picture, centred above the plate.
   const showPhotoFrame = !!showPhoto;
 
+  // The tilt: two springs (X and Y apart, so a diagonal settles evenly) and a sheen at the pointer.
+  const rotateX = useSpring(0, { stiffness: 220, damping: 22 });
+  const rotateY = useSpring(0, { stiffness: 220, damping: 22 });
+  const glareX = useMotionValue(50);
+  const glareY = useMotionValue(30);
+  const glare = useSpring(0, { stiffness: 200, damping: 30 });
+  const sheen = useMotionTemplate`radial-gradient(circle at ${glareX}% ${glareY}%, rgba(255,255,255,0.55), rgba(255,255,255,0) 55%)`;
+  function tilt(e: React.PointerEvent<HTMLElement>) {
+    if (reduced) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width - 0.5;
+    const py = (e.clientY - r.top) / r.height - 0.5;
+    rotateY.set(px * 9);
+    rotateX.set(-py * 9);
+    glareX.set((px + 0.5) * 100);
+    glareY.set((py + 0.5) * 100);
+    glare.set(1);
+  }
+  function settle() {
+    rotateX.set(0);
+    rotateY.set(0);
+    glare.set(0);
+  }
+
   return (
-    <section
+    <div className="[perspective:1000px]">
+    <motion.section
       aria-label={name}
+      onPointerMove={tilt}
+      onPointerLeave={settle}
+      onPointerCancel={settle}
+      onPointerUp={(e) => e.pointerType !== "mouse" && settle()}
       className={cn(
         "relative isolate w-full overflow-hidden rounded-[22px] bg-white text-[#111] shadow-[0_1px_0_rgba(0,0,0,0.04),0_24px_48px_-28px_rgba(0,0,0,0.45)] ring-1 ring-black/5",
         showPhotoFrame ? "aspect-[4/5]" : "aspect-[5/4]",
         className,
       )}
-      style={{ ["--team" as string]: colour.hex, ["--team-ink" as string]: colour.ink }}
+      style={{ ["--team" as string]: colour.hex, ["--team-ink" as string]: colour.ink, rotateX, rotateY, transformStyle: "preserve-3d" }}
     >
+      {!reduced && (
+        <motion.span
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-[3] mix-blend-soft-light"
+          style={{ background: sheen, opacity: glare }}
+        />
+      )}
       {number && (
         <motion.span
           aria-hidden
@@ -125,6 +163,7 @@ export function PlayerCard({
           </p>
         )}
       </div>
-    </section>
+    </motion.section>
+    </div>
   );
 }

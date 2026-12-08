@@ -57,6 +57,9 @@ const sv = {
   notFoundBody:
     "Listan har spelarna i SBL, Superettan och Basketettan. Spelar du i en annan serie kan du klippa dina matcher själv i datorappen.",
   number: (n: string) => `nr ${n}`,
+  doneTitle: (first: string) => `Klart, ${first}.`,
+  doneBody: "Här är din säsong: varje match med din rad.",
+  doneAction: "Visa mina matcher",
 
   gamesTitle: "Dina matcher",
   loadingGames: "Hämtar dina matcher…",
@@ -119,6 +122,15 @@ const sv = {
   formUnit: "poäng per match",
   win: "Vinst",
   loss: "Förlust",
+  highsHeader: "Säsongsrekord",
+  highStat: { pts: "poäng", reb: "returer", ast: "assist" } as Record<"pts" | "reb" | "ast", string>,
+  highAgainst: (opp: string, date: string) => `mot ${opp} · ${date}`,
+  recordShort: "Rekord",
+  /** Under the form chart: the newest games against the season. diff is signed, values formatted. */
+  formSentence: (n: number, ppg: string, diff: number, diffText: string) =>
+    `Senaste ${n} matcherna: ${ppg} poäng i snitt, ${
+      diff >= 0.5 ? `${diffText} mer än säsongen.` : diff <= -0.5 ? `${diffText} under säsongen.` : "i nivå med säsongen."
+    }`,
   bestTitle: (opp: string) => `Säsongsbästa mot ${opp}`,
   bestWith: (reb: number, ast: number) =>
     [reb > 0 ? `${reb} returer` : null, ast > 0 ? `${ast} assist` : null].filter(Boolean).join(" och "),
@@ -131,6 +143,10 @@ const sv = {
   cardTitleSeason: "Ditt kort",
   cardTitleGame: "Matchkortet",
   cardHint: "Lägg upp det i din story.",
+  cardVariant: "Format",
+  variantCard: "Kort",
+  variantSticker: "Klistermärke",
+  stickerHint: "Genomskinlig bakgrund: lägg den på ett eget foto i din story.",
   making: "Gör kortet…",
   makeFailed: "Kortet kunde inte göras.",
   share: "Dela",
@@ -172,6 +188,9 @@ const en: PlayerCopy = {
   notFoundBody:
     "The list covers SBL, Superettan and Basketettan. In another league, you can clip your games yourself in the desktop app.",
   number: (n: string) => `#${n}`,
+  doneTitle: (first: string) => `You're in, ${first}.`,
+  doneBody: "Here's your season: every game with your line.",
+  doneAction: "Show my games",
 
   gamesTitle: "Your games",
   loadingGames: "Loading your games…",
@@ -230,6 +249,14 @@ const en: PlayerCopy = {
   formUnit: "points per game",
   win: "Win",
   loss: "Loss",
+  highsHeader: "Season highs",
+  highStat: { pts: "points", reb: "rebounds", ast: "assists" },
+  highAgainst: (opp, date) => `vs ${opp} · ${date}`,
+  recordShort: "High",
+  formSentence: (n, ppg, diff, diffText) =>
+    `Last ${n} games: ${ppg} points a game, ${
+      diff >= 0.5 ? `${diffText} above the season.` : diff <= -0.5 ? `${diffText} below the season.` : "level with the season."
+    }`,
   bestTitle: (opp) => `Season high against ${opp}`,
   bestWith: (reb, ast) => [reb > 0 ? `${reb} rebounds` : null, ast > 0 ? `${ast} assists` : null].filter(Boolean).join(" and "),
   bestMeta: (date, won, score) => `${date} · ${won ? "won" : "lost"} ${score}`,
@@ -241,6 +268,10 @@ const en: PlayerCopy = {
   cardTitleSeason: "Your card",
   cardTitleGame: "Game card",
   cardHint: "Post it to your story.",
+  cardVariant: "Format",
+  variantCard: "Card",
+  variantSticker: "Sticker",
+  stickerHint: "Transparent background: lay it over a photo of your own in your story.",
   making: "Making your card…",
   makeFailed: "Couldn't make the card.",
   share: "Share",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, ChevronRight, Play } from "lucide-react";
 import {
@@ -8,6 +8,7 @@ import {
   byNewest,
   computeHero,
   feedCounts,
+  feedSections,
   filterFeed,
   visibleFeed,
   watchStateOf,
@@ -45,28 +46,40 @@ export const EMPTY_FEED_FILTERS: FeedFilters = { query: "", sharer: "all", sourc
 
 type T = (typeof PLAYLISTS_COPY)["sv"];
 
-/** A stable hue per team (else per sharer), so one team's playlists share a colour. */
-function hueOf(key: string): number {
-  let h = 0;
-  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) >>> 0;
-  return h % 360;
-}
-
-function initialsOf(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]!.toUpperCase())
-      .join("") || "?"
-  );
+/**
+ * Mounts its children once the box has come near the screen, and keeps them:
+ * a feed of posters loads only the frames it shows.
+ */
+function useNearScreen<T extends Element>(): [React.RefCallback<T>, boolean] {
+  const [near, setNear] = useState(false);
+  const observer = useRef<IntersectionObserver | null>(null);
+  const ref = useCallback((el: T | null) => {
+    observer.current?.disconnect();
+    observer.current = null;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      if (el) setNear(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "200px 0px" },
+    );
+    io.observe(el);
+    observer.current = io;
+  }, []);
+  return [ref, near];
 }
 
 /**
- * A playlist's poster: the team's crest on a deep wash of a colour of its
- * own, else the coach's photo, else the team's initials. A thin bar along
- * the bottom shows how far the player has got.
+ * A playlist's poster: a real frame from its first clip (a second in, past
+ * the cut), with the team's crest small in the corner. Without a clip, the
+ * crest alone on a quiet fill. A thin bar along the bottom shows how far the
+ * player has got.
  */
 function Poster({
   playlist,
@@ -77,49 +90,57 @@ function Poster({
   crest: LeagueTeam | null;
   size: "row" | "hero";
 }) {
-  const [avatarBroken, setAvatarBroken] = useState(false);
-  const label = playlist.teamNames?.[0] ?? playlist.sharerName ?? playlist.name;
-  const hue = hueOf(crest?.name ?? label);
+  const [boxRef, near] = useNearScreen<HTMLSpanElement>();
+  const [frame, setFrame] = useState<"loading" | "shown" | "failed">("loading");
   const state = watchStateOf(playlist);
   const progress = playlist.clipCount > 0 ? Math.min(1, playlist.watchedCount / playlist.clipCount) : 0;
   const hero = size === "hero";
-  const avatar = !crest && playlist.sharerAvatarUrl && !avatarBroken ? playlist.sharerAvatarUrl : null;
+  const clip = playlist.posterClipUrl && frame !== "failed" ? playlist.posterClipUrl : null;
   return (
     <span
+      ref={boxRef}
       aria-hidden
       className={cn(
-        "relative flex shrink-0 items-center justify-center overflow-hidden ring-1 ring-black/5 ring-inset",
-        hero ? "aspect-video w-full rounded-[18px] sm:w-56" : "h-[50px] w-[88px] rounded-[10px]",
+        "relative flex shrink-0 items-center justify-center overflow-hidden bg-fill-2",
+        hero ? "aspect-video w-full rounded-2xl" : "h-[50px] w-[88px] rounded-[10px]",
       )}
-      style={{ background: `linear-gradient(140deg, hsl(${hue} 38% 30%), hsl(${(hue + 24) % 360} 42% 13%))` }}
     >
-      {crest ? (
-        <TeamCrest team={crest} size={hero ? 64 : 30} />
-      ) : avatar ? (
-        // eslint-disable-next-line @next/next/no-img-element -- the coach's avatar, sized by CSS
-        <img
-          src={avatar}
-          alt=""
-          onError={() => setAvatarBroken(true)}
-          className={cn("rounded-full object-cover ring-2 ring-white/20", hero ? "size-16" : "size-8")}
-        />
-      ) : (
-        <span
+      {clip && near && (
+        <video
+          muted
+          playsInline
+          preload="metadata"
+          tabIndex={-1}
+          src={`${clip}#t=1`}
+          // Safari may hold back loadeddata under preload="metadata"; the seek to #t=1 still lands.
+          onLoadedData={() => setFrame("shown")}
+          onSeeked={() => setFrame("shown")}
+          onCanPlay={() => setFrame("shown")}
+          onError={() => setFrame("failed")}
           className={cn(
-            "font-[family-name:var(--font-display)] font-black text-white/90 [font-stretch:62%]",
-            hero ? "text-[56px] leading-none" : "text-[22px] leading-none",
+            "absolute inset-0 size-full object-cover transition-opacity duration-300",
+            frame === "shown" ? "opacity-100" : "opacity-0",
           )}
-        >
-          {initialsOf(label)}
-        </span>
+        />
       )}
+      {/* Over a frame only a real crest: the initials stand-in is too faint on footage. */}
+      {crest &&
+        (clip && frame === "shown" ? (
+          crest.logoUrl && <span className={cn("absolute", hero ? "top-3 left-3" : "top-1 left-1")}>
+            <TeamCrest team={crest} size={hero ? 32 : 16} />
+          </span>
+        ) : (
+          <TeamCrest team={crest} size={hero ? 72 : 28} />
+        ))}
+      {/* A hairline over the frame keeps a dark frame's edge on a dark page. */}
+      <span className={cn("pointer-events-none absolute inset-0 ring-1 ring-black/5 ring-inset dark:ring-white/10", hero ? "rounded-2xl" : "rounded-[10px]")} />
       {state === "progress" && (
-        <span className="absolute inset-x-0 bottom-0 h-[3px] bg-white/20">
+        <span className="absolute inset-x-0 bottom-0 h-[3px] bg-black/25">
           <span className="block h-full origin-left bg-white" style={{ transform: `scaleX(${progress})` }} />
         </span>
       )}
       {state === "watched" && (
-        <span className="absolute right-1 bottom-1 flex size-4 items-center justify-center rounded-full bg-black/45 text-white">
+        <span className="absolute right-1 bottom-1 flex size-4 items-center justify-center rounded-full bg-black/55 text-white">
           <Check className="size-2.5 stroke-[3]" />
         </span>
       )}
@@ -272,6 +293,9 @@ export function PlaylistFeed({
   const hero = useMemo(() => computeHero(playlists), [playlists]);
   const searching = filters.query.trim().length > 0;
   const showHero = !searching && filters.watch === "all";
+  // One hero, then the rows: the playlist in the hero isn't listed again under it.
+  const heroId = showHero && hero && hero.kind !== "done" ? hero.playlist.id : undefined;
+  const sections = useMemo(() => feedSections(visible, heroId), [visible, heroId]);
 
   if (playlists.length === 0) {
     return (
@@ -291,14 +315,21 @@ export function PlaylistFeed({
           initial={reduced ? false : { opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={springs.gentle}
-          className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-6"
+          className="flex flex-col gap-4"
         >
-          <Poster playlist={hero.playlist} crest={crestFor(hero.playlist)} size="hero" />
+          {/* The frame plays the playlist too; the button below is its keyboard and screen-reader way in. */}
+          <div
+            aria-hidden
+            onClick={() => onResume(hero.playlist.id)}
+            className="cursor-default transition-transform duration-100 ease-out active:scale-[0.99]"
+          >
+            <Poster playlist={hero.playlist} crest={crestFor(hero.playlist)} size="hero" />
+          </div>
           <div className="flex min-w-0 flex-1 flex-col">
             <p className="text-subheadline font-semibold text-muted-foreground">
               {hero.kind === "continue" ? t.heroContinue : hero.count === 1 ? t.heroNewOne : t.heroNewMany(hero.count)}
             </p>
-            <h2 className="mt-1 font-[family-name:var(--font-display)] text-[34px] leading-[0.98] font-extrabold tracking-[-0.01em] text-foreground [font-stretch:72%] [overflow-wrap:anywhere]">
+            <h2 className="type-title mt-1 text-[28px] text-foreground [overflow-wrap:anywhere]">
               {hero.playlist.name}
             </h2>
             <p className="mt-2 text-callout text-muted-foreground nums">
@@ -351,28 +382,16 @@ export function PlaylistFeed({
         />
       ) : filters.watch === "all" ? (
         <>
-          <Section
-            title={t.sectionNew}
-            playlists={visible.filter((p) => watchStateOf(p) === "new").sort(byNewest)}
-            crestFor={crestFor}
-            onOpen={onOpen}
-            t={t}
-          />
+          <Section title={t.sectionNew} playlists={sections.new} crestFor={crestFor} onOpen={onOpen} t={t} />
           <Section
             title={t.sectionProgress}
-            playlists={visible.filter((p) => watchStateOf(p) === "progress").sort(byLastWatched)}
+            playlists={sections.progress}
             crestFor={crestFor}
             onOpen={onOpen}
             onResume={onResume}
             t={t}
           />
-          <Section
-            title={t.sectionWatched}
-            playlists={visible.filter((p) => watchStateOf(p) === "watched").sort(byNewest)}
-            crestFor={crestFor}
-            onOpen={onOpen}
-            t={t}
-          />
+          <Section title={t.sectionWatched} playlists={sections.watched} crestFor={crestFor} onOpen={onOpen} t={t} />
         </>
       ) : (
         <Section

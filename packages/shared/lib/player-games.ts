@@ -208,3 +208,58 @@ export function record(games: PlayerGame[]): { wins: number; losses: number } {
   const played = games.filter((g) => g.status === 'played');
   return { wins: played.filter((g) => g.team.result === 'W').length, losses: played.filter((g) => g.team.result === 'L').length };
 }
+
+export type HighStat = 'pts' | 'reb' | 'ast';
+
+export interface SeasonHigh {
+  stat: HighStat;
+  value: number;
+  game: PlayerGame;
+}
+
+/**
+ * The season's highs in points, rebounds and assists, each with the game it
+ * came in (on a tie, the newest: games come newest first). Stats the player
+ * never scored in are left out. Strava's "best efforts", top line only.
+ */
+export function seasonHighs(games: PlayerGame[]): SeasonHigh[] {
+  const pick: Record<HighStat, (l: GameLine) => number> = {
+    pts: (l) => l.pts,
+    reb: (l) => gameRebounds(l) ?? 0,
+    ast: (l) => l.ast ?? 0,
+  };
+  const highs: SeasonHigh[] = [];
+  for (const stat of ['pts', 'reb', 'ast'] as const) {
+    let best: SeasonHigh | null = null;
+    for (const g of games) {
+      if (g.status !== 'played' || !g.line) continue;
+      const value = pick[stat](g.line);
+      if (value > 0 && (!best || value > best.value)) best = { stat, value, game: g };
+    }
+    if (best) highs.push(best);
+  }
+  return highs;
+}
+
+export interface RecentForm {
+  /** How many of the newest played games it covers (at most `n`). */
+  games: number;
+  ppg: number;
+  seasonPpg: number;
+  /** Recent minus season, one decimal. */
+  diff: number;
+}
+
+/**
+ * The newest `n` games on court against the whole season, in points per game:
+ * the one plain sentence under the form chart. Null until the player has more
+ * games on court than the window, so the two numbers can differ.
+ */
+export function recentForm(games: PlayerGame[], n = 5): RecentForm | null {
+  const played = games.filter((g) => g.status === 'played' && g.line);
+  if (played.length <= n) return null;
+  const avg = (list: PlayerGame[]) => list.reduce((s, g) => s + g.line!.pts, 0) / list.length;
+  const ppg = Math.round(avg(played.slice(0, n)) * 10) / 10;
+  const seasonPpg = Math.round(avg(played) * 10) / 10;
+  return { games: n, ppg, seasonPpg, diff: Math.round((ppg - seasonPpg) * 10) / 10 };
+}

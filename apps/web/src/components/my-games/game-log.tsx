@@ -171,7 +171,7 @@ export function GameLog({
             <div
               {...pressable(() => onToggle(g))}
               aria-expanded={open}
-              className="grid min-h-[60px] cursor-default grid-cols-[46px_22px_minmax(0,1fr)_auto_36px] items-center gap-x-2.5 px-4 py-2.5 outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
+              className="grid min-h-[60px] cursor-default grid-cols-[46px_22px_minmax(0,1fr)_auto_40px] items-center gap-x-2.5 px-4 py-2.5 outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
             >
               <span className="whitespace-nowrap text-caption text-muted-foreground tabular-nums">
                 {dateFormat.format(new Date(g.team.game.rawStartDateTime)).replace(/\./g, "")}
@@ -192,11 +192,19 @@ export function GameLog({
                 </span>{" "}
                 {g.team.ours}–{g.team.theirs}
               </span>
-              <span
-                className="text-right font-[family-name:var(--font-display)] text-[26px] leading-none font-extrabold tabular-nums [font-stretch:62%]"
-                style={pts !== null && pts === best && best > 0 ? { color: "var(--team)" } : undefined}
-              >
-                {pts ?? <span className="text-muted-foreground">–</span>}
+              <span className="flex flex-col items-end">
+                <span
+                  className="type-hero text-right text-[26px] leading-none"
+                  style={pts !== null && pts === best && best > 0 ? { color: "var(--team)" } : undefined}
+                >
+                  {pts ?? <span className="text-muted-foreground">–</span>}
+                </span>
+                {/* The reward sits on the number it belongs to (Strava's medals on the map). */}
+                {pts !== null && pts === best && best > 0 && (
+                  <span className="mt-0.5 text-[9px] leading-none font-bold tracking-[0.06em] uppercase" style={{ color: "var(--team)" }}>
+                    {t.recordShort}
+                  </span>
+                )}
               </span>
             </div>
             <AnimatePresence initial={false}>

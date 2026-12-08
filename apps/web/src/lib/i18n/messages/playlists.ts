@@ -143,6 +143,8 @@ const sv = {
   textCard: "Textkort",
   showing: "Visas",
   eventLabel: svEventLabel,
+  /** Read out after the player's name on their own plays (the row's marker says it visually). */
+  yourPlay: "du",
   // Welcome note on the first visit
   welcomeTitle: "Välkommen till Scoutable",
   dismiss: "Stäng",
@@ -234,6 +236,7 @@ export const PLAYLISTS_COPY: Copy<typeof sv> = {
     textCard: "Text card",
     showing: "Showing",
     eventLabel,
+    yourPlay: "you",
     welcomeTitle: "Welcome to Scoutable",
     dismiss: "Dismiss",
     welcomeStaff: {

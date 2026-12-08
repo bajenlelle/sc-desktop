@@ -11,7 +11,7 @@ import { GameLog, useAskCoach } from "@/components/my-games/game-log";
 import { useTeamColour } from "@/components/my-games/use-team-colour";
 import { ShareCardDialog } from "@/components/my-games/share-card";
 import { displayFont } from "@/lib/display-font";
-import { paintGameCard, paintSeasonCard, type StoryPlayer } from "@/lib/story-card";
+import { paintGameCard, paintSeasonCard, paintSticker, type StoryPlayer } from "@/lib/story-card";
 import { rankLabel } from "@scoutable/shared/lib/player-ranks";
 import { createClient } from "@/lib/supabase/client";
 import { trackEvent } from "@/lib/analytics";
@@ -25,8 +25,11 @@ import {
   mainSeason,
   playerAverages,
   playerGames,
+  recentForm,
   record,
   seasonBest,
+  seasonHighs,
+  type SeasonHigh,
   type PlayerGame,
   type PlayerGamesResponse,
 } from "@scoutable/shared/lib/player-games";
@@ -40,25 +43,46 @@ function ourSide(game: PlayerGame) {
   return game.team.isHome ? g.homeTeamInfo : g.awayTeamInfo;
 }
 
-/** The season best as a moment of its own: the number large in team colour, one sentence beside it. */
-function SeasonBest({ game, t, longDate }: { game: PlayerGame; t: PlayerCopy; longDate: Intl.DateTimeFormat }) {
-  const line = game.line!;
-  const extra = t.bestWith(gameRebounds(line) ?? 0, line.ast ?? 0);
+/**
+ * The season's highs in points, rebounds and assists (Strava's best efforts):
+ * each number large in team colour with the game it came in. A tap jumps to
+ * that game in the log.
+ */
+function SeasonHighs({
+  highs,
+  t,
+  date,
+  onPick,
+}: {
+  highs: SeasonHigh[];
+  t: PlayerCopy;
+  date: Intl.DateTimeFormat;
+  onPick: (id: string) => void;
+}) {
   return (
-    <section className="flex items-center gap-4 border-y border-separator px-0.5 py-4">
-      <span
-        className="font-[family-name:var(--font-display)] text-[64px] leading-[0.85] font-black tabular-nums [font-stretch:62%] transition-colors duration-500"
-        style={{ color: "var(--team)" }}
-      >
-        {line.pts}
-      </span>
-      <p className="min-w-0 text-body text-foreground">
-        {t.bestTitle(game.team.opponent.name)}
-        {extra ? `, ${extra}.` : "."}
-        <span className="block text-callout text-muted-foreground">
-          {t.bestMeta(longDate.format(new Date(game.team.game.rawStartDateTime)), game.team.result === "W", `${game.team.ours}–${game.team.theirs}`)}
-        </span>
-      </p>
+    <section>
+      <h3 className="px-0.5 pb-2 text-subheadline font-semibold text-muted-foreground">{t.highsHeader}</h3>
+      <ul className="-mx-4 border-t border-separator">
+        {highs.map((h) => (
+          <li key={h.stat} className="border-b border-separator">
+            <button
+              type="button"
+              onClick={() => onPick(h.game.team.game.uuid)}
+              className="flex w-full cursor-default items-center gap-4 px-4 py-2.5 text-left outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
+            >
+              <span className="type-hero w-12 text-right text-[40px] transition-colors duration-500" style={{ color: "var(--team)" }}>
+                {h.value}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-semibold text-foreground">{t.highStat[h.stat]}</span>
+                <span className="block truncate text-callout text-muted-foreground">
+                  {t.highAgainst(h.game.team.opponent.name, date.format(new Date(h.game.team.game.rawStartDateTime)))}
+                </span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
@@ -150,6 +174,8 @@ export function MyGamesList({ player, t, lang }: { player: MyPlayer; t: PlayerCo
   const averages = games ? playerAverages(games) : null;
   const best = games ? seasonBest(games) : null;
   const rec = games ? record(games) : null;
+  const highs = games ? seasonHighs(games) : [];
+  const form = games ? recentForm(games) : null;
 
   const number = player.number ?? (games ? latestNumber(games) : null);
   const storyPlayer: StoryPlayer = {
@@ -188,6 +214,28 @@ export function MyGamesList({ player, t, lang }: { player: MyPlayer; t: PlayerCo
       }),
       bars: games ? formBars(games) : [],
       footer: season ? t.seasonFooter(season.seasonId.replace("-", "/"), season.leagueName ?? "") : "",
+    });
+  }
+
+  function paintStickerCard(canvas: HTMLCanvasElement): Promise<void> {
+    const family = displayFont.style.fontFamily;
+    if (card?.kind === "game") {
+      const g = card.game;
+      const l = g.line!;
+      return paintSticker(canvas, family, {
+        name: player.name,
+        numbers: [
+          { value: String(l.pts), label: t.highStat.pts },
+          { value: String(gameRebounds(l) ?? 0), label: t.highStat.reb },
+          { value: String(l.ast ?? 0), label: t.highStat.ast },
+        ],
+        meta: `${g.team.opponent.name} · ${longDate.format(new Date(g.team.game.rawStartDateTime))}`,
+      });
+    }
+    return paintSticker(canvas, family, {
+      name: player.name,
+      numbers: (["ppg", "rpg", "apg"] as const).map((k) => ({ value: fmt1(averages?.[k] ?? null), label: t.statShort[k] })),
+      meta: season ? t.seasonFooter(season.seasonId.replace("-", "/"), season.leagueName ?? "") : "",
     });
   }
 
@@ -253,9 +301,16 @@ export function MyGamesList({ player, t, lang }: { player: MyPlayer; t: PlayerCo
         />
       )}
 
-      {games && games.some((g) => g.status === "played") && <FormChart bars={formBars(games)} t={t} onPick={pick} />}
+      {highs.length > 0 && <SeasonHighs highs={highs} t={t} date={shortDate} onPick={pick} />}
 
-      {best && <SeasonBest game={best} t={t} longDate={longDate} />}
+      {games && games.some((g) => g.status === "played") && (
+        <FormChart
+          bars={formBars(games)}
+          t={t}
+          onPick={pick}
+          sentence={form ? t.formSentence(form.games, fmt1(form.ppg), form.diff, fmt1(Math.abs(form.diff))) : null}
+        />
+      )}
 
       {games && (
         <section>
@@ -288,6 +343,7 @@ export function MyGamesList({ player, t, lang }: { player: MyPlayer; t: PlayerCo
         kind={card?.kind ?? "season"}
         fileName={`${fileBase}${card?.kind === "game" ? `-${card.game.team.game.uuid}` : ""}.png`}
         paint={paintCard}
+        paintSticker={paintStickerCard}
         colour={colour.hex}
         t={t}
       />

@@ -79,6 +79,54 @@ function CandidateRow({
 }
 
 /**
+ * A roster player as a portrait tile (Strava's follow step, Airbnb's photos):
+ * the league photo fills it, the number and name sit on a shade at the foot.
+ * The chosen one is outlined in ink. No photo: the number large on a fill.
+ */
+function PlayerTile({ player, selected, onSelect }: { player: Candidate; selected: boolean; onSelect: () => void }) {
+  const [broken, setBroken] = useState(false);
+  const name = rosterPlayerName(player);
+  const photo = broken ? null : playerPhotoUrl(MEDIA_BASE, player.photoKey, "L1");
+  return (
+    <div
+      {...pressable(onSelect)}
+      role="option"
+      aria-selected={selected}
+      aria-label={name}
+      className={cn(
+        "group relative aspect-[4/5] cursor-default overflow-hidden rounded-[14px] bg-fill-2 outline-none transition-transform duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+      )}
+    >
+      {photo ? (
+        // eslint-disable-next-line @next/next/no-img-element -- league photos from the media bucket, sized by CSS
+        <img
+          src={photo}
+          alt=""
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className="absolute inset-0 size-full object-cover object-top transition-transform duration-300 group-hover:scale-[1.03]"
+        />
+      ) : (
+        <span className="type-hero absolute inset-0 flex items-center justify-center text-[64px] text-muted-foreground/50">
+          {player.shirtNumber ?? ""}
+        </span>
+      )}
+      <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-3 pt-10 pb-2.5 text-white">
+        {player.shirtNumber && <span className="type-hero block text-[22px] leading-none">{player.shirtNumber}</span>}
+        <span className="mt-0.5 block text-[14px] leading-tight font-semibold [overflow-wrap:anywhere]">{name}</span>
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-0 rounded-[14px] transition-shadow duration-150",
+          selected ? "shadow-[inset_0_0_0_3px_var(--foreground)]" : "shadow-[inset_0_0_0_1px_rgb(0_0_0/0.06)]",
+        )}
+      />
+    </div>
+  );
+}
+
+/**
  * "Who are you?": the player picks themself from the league catalogue. The
  * team they chose in the team step narrows it to that roster, with the player
  * whose name is the account's name offered first; anyone else searches the
@@ -92,7 +140,8 @@ export function ClaimPlayer({
   t: PlayerCopy;
   /** Replacing an earlier answer (for the analytics only). */
   changing: boolean;
-  onClaimed: (player: MyPlayer) => void;
+  /** With the league photo, for the first run's last screen. */
+  onClaimed: (player: MyPlayer, photoUrl: string | null) => void;
 }) {
   const { profile } = useAuth();
   const { choices, loaded: teamsLoaded } = useMyTeam();
@@ -161,7 +210,7 @@ export function ClaimPlayer({
     try {
       await setMyPlayer(createClient(), mine);
       trackEvent("player_claimed", { via: choice.via, changed: changing });
-      onClaimed(mine);
+      onClaimed(mine, playerPhotoUrl(MEDIA_BASE, choice.player.photoKey, "L1"));
     } catch {
       setSaveFailed(true);
       setSaving(false);
@@ -170,7 +219,7 @@ export function ClaimPlayer({
 
   const confirmBar = (choice: { player: Candidate; via: Via } | null) => (
     <div className="flex flex-col gap-2 pt-3">
-      <Button size="lg" disabled={!choice || saving} onClick={() => choice && confirm(choice)}>
+      <Button size="xl" disabled={!choice || saving} onClick={() => choice && confirm(choice)}>
         {saving && <Loader2 className="animate-spin" />}
         {saving ? t.saving : t.confirm}
       </Button>
@@ -214,18 +263,19 @@ export function ClaimPlayer({
         team && (
           <section>
             <GroupHeader title={t.rosterHeader(team.name)} />
-            <div role="listbox" aria-label={t.rosterHeader(team.name)} className="-mx-4 divide-y divide-separator border-y border-separator">
+            <div role="listbox" aria-label={t.rosterHeader(team.name)} className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               {rosterSorted.map((p) => (
-                <CandidateRow
+                <PlayerTile
                   key={p.personId}
                   player={p}
-                  t={t}
                   selected={selected?.player.personId === p.personId}
                   onSelect={() => setSelected({ player: { ...p, teamName: team.name }, via: "roster" })}
                 />
               ))}
             </div>
-            {selected?.via === "roster" && confirmBar(selected)}
+            {selected?.via === "roster" && (
+              <div className="sticky bottom-[var(--tab-bar-height,0px)] z-10 -mx-5 bg-background px-5 pb-3">{confirmBar(selected)}</div>
+            )}
           </section>
         )
       )}

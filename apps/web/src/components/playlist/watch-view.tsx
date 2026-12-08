@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
-import { eventColors, formatGameClock, playerName } from "@scoutable/shared/lib/events";
+import { formatGameClock, personKey, playerName } from "@scoutable/shared/lib/events";
+import { playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import {
   NUDGE_FAR_SECONDS,
@@ -20,6 +21,9 @@ import { ClipCaption } from "@/components/player/clip-caption";
 import { DrawingLayer } from "@/components/player/drawing-layer";
 import { useClipEffects } from "@/components/player/use-clip-effects";
 import { ProgressBar } from "@/components/ui/progress-bar";
+import { useAuth } from "@/components/auth-context";
+import { useTeamColour } from "@/components/my-games/use-team-colour";
+import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { useCopy } from "@/lib/i18n";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
@@ -50,6 +54,9 @@ function readSpeed(): number {
  * moving the list under the reader's finger.
  */
 const NO_DRAWINGS: never[] = [];
+const MEDIA_BASE = process.env.NEXT_PUBLIC_R2_PUBLIC_URL ?? null;
+/** useTeamColour's colour when the photo gives none: near-black, lost on a dark page, so the ink stands in. */
+const UNREAD_JERSEY = "#1f2328";
 const NO_SLOWS: never[] = [];
 
 export function WatchView({
@@ -90,6 +97,13 @@ export function WatchView({
   const [speed, setSpeedState] = useState(readSpeed);
   const duration = useMediaDuration(video);
   const fullscreen = useStageFullscreen(stage);
+  // The signed-in player's own plays carry their team's colour; a coach's list stays neutral.
+  const { user } = useAuth();
+  const me = useMyLeaguePlayer(user?.id);
+  const jersey = useTeamColour(playerPhotoUrl(MEDIA_BASE, me?.photoKey, "S1"));
+  const myColour = me ? (jersey.hex === UNREAD_JERSEY ? "var(--foreground)" : jersey.hex) : undefined;
+  const isMine = (event: Parameters<typeof personKey>[0]) =>
+    !!me && personKey(event) === me.player.personId;
 
   const setSpeed = useCallback((next: number) => {
     setSpeedState(next);
@@ -254,7 +268,6 @@ export function WatchView({
   }, [q.activeKey, reduced]);
 
   const pct = progress.total > 0 ? (progress.watched / progress.total) * 100 : 0;
-  const activeColors = activeClip ? eventColors(activeClip.event) : null;
 
   return (
     <div className="@container/watch pb-[calc(var(--safe-bottom)+1.5rem)]">
@@ -344,13 +357,13 @@ export function WatchView({
             </div>
           </div>
 
-          {activeClip && activeColors && (
+          {activeClip && (
             <div className="hidden flex-col gap-2 px-1 @min-[860px]/watch:flex">
               <div className="flex min-w-0 items-center gap-2">
-                <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-callout font-medium", activeColors.badge)}>
+                <span className="inline-flex shrink-0 items-center rounded-full bg-fill-2 px-2 py-px text-callout font-medium text-foreground">
                   {t.eventLabel(activeClip.event)}
                 </span>
-                <span className="truncate font-[family-name:var(--font-display)] text-[26px] leading-tight font-bold [font-stretch:80%]">{playerName(activeClip.event)}</span>
+                <span className="type-title truncate text-[22px]">{playerName(activeClip.event)}</span>
               </div>
               <p className="text-callout text-muted-foreground nums">
                 {[
@@ -402,6 +415,7 @@ export function WatchView({
                     drawings={item.drawings?.length ?? 0}
                     watched={isWatched(item.matchId, item.event.eventId)}
                     active={q.activeKey === item.key}
+                    mine={isMine(item.event) ? myColour : undefined}
                     onPlay={() => q.playFrom(item.key)}
                   />
                 ),

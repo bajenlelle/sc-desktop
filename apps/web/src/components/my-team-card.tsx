@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { GroupedList, GroupFooter } from "@/components/ui/group";
-import { SectionLabel } from "@/components/ui/hairline-list";
+import { GroupFooter } from "@/components/ui/group";
+import { HairlineList, SectionLabel } from "@/components/ui/hairline-list";
+import { PROFILE_ROW } from "@/components/profile-rows";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/components/auth-context";
 import { useMyTeam } from "@/lib/my-team";
@@ -21,7 +22,7 @@ import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 import { cn } from "@/lib/utils";
 
 /**
- * Profile › Your team. One row while every space uses the same team; one row
+ * Profile › Your team, rows on the page between hairlines. One row while every space uses the same team; one row
  * per answer once they differ. The team's crest, its full name (it wraps
  * rather than truncates: "Sollentuna Basket Herr" is the point of the row)
  * and its league; Change re-opens the picker with the spaces sharing that
@@ -44,7 +45,7 @@ export function MyTeamCard() {
   return (
     <section>
       <SectionLabel title={t.teamHeader} />
-      <GroupedList>
+      <HairlineList>
         {rows.map((row) => {
           const roleLine = t.roleLine(teamRoleIn(row.orgs[0], profile?.declaredRole));
           const used = t.usedIn(single, row.orgs.map((o) => (o.isPersonal ? t.personalSpace : o.orgName)));
@@ -54,7 +55,7 @@ export function MyTeamCard() {
               ? [t.unlisted, used]
               : [used];
           return (
-            <div key={row.key} className="flex items-center gap-3 px-4 py-3">
+            <div key={row.key} className={cn(PROFILE_ROW, "py-3")}>
               {row.team && <TeamCrest team={row.team} size={40} />}
               <div className="min-w-0 flex-1">
                 <p
@@ -73,8 +74,8 @@ export function MyTeamCard() {
             </div>
           );
         })}
-      </GroupedList>
-      <GroupFooter>{t.teamFooter}</GroupFooter>
+      </HairlineList>
+      <GroupFooter className="px-0.5">{t.teamFooter}</GroupFooter>
 
       {editing && editOrg && (
         <TeamDialog

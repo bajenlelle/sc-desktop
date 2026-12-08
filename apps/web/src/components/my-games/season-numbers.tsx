@@ -80,7 +80,7 @@ export function SeasonNumbers({
           const label = rankLabel(ranks[key]);
           return (
             <div key={key}>
-              <p className="font-[family-name:var(--font-display)] text-[52px] leading-[0.9] font-extrabold tracking-[-0.01em] text-foreground tabular-nums [font-stretch:62%]">
+              <p className="type-hero text-[52px] text-foreground">
                 {value === null ? "–" : <CountUp value={value} format={format} />}
               </p>
               <p className="mt-1.5 text-callout leading-snug text-muted-foreground">

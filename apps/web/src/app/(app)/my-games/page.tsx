@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { FocusedStep } from "@/components/ui/focused-step";
 import { ClaimPlayer } from "@/components/my-games/claim-player";
+import { ClaimDone } from "@/components/my-games/claim-done";
 import { FIRST_RUN_STEPS } from "@/components/team-step";
 import { MyGamesList } from "@/components/my-games/my-games-list";
 import { createClient } from "@/lib/supabase/client";
@@ -27,6 +29,7 @@ export default function MyGamesPage() {
   const o = useCopy(ONBOARDING_COPY);
   const [mine, setMine] = useState<MyPlayer | null | undefined>(undefined);
   const [changing, setChanging] = useState(false);
+  const [done, setDone] = useState<{ name: string; photoUrl: string | null } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -40,16 +43,17 @@ export default function MyGamesPage() {
 
   if (mine !== undefined && (mine === null || changing)) {
     const firstRun = mine === null;
-    let steps = 2;
+    // The progress line only when this is the end of a first run that started in this tab.
+    let steps = 0;
     try {
-      steps = Math.max(2, Number(sessionStorage.getItem(FIRST_RUN_STEPS)) || 2);
+      steps = Number(sessionStorage.getItem(FIRST_RUN_STEPS)) || 0;
     } catch {
-      // Storage blocked: two steps (team, then this).
+      // Storage blocked: no progress line.
     }
     return (
       <FocusedStep
-        step={firstRun ? steps : undefined}
-        steps={firstRun ? steps : undefined}
+        step={firstRun && steps > 1 ? steps : undefined}
+        steps={firstRun && steps > 1 ? steps : undefined}
         onBack={firstRun ? undefined : () => setChanging(false)}
         backLabel={o.back}
         title={t.claimTitle}
@@ -58,7 +62,8 @@ export default function MyGamesPage() {
         <ClaimPlayer
           t={t}
           changing={!firstRun}
-          onClaimed={(p) => {
+          onClaimed={(p, photoUrl) => {
+            if (firstRun) setDone({ name: p.name, photoUrl });
             setMine(p);
             setChanging(false);
           }}
@@ -91,6 +96,9 @@ export default function MyGamesPage() {
           )}
         </div>
       </PageContent>
+      <AnimatePresence>
+        {done && <ClaimDone t={t} name={done.name} photoUrl={done.photoUrl} onContinue={() => setDone(null)} />}
+      </AnimatePresence>
     </Page>
   );
 }

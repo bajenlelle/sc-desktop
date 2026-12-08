@@ -173,9 +173,9 @@ function splitName(name: string): [string, string] {
   return words.length < 2 ? ["", words[0] ?? ""] : [words[0], words.slice(1).join(" ")];
 }
 
-async function prepare(canvas: HTMLCanvasElement, family: string): Promise<Paint> {
-  canvas.width = STORY_W;
-  canvas.height = STORY_H;
+async function prepare(canvas: HTMLCanvasElement, family: string, size: { w: number; h: number } = { w: STORY_W, h: STORY_H }): Promise<Paint> {
+  canvas.width = size.w;
+  canvas.height = size.h;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("no_canvas");
   const [facesLoaded] = await Promise.all([
@@ -341,6 +341,61 @@ export async function paintGameCard(canvas: HTMLCanvasElement, family: string, g
     text(p, g.badge, SIDE + 22, y - 2, { weight: 700, size: 30, colour: g.player.colour.hex });
   }
   await drawFooter(p, g.footer, ink);
+}
+
+export interface StickerStory {
+  name: string;
+  /** Season: three averages; game: the points first, then the rest. */
+  numbers: { value: string; label: string }[];
+  /** "Eskilstuna Basket · 22 nov" or the season and league. */
+  meta: string;
+}
+
+export const STICKER_W = 1080;
+export const STICKER_H = 760;
+
+/**
+ * The sticker (Strava's Sticker Stats): the name and the numbers in white on
+ * a transparent PNG, to lay over a photo of one's own in Instagram. A soft
+ * shadow keeps it legible on a bright picture.
+ */
+export async function paintSticker(canvas: HTMLCanvasElement, family: string, s: StickerStory): Promise<void> {
+  const p = await prepare(canvas, family, { w: STICKER_W, h: STICKER_H });
+  const { ctx } = p;
+  ctx.clearRect(0, 0, STICKER_W, STICKER_H);
+  ctx.shadowColor = "rgba(0,0,0,0.35)";
+  ctx.shadowBlur = 24;
+  ctx.shadowOffsetY = 4;
+  const white = "#ffffff";
+  const x = 40;
+  const inner = STICKER_W - x * 2;
+  const [first, familyName] = splitName(s.name);
+  let y = 110;
+  if (first) {
+    text(p, first.toUpperCase(), x, y, { weight: 500, size: 56, width: "semi", colour: white, maxWidth: inner });
+    y += 112;
+  }
+  text(p, familyName.toUpperCase(), x, y, { weight: 800, size: 128, width: "ultra", colour: white, maxWidth: inner });
+
+  // The numbers in a row, each with its label under it.
+  const top = y + 220;
+  const colW = inner / Math.max(1, s.numbers.length);
+  s.numbers.forEach((n, i) => {
+    const cx = x + colW * i;
+    text(p, n.value, cx, top, { weight: 900, size: 190, width: "ultra", colour: white, maxWidth: colW - 24 });
+    text(p, n.label.toUpperCase(), cx + 4, top + 56, { weight: 700, size: 34, colour: white, maxWidth: colW - 24 });
+  });
+
+  const wordmark = await loadWordmark();
+  const baseline = STICKER_H - 40;
+  if (wordmark) {
+    const h = 34;
+    const w = h * (wordmark.naturalWidth / wordmark.naturalHeight);
+    ctx.drawImage(wordmark, x, baseline - h, w, h);
+    text(p, s.meta, x + w + 28, baseline - 4, { weight: 500, size: 30, colour: white, maxWidth: inner - w - 28 });
+  } else {
+    text(p, s.meta, x, baseline - 4, { weight: 500, size: 30, colour: white, maxWidth: inner });
+  }
 }
 
 /** The canvas as a PNG file, named for the share sheet. */

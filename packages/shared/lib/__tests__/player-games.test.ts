@@ -10,6 +10,8 @@ import {
   lineHighlights,
   playerAverages,
   playerGames,
+  recentForm,
+  seasonHighs,
   type PlayerGamesResponse,
 } from "../player-games";
 import type { GeniusFixture } from "../genius";
@@ -161,5 +163,35 @@ describe("season shape", () => {
   it("picks the season with the most games read", () => {
     const other = { ...res.seasons[0], leagueId: "x", fixtures: res.seasons[0].fixtures.slice(3) };
     expect(mainSeason({ ...res, seasons: [other, res.seasons[0]] })?.leagueId).toBe("superettan-herr");
+  });
+});
+
+describe("season highs and recent form", () => {
+  const games = playerGames(res);
+
+  it("finds the highs in points, rebounds and assists with their games", () => {
+    expect(seasonHighs(games).map((h) => [h.stat, h.value, h.game.team.game.uuid])).toEqual([
+      ["pts", 14, "1"],
+      ["reb", 4, "1"],
+      ["ast", 3, "1"],
+    ]);
+  });
+
+  it("leaves out a stat never scored in, and keeps the newest on a tie", () => {
+    const tie = playerGames({
+      ...res,
+      lines: {
+        "1": { teamId: "10", number: "7", line: line({ pts: 8 }) },
+        "2": { teamId: "10", number: "7", line: line({ pts: 8 }) },
+      },
+    });
+    expect(seasonHighs(tie).map((h) => [h.stat, h.game.team.game.uuid])).toEqual([["pts", "2"]]);
+    expect(seasonHighs([])).toEqual([]);
+  });
+
+  it("compares the newest games with the season once there are more games than the window", () => {
+    expect(recentForm(games)).toBeNull();
+    // Two games on court (newest: 8, then 14); a window of one.
+    expect(recentForm(games, 1)).toEqual({ games: 1, ppg: 8, seasonPpg: 11, diff: -3 });
   });
 });

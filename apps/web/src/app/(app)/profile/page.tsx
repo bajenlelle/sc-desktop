@@ -11,8 +11,6 @@ import type { OrgContext } from "@scoutable/shared/types/org";
 import type { Lang } from "@scoutable/shared/lib/lang";
 import { orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
 import { activePass, formatKronor, seasonLabel } from "@scoutable/shared/lib/player-access";
-import { getMyPlayer, type MyPlayer } from "@scoutable/shared/lib/my-player-db";
-import { fetchPlayerPhotos } from "@scoutable/shared/lib/player-photos";
 import { choiceFor } from "@scoutable/shared/lib/league-teams";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 import { useAuth } from "@/components/auth-context";
@@ -29,8 +27,9 @@ import { Toolbar } from "@/components/shell/toolbar";
 import { DESKTOP_APP_URL } from "@/components/shell/sidebar";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { GroupFooter, GroupedList, GroupRow } from "@/components/ui/group";
-import { SectionLabel } from "@/components/ui/hairline-list";
+import { GroupFooter } from "@/components/ui/group";
+import { HairlineList, SectionLabel } from "@/components/ui/hairline-list";
+import { PROFILE_ROW, ProfileRow, QUIET_LINK } from "@/components/profile-rows";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -40,6 +39,7 @@ import { getOrgContext, updateMyProfile, uploadAvatar, getSubscriptionStatus } f
 import { trackEvent } from "@/lib/analytics";
 import { usePlayerAccess } from "@/lib/use-player-access";
 import { useMyTeam } from "@/lib/my-team";
+import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
 import { useCopy, useLang } from "@/lib/i18n";
 import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
@@ -76,7 +76,6 @@ export default function ProfilePage() {
   const [importQuota, setImportQuota] = useState<ImportQuota | null>(null);
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [leaguePlayer, setLeaguePlayer] = useState<{ player: MyPlayer; photoKey: string | null } | null>(null);
   const { access: playerAccess } = usePlayerAccess();
 
   const [fullName, setFullName] = useState("");
@@ -141,22 +140,7 @@ export default function ProfilePage() {
 
   // A player who has picked themself in the league's roster (Your games) is
   // shown as the league shows them: their photo, name and shirt number.
-  const userId = user?.id ?? null;
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    const supabase = createClient();
-    getMyPlayer(supabase)
-      .then(async (player) => {
-        if (!player || cancelled) return;
-        const photos = await fetchPlayerPhotos(supabase, [player.personId]).catch(() => new Map<string, string>());
-        if (!cancelled) setLeaguePlayer({ player, photoKey: photos.get(player.personId) ?? null });
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
+  const leaguePlayer = useMyLeaguePlayer(user?.id);
 
   function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -310,26 +294,30 @@ export default function ProfilePage() {
   const usageWarn =
     showUsage && !usageAtCap && usageRatio >= (importQuota!.window === "lifetime" ? 0.65 : 0.8);
 
-  // Plan and usage as one sentence.
-  const planSentence = activeOrgIsPersonal
+  // Plan and usage as one sentence: "Du har Free · 2 av 2 gratismatcher kvar".
+  const planParts = activeOrgIsPersonal
     ? [
         isTrialing ? t.planTrial(planLabel) : t.planPersonal(planLabel),
         periodDate ? (isTrialing ? t.trialEnds(periodDate) : t.renews(periodDate)) : null,
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : t.planClub(planLabel, activeOrg?.orgName ?? "");
-  const usageSentence = showUsage
-    ? importQuota!.window === "lifetime"
-      ? t.importsLifetime(importQuota!.remaining ?? 0, importQuota!.limit ?? 0)
-      : t.importsMonthly(importQuota!.remaining ?? 0, importQuota!.limit ?? 0)
-    : null;
+      ].filter((x): x is string => !!x)
+    : [t.planClub(planLabel, activeOrg?.orgName ?? "")];
+  const usageSentence = playerMode && playerAccess
+    ? t.freeGamesLeft(playerAccess.trialLeft, playerAccess.trialGames)
+    : showUsage
+      ? importQuota!.window === "lifetime"
+        ? t.importsLifetime(importQuota!.remaining ?? 0, importQuota!.limit ?? 0)
+        : t.importsMonthly(importQuota!.remaining ?? 0, importQuota!.limit ?? 0)
+      : null;
+  const usageAtLimit = usageAtCap || (playerMode && !!playerAccess && playerAccess.trialLeft <= 0);
+  const boughtGames = playerMode && !!playerAccess && (!!pass || playerAccess.purchases.length > 0);
 
   const headerName = leaguePlayer?.player.name || fullName || user?.email?.split("@")[0] || "—";
   const leagueNumber = leaguePlayer?.player.number ?? null;
   const headerMeta = leaguePlayer
     ? [myTeam?.name, myTeam?.leagueName, leagueNumber ? t.number(leagueNumber) : null]
-    : [
+    : myTeam
+      ? [myTeam.name, myTeam.leagueName]
+      : [
         !activeOrgIsPersonal || profile.isPlatformAdmin ? t.role(displayRole, profile.isPlatformAdmin) : null,
         activeOrg && !activeOrg.isPersonal ? activeOrg.orgName : null,
       ];
@@ -344,36 +332,34 @@ export default function ProfilePage() {
   return (
     <Page width="narrow">
       <Toolbar title={t.title} />
-      <PageContent className="space-y-8">
-        {/* ── Identity: the league's picture of the player when there is one ── */}
+      <PageContent className="space-y-9">
+        {/* ── Identity: the league's picture of the player when there is one, else the account's own ── */}
         <motion.div
           initial={reduced ? false : { opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={springs.gentle}
-          className="flex items-center gap-4"
+          className="flex items-center gap-4 pt-1"
         >
           {leaguePlayer ? (
-            <PlayerAvatar photoKey={leaguePlayer.photoKey} number={leagueNumber} name={leaguePlayer.player.name} size={88} />
+            <PlayerAvatar photoKey={leaguePlayer.photoKey} number={leagueNumber} name={leaguePlayer.player.name} size={84} />
           ) : (
             <button
               type="button"
-              className="group relative size-20 shrink-0 rounded-full outline-none transition-transform duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              className="group relative size-[84px] shrink-0 rounded-full outline-none transition-transform duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               onClick={() => fileInputRef.current?.click()}
               aria-label={t.changePhoto}
             >
-              {accountAvatar("size-20", "text-xl")}
+              {accountAvatar("size-[84px]", "text-2xl")}
               <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 text-callout font-medium text-white opacity-0 transition-[background-color,opacity] duration-150 group-hover:bg-black/30 group-hover:opacity-100">
                 {t.edit}
               </span>
             </button>
           )}
           <div className="min-w-0">
-            <h1 className="font-[family-name:var(--font-display)] text-[34px] leading-[0.95] font-extrabold tracking-[-0.01em] text-foreground [font-stretch:72%] [overflow-wrap:anywhere]">
-              {headerName}
-            </h1>
+            <h1 className="type-title text-[28px] text-foreground [overflow-wrap:anywhere]">{headerName}</h1>
             {headerMeta.some(Boolean) && (
               <p className="mt-1.5 flex items-center gap-1.5 text-callout text-muted-foreground">
-                {leaguePlayer && myTeam && <TeamCrest team={myTeam} size={18} />}
+                {myTeam && headerMeta[0] === myTeam.name && <TeamCrest team={myTeam} size={18} />}
                 <span className="min-w-0">{headerMeta.filter(Boolean).join(" · ")}</span>
               </p>
             )}
@@ -381,65 +367,47 @@ export default function ProfilePage() {
         </motion.div>
         <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFileChange} />
 
-        {/* ── Plan and usage: one sentence, the upgrade a quiet row under it ── */}
+        {/* ── Plan and usage: one sentence, the upgrade a quiet link beside it ── */}
         <section>
           <SectionLabel title={t.planHeader} />
-          <GroupedList>
-            <p className="px-4 py-3 text-sm text-foreground">
-              {planSentence}
-              {usageSentence && (
-                <>
-                  {" "}
-                  <span
-                    className={cn(
-                      "nums",
-                      usageAtCap ? "font-medium text-destructive" : usageWarn ? "font-medium text-warning" : undefined,
-                    )}
-                  >
-                    {usageSentence}
-                  </span>
-                </>
+          <HairlineList>
+            <div className={cn(PROFILE_ROW, "flex-wrap gap-x-3 gap-y-1")}>
+              <p className="min-w-0 flex-1 text-[15px] text-foreground">
+                {planParts.join(" · ")}
+                {usageSentence && (
+                  <>
+                    {" · "}
+                    <span
+                      className={cn(
+                        "nums",
+                        usageAtLimit ? "font-medium text-destructive" : usageWarn ? "font-medium text-warning" : undefined,
+                      )}
+                    >
+                      {usageSentence}
+                    </span>
+                  </>
+                )}
+              </p>
+              {activeOrgIsPersonal && (sub?.isActive || isFreeOrRookie) && (
+                <button
+                  type="button"
+                  className={cn(QUIET_LINK, "shrink-0 text-[15px]")}
+                  onClick={sub?.isActive ? () => void handleManageSubscription() : handleUpgrade}
+                  disabled={loadingPortal}
+                >
+                  {loadingPortal ? t.opening : sub?.isActive ? t.manageSubscription : t.upgrade}
+                </button>
               )}
-            </p>
-            {activeOrgIsPersonal && sub?.isActive && (
-              <GroupRow
-                label={loadingPortal ? t.opening : t.manageSubscription}
-                trailing={loadingPortal ? <Loader2 className="size-4 animate-spin" /> : <ArrowUpRight className="size-4" />}
-                onClick={() => void handleManageSubscription()}
-                disabled={loadingPortal}
-              />
+            </div>
+            {boughtGames && pass && (
+              <ProfileRow label={t.seasonPass(seasonLabel(pass.seasonId))} description={`${pass.teamName} · ${pass.leagueName}`} />
             )}
-            {activeOrgIsPersonal && isFreeOrRookie && (
-              <GroupRow
-                label={playerMode ? t.upgradePlayer : t.upgradeCoach}
-                description={playerMode ? t.upgradePlayerHint : t.upgradeCoachHint}
-                trailing={<ArrowUpRight className="size-4" />}
-                onClick={handleUpgrade}
-                disabled={loadingPortal}
-              />
+            {boughtGames && playerAccess!.purchases.some((p) => p.kind === "single_game") && (
+              <ProfileRow label={t.boughtGames} trailing={<span className="nums">{t.left(playerAccess!.singlesLeft)}</span>} />
             )}
-          </GroupedList>
-          {showUsage && (
-            <GroupFooter>{importQuota!.window === "lifetime" ? t.lifetimeNote : t.monthlyNote}</GroupFooter>
-          )}
-        </section>
-
-        {playerMode && playerAccess && (
-          <section>
-            <SectionLabel title={t.gamesHeader} />
-            <GroupedList>
-              {pass && (
-                <GroupRow label={t.seasonPass(seasonLabel(pass.seasonId))} description={`${pass.teamName} · ${pass.leagueName}`} />
-              )}
-              <GroupRow
-                label={t.freeGames}
-                trailing={<span className="nums">{t.leftOf(playerAccess.trialLeft, playerAccess.trialGames)}</span>}
-              />
-              {playerAccess.purchases.some((p) => p.kind === "single_game") && (
-                <GroupRow label={t.boughtGames} trailing={<span className="nums">{t.left(playerAccess.singlesLeft)}</span>} />
-              )}
-              {playerAccess.purchases.map((p) => (
-                <GroupRow
+            {boughtGames &&
+              playerAccess!.purchases.map((p) => (
+                <ProfileRow
                   key={p.id}
                   label={t.purchase(p.kind, p.quantity)}
                   description={[
@@ -451,17 +419,20 @@ export default function ProfilePage() {
                     .join(" · ")}
                   trailing={
                     p.receiptUrl ? (
-                      <a href={p.receiptUrl} target="_blank" rel="noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">
+                      <a href={p.receiptUrl} target="_blank" rel="noreferrer" className={QUIET_LINK}>
                         {t.receipt}
                       </a>
                     ) : undefined
                   }
                 />
               ))}
-            </GroupedList>
-            <GroupFooter>{t.gamesFooter}</GroupFooter>
-          </section>
-        )}
+          </HairlineList>
+          {playerMode ? (
+            <GroupFooter className="px-0.5">{t.gamesFooter}</GroupFooter>
+          ) : (
+            showUsage && <GroupFooter className="px-0.5">{importQuota!.window === "lifetime" ? t.lifetimeNote : t.monthlyNote}</GroupFooter>
+          )}
+        </section>
 
         <MyTeamCard />
 
@@ -469,31 +440,29 @@ export default function ProfilePage() {
         {activeOrg && !activeOrg.isPersonal && (
           <section>
             <SectionLabel title={t.clubHeader} />
-            <GroupedList>
-              <div className="flex items-center gap-3 px-4 py-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[15px] leading-snug font-semibold text-foreground [overflow-wrap:anywhere]">{activeOrg.orgName}</p>
-                  <p className="mt-0.5 text-callout text-muted-foreground">
-                    {[t.role(activeOrg.role), activeOrg.isNtOrg ? "NT" : null, ...activeOrgTeams.map((tm) => tm.name)]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                </div>
-                {canManageActiveOrg && (
-                  <Button variant="ghost" size="sm" className="shrink-0" asChild>
-                    <Link href="/organization">{t.manage}</Link>
-                  </Button>
-                )}
-              </div>
-            </GroupedList>
+            <HairlineList>
+              <ProfileRow
+                label={<span className="font-semibold">{activeOrg.orgName}</span>}
+                description={[t.role(activeOrg.role), activeOrg.isNtOrg ? "NT" : null, ...activeOrgTeams.map((tm) => tm.name)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                trailing={
+                  canManageActiveOrg ? (
+                    <Button variant="ghost" size="sm" asChild>
+                      <Link href="/organization">{t.manage}</Link>
+                    </Button>
+                  ) : undefined
+                }
+              />
+            </HairlineList>
           </section>
         )}
 
         {canMoveToClub && (
           <section>
             <SectionLabel title={t.personalSpaceHeader} />
-            <GroupedList>
-              <GroupRow
+            <HairlineList>
+              <ProfileRow
                 label={t.moveToClub}
                 description={t.moveToClubBody}
                 trailing={
@@ -502,16 +471,16 @@ export default function ProfilePage() {
                   </Button>
                 }
               />
-            </GroupedList>
+            </HairlineList>
           </section>
         )}
 
         {/* ── About you ── */}
         <section>
           <SectionLabel title={t.personalHeader} />
-          <GroupedList>
-            <div className="flex min-h-11 items-center gap-4 px-4 py-2">
-              <Label htmlFor="full-name" className="w-20 shrink-0 text-sm text-muted-foreground">
+          <HairlineList>
+            <div className={PROFILE_ROW}>
+              <Label htmlFor="full-name" className="w-20 shrink-0 text-[15px] font-normal text-muted-foreground">
                 {t.fullName}
               </Label>
               <Input
@@ -519,34 +488,34 @@ export default function ProfilePage() {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder={t.namePlaceholder}
-                className="h-8"
+                className="h-9"
               />
             </div>
-            <div className="flex min-h-12 items-center gap-3 px-4 py-2">
-              {accountAvatar("size-9", "text-xs")}
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-foreground">{t.photo}</p>
-                <p className="text-callout text-muted-foreground">{t.photoHint}</p>
-              </div>
-              <Button variant="ghost" size="sm" className="shrink-0" onClick={() => fileInputRef.current?.click()}>
-                {t.changePhotoButton}
-              </Button>
-            </div>
-            <div className="flex justify-end px-4 py-2.5">
-              <Button size="sm" onClick={handleSaveProfile} disabled={saving}>
-                {saving && <Loader2 className="animate-spin" />}
-                {t.save}
-              </Button>
-            </div>
-          </GroupedList>
+            <ProfileRow
+              leading={accountAvatar("size-9", "text-xs")}
+              label={t.photo}
+              description={t.photoHint}
+              trailing={
+                <Button variant="ghost" size="sm" onClick={() => fileInputRef.current?.click()}>
+                  {t.changePhotoButton}
+                </Button>
+              }
+            />
+          </HairlineList>
+          <div className="flex justify-end pt-3">
+            <Button size="sm" onClick={handleSaveProfile} disabled={saving}>
+              {saving && <Loader2 className="animate-spin" />}
+              {t.save}
+            </Button>
+          </div>
         </section>
 
         {/* ── Account ── */}
         <section>
           <SectionLabel title={t.accountHeader} />
-          <GroupedList>
-            <GroupRow label={t.email} description={<span className="block truncate">{user?.email ?? ""}</span>} />
-            <GroupRow
+          <HairlineList>
+            <ProfileRow label={t.email} description={<span className="block truncate">{user?.email ?? ""}</span>} />
+            <ProfileRow
               label={t.password}
               description={t.passwordHint}
               trailing={
@@ -555,23 +524,26 @@ export default function ProfilePage() {
                 </Button>
               }
             />
-            <MarketingEmailToggle />
-          </GroupedList>
+            {/* The toggle draws its own row; give it the list's edges. */}
+            <div className="[&>label]:min-h-[52px] [&>label]:py-2.5 lg:[&>label]:px-1 [&>label>span>span:first-child]:text-[15px]">
+              <MarketingEmailToggle />
+            </div>
+          </HairlineList>
         </section>
 
         {/* ── Language and appearance: the language is this browser's (a
                cookie); the theme follows the account to every app. ── */}
         <section>
           <SectionLabel title={t.displayHeader} />
-          <GroupedList>
-            <div className="flex min-h-11 items-center gap-4 px-4 py-2.5">
-              <span className="min-w-0 flex-1 text-sm text-foreground">{t.language}</span>
-              <SegmentedControl aria-label={t.language} value={lang} onValueChange={setLang} options={LANG_OPTIONS} />
-            </div>
+          <HairlineList>
+            <ProfileRow
+              label={t.language}
+              trailing={<SegmentedControl aria-label={t.language} value={lang} onValueChange={setLang} options={LANG_OPTIONS} />}
+            />
             {/* Beside its label from sm; under it, full width, on a phone. */}
-            <div className="flex min-h-11 flex-col gap-3 px-4 py-2.5 sm:flex-row sm:items-center sm:gap-4">
+            <div className={cn(PROFILE_ROW, "flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-4")}>
               <div className="flex min-w-0 flex-1 flex-col">
-                <span className="text-sm text-foreground">{t.appearance}</span>
+                <span className="text-[15px] text-foreground">{t.appearance}</span>
                 <span className="text-callout text-muted-foreground">{t.appearanceHint}</span>
               </div>
               <SegmentedControl
@@ -586,47 +558,56 @@ export default function ProfilePage() {
                 ]}
               />
             </div>
-            <div className="px-4 py-3">
-              <p className="mb-3 text-sm text-foreground">{t.theme}</p>
+            <div className="px-4 py-3 lg:px-1">
+              <p className="mb-3 text-[15px] text-foreground">{t.theme}</p>
               <ThemePicker />
             </div>
-          </GroupedList>
-          <GroupFooter>{t.themeFooter}</GroupFooter>
+          </HairlineList>
+          <GroupFooter className="px-0.5">{t.themeFooter}</GroupFooter>
         </section>
 
-        <DevicesCard />
+        {/* DevicesCard still draws grouped boxes; on this page they lie flat between hairlines like the rest. */}
+        <div className="[&_[data-slot=grouped-list]]:-mx-4 [&_[data-slot=grouped-list]]:rounded-none [&_[data-slot=grouped-list]]:border-y [&_[data-slot=grouped-list]]:border-separator [&_[data-slot=grouped-list]]:bg-transparent [&_[data-slot=grouped-list]]:ring-0 lg:[&_[data-slot=grouped-list]]:mx-0">
+          <DevicesCard />
+        </div>
 
         {/* ── Help: beside the sidebar these live in its account menu ── */}
         <section className="lg:hidden">
           <SectionLabel title={t.helpHeader} />
-          <GroupedList>
-            <GroupRow leading={<MessageSquarePlus />} label={t.sendFeedback} onClick={() => setFeedbackOpen(true)} chevron />
+          <HairlineList>
+            <ProfileRow leading={<MessageSquarePlus />} label={t.sendFeedback} onClick={() => setFeedbackOpen(true)} chevron />
             <a
               href={DESKTOP_APP_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex min-h-11 items-center gap-3 px-4 py-2 text-sm text-foreground outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
+              className={cn(
+                PROFILE_ROW,
+                "text-[15px] text-foreground outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
+              )}
             >
               <Laptop className="size-4 shrink-0 text-muted-foreground" />
               <span className="flex-1">{t.getDesktopApp}</span>
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground/60" />
             </a>
-          </GroupedList>
+          </HairlineList>
         </section>
         <ReportProblemDialog open={feedbackOpen} onOpenChange={setFeedbackOpen} />
 
-        <GroupedList>
-          <GroupRow onClick={() => void signOutAndLeave()}>
-            <LogOut className="size-4 shrink-0 text-muted-foreground" />
+        <section>
+          <HairlineList>
             {/* One string, not text plus an email node: see lib/sign-out.ts. */}
-            <span className="flex-1 text-sm text-foreground">{user?.email ? t.signOutOf(user.email) : t.signOut}</span>
-          </GroupRow>
-        </GroupedList>
+            <ProfileRow
+              leading={<LogOut />}
+              label={user?.email ? t.signOutOf(user.email) : t.signOut}
+              onClick={() => void signOutAndLeave()}
+            />
+          </HairlineList>
+        </section>
 
         <section>
           <SectionLabel title={t.deleteHeader} />
-          <GroupedList>
-            <GroupRow
+          <HairlineList>
+            <ProfileRow
               label={t.deleteRow}
               description={t.deleteRowBody}
               trailing={
@@ -640,7 +621,7 @@ export default function ProfilePage() {
                 />
               }
             />
-          </GroupedList>
+          </HairlineList>
         </section>
       </PageContent>
     </Page>

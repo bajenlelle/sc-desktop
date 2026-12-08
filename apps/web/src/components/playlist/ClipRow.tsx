@@ -2,13 +2,12 @@
 
 import { motion } from "framer-motion";
 import { Check, MessageSquare, PenLine, Play, Type } from "lucide-react";
-import { eventColors, formatGameClock, playerName } from "@scoutable/shared/lib/events";
+import { formatGameClock, playerName } from "@scoutable/shared/lib/events";
 import type { PlayByPlayEvent, PlaylistTextCard } from "@scoutable/shared/types/match";
 import { pressable } from "@/lib/pressable";
 import { springs } from "@/lib/motion";
 import { useCopy } from "@/lib/i18n";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
-import { cn } from "@/lib/utils";
 
 const rowClass =
   "group relative flex min-h-11 w-full cursor-default select-none items-stretch gap-2 pr-3 text-left outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection pointer-coarse:min-h-14";
@@ -36,7 +35,9 @@ function ActiveRowPill() {
  * clock, team and (in multi-game playlists) the game; whether it has been
  * watched, and a mark when the coach left a note: the note itself shows on
  * the clip, the row only says there is one (the full text on hover). The
- * playing row carries the springing highlight.
+ * playing row carries the springing highlight. The event is a neutral chip:
+ * colour is kept for the player's own plays, a thin marker in their team's
+ * colour down the row's left edge (`mine`).
  */
 export function WatchClipRow({
   rowKey,
@@ -46,6 +47,7 @@ export function WatchClipRow({
   drawings = 0,
   watched,
   active,
+  mine,
   onPlay,
 }: {
   rowKey: string;
@@ -57,20 +59,28 @@ export function WatchClipRow({
   drawings?: number;
   watched: boolean;
   active: boolean;
+  /** The signed-in player made this play: the marker's colour (their team's), else undefined. */
+  mine?: string;
   onPlay: () => void;
 }) {
-  const colors = eventColors(event);
   const t = useCopy(PLAYLISTS_COPY);
   return (
     <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={rowClass}>
       {active && <ActiveRowPill />}
-      <span className={cn("relative z-10 w-[3px] shrink-0 self-stretch", colors.strip)} aria-hidden />
+      <span
+        className="relative z-10 my-2 w-[3px] shrink-0 self-stretch rounded-full"
+        style={mine ? { background: mine } : undefined}
+        aria-hidden
+      />
       <span className="relative z-10 flex min-w-0 flex-1 flex-col justify-center py-1.5 pl-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className={cn("inline-flex shrink-0 items-center rounded-full px-2 py-px text-[11px] font-medium pointer-coarse:text-xs", colors.badge)}>
+          <span className="inline-flex shrink-0 items-center rounded-full bg-fill-2 px-2 py-px text-[11px] font-medium text-foreground pointer-coarse:text-xs">
             {t.eventLabel(event)}
           </span>
-          <span className="truncate text-sm font-medium">{playerName(event)}</span>
+          <span className="truncate text-sm font-medium">
+            {playerName(event)}
+            {mine && <span className="sr-only"> ({t.yourPlay})</span>}
+          </span>
         </span>
         <span className="flex min-w-0 items-center gap-1 text-subheadline text-muted-foreground nums">
           <span className="shrink-0">{t.period(event.period)}</span>
@@ -124,7 +134,7 @@ export function WatchTextCardRow({
   return (
     <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={rowClass}>
       {active && <ActiveRowPill />}
-      <span className="relative z-10 w-[3px] shrink-0 self-stretch bg-fill-3" aria-hidden />
+      <span className="relative z-10 w-[3px] shrink-0 self-stretch" aria-hidden />
       <span className="relative z-10 flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-1">
         <Type className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
         <span className="truncate text-sm italic text-muted-foreground">{card.text || t.textCard}</span>

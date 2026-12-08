@@ -38,7 +38,7 @@ import { useMyTeam } from "@/lib/my-team";
  * playlist named in ?p=.
  */
 export default function MyPlaylistsPage() {
-  const { activeOrgRole, isPlayerOnly, myOrgs } = useAuth();
+  const { activeOrgRole, isPlayerOnly, myOrgs, profile } = useAuth();
   const {
     loading,
     selectedId,
@@ -322,12 +322,8 @@ export default function MyPlaylistsPage() {
             onClearFilters={() => setFeedFilters(EMPTY_FEED_FILTERS)}
             onOpen={openPlaylist}
             onResume={resumePlaylist}
-            welcome={
-              <>
-                <GetTheAppBanner className="mb-4" />
-                <WelcomeCard />
-              </>
-            }
+            // One note at a time above the feed: the welcome until it's put away, then the app.
+            welcome={profile?.welcomeDismissedAt == null ? <WelcomeCard /> : <GetTheAppBanner />}
             emptyBody={isCoachOrAdmin ? t.emptyBodyStaff : undefined}
             emptyPicture={onlyTeam ? <TeamCrest team={onlyTeam} size={72} /> : undefined}
             crestFor={crestFor}

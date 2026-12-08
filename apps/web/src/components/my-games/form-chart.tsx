@@ -12,7 +12,18 @@ const HEIGHT = 84;
  * colour, losses a pale tint of it, a game not played is a stub on the line.
  * The bars grow once on load; tapping one jumps to that game in the log.
  */
-export function FormChart({ bars, t, onPick }: { bars: FormBar[]; t: PlayerCopy; onPick: (id: string) => void }) {
+export function FormChart({
+  bars,
+  t,
+  onPick,
+  sentence,
+}: {
+  bars: FormBar[];
+  t: PlayerCopy;
+  onPick: (id: string) => void;
+  /** One plain line under the chart: the newest games against the season (Strava puts the words under the numbers). */
+  sentence?: string | null;
+}) {
   const reduced = useReducedMotionSafe();
   const max = Math.max(1, ...bars.map((b) => b.pts ?? 0));
   return (
@@ -50,7 +61,7 @@ export function FormChart({ bars, t, onPick }: { bars: FormBar[]; t: PlayerCopy;
               />
               {b.best && b.pts !== null && (
                 <span
-                  className="absolute left-1/2 -translate-x-1/2 font-[family-name:var(--font-display)] text-[13px] font-bold text-foreground tabular-nums [font-stretch:70%]"
+                  className="type-hero absolute left-1/2 -translate-x-1/2 text-[14px] text-foreground"
                   style={{ bottom: h + 4 }}
                 >
                   {b.pts}
@@ -70,6 +81,7 @@ export function FormChart({ bars, t, onPick }: { bars: FormBar[]; t: PlayerCopy;
           {t.loss}
         </span>
       </div>
+      {sentence && <p className="px-0.5 pt-3 text-body text-foreground">{sentence}</p>}
     </section>
   );
 }

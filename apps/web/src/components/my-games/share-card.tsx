@@ -24,6 +24,7 @@ export function ShareCardDialog({
   kind,
   fileName,
   paint,
+  paintSticker,
   colour,
   t,
 }: {
@@ -33,6 +34,8 @@ export function ShareCardDialog({
   fileName: string;
   /** Draws the card on the canvas it is given. */
   paint: (canvas: HTMLCanvasElement) => Promise<void>;
+  /** Draws the transparent sticker version (Strava's Sticker Stats). */
+  paintSticker?: (canvas: HTMLCanvasElement) => Promise<void>;
   /** The player's colour (the jersey's): the backdrop is a deep tone of it. */
   colour: string;
   t: PlayerCopy;
@@ -41,7 +44,10 @@ export function ShareCardDialog({
   const container = usePortalContainer();
   // One drawing per opening and attempt; "making" is derived (no result for this key yet).
   const [attempt, setAttempt] = useState(0);
-  const key = open ? `${kind}#${fileName}#${attempt}` : null;
+  const [variant, setVariant] = useState<"card" | "sticker">("card");
+  const sticker = variant === "sticker" && !!paintSticker;
+  const name = sticker ? fileName.replace(/\.png$/, "-sticker.png") : fileName;
+  const key = open ? `${kind}#${name}#${attempt}` : null;
   const [result, setResult] = useState<{ key: string; file: File | null; url: string | null } | null>(null);
 
   useEffect(() => {
@@ -49,8 +55,8 @@ export function ShareCardDialog({
     let cancelled = false;
     let url: string | null = null;
     const canvas = document.createElement("canvas");
-    paint(canvas)
-      .then(() => canvasToFile(canvas, fileName))
+    (sticker ? paintSticker! : paint)(canvas)
+      .then(() => canvasToFile(canvas, name))
       .then((file) => {
         if (cancelled) return;
         url = URL.createObjectURL(file);
@@ -139,14 +145,38 @@ export function ShareCardDialog({
                   <span className="size-10" aria-hidden />
                 </div>
 
+                {paintSticker && (
+                  <div role="radiogroup" aria-label={t.cardVariant} className="mt-3 flex rounded-full bg-white/12 p-1 backdrop-blur-md">
+                    {(["card", "sticker"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        role="radio"
+                        aria-checked={variant === v}
+                        onClick={() => setVariant(v)}
+                        className={
+                          "h-8 rounded-full px-4 text-[14px] font-semibold outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-white/60 " +
+                          (variant === v ? "bg-white text-[#111]" : "text-white/80 hover:text-white")
+                        }
+                      >
+                        {v === "card" ? t.variantCard : t.variantSticker}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* The card: as large as the screen allows, 9:16, floating. */}
                 <div className="flex min-h-0 w-full flex-1 items-center justify-center py-5">
                   <motion.div
                     initial={reduced ? false : { scale: 0.94, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     transition={{ ...springs.gentle, delay: reduced ? 0 : 0.05 }}
-                    className="relative aspect-[9/16] h-full max-h-[640px] overflow-hidden rounded-[22px] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.08)]"
-                    style={{ background: colour }}
+                    className={
+                      sticker
+                        ? "relative aspect-[1080/760] w-full max-w-md"
+                        : "relative aspect-[9/16] h-full max-h-[640px] overflow-hidden rounded-[22px] shadow-[0_30px_80px_-20px_rgba(0,0,0,0.65),0_0_0_1px_rgba(255,255,255,0.08)]"
+                    }
+                    style={sticker ? undefined : { background: colour }}
                   >
                     <AnimatePresence initial={false}>
                       {settled?.url ? (
@@ -157,7 +187,7 @@ export function ShareCardDialog({
                           initial={{ opacity: 0 }}
                           animate={{ opacity: 1 }}
                           transition={{ duration: 0.25 }}
-                          className="absolute inset-0 size-full object-cover"
+                          className={sticker ? "absolute inset-0 size-full object-contain" : "absolute inset-0 size-full object-cover"}
                           draggable={false}
                         />
                       ) : settled ? (
@@ -190,7 +220,7 @@ export function ShareCardDialog({
                 </div>
 
                 <div className="flex w-full flex-col items-center gap-2">
-                  <p className="pb-1 text-[14px] text-white/70">{t.cardHint}</p>
+                  <p className="pb-1 text-[14px] text-white/70">{sticker ? t.stickerHint : t.cardHint}</p>
                   {canShareFile ? (
                     <>
                       <button type="button" onClick={share} className={primary}>
