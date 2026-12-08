@@ -113,6 +113,15 @@ const sv = {
   statusStarted: "Påbörjad",
   statusNotStarted: "Inte påbörjad",
   noActivity: "Ingen aktivitet",
+  latestLabel: "Senast delad",
+  seenAll: "har sett allt",
+  remindN: (n: number) => `Påminn ${n}`,
+  allSeen: "Alla har sett den",
+  overview: (clips: number, playlists: number, watchers: number, recipients: number) =>
+    `${clips} klipp i ${playlists} ${playlists === 1 ? "spellista" : "spellistor"} · ${watchers} av ${recipients} spelare har tittat`,
+  remindPerson: (name: string) => `Påminn ${name}`,
+  lastActive: (ago: string) => `Senast aktiv ${ago}`,
+  watchedOfClips: (n: number, total: number) => `${n} av ${total} klipp`,
 
   // Share recipients
   teams: "Lag",
@@ -298,6 +307,15 @@ export const COACH_COPY: Copy<typeof sv> = {
     statusStarted: "In progress",
     statusNotStarted: "Not started",
     noActivity: "No activity",
+    latestLabel: "Latest share",
+    seenAll: "have watched it all",
+    remindN: (n) => `Remind ${n}`,
+    allSeen: "Everyone has watched it",
+    overview: (clips, playlists, watchers, recipients) =>
+      `${clips} clip${clips === 1 ? "" : "s"} in ${playlists} playlist${playlists === 1 ? "" : "s"} · ${watchers} of ${recipients} players have watched`,
+    remindPerson: (name) => `Remind ${name}`,
+    lastActive: (ago) => `Last active ${ago}`,
+    watchedOfClips: (n, total) => `${n} of ${total} clips`,
 
     teams: "Teams",
     members: "Members",
