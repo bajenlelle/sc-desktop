@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check } from "lucide-react";
 import { SearchField } from "@/components/ui/search-field";
 import { pressable } from "@/lib/pressable";
@@ -71,19 +71,42 @@ interface TeamPickerProps {
   suggestedIds: ReadonlySet<string>;
   selectedId: string | null;
   onSelect: (team: LeagueTeam) => void;
-  /** page: the first-run step, the list runs with the page. dialog: a fixed-height list inside a dialog. */
+  /**
+   * page: the first-run step, the list runs with the page. dialog: the list
+   * fills the sheet and scrolls under the search and the league chips, which
+   * stay put at its top.
+   */
   variant?: "page" | "dialog";
+  /** Shown after the last team, inside the list (dialog: what follows the list scrolls with it). */
+  listFooter?: React.ReactNode;
+}
+
+/** A mouse or trackpad: focus the search at once. On a phone the keyboard would cover the list. */
+function finePointer(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(pointer: fine)").matches;
 }
 
 /**
  * Finding your team: a large search field, the leagues as chips to narrow
- * the list, and rows led by the crest. The chosen row fills neutral with a
- * check (selection isn't an accent). The club's own teams come first when
+ * the list, and rows led by the crest. The chosen row is outlined in ink with
+ * a check (selection isn't an accent). The club's own teams come first when
  * the space has suggestions.
  */
-export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant = "dialog" }: TeamPickerProps) {
+export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant = "dialog", listFooter }: TeamPickerProps) {
   const t = useCopy(ONBOARDING_COPY);
+  const dialog = variant === "dialog";
   const [query, setQuery] = useState("");
+  const [autoFocus] = useState(() => dialog && finePointer());
+  // The list has scrolled under the search: a hairline marks the edge.
+  const [scrolled, setScrolled] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  // Changing a team: open the sheet with the current one in view.
+  useEffect(() => {
+    if (!dialog) return;
+    listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "center" });
+    // Only on opening: later choices are made where the player is looking.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [league, setLeague] = useState<string | null>(null);
 
   const leagues = useMemo(() => {
@@ -106,9 +129,16 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
     );
 
   return (
-    <div className="grid gap-3">
+    <div className={cn(dialog ? "flex min-h-0 flex-1 flex-col" : "grid gap-3")}>
+      <div
+        className={cn(
+          "grid gap-3",
+          dialog && "relative -mx-5 px-5 pb-3 transition-[box-shadow] duration-150 sm:-mx-6 sm:px-6",
+          dialog && scrolled && "shadow-[0_0.5px_0_var(--separator)]",
+        )}
+      >
       <SearchField
-        autoFocus={variant === "dialog"}
+        autoFocus={autoFocus}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder={t.searchPlaceholder}
@@ -116,10 +146,17 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
         autoCorrect="off"
         autoComplete="off"
         aria-label={t.searchPlaceholder}
-        inputClassName="h-11 rounded-[12px] pl-9 text-[16px] pointer-coarse:h-11 pointer-coarse:rounded-[12px] pointer-coarse:pl-9"
+        // A neutral ring: focus is not a choice, and cyan stays for links.
+        inputClassName="h-11 rounded-[12px] pl-9 text-[16px] focus:ring-foreground/20 pointer-coarse:h-11 pointer-coarse:rounded-[12px] pointer-coarse:pl-9"
       />
       {leagues.length > 1 && (
-        <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
+        <div
+          className={cn(
+            "-mx-5 flex gap-2 overflow-x-auto px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+            dialog ? "sm:-mx-6 sm:px-6" : "pb-1",
+          )}
+          role="tablist"
+        >
           <button type="button" role="tab" aria-selected={league === null} className={chip(league === null)} onClick={() => setLeague(null)}>
             {t.allLeagues}
           </button>
@@ -130,16 +167,23 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
           ))}
         </div>
       )}
+      </div>
       <div
-        className={cn(variant === "dialog" ? "h-72 overflow-y-auto rounded-[12px] ring-1 ring-separator" : "-mx-5")}
-        role="listbox"
-        aria-label={t.searchPlaceholder}
+        className={cn(dialog ? "-mx-5 min-h-0 flex-1 overflow-y-auto overscroll-contain sm:-mx-6 sm:px-1" : "-mx-5")}
+        ref={listRef}
+        onScroll={dialog ? (e) => setScrolled(e.currentTarget.scrollTop > 0) : undefined}
       >
+      <div role="listbox" aria-label={t.searchPlaceholder}>
         {sections.length === 0 && <p className="px-5 py-10 text-center text-callout text-muted-foreground">{t.noMatch(query.trim())}</p>}
         {sections.map((section) => (
           <div key={section.kind === "club" ? "club" : section.leagueId}>
             {(section.kind === "club" || league === null) && (
-              <div className="sticky top-0 z-10 bg-background/85 px-5 pt-4 pb-1.5 text-subheadline font-semibold text-muted-foreground backdrop-blur-xl">
+              <div
+                className={cn(
+                  "sticky top-0 z-10 px-5 pt-4 pb-1.5 text-subheadline font-semibold text-muted-foreground backdrop-blur-xl",
+                  dialog ? "bg-material-sheet/85" : "bg-background/85",
+                )}
+              >
                 {section.kind === "club" ? t.yourClub : section.leagueName}
               </div>
             )}
@@ -179,6 +223,8 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
             })}
           </div>
         ))}
+      </div>
+      {listFooter && <div className={cn("px-5", dialog && "pb-2")}>{listFooter}</div>}
       </div>
     </div>
   );

@@ -22,7 +22,6 @@ import { Toolbar } from "@/components/shell/toolbar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Callout } from "@/components/ui/group";
-import { PopUpButton } from "@/components/ui/pop-up-button";
 import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { WelcomeCard } from "@/components/welcome-card";
@@ -226,6 +225,7 @@ export default function MyPlaylistsPage() {
           autoplay={autoplay}
           onAutoplayStarted={consumeAutoplay}
           canScrub={canScrubPlaylist({ userId: currentUserId, myOrgs }, selected)}
+          coach={own || !sharer ? null : { name: sharer.fullName ?? sharer.email ?? t.yourCoach, avatarUrl: sharer.avatarUrl }}
           emptyText={
             own ? t.emptyOwn : isCoachOrAdmin ? t.emptyStaff : t.emptyPlayer
           }
@@ -235,34 +235,6 @@ export default function MyPlaylistsPage() {
   }
 
   // ---------------------------------------------------------------- lists
-  const filterButtons = !showDashboard && (sharerOptions.length > 0 || sourceOptions.length > 1) && (
-    <>
-      {sharerOptions.length > 0 && (
-        <PopUpButton
-          aria-label={t.fromFilter}
-          align="end"
-          size="sm"
-          value={feedFilters.sharer}
-          onValueChange={(sharer) => setFeedFilters((f) => ({ ...f, sharer }))}
-          options={[
-            { value: "all", label: t.fromEveryone },
-            ...sharerOptions.filter((o) => o.value !== "all").map((o) => ({ value: o.value, label: t.from(o.label) })),
-          ]}
-        />
-      )}
-      {sourceOptions.length > 1 && (
-        <PopUpButton
-          aria-label={t.teamFilter}
-          align="end"
-          size="sm"
-          value={feedFilters.source}
-          onValueChange={(source) => setFeedFilters((f) => ({ ...f, source }))}
-          options={sourceOptions}
-        />
-      )}
-    </>
-  );
-
   return (
     <Page width="medium">
       <Toolbar
@@ -297,7 +269,6 @@ export default function MyPlaylistsPage() {
             />
           ) : undefined
         }
-        actions={filterButtons ? <div className="hidden items-center gap-2 lg:flex">{filterButtons}</div> : undefined}
       />
       <PageContent>
         {showDashboard ? (
@@ -319,6 +290,8 @@ export default function MyPlaylistsPage() {
             playlists={feedItems}
             filters={feedFilters}
             onWatchChange={(watch) => setFeedFilters((f) => ({ ...f, watch }))}
+            onSourceChange={(source) => setFeedFilters((f) => ({ ...f, source }))}
+            onSharerChange={(sharer) => setFeedFilters((f) => ({ ...f, sharer }))}
             onClearFilters={() => setFeedFilters(EMPTY_FEED_FILTERS)}
             onOpen={openPlaylist}
             onResume={resumePlaylist}
@@ -327,7 +300,8 @@ export default function MyPlaylistsPage() {
             emptyBody={isCoachOrAdmin ? t.emptyBodyStaff : undefined}
             emptyPicture={onlyTeam ? <TeamCrest team={onlyTeam} size={72} /> : undefined}
             crestFor={crestFor}
-            filterControls={filterButtons || undefined}
+            sourceOptions={sourceOptions}
+            sharerOptions={sharerOptions}
           />
         )}
       </PageContent>

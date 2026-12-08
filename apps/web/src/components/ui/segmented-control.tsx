@@ -15,9 +15,10 @@ export interface SegmentedOption<T extends string> {
 }
 
 /**
- * A macOS segmented control: the selected segment is a raised pill that
- * springs between segments (one shared layout element), the others are
- * labels on a recessed track. On touch screens it takes iOS's 32pt height.
+ * One choice out of a few, as separate pills: the chosen one is filled with
+ * ink (the fill springs from pill to pill, one shared layout element), the
+ * others sit on a quiet fill. No recessed track: each pill is its own target.
+ * On touch screens the pills take a 32pt height.
  */
 export function SegmentedControl<T extends string>({
   value,
@@ -35,7 +36,7 @@ export function SegmentedControl<T extends string>({
   "aria-label"?: string
 }) {
   const id = React.useId()
-  // Signed-out pages have no MotionConfig, so the thumb checks the setting
+  // Signed-out pages have no MotionConfig, so the fill checks the setting
   // itself: under reduced motion it moves without travelling.
   const reduced = useReducedMotionSafe()
   return (
@@ -46,7 +47,7 @@ export function SegmentedControl<T extends string>({
         if (next) onValueChange(next as T)
       }}
       aria-label={ariaLabel}
-      className={cn("inline-flex shrink-0 items-center rounded-md bg-fill-2 p-0.5 pointer-coarse:rounded-lg", className)}
+      className={cn("inline-flex shrink-0 items-center gap-1.5", className)}
     >
       {options.map((o) => (
         <ToggleGroupPrimitive.Item
@@ -54,16 +55,19 @@ export function SegmentedControl<T extends string>({
           value={o.value}
           title={o.title}
           className={cn(
-            "relative flex items-center justify-center rounded-[5px] font-medium text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground active:scale-[0.98] data-[state=on]:text-foreground focus-visible:ring-2 focus-visible:ring-selection",
-            size === "sm" ? "h-6 px-2.5 text-xs" : "h-7 px-3 text-sm",
-            "pointer-coarse:h-8 pointer-coarse:rounded-md pointer-coarse:px-3.5"
+            "relative flex shrink-0 items-center justify-center rounded-full bg-fill-1 font-medium whitespace-nowrap text-foreground outline-none transition-[background-color,color,transform] duration-150 hover:bg-fill-2 active:scale-[0.97] data-[state=on]:text-background data-[state=on]:hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+            size === "sm" ? "h-7 px-3 text-[13px]" : "h-8 px-3.5 text-sm",
+            "pointer-coarse:h-8 pointer-coarse:px-3.5 pointer-coarse:text-[14px]"
           )}
         >
           {value === o.value && (
             <motion.span
+              aria-hidden
               layoutId={`${id}-thumb`}
               transition={reduced ? { duration: 0 } : springs.snappy}
-              className="absolute inset-0 rounded-[5px] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.12),0_0_0_0.5px_var(--separator)] pointer-coarse:rounded-md"
+              // Set as a style so framer keeps the ends round while the fill stretches between pills.
+              style={{ borderRadius: 999 }}
+              className="absolute inset-0 bg-foreground"
             />
           )}
           <span className="relative z-10 flex items-center gap-1.5 [&_svg]:size-3.5">
