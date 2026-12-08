@@ -16,6 +16,7 @@ import {
 } from "@scoutable/shared/lib/stats-card";
 import type { League } from "@scoutable/shared/types/league";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
 import { PopUpButton } from "@/components/ui/pop-up-button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Stepper } from "@/components/ui/stepper";
@@ -309,21 +310,17 @@ export function StatsCardInspector({
           const on = spec.columns.includes(key);
           const full = !on && spec.columns.length >= MAX_STAT_COLUMNS;
           return (
-            <button
+            <Chip
               key={key}
-              type="button"
-              aria-pressed={on}
+              on={on}
               disabled={full}
               title={full ? `Up to ${MAX_STAT_COLUMNS} stats fit on a card` : undefined}
               onClick={() => toggleColumn(key)}
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs ring-1 outline-none transition-[background-color,color,transform] duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-40 disabled:active:scale-100",
-                on ? "bg-primary text-primary-foreground ring-transparent" : "bg-card text-foreground ring-separator hover:bg-fill-1",
-              )}
+              className="h-6 gap-1 px-2.5 text-xs"
             >
-              <span className="font-medium">{statLabel(key)}</span>
-              <span className="nums opacity-80">{formatStat(key, spec)}</span>
-            </button>
+              <span>{statLabel(key)}</span>
+              <span className="nums font-normal opacity-70">{formatStat(key, spec)}</span>
+            </Chip>
           );
         })}
         <span className="ml-1 text-caption text-muted-foreground nums">

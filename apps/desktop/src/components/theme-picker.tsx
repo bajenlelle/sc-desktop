@@ -79,7 +79,7 @@ function ThemeRow({
               onFocus={() => setFocusedId(theme.id)}
               className={cn(
                 "overflow-hidden rounded-lg text-left outline-none transition-[box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-card",
-                active ? "ring-2 ring-selection" : "ring-1 ring-separator hover:ring-separator-strong",
+                active ? "ring-2 ring-foreground" : "ring-1 ring-separator hover:ring-separator-strong",
               )}
             >
               <div className="h-12 p-2" style={{ backgroundColor: theme.swatch.bg }}>
@@ -99,7 +99,7 @@ function ThemeRow({
               </div>
               <div className="flex items-center justify-between gap-1 border-t border-separator px-2 py-1.5">
                 <span className="truncate text-callout text-foreground">{theme.label}</span>
-                {active && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
+                {active && <Check className="size-3.5 shrink-0 text-foreground" aria-hidden />}
               </div>
             </button>
           );

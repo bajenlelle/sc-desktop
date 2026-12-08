@@ -1,5 +1,6 @@
 import * as React from "react";
 import { X } from "lucide-react";
+import { Chip } from "@/components/ui/chip";
 import { ScrollRow } from "@/components/ui/scroll-row";
 import { cn } from "@/lib/utils";
 
@@ -53,21 +54,10 @@ export function EventTypeChips({
       {options.map((o) => {
         const on = selected.has(o.value);
         return (
-          <button
-            key={o.value}
-            type="button"
-            aria-pressed={on}
-            onClick={() => toggle(o.value)}
-            className={cn(
-              "flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-medium whitespace-nowrap outline-none transition-[background-color,color,transform,box-shadow] duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-              on
-                ? "bg-fill-3 text-foreground hover:bg-fill-4"
-                : "bg-fill-1 text-foreground hover:bg-fill-2 active:bg-fill-3",
-            )}
-          >
+          <Chip key={o.value} on={on} onClick={() => toggle(o.value)} className="px-3 text-xs">
             <span aria-hidden className={cn("size-1.5 rounded-full", outcomeTone(o.value))} />
             {o.label}
-          </button>
+          </Chip>
         );
       })}
     </ScrollRow>

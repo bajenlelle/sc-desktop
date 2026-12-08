@@ -147,7 +147,7 @@ export function GamePicker({
               toggle(option.game.id);
             }}
             aria-label={`Include ${option.game.title}`}
-            className="size-3.5 rounded accent-primary"
+            className="size-3.5 rounded accent-foreground"
           />
         </span>
         <span className="min-w-0 flex-1">

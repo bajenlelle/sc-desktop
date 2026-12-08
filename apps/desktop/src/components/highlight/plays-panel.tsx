@@ -8,6 +8,7 @@ import { eventLabel, playClock } from "@scoutable/shared/lib/events";
 import type { SubjectPlay, SubjectPlayKind } from "@scoutable/shared/lib/highlight-games";
 import { formatLength, playName } from "@/components/highlight/highlight-parts";
 import { Button } from "@/components/ui/button";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { PlayRowCells, playRowClass, REVEAL, RowTip } from "@/components/plays/play-row";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -76,21 +77,14 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, 
   const present = new Set(games.flatMap((g) => g.plays.map((p) => p.kind)));
   return (
     <section aria-label="Plays" className="flex h-full min-h-0 flex-col">
-      <div className="flex flex-wrap gap-1 px-3 pt-3 pb-2" role="group" aria-label="Show">
-        {FILTERS.filter((f) => !f.kinds || f.kinds.some((k) => present.has(k))).map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            aria-pressed={filter === f.id}
-            onClick={() => setFilter(f.id)}
-            className={cn(
-              "h-6 rounded-md px-2 text-xs font-medium outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-selection",
-              filter === f.id ? "bg-fill-2 text-foreground" : "text-muted-foreground hover:bg-fill-1 hover:text-foreground",
-            )}
-          >
-            {f.label}
-          </button>
-        ))}
+      <div className="px-3 pt-3 pb-2">
+        <SegmentedControl
+          aria-label="Show"
+          className="flex-wrap gap-y-1.5"
+          value={filter}
+          onValueChange={setFilter}
+          options={FILTERS.filter((f) => !f.kinds || f.kinds.some((k) => present.has(k))).map((f) => ({ value: f.id, label: f.label }))}
+        />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {shown.map((g) => (
@@ -167,7 +161,7 @@ export function PlaysPanel({ games, inProject, onAdd, onShow, onCut, onShowCut, 
                           actions={
                             added ? (
                               <RowTip label="In the video. Show it">
-                                <span className={cn(rowAction, "text-primary")} aria-hidden><Check className="stroke-[2.5]" /></span>
+                                <span className={cn(rowAction, "text-foreground")} aria-hidden><Check className="stroke-[2.5]" /></span>
                               </RowTip>
                             ) : (
                               <RowTip label="Add to the video">

@@ -9,7 +9,9 @@ import { springs } from "@/lib/motion"
 const TRAVEL = 14
 
 /**
- * A macOS toggle: the thumb springs across, the track tints. The thumb's
+ * A toggle, as on the web: on, the track fills with ink and the thumb takes
+ * the page's colour; off, a quiet track with a white thumb. The thumb springs
+ * across. The thumb's
  * place comes from the switch's own state, never from where the page's
  * layout happens to put it: animated by `layout`, it flew out of its track
  * whenever the page around it moved.
@@ -33,7 +35,7 @@ function Switch({
         onCheckedChange?.(next)
       }}
       className={cn(
-        "peer inline-flex h-5 w-[34px] shrink-0 cursor-default items-center rounded-full bg-fill-4 p-0.5 outline-none transition-colors duration-150 data-[state=checked]:bg-primary focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:opacity-50",
+        "peer inline-flex h-5 w-[34px] shrink-0 cursor-default items-center rounded-full bg-fill-4 p-0.5 outline-none transition-colors duration-150 data-[state=checked]:bg-foreground focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:opacity-50",
         className
       )}
       {...props}
@@ -43,7 +45,7 @@ function Switch({
           initial={false}
           animate={{ x: on ? TRAVEL : 0 }}
           transition={springs.snappy}
-          className="block size-4 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.3)]"
+          className="block size-4 rounded-full bg-white shadow-[0_1px_2px_rgb(0_0_0/0.3)] transition-[background-color,box-shadow] duration-150 data-[state=checked]:bg-background data-[state=checked]:shadow-none"
         />
       </SwitchPrimitive.Thumb>
     </SwitchPrimitive.Root>

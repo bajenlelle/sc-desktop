@@ -89,7 +89,7 @@ export function LeadersPopover({
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2"
                 >
                   {picked ? (
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm bg-foreground text-background">
                       <Check className="h-3 w-3" />
                     </span>
                   ) : (

@@ -3,7 +3,7 @@ import { ToggleGroup as ToggleGroupPrimitive } from "radix-ui"
 import { motion } from "framer-motion"
 
 import { cn } from "@/lib/utils"
-import { springs } from "@/lib/motion"
+import { springs, useReducedMotionSafe } from "@/lib/motion"
 
 export interface SegmentedOption<T extends string> {
   value: T
@@ -13,9 +13,11 @@ export interface SegmentedOption<T extends string> {
 }
 
 /**
- * A macOS segmented control: the selected segment is a raised pill that
- * springs between segments (one shared layout element), the others are
- * labels on a recessed track.
+ * One choice out of a few, as separate pills (the web's control): the chosen
+ * one is filled with ink, and the fill springs from pill to pill (one shared
+ * layout element); the others sit on a quiet fill. No recessed track: each
+ * pill is its own target. Under reduced motion every pill keeps its own fill
+ * and the choice cross-fades, nothing travels.
  */
 export function SegmentedControl<T extends string>({
   value,
@@ -33,6 +35,7 @@ export function SegmentedControl<T extends string>({
   "aria-label"?: string
 }) {
   const id = React.useId()
+  const reduced = useReducedMotionSafe()
   return (
     <ToggleGroupPrimitive.Root
       type="single"
@@ -41,31 +44,47 @@ export function SegmentedControl<T extends string>({
         if (next) onValueChange(next as T)
       }}
       aria-label={ariaLabel}
-      className={cn("inline-flex shrink-0 items-center rounded-md bg-fill-2 p-0.5", className)}
+      className={cn("inline-flex shrink-0 items-center gap-1.5", className)}
     >
-      {options.map((o) => (
-        <ToggleGroupPrimitive.Item
-          key={o.value}
-          value={o.value}
-          title={o.title}
-          className={cn(
-            "relative flex items-center justify-center rounded-[5px] font-medium text-muted-foreground outline-none transition-colors duration-150 hover:text-foreground active:scale-[0.98] data-[state=on]:text-foreground focus-visible:ring-2 focus-visible:ring-selection",
-            size === "sm" ? "h-6 px-2.5 text-xs" : "h-7 px-3 text-sm"
-          )}
-        >
-          {value === o.value && (
-            <motion.span
-              layoutId={`${id}-thumb`}
-              transition={springs.snappy}
-              className="absolute inset-0 rounded-[5px] bg-card shadow-[0_1px_2px_rgb(0_0_0/0.12),0_0_0_0.5px_var(--separator)]"
-            />
-          )}
-          <span className="relative z-10 flex items-center gap-1.5 [&_svg]:size-3.5">
-            {o.icon}
-            {o.label}
-          </span>
-        </ToggleGroupPrimitive.Item>
-      ))}
+      {options.map((o) => {
+        const on = value === o.value
+        return (
+          <ToggleGroupPrimitive.Item
+            key={o.value}
+            value={o.value}
+            title={o.title}
+            className={cn(
+              "relative flex shrink-0 items-center justify-center rounded-full bg-fill-1 font-medium whitespace-nowrap text-foreground outline-none transition-[background-color,color,transform] duration-150 hover:bg-fill-2 active:scale-[0.97] data-[state=on]:text-background data-[state=on]:hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+              size === "sm" ? "h-6 px-2.5 text-xs" : "h-7 px-3 text-sm"
+            )}
+          >
+            {reduced ? (
+              <motion.span
+                aria-hidden
+                initial={false}
+                animate={{ opacity: on ? 1 : 0 }}
+                transition={{ duration: 0.15, ease: "easeOut" }}
+                className="absolute inset-0 rounded-full bg-foreground"
+              />
+            ) : (
+              on && (
+                <motion.span
+                  aria-hidden
+                  layoutId={`${id}-thumb`}
+                  transition={springs.snappy}
+                  // Set as a style so framer keeps the ends round while the fill stretches between pills.
+                  style={{ borderRadius: 999 }}
+                  className="absolute inset-0 bg-foreground"
+                />
+              )
+            )}
+            <span className="relative z-10 flex min-w-0 items-center gap-1.5 [&_svg]:size-3.5">
+              {o.icon}
+              {o.label}
+            </span>
+          </ToggleGroupPrimitive.Item>
+        )
+      })}
     </ToggleGroupPrimitive.Root>
   )
 }

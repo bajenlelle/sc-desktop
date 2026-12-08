@@ -124,7 +124,7 @@ export function AddMembersToTeamModal({
                       <Check
                         aria-hidden
                         className={cn(
-                          "size-4 shrink-0 stroke-[2.5] text-primary transition-[opacity,transform] duration-150",
+                          "size-4 shrink-0 stroke-[2.5] text-foreground transition-[opacity,transform] duration-150",
                           selected ? "scale-100 opacity-100" : "scale-75 opacity-0",
                         )}
                       />

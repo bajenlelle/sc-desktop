@@ -75,15 +75,15 @@ function triState(
 function StateIndicator({ state }: { state: LabelTriState }) {
   if (state === "all") {
     return (
-      <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-primary text-primary-foreground">
+      <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-foreground text-background">
         <Check className="h-3 w-3" />
       </span>
     );
   }
   if (state === "some") {
     return (
-      <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-primary/30">
-        <span className="h-0.5 w-2 rounded-full bg-primary" />
+      <span className="flex h-4 w-4 items-center justify-center rounded-sm bg-foreground/25">
+        <span className="h-0.5 w-2 rounded-full bg-foreground" />
       </span>
     );
   }
@@ -107,7 +107,7 @@ function ColorSwatchGrid({
           className={cn(
             "h-6 w-6 rounded-md transition-transform hover:scale-110",
             labelSwatchClasses[c],
-            selected === c && "ring-2 ring-offset-1 ring-offset-popover ring-primary",
+            selected === c && "ring-2 ring-offset-1 ring-offset-popover ring-foreground",
           )}
           aria-label={`Color: ${c}`}
         />
