@@ -193,6 +193,8 @@ export type AnalyticsEvent =
   | "highlights_nudge_opened" // ...its See how, to My highlights
   | "highlights_nudge_dismissed" // ...its Not now
   | "highlight_saved"
+  | "highlight_link_shared" // the public highlight page's Share: method (share | copy)
+  | "highlight_footer_clicked" // ...its "Make your own with Scoutable" link to the landing page
   | "invite_link_viewed"
   | "invite_link_copied"
   | "invite_emails_sent"

@@ -18,7 +18,8 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { getScoutingReport, type ScoutingReportPage } from "@scoutable/shared/lib/scouting-reports-db";
-import { formatCardDate } from "@scoutable/shared/lib/stats-card";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
+import { getLang } from "@/lib/i18n/server";
 import { ReportDocument } from "./report-document";
 import { ReportUnavailable } from "./report-unavailable";
 import { ViewTracker } from "./report-chrome";
@@ -42,13 +43,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { token } = await params;
   const page = await loadReport(token);
   const robots = { index: false, follow: false, nocache: true };
-  if (!page.valid) return { title: "Scouting report — Scoutable", robots };
+  const t = PUBLIC_COPY[await getLang()].report;
+  if (!page.valid) return { title: `${t.kicker} — Scoutable`, robots };
   const { header } = page.report;
-  const description = [
-    `${header.players} ${header.players === 1 ? "player" : "players"}`,
-    `${header.clips} ${header.clips === 1 ? "clip" : "clips"}`,
-    `Prepared ${formatCardDate(header.preparedAt)}`,
-  ].join(" · ");
+  const description = [t.players(header.players), t.clips(header.clips), t.prepared(t.date(header.preparedAt))].join(" · ");
   return {
     title: `${page.title} — Scoutable`,
     description,
@@ -72,10 +70,11 @@ export default async function ScoutingReportPage({ params }: Props) {
   }
   // The public media bucket's address; without it the clips read "unavailable".
   const mediaBase = process.env.NEXT_PUBLIC_R2_PUBLIC_URL ?? null;
+  const t = PUBLIC_COPY[await getLang()].report;
   return (
     <>
       <ViewTracker valid id={token} />
-      <ReportDocument report={page.report} mediaBase={mediaBase} />
+      <ReportDocument report={page.report} mediaBase={mediaBase} t={t} />
     </>
   );
 }

@@ -1,4 +1,10 @@
-import { AuthHeading, AuthShell } from "@/components/auth/auth-frame";
+"use client";
+
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { StatusScreen } from "@/components/status-screen";
+import { useCopy } from "@/lib/i18n";
+import { PUBLIC_COPY, type PublicCopy } from "@/lib/i18n/messages/public";
 import { seasonLabel } from "@scoutable/shared/lib/player-access";
 
 export type CompleteState =
@@ -7,47 +13,50 @@ export type CompleteState =
   | { kind: "canceled" }
   | { kind: "unknown" };
 
-function copy(state: CompleteState): { title: string; description: string } {
+function copy(state: CompleteState, t: PublicCopy["purchase"]): { title: string; body: string } {
   switch (state.kind) {
     case "ready":
       if (state.purchase === "season_pass") {
-        const season = state.seasonId ? ` ${seasonLabel(state.seasonId)}` : "";
         return {
-          title: `Your season pass${season} is ready`,
-          description: state.teamName
-            ? `Every ${state.teamName} game this season is included. Go back to Scoutable to import your games.`
-            : "Go back to Scoutable to import your games.",
+          title: t.seasonReady(state.seasonId ? seasonLabel(state.seasonId) : ""),
+          body: t.seasonBody(state.teamName),
         };
       }
-      return {
-        title: "Your game is ready",
-        description: "Go back to Scoutable to import it. A receipt is on its way to your email.",
-      };
+      return { title: t.gameReady, body: t.gameBody };
     case "processing":
-      return {
-        title: "Payment processing",
-        description: "Your purchase shows up in Scoutable as soon as the payment goes through. You can close this page.",
-      };
+      return t.processing;
     case "canceled":
-      return {
-        title: "Payment canceled",
-        description: "Nothing was charged. Go back to Scoutable to choose again.",
-      };
+      return t.canceled;
     default:
-      return {
-        title: "This payment couldn't be confirmed",
-        description:
-          "If you paid, the purchase reaches your account within a few minutes. Questions: hello@scoutable.se",
-      };
+      return t.unknown;
   }
 }
 
+/**
+ * What Stripe's return page says: the purchase is ready, on its way, canceled
+ * or unconfirmed. The desktop app picks the purchase up on its own, so the
+ * page mostly says what happened; a payment it couldn't confirm leads to us.
+ */
 export default function PurchaseCompleteView({ state }: { state: CompleteState }) {
-  const { title, description } = copy(state);
+  const copyAll = useCopy(PUBLIC_COPY);
+  const t = copyAll.purchase;
+  const { title, body } = copy(state, t);
   return (
-    <AuthShell>
-      <AuthHeading title={title} description={description} />
-      <p className="mt-6 text-center text-callout text-muted-foreground">You can close this tab.</p>
-    </AuthShell>
+    <StatusScreen
+      className="min-h-dvh"
+      title={title}
+      body={body}
+      actions={
+        state.kind === "unknown" ? (
+          <Button asChild size="xl">
+            <a href="mailto:hello@scoutable.se">{copyAll.emailUs}</a>
+          </Button>
+        ) : (
+          <Button asChild size="xl" variant="ghost" className="text-muted-foreground hover:text-foreground">
+            <Link href="/">{copyAll.goHome}</Link>
+          </Button>
+        )
+      }
+    />
   );
 }

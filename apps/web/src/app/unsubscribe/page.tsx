@@ -6,12 +6,14 @@
  * goes to /api/unsubscribe instead.
  */
 import type { Metadata } from "next";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
+import { getLang } from "@/lib/i18n/server";
 import UnsubscribeView from "./unsubscribe-view";
 
-export const metadata: Metadata = {
-  title: "Unsubscribe — Scoutable",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = PUBLIC_COPY[await getLang()];
+  return { title: `${t.unsubscribe.metaTitle} — Scoutable`, robots: { index: false, follow: false } };
+}
 
 type Props = { searchParams: Promise<{ t?: string }> };
 

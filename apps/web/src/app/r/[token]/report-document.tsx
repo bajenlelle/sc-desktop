@@ -13,13 +13,12 @@
  * "Made with Scoutable" mark, on screen and in the saved PDF.
  */
 import type { ReactNode } from "react";
+import type { PublicCopy } from "@/lib/i18n/messages/public";
 import { cn } from "@/lib/utils";
 import { playerPhotoSources } from "@scoutable/shared/lib/player-photos";
-import { formatCardDate } from "@scoutable/shared/lib/stats-card";
 import {
   JUMP_BAR_MIN_SECTIONS,
   reportJumpItems,
-  reportSectionTitle,
   type ReportBlock,
   type ReportClip,
   type ReportGamesBlock,
@@ -31,38 +30,20 @@ import {
 import { ClipTile } from "./clip-tile";
 import { FooterMark, JumpBar, PrintQr, SaveAsPdf, type JumpItem } from "./report-chrome";
 
-/** What a stat's short label means, for screen readers and hover. */
-const STAT_NAMES: Record<string, string> = {
-  PTS: "Points",
-  REB: "Rebounds",
-  OREB: "Offensive rebounds",
-  DREB: "Defensive rebounds",
-  AST: "Assists",
-  STL: "Steals",
-  BLK: "Blocks",
-  FG: "Field goals",
-  FGM: "Field goals made",
-  "FG%": "Field goal percentage",
-  "3P": "Three-pointers",
-  "3PM": "Three-pointers made",
-  "3P%": "Three-point percentage",
-  FT: "Free throws",
-  FTM: "Free throws made",
-  "FT%": "Free throw percentage",
-  MIN: "Minutes",
-  "+/−": "Plus/minus",
-  EFF: "Efficiency",
-  TO: "Turnovers",
-  PF: "Personal fouls",
-  GP: "Games played",
-};
+type ReportCopy = PublicCopy["report"];
+
+/** A section's heading: the kind names it, or the coach did. */
+function sectionTitle(section: ReportSection, t: ReportCopy): string {
+  if (section.kind === "custom") return section.title?.trim() || t.untitled;
+  return t.sectionTitle[section.kind];
+}
 
 function mediaUrl(base: string | null, key: string | null): string | null {
   if (!base || !key) return null;
   return `${base.replace(/\/+$/, "")}/${key.split("/").map(encodeURIComponent).join("/")}`;
 }
 
-function StatsRow({ stats }: { stats: ReportStats }) {
+function StatsRow({ stats, t }: { stats: ReportStats; t: ReportCopy }) {
   if (stats.cells.length === 0 && !stats.context) return null;
   return (
     <div className="flex flex-col gap-1.5">
@@ -72,7 +53,7 @@ function StatsRow({ stats }: { stats: ReportStats }) {
             <div key={c.label} className="report-stat flex flex-col">
               <dd className="order-1 text-title-3 text-foreground">{c.value}</dd>
               <dt className="order-2 text-caption text-muted-foreground">
-                <abbr title={STAT_NAMES[c.label] ?? c.label} className="no-underline">
+                <abbr title={t.statNames[c.label] ?? c.label} className="no-underline">
                   {c.label}
                 </abbr>
               </dt>
@@ -104,7 +85,7 @@ function KeysList({ items }: { items: string[] }) {
 const place = (p: string | null) => (p ? <span className="text-footnote text-muted-foreground"> · {p}</span> : null);
 
 /** How they play: their numbers with the ball and what they allow, a row per number. */
-function ProfileTable({ block }: { block: ReportProfileBlock }) {
+function ProfileTable({ block, t }: { block: ReportProfileBlock; t: ReportCopy }) {
   return (
     <div className="flex flex-col gap-2">
       {block.context && <p className="text-footnote text-muted-foreground">{block.context}</p>}
@@ -112,13 +93,13 @@ function ProfileTable({ block }: { block: ReportProfileBlock }) {
         <thead>
           <tr className="text-left text-footnote text-muted-foreground">
             <th scope="col" className="pb-1.5 font-normal">
-              <span className="sr-only">Number</span>
+              <span className="sr-only">{t.number}</span>
             </th>
             <th scope="col" className="pb-1.5 text-right font-normal">
-              With the ball
+              {t.withBall}
             </th>
             <th scope="col" className="pb-1.5 text-right font-normal">
-              They allow
+              {t.theyAllow}
             </th>
           </tr>
         </thead>
@@ -150,23 +131,23 @@ function ProfileTable({ block }: { block: ReportProfileBlock }) {
 }
 
 /** Their games: a row each, the result or "to play". */
-function GamesList({ block }: { block: ReportGamesBlock }) {
+function GamesList({ block, t }: { block: ReportGamesBlock; t: ReportCopy }) {
   return (
     <ul className="flex flex-col">
       {block.rows.map((g, i) => (
         <li key={i} className="flex items-baseline gap-3 border-t border-separator py-2 text-callout first:border-t-0 nums">
           <span className="w-24 shrink-0 text-muted-foreground">{g.date}</span>
           <span className="min-w-0 flex-1 truncate text-foreground">
-            {g.home ? "vs" : "at"} {g.opponent}
+            {g.home ? t.home : t.away} {g.opponent}
           </span>
-          <span className={cn("shrink-0", g.result ? "text-foreground" : "text-muted-foreground")}>{g.result ?? "To play"}</span>
+          <span className={cn("shrink-0", g.result ? "text-foreground" : "text-muted-foreground")}>{g.result ?? t.toPlay}</span>
         </li>
       ))}
     </ul>
   );
 }
 
-function Blocks({ blocks, mediaBase }: { blocks: ReportBlock[]; mediaBase: string | null }) {
+function Blocks({ blocks, mediaBase, t }: { blocks: ReportBlock[]; mediaBase: string | null; t: ReportCopy }) {
   // Consecutive clips sit in one grid; a paragraph or a stats row breaks the run.
   const out: ReactNode[] = [];
   let run: ReportClip[] = [];
@@ -199,14 +180,14 @@ function Blocks({ blocks, mediaBase }: { blocks: ReportBlock[]; mediaBase: strin
     } else if (b.kind === "keys") {
       out.push(<KeysList key={`k-${i}`} items={b.items} />);
     } else if (b.kind === "profile") {
-      out.push(<ProfileTable key={`p-${i}`} block={b} />);
+      out.push(<ProfileTable key={`p-${i}`} block={b} t={t} />);
     } else if (b.kind === "games") {
-      out.push(<GamesList key={`g-${i}`} block={b} />);
+      out.push(<GamesList key={`g-${i}`} block={b} t={t} />);
     } else {
       out.push(
         <div key={`s-${i}`} className="flex flex-col gap-1.5">
           <h3 className="text-headline text-foreground">{b.heading}</h3>
-          <StatsRow stats={b.stats} />
+          <StatsRow stats={b.stats} t={t} />
         </div>,
       );
     }
@@ -218,10 +199,10 @@ function Blocks({ blocks, mediaBase }: { blocks: ReportBlock[]; mediaBase: strin
 /** The player's photo in the section header, in CSS pixels. */
 const PHOTO_PX = 56;
 
-function Section({ section, report, mediaBase, bare }: { section: ReportSection; report: ScoutingReport; mediaBase: string | null; bare?: boolean }) {
+function Section({ section, report, mediaBase, bare, t }: { section: ReportSection; report: ScoutingReport; mediaBase: string | null; bare?: boolean; t: ReportCopy }) {
   const { header } = report;
   const p = section.player;
-  const label = [header.title, header.opponent, formatCardDate(header.preparedAt)].filter(Boolean).join(" · ");
+  const label = [header.title, header.opponent, t.date(header.preparedAt)].filter(Boolean).join(" · ");
   const photo = p ? playerPhotoSources(mediaBase, p.photoKey, PHOTO_PX) : null;
   return (
     <section id={section.id} aria-labelledby={`${section.id}-h`} className={cn("report-section flex flex-col gap-5 print:border-t-0 print:pt-0", bare ? "pt-0" : "border-t border-separator pt-8")}>
@@ -255,39 +236,37 @@ function Section({ section, report, mediaBase, bare }: { section: ReportSection;
             )
           )}
           <div className="min-w-0">
-            <h2 id={`${section.id}-h`} aria-label={p?.number ? `${p.name}, number ${p.number}` : undefined} className="text-title-2 text-foreground">
-              {p ? p.name : reportSectionTitle(section.kind, section.title)}
+            <h2 id={`${section.id}-h`} aria-label={p?.number ? t.playerNumber(p.name, p.number) : undefined} className="text-title-2 text-foreground">
+              {p ? p.name : sectionTitle(section, t)}
             </h2>
             {p?.teamName && <p className="text-subheadline text-muted-foreground">{p.teamName}</p>}
           </div>
           {/* Print only: a QR that opens this player's clips. */}
           {p && <PrintQr anchor={section.id} />}
         </div>
-        {section.stats && <StatsRow stats={section.stats} />}
+        {section.stats && <StatsRow stats={section.stats} t={t} />}
         {section.note && <p className="report-note text-body text-foreground">{section.note}</p>}
       </div>
-      <Blocks blocks={section.blocks} mediaBase={mediaBase} />
+      <Blocks blocks={section.blocks} mediaBase={mediaBase} t={t} />
     </section>
   );
 }
 
-export function ReportDocument({ report, mediaBase }: { report: ScoutingReport; mediaBase: string | null }) {
+/** `t` holds the page's fixed labels in the reader's language; the report itself is in the coach's words. */
+export function ReportDocument({ report, mediaBase, t }: { report: ScoutingReport; mediaBase: string | null; t: ReportCopy }) {
   const { header, sections } = report;
   // A chip per section, the Team section's first, once the page is long enough to need them.
-  const jump: JumpItem[] = reportJumpItems(sections);
+  const jump: JumpItem[] = reportJumpItems(sections).map((item, i) => (sections[i].player ? item : { ...item, label: sectionTitle(sections[i], t) }));
   const showJump = jump.length >= JUMP_BAR_MIN_SECTIONS;
-  const meta = [
-    `Prepared ${formatCardDate(header.preparedAt)}`,
-    `${header.players} ${header.players === 1 ? "player" : "players"}`,
-    `${header.clips} ${header.clips === 1 ? "clip" : "clips"}`,
-  ].join(" · ");
+  const meta = [t.prepared(t.date(header.preparedAt)), t.players(header.players), t.clips(header.clips)].join(" · ");
 
   return (
     <main className="report mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-8 bg-background px-5 pt-[calc(2rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))] text-foreground">
       <header className="report-header flex flex-col gap-2">
         <div className="flex items-start justify-between gap-4">
           <p className="text-callout text-muted-foreground">
-            Scouting report{header.opponent ? ` · ${header.opponent}` : ""}
+            {t.kicker}
+            {header.opponent ? ` · ${header.opponent}` : ""}
           </p>
           <SaveAsPdf />
         </div>
@@ -298,10 +277,10 @@ export function ReportDocument({ report, mediaBase }: { report: ScoutingReport; 
 
       {showJump && <JumpBar items={jump} />}
 
-      {sections.length === 0 && <p className="text-body text-muted-foreground">This report is empty so far.</p>}
+      {sections.length === 0 && <p className="text-body text-muted-foreground">{t.empty}</p>}
       {sections.map((s, i) => (
         // With the jump bar, its own rule already separates the header from the first section.
-        <Section key={s.id} section={s} report={report} mediaBase={mediaBase} bare={i === 0 && showJump} />
+        <Section key={s.id} section={s} report={report} mediaBase={mediaBase} bare={i === 0 && showJump} t={t} />
       ))}
 
       <FooterMark />

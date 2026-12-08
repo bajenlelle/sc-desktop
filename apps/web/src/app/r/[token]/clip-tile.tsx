@@ -16,10 +16,13 @@ import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, resolvePlayerKey } from "@scoutable/s
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import type { ReportClip } from "@scoutable/shared/lib/scouting-report";
 import { useMediaElement } from "@/components/player/use-media";
+import { useCopy } from "@/lib/i18n";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
 import { cn } from "@/lib/utils";
 import { ReportClipPlayer, setActiveReportClip, useActiveReportClip, type ReportClipPlayerHandle } from "./report-player";
 
 export function ClipTile({ clip, src, poster, first }: { clip: ReportClip; src: string | null; poster: string | null; first?: boolean }) {
+  const t = useCopy(PUBLIC_COPY).report;
   const playing = useActiveReportClip() === clip.id;
   const { element: video, ref: videoRef, attach: attachVideo } = useMediaElement<HTMLVideoElement>();
   const boxRef = useRef<HTMLDivElement | null>(null);
@@ -88,7 +91,7 @@ export function ClipTile({ clip, src, poster, first }: { clip: ReportClip; src: 
       >
         {!src ? (
           <p className="report-screen-only flex size-full items-center justify-center px-4 text-center text-callout text-muted-foreground">
-            Clip unavailable
+            {t.clipUnavailable}
           </p>
         ) : playing ? (
           <div className="report-screen-only size-full">
@@ -106,7 +109,7 @@ export function ClipTile({ clip, src, poster, first }: { clip: ReportClip; src: 
           <button
             type="button"
             onClick={play}
-            aria-label={`Play ${clip.label}${when ? `, ${when}` : ""}`}
+            aria-label={t.play(clip.label, when)}
             className="report-screen-only group/poster relative block size-full outline-none focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-inset"
           >
             {poster && (
