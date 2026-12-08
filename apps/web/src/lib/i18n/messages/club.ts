@@ -18,9 +18,11 @@ const sv = {
   adminFooter: "Alla klubbar på plattformen finns i",
   adminLink: "Admin",
 
-  membersWord: (n: number): string => (n === 1 ? "medlem" : "medlemmar"),
-  // Swedish "lag" is the same in the plural; English needs the count.
-  teamsWord: ((): string => "lag") as (n: number) => string,
+  /** The club's size as one sentence under its crest: "5 medlemmar i 3 lag". */
+  clubSize: (members: number, teams: number): string =>
+    `${members} ${members === 1 ? "medlem" : "medlemmar"}${teams === 0 ? ", inga lag än" : ` i ${teams} lag`}`,
+  seatsLeftTotal: (n: number): string => (n === 0 ? "inga platser kvar" : `${n} ${n === 1 ? "plats" : "platser"} kvar`),
+  showAllMembers: "Visa alla medlemmar",
   viewTeams: "Lag",
   viewMembers: "Medlemmar",
   show: "Visa",
@@ -217,8 +219,10 @@ export const CLUB_COPY: Copy<typeof sv> = {
     adminFooter: "Every club on the platform is in",
     adminLink: "Admin",
 
-    membersWord: (n) => (n === 1 ? "member" : "members"),
-    teamsWord: (n) => (n === 1 ? "team" : "teams"),
+    clubSize: (members, teams) =>
+      `${members} ${members === 1 ? "member" : "members"}${teams === 0 ? ", no teams yet" : ` in ${teams} ${teams === 1 ? "team" : "teams"}`}`,
+    seatsLeftTotal: (n) => (n === 0 ? "no seats left" : `${n} ${n === 1 ? "seat" : "seats"} left`),
+    showAllMembers: "Show all members",
     viewTeams: "Teams",
     viewMembers: "Members",
     show: "Show",

@@ -3,7 +3,8 @@
 /**
  * Client half of the public highlight page. The server component fetches the
  * share (so unfurl bots see real metadata); this one draws it: the video edge
- * to edge on black, the title under it in the display face, and two actions.
+ * to edge on black, the title under it as the page's one hero, and two
+ * actions, the first in ink (white on this black page; cyan stays the brand's).
  *
  * Spara hands the MP4 itself over: on phones that share files (iOS Safari
  * 15+, Android Chrome) to the native share sheet (Save Video, Instagram,
@@ -16,7 +17,6 @@ import { motion } from "framer-motion";
 import { Check, Download, Loader2, Share } from "lucide-react";
 import { Wordmark } from "@/components/logo";
 import { trackEvent } from "@/lib/analytics";
-import { BRAND } from "@/lib/brand";
 import { useCopy } from "@/lib/i18n";
 import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
@@ -114,7 +114,7 @@ export default function HighlightView({ share }: { share: HighlightShareResult }
 
       {gone ? (
         <motion.section {...enter} transition={springs.gentle} className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center px-5 py-10">
-          <h1 className="font-[family-name:var(--font-display)] text-[clamp(40px,11vw,60px)] leading-[0.9] font-extrabold tracking-[-0.01em] [font-stretch:68%] [text-wrap:balance]">
+          <h1 className="type-title text-[clamp(30px,8vw,40px)]">
             {gone.title}
           </h1>
           <p className="mt-3 text-[17px] leading-snug text-white/65">{gone.body}</p>
@@ -138,7 +138,7 @@ export default function HighlightView({ share }: { share: HighlightShareResult }
             />
 
             <div className="mx-auto w-full max-w-xl px-5 pt-6">
-              <h1 className="font-[family-name:var(--font-display)] text-[clamp(34px,10vw,56px)] leading-[0.9] font-extrabold tracking-[-0.01em] uppercase [font-stretch:66%] [overflow-wrap:anywhere] [text-wrap:balance]">
+              <h1 className="type-hero text-[clamp(34px,10vw,56px)] uppercase [overflow-wrap:anywhere] [text-wrap:balance]">
                 {share.title}
               </h1>
 
@@ -147,8 +147,7 @@ export default function HighlightView({ share }: { share: HighlightShareResult }
                   type="button"
                   onClick={save}
                   disabled={saving}
-                  className="flex h-[52px] items-center justify-center gap-2 rounded-full px-8 text-[16px] font-semibold outline-none transition-[transform,opacity] duration-100 active:scale-[0.97] disabled:opacity-70 focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
-                  style={{ background: BRAND.cyan, color: BRAND.ink }}
+                  className="flex h-[52px] items-center justify-center gap-2 rounded-full bg-white px-8 text-[16px] font-semibold text-black outline-none transition-[transform,opacity] duration-100 active:scale-[0.97] disabled:opacity-70 focus-visible:ring-2 focus-visible:ring-white/60 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
                 >
                   {saving ? <Loader2 className="size-[18px] animate-spin" /> : <Download className="size-[18px]" />}
                   {saving ? t.preparing : t.save}

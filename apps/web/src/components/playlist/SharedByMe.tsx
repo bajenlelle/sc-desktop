@@ -262,7 +262,7 @@ export function SharedByMe({
   if (rows.length === 0) {
     return (
       <EmptyState
-        icon={<Send />}
+        ghost="rows"
         title={t.nothingShared}
         body={t.nothingSharedBody}
         action={

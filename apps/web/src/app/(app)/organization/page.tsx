@@ -6,6 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import { Building2, ChevronRight, Loader2, MoreHorizontal, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
+import { findClubCrest } from "@scoutable/shared/lib/club-crest";
+import { initials } from "@scoutable/shared/lib/playlist-feed";
 import type { TeamDeleteImpact } from "@scoutable/shared/lib/team-delete";
 import type { OrgContext, OrgTeam, UserProfile } from "@scoutable/shared/types/org";
 import { AddMembersToTeamModal } from "@/components/add-members-to-team-modal";
@@ -37,6 +39,7 @@ import { trackEvent } from "@/lib/analytics";
 import { useCopy } from "@/lib/i18n";
 import { CLUB_COPY } from "@/lib/i18n/messages/club";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
+import { useMyTeam, useSpaceSuggestions, useTeamCatalog } from "@/lib/my-team";
 import {
   getOrgContext,
   getOrgContextForOrg,
@@ -67,28 +70,74 @@ function Inert({ children, className }: { children: React.ReactNode; className?:
   );
 }
 
-/** The club's own mark: its logo, else its initial on a square tile (clubs are spaces, and spaces are square). */
+/**
+ * The club's own mark: its crest (its logo, else a league team's that is the
+ * club's, see `useClubCrest`), else its initials on a quiet square tile
+ * (clubs are spaces, and spaces are square).
+ */
 function ClubMark({ name, logoUrl, size = 56 }: { name: string; logoUrl: string | null; size?: number }) {
-  const [broken, setBroken] = useState(false);
+  const [broken, setBroken] = useState<string | null>(null);
   const style = { width: size, height: size };
-  if (logoUrl && !broken) {
+  if (logoUrl && broken !== logoUrl) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element -- club logos from storage, sized by CSS
+      // eslint-disable-next-line @next/next/no-img-element -- club and league crests from storage, sized by CSS
       <img
         src={logoUrl}
         alt=""
         style={style}
-        onError={() => setBroken(true)}
-        className="shrink-0 rounded-[14px] bg-white object-contain p-1 ring-1 ring-separator"
+        onError={() => setBroken(logoUrl)}
+        className="shrink-0 rounded-[14px] bg-white object-contain p-1.5 ring-1 ring-separator"
       />
     );
   }
   return (
     <span
-      style={style}
-      className="flex shrink-0 items-center justify-center rounded-[14px] bg-[#161b24] font-[family-name:var(--font-display)] text-[28px] font-extrabold text-white [font-stretch:75%] dark:bg-[#f1f5f9] dark:text-[#161b24]"
+      style={{ ...style, fontSize: Math.round(size * 0.36) }}
+      className="type-title flex shrink-0 items-center justify-center rounded-[14px] bg-fill-2 text-muted-foreground ring-1 ring-separator"
     >
-      {name.trim().charAt(0).toUpperCase() || "?"}
+      {initials(name)}
+    </span>
+  );
+}
+
+/**
+ * The crest the club wears on this page: its own logo, else the crest of the
+ * league team that is the club's: the team the reader picked for this space,
+ * the teams other members picked, or a team or club in the catalogue with
+ * the club's name (`findClubCrest`).
+ */
+function useClubCrest(org: { id: string; name: string; logoUrl: string | null } | null): string | null {
+  const { teams: catalog } = useTeamCatalog();
+  const { choices } = useMyTeam();
+  const suggestedIds = useSpaceSuggestions(org?.id ?? null, false);
+  return useMemo(() => {
+    if (!org) return null;
+    const chosen = choices.find((c) => c.orgId === org.id)?.team ?? null;
+    const suggested = catalog && suggestedIds.size > 0 ? catalog.filter((team) => suggestedIds.has(team.id)) : [];
+    return findClubCrest(org, { chosen, suggested, catalog });
+  }, [org, choices, suggestedIds, catalog]);
+}
+
+/** The club's people as one row of overlapping faces, real photos first; the rest as "+12". */
+function MemberFaces({ members, max = 7 }: { members: UserProfile[]; max?: number }) {
+  const ordered = [...members].sort((a, b) => Number(!!b.avatarUrl) - Number(!!a.avatarUrl));
+  const shown = ordered.slice(0, max);
+  const rest = ordered.length - shown.length;
+  return (
+    <span className="flex items-center -space-x-2">
+      {shown.map((m) => (
+        <PersonAvatar
+          key={m.id}
+          name={m.fullName ?? m.email}
+          url={m.avatarUrl}
+          className="size-8 ring-2 ring-background"
+        />
+      ))}
+      {rest > 0 && (
+        <span className="relative flex size-8 items-center justify-center rounded-full bg-fill-2 text-caption font-semibold text-muted-foreground ring-2 ring-background nums">
+          +{rest}
+        </span>
+      )}
     </span>
   );
 }
@@ -425,6 +474,7 @@ export default function OrganizationPage() {
   const [showCreateTeam, setShowCreateTeam] = useState(false);
   const [memberSearch, setMemberSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const clubCrest = useClubCrest(ctx?.org ?? null);
 
   // Deep links from the admin setup checklist: ?team=new opens the new-team
   // dialog, ?invite=coach|player the invite dialog with that role. The URL is
@@ -624,6 +674,14 @@ export default function OrganizationPage() {
   const roleCount = (r: RoleFilter) => (r === "all" ? ctx.orgMembers.length : ctx.orgMembers.filter((m) => m.role === r).length);
   const memberTotal = ctx.orgMembers.length;
   const teamTotal = ctx.allOrgTeams.length;
+  const playerTotal = ctx.orgMembers.filter((m) => m.role === "player").length;
+  const coachTotal = memberTotal - playerTotal;
+  // Seats left across the roles that have a limit; no limit, no clause.
+  const seatsLeft =
+    org.playerSeatLimit == null && org.coachSeatLimit == null
+      ? null
+      : Math.max(0, (org.playerSeatLimit ?? 0) - (org.playerSeatLimit == null ? 0 : playerTotal)) +
+        Math.max(0, (org.coachSeatLimit ?? 0) - (org.coachSeatLimit == null ? 0 : coachTotal));
 
   /** "12 spelare · 2 tränare", else the plain count when the split can't be read in full. */
   function teamLine(team: OrgTeam, extra: (string | null)[] = []): string {
@@ -684,24 +742,25 @@ export default function OrganizationPage() {
           className="space-y-4"
         >
           <div className="flex items-center gap-4">
-            <ClubMark name={org.name} logoUrl={org.logoUrl} />
-            <p className="flex flex-wrap items-baseline gap-x-2.5 text-body text-muted-foreground">
-              <span className="inline-flex items-baseline gap-1.5">
-                <span className="font-[family-name:var(--font-display)] text-[40px] leading-[0.9] font-extrabold text-foreground tabular-nums [font-stretch:62%]">
-                  {memberTotal}
-                </span>
-                {t.membersWord(memberTotal)}
-              </span>
-              <span aria-hidden className="text-muted-foreground/50">
-                ·
-              </span>
-              <span className="inline-flex items-baseline gap-1.5">
-                <span className="font-[family-name:var(--font-display)] text-[40px] leading-[0.9] font-extrabold text-foreground tabular-nums [font-stretch:62%]">
-                  {teamTotal}
-                </span>
-                {t.teamsWord(teamTotal)}
-              </span>
-            </p>
+            <ClubMark name={org.name} logoUrl={clubCrest} size={64} />
+            <div className="flex min-w-0 flex-col gap-2">
+              <p className="text-[17px] leading-snug text-foreground nums">
+                {[t.clubSize(memberTotal, teamTotal), seatsLeft === null ? null : t.seatsLeftTotal(seatsLeft)].filter(Boolean).join(" · ")}
+              </p>
+              {memberTotal > 0 &&
+                (canManageTeams ? (
+                  <button
+                    type="button"
+                    onClick={() => setView("members")}
+                    aria-label={t.showAllMembers}
+                    className="self-start rounded-full outline-none transition-opacity duration-100 hover:opacity-80 active:opacity-60 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  >
+                    <MemberFaces members={ctx.orgMembers} />
+                  </button>
+                ) : (
+                  <MemberFaces members={ctx.orgMembers} />
+                ))}
+            </div>
           </div>
           {isAdmin && (
             <OrgLicenseCard
@@ -749,7 +808,7 @@ export default function OrganizationPage() {
                     <TeamRow
                       key={team.id}
                       team={team}
-                      crestUrl={org.logoUrl}
+                      crestUrl={clubCrest}
                       counts={teamLine(team, [t.youAre(myTeamRoles[team.id] ?? profile.role)])}
                       expanded={expandedTeamId === team.id}
                       onToggle={() => setExpandedTeamId((id) => (id === team.id ? null : team.id))}
@@ -781,7 +840,7 @@ export default function OrganizationPage() {
                   {otherTeams.map((team) => (
                     <HairlineRow
                       key={team.id}
-                      leading={<TeamCrest team={{ name: team.name, logoUrl: org.logoUrl }} size={44} />}
+                      leading={<TeamCrest team={{ name: team.name, logoUrl: clubCrest }} size={44} />}
                       title={team.name}
                       subtitle={teamLine(team)}
                       trailing={
@@ -818,7 +877,7 @@ export default function OrganizationPage() {
             </div>
             {memberTotal === 0 ? (
               <EmptyState
-                picture={<ClubMark name={org.name} logoUrl={org.logoUrl} size={64} />}
+                picture={<ClubMark name={org.name} logoUrl={clubCrest} size={64} />}
                 title={t.noMembers}
                 body={t.noMembersBody}
               />

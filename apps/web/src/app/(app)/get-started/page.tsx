@@ -8,8 +8,8 @@ import { COACH_COPY } from "@/lib/i18n/messages/coach";
 /**
  * Landing page for signed-in coaches whose only space is their personal org,
  * mainly fresh self-signups. The scouting workflow (import, clip, share)
- * lives in the desktop app, so this page leads with the coach's team, shows
- * the first game as three real steps, and hands over the download.
+ * lives in the desktop app, so this page leads with the coach's team, then a
+ * checklist read from their own data, with the download as its first step.
  * Players are sent on to "Your games"; the role question lives in the first run.
  */
 export default async function GetStartedPage() {
