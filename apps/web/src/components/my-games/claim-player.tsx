@@ -88,14 +88,11 @@ export function ClaimPlayer({
   t,
   changing,
   onClaimed,
-  onCancel,
 }: {
   t: PlayerCopy;
   /** Replacing an earlier answer (for the analytics only). */
   changing: boolean;
   onClaimed: (player: MyPlayer) => void;
-  /** Back to "Your games" without changing (only when replacing an earlier answer). */
-  onCancel?: () => void;
 }) {
   const { profile } = useAuth();
   const { choices, loaded: teamsLoaded } = useMyTeam();
@@ -195,8 +192,6 @@ export function ClaimPlayer({
 
   return (
     <div className="space-y-7">
-      <p className="text-body text-muted-foreground">{t.claimBody}</p>
-
       {guess ? (
         <section>
           <GroupHeader title={t.suggestedHeader} />
@@ -283,11 +278,7 @@ export function ClaimPlayer({
         </GroupFooter>
       </section>
 
-      {onCancel && (
-        <Button variant="ghost" className="w-full" onClick={onCancel}>
-          {t.cancel}
-        </Button>
-      )}
+
     </div>
   );
 }

@@ -2,14 +2,24 @@
 
 export const dynamic = "force-dynamic";
 
-import { useState, Suspense } from "react";
+import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Loader2, Mail } from "lucide-react";
-import { AuthDivider, AuthError, AuthHeading, FieldGroup, GroupField } from "@/components/auth/auth-frame";
+import { Loader2 } from "lucide-react";
+import {
+  AuthDivider,
+  AuthError,
+  AuthHeading,
+  AuthSwitch,
+  ChoiceTiles,
+  FieldGroup,
+  GroupField,
+  PasswordField,
+} from "@/components/auth/auth-frame";
 import { SocialSignIn } from "@/components/auth/social-sign-in";
 import { Button } from "@/components/ui/button";
-import { SegmentedControl } from "@/components/ui/segmented-control";
+import { useCopy, useLang } from "@/lib/i18n";
+import { AUTH_COPY } from "@/lib/i18n/messages/auth";
 import { createClient } from "@/lib/supabase/client";
 import { trackEvent, getStashedAttribution } from "@/lib/analytics";
 import { safeNext } from "@scoutable/shared/lib/safe-next";
@@ -20,17 +30,14 @@ import { SIGNUP_LANG_COOKIE, parseSignupLang } from "@/lib/signup-lang";
 /**
  * Self-declared role: a copy and analytics signal only, never a permission
  * (membership roles govern access). Required so every email signup carries
- * it; OAuth signups get a one-click fallback on first run instead.
+ * it; OAuth signups are asked on their first run instead.
  */
 type DeclaredRole = "coach" | "player";
 
-const ROLE_HINT: Record<DeclaredRole, string> = {
-  coach: "Scout opponents, cut clips and share playlists with your team.",
-  player: "Study your games and build your own highlight tapes.",
-};
-
 function SignupContent() {
   const searchParams = useSearchParams();
+  const t = useCopy(AUTH_COPY);
+  const { setLang } = useLang();
   const next = safeNext(searchParams.get("next")) ?? DEFAULT_NEXT;
   // An invite travels on the account too, so it survives confirming the
   // email in another browser (lib/pending-invite.ts).
@@ -40,32 +47,30 @@ function SignupContent() {
   const roleParam = searchParams.get("role");
   const rolePrefilled = roleParam === "coach" || roleParam === "player";
   const lang = parseSignupLang(searchParams.get("lang"));
-  const [declaredRole, setDeclaredRole] = useState<DeclaredRole | null>(
-    rolePrefilled ? roleParam : null,
-  );
+  const [declaredRole, setDeclaredRole] = useState<DeclaredRole | null>(rolePrefilled ? roleParam : null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  // Arriving from the landing page in a language: the app speaks it from here on.
+  useEffect(() => {
+    if (lang) setLang(lang);
+  }, [lang, setLang]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
 
     if (!declaredRole) {
-      setError("Choose whether you coach or play.");
+      setError(t.errors.role);
       return;
     }
     if (!firstName.trim() || !lastName.trim()) {
-      setError("Enter your first and last name.");
-      return;
-    }
-    if (password !== confirm) {
-      setError("The passwords don't match.");
+      setError(t.errors.name);
       return;
     }
 
@@ -121,61 +126,52 @@ function SignupContent() {
 
   if (success) {
     return (
-      <div className="text-center">
-        <span className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-primary/12 text-primary">
-          <Mail className="size-6" />
-        </span>
-        <h1 className="text-title-1">Check your inbox</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          We sent a confirmation link to <span className="font-medium text-foreground">{email}</span>. Open it to
-          activate your account.
-        </p>
-        <p className="mt-2 text-sm text-muted-foreground">
-          {"Once you confirm, we'll also email you the download link for your computer."}
-        </p>
-        <p className="mt-6 text-callout text-muted-foreground">
-          Already confirmed?{" "}
-          <Link href={withNext("/login", next)} className="font-medium text-primary hover:underline">
-            Sign in
-          </Link>
-        </p>
+      <div>
+        <AuthHeading title={t.inboxTitle} description={t.inboxBody(email)} />
+        <p className="text-body text-muted-foreground">{t.inboxDownload}</p>
+        <div className="mt-8 flex flex-col items-start gap-1">
+          <Button asChild size="xl">
+            <Link href={withNext("/login", next)}>{t.alreadyConfirmed} {t.signIn}</Link>
+          </Button>
+          <button
+            type="button"
+            onClick={() => setSuccess(false)}
+            className="mt-2 h-11 self-center rounded-full px-4 text-[15px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            {t.wrongEmail} {t.startOver}
+          </button>
+        </div>
       </div>
     );
   }
 
+  const roleKey = declaredRole ?? "none";
   return (
     <>
-      <AuthHeading title="Create your account" />
+      <AuthHeading title={t.signupTitle[roleKey]} description={t.signupLead[roleKey]} />
       <form onSubmit={handleSubmit} className="grid gap-3">
-        <div className="grid gap-1.5">
-          <SegmentedControl
-            size="md"
-            aria-label="I'm a"
-            className="w-full [&>*]:flex-1"
-            value={(declaredRole ?? "") as DeclaredRole}
-            onValueChange={setDeclaredRole}
-            options={[
-              { value: "coach", label: "I coach" },
-              { value: "player", label: "I play" },
-            ]}
-          />
-          <p className="min-h-4 px-1 text-center text-callout text-muted-foreground">
-            {declaredRole ? ROLE_HINT[declaredRole] : "Pick one; you can do both later."}
-          </p>
-        </div>
-        <FieldGroup>
+        <ChoiceTiles
+          label={t.roleLabel}
+          value={declaredRole}
+          onChange={setDeclaredRole}
+          options={[
+            { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint },
+            { value: "coach", title: t.roleCoach, hint: t.roleCoachHint },
+          ]}
+        />
+        <FieldGroup className="mt-2">
           <div className="flex divide-x divide-separator">
             <GroupField
-              aria-label="First name"
-              placeholder="First name"
+              aria-label={t.firstName}
+              placeholder={t.firstName}
               autoComplete="given-name"
               required
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
             />
             <GroupField
-              aria-label="Last name"
-              placeholder="Last name"
+              aria-label={t.lastName}
+              placeholder={t.lastName}
               autoComplete="family-name"
               required
               value={lastName}
@@ -184,48 +180,35 @@ function SignupContent() {
           </div>
           <GroupField
             type="email"
-            aria-label="Email"
-            placeholder="Email"
+            aria-label={t.email}
+            placeholder={t.email}
             autoComplete="email"
+            inputMode="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
-          <GroupField
-            type="password"
-            aria-label="Password"
-            placeholder="Password (at least 6 characters)"
+          <PasswordField
+            aria-label={t.password}
+            placeholder={t.passwordNew}
             autoComplete="new-password"
             required
             minLength={6}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-          />
-          <GroupField
-            type="password"
-            aria-label="Confirm password"
-            placeholder="Confirm password"
-            autoComplete="new-password"
-            required
-            aria-invalid={confirm !== "" && confirm !== password}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
+            showLabel={t.showPassword}
+            hideLabel={t.hidePassword}
           />
         </FieldGroup>
         <AuthError message={error} />
-        <Button type="submit" className="w-full" disabled={loading}>
+        <Button type="submit" size="xl" disabled={loading}>
           {loading && <Loader2 className="animate-spin" />}
-          Create account
+          {t.createAccount}
         </Button>
       </form>
-      <AuthDivider />
+      <AuthDivider label={t.or} />
       <SocialSignIn onProvider={signInWithProvider} />
-      <p className="mt-6 text-center text-callout text-muted-foreground">
-        Already have an account?{" "}
-        <Link href={withNext("/login", next)} className="font-medium text-primary hover:underline">
-          Sign in
-        </Link>
-      </p>
+      <AuthSwitch question={t.haveAccount} href={withNext("/login", next)} action={t.signIn} />
     </>
   );
 }

@@ -10,34 +10,13 @@ import { createClient } from "@/lib/supabase/client";
 import { joinByCode } from "@/lib/profile-db";
 import { trackEvent } from "@/lib/analytics";
 import { clearPendingInvite } from "@/lib/pending-invite";
-import { asRole, inviteDestination } from "@/lib/invite-preview";
+import { inviteDestination } from "@/lib/invite-preview";
+import { useCopy } from "@/lib/i18n";
+import { JOIN_COPY } from "@/lib/i18n/messages/join";
 import { setStoredActiveOrg } from "@/components/auth-context";
-import type { InviteInvalidReason, InvitePreview } from "@scoutable/shared/types/org";
+import type { InvitePreview } from "@scoutable/shared/types/org";
 import { GET_THE_APP_PATH } from "@scoutable/shared/lib/store-links";
 import { toast } from "sonner";
-
-const INVALID_COPY: Record<InviteInvalidReason, { title: string; body: string }> = {
-  expired_license: {
-    title: "Organization license expired",
-    body: "This invite belongs to an organization whose license has expired. The organization can request a renewal from Scoutable — new members can join once it's renewed.",
-  },
-  expired_invite: {
-    title: "Invite link expired",
-    body: "This invite link has expired. Ask your admin for a new one.",
-  },
-  exhausted: {
-    title: "Invite link no longer available",
-    body: "This invite link has reached its usage limit. Ask your admin for a new one.",
-  },
-  seat_limit_reached: {
-    title: "No seats left",
-    body: "This organization has used all its seats for this role. The organization admin has been notified — ask them to free a seat or add more.",
-  },
-  not_found: {
-    title: "Invalid invite",
-    body: "This invite link is not recognized. Double-check the URL or ask for a new one.",
-  },
-};
 
 async function signOutAndRedirect(redirectTo: string) {
   const supabase = createClient();
@@ -51,7 +30,31 @@ async function signOutAndRedirect(redirectTo: string) {
  * looked the code up, for the link preview as much as for this; here the
  * signed-in user joins, or is sent to sign in or sign up first.
  */
+/** The club as the picture: its initials large on a dark tile, its name beside it, the team under it. */
+function ClubBadge({ name, team }: { name: string; team?: string | null }) {
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]!.toUpperCase())
+    .join("");
+  return (
+    <div className="mb-7 flex items-center gap-4">
+      <span className="flex size-16 shrink-0 items-center justify-center rounded-[18px] bg-foreground font-[family-name:var(--font-display)] text-[26px] font-black text-background [font-stretch:75%]">
+        {initials}
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate font-[family-name:var(--font-display)] text-[28px] leading-tight font-extrabold text-foreground [font-stretch:75%]">
+          {name}
+        </span>
+        {team && <span className="block truncate text-callout text-muted-foreground">{team}</span>}
+      </span>
+    </div>
+  );
+}
+
 export default function JoinView({ code, preview }: { code: string; preview: InvitePreview }) {
+  const t = useCopy(JOIN_COPY);
   const [userId, setUserId] = useState<string | null | undefined>(undefined);
   const [userEmail, setUserEmail] = useState<string | null | undefined>(undefined);
   const [userCreatedAt, setUserCreatedAt] = useState<string | null>(null);
@@ -123,7 +126,7 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
           // directly; the reload / next mount picks it up.)
           setStoredActiveOrg(result.orgId);
           if ((result.type === "org" || result.type === "secondary_org") && !isPlayer) {
-            toast.success(`You joined ${preview.orgName ?? "the organization"}!`);
+            toast.success(t.joinedToast(preview.orgName ?? t.fallbackClub));
             // Admins land where their setup work happens (teams, invites);
             // everyone else lands on the playlists they came for.
             window.location.href =
@@ -146,7 +149,7 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
       <AuthShell>
         <div className="flex flex-col items-center gap-3 text-callout text-muted-foreground">
           <Loader2 className="size-5 animate-spin" />
-          {joining && "Joining…"}
+          {joining && t.joining}
         </div>
       </AuthShell>
     );
@@ -155,21 +158,22 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
   if (joinError) {
     return (
       <AuthShell>
-        <AuthHeading title="Couldn't join" description={joinError} />
-        <Button asChild variant="outline" className="w-full">
-          <Link href="/">Go home</Link>
+        <AuthHeading title={t.couldntJoin} description={joinError} />
+        <Button asChild size="xl">
+          <Link href="/">{t.goHome}</Link>
         </Button>
       </AuthShell>
     );
   }
 
   if (!preview.valid) {
-    const copy = INVALID_COPY[preview.reason ?? 'not_found'];
+    const copy = t.invalid[preview.reason ?? "not_found"];
     return (
       <AuthShell>
+        {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} />}
         <AuthHeading title={copy.title} description={copy.body} />
-        <Button asChild variant="outline" className="w-full">
-          <Link href="/">Go home</Link>
+        <Button asChild size="xl">
+          <Link href="/">{t.goHome}</Link>
         </Button>
       </AuthShell>
     );
@@ -179,29 +183,26 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
     return (
       <AuthShell>
         <AuthHeading
-          title="This invite is for another account"
+          title={t.otherAccountTitle}
           description={
             <>
-              It was sent to <span className="font-medium text-foreground">{preview.email}</span>, and you&apos;re
-              signed in as <span className="font-medium text-foreground">{userEmail}</span>.
-              {mismatchBlocks && (
-                <> {preview.role === "admin" ? "Admin" : "Coach"} invites only work for the address they were sent to.</>
-              )}
+              {t.otherAccountBody(preview.email ?? "", userEmail ?? "")}
+              {mismatchBlocks && <> {t.staffOnlyAddress(preview.role)}</>}
             </>
           }
         />
-        <div className="grid gap-2">
+        <div className="grid gap-1">
           {!mismatchBlocks && (
-            <Button className="w-full" onClick={() => setMismatchConfirmed(true)}>
-              Accept as {userEmail}
+            <Button size="xl" onClick={() => setMismatchConfirmed(true)}>
+              {t.acceptAs(userEmail ?? "")}
             </Button>
           )}
           <Button
-            variant={mismatchBlocks ? "default" : "outline"}
-            className="w-full"
+            variant={mismatchBlocks ? "default" : "ghost"}
+            size="xl"
             onClick={() => signOutAndRedirect(`/login?next=/join/${code}`)}
           >
-            Sign in with another account
+            {t.otherAccount}
           </Button>
         </div>
       </AuthShell>
@@ -209,44 +210,35 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
   }
 
   if (joinResult || (userId !== null && preview.alreadyMember)) {
-    const destination = inviteDestination(preview, "the club");
+    const destination = inviteDestination(preview, t.fallbackClub);
 
     return (
       <AuthShell>
+        {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} />}
         <AuthHeading
-          title={preview.alreadyMember ? "You're already in" : isNewAccount ? "Welcome to Scoutable" : "You're in"}
+          title={preview.alreadyMember ? t.alreadyTitle : isNewAccount ? t.welcomeTitle : t.inTitle}
           description={
-            preview.alreadyMember ? (
-              <>
-                You&apos;re a member of <span className="font-medium text-foreground">{destination}</span> already.
-              </>
-            ) : (
-              <>
-                You&apos;ve been added to <span className="font-medium text-foreground">{destination}</span>
-                {preview.role && <> as {asRole(preview.role)}</>}.
-                {isPlayer && <> Scoutable for players is an app for iPhone and Android.</>}
-              </>
-            )
+            preview.alreadyMember ? t.alreadyBody(destination) : `${t.inBody(destination)}${isPlayer ? ` ${t.playerApp}` : ""}`
           }
         />
         {isPlayer ? (
-          <div className="grid gap-2">
-            <Button asChild className="w-full">
-              <Link href={GET_THE_APP_PATH} onClick={() => trackEvent("app_download_clicked", { surface: "join" })}>
-                Get the app
-              </Link>
+          <div className="grid gap-1">
+            <Button asChild size="xl">
+              <Link href="/my-playlists">{t.continueWeb}</Link>
             </Button>
-            <Button asChild variant="outline" className="w-full">
-              <Link href="/my-playlists">Continue on the web</Link>
+            <Button asChild variant="ghost" size="xl">
+              <Link href={GET_THE_APP_PATH} onClick={() => trackEvent("app_download_clicked", { surface: "join" })}>
+                {t.getApp}
+              </Link>
             </Button>
           </div>
         ) : (
-          <div className="grid gap-2">
-            <Button className="w-full" onClick={() => { window.location.href = "/organization"; }}>
-              Go to your club
+          <div className="grid gap-1">
+            <Button size="xl" onClick={() => { window.location.href = "/organization"; }}>
+              {t.goClub}
             </Button>
-            <Button asChild variant="outline" className="w-full">
-              <Link href="/my-playlists">Go to my playlists</Link>
+            <Button asChild variant="ghost" size="xl">
+              <Link href="/my-playlists">{t.goPlaylists}</Link>
             </Button>
           </div>
         )}
@@ -254,28 +246,19 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
     );
   }
 
-  const destination = inviteDestination(preview, "a club");
-
   return (
     <AuthShell>
-      <AuthHeading
-        title="You're invited"
-        description={
-          <>
-            Join <span className="font-medium text-foreground">{destination}</span>
-            {preview.role && <> as {asRole(preview.role)}</>}.
-          </>
-        }
-      />
+      <p className="mb-3 text-subheadline font-semibold text-muted-foreground">{t.invited}</p>
+      {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} />}
+      <AuthHeading title={t.joinAs(preview.role)} description={userId === null ? t.signInHint : undefined} />
       {userId === null && (
-        <div className="grid gap-2">
-          <Button asChild className="w-full">
-            <Link href={`/signup?next=/join/${code}`}>Create an account</Link>
+        <div className="grid gap-1">
+          <Button asChild size="xl">
+            <Link href={`/signup?next=/join/${code}`}>{t.createAccount}</Link>
           </Button>
-          <Button asChild variant="outline" className="w-full">
-            <Link href={`/login?next=/join/${code}`}>Sign in</Link>
+          <Button asChild variant="ghost" size="xl">
+            <Link href={`/login?next=/join/${code}`}>{t.signIn}</Link>
           </Button>
-          <p className="mt-1 text-center text-callout text-muted-foreground">Sign in or create an account to join.</p>
         </div>
       )}
     </AuthShell>

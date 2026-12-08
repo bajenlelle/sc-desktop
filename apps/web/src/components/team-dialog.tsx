@@ -1,9 +1,7 @@
 "use client";
 
-import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
-import { toast } from "sonner";
 import {
   Dialog,
   DialogContent,
@@ -20,14 +18,7 @@ import { Callout, GroupedList } from "@/components/ui/group";
 import { Switch } from "@/components/ui/switch";
 import { fadeVariants } from "@/lib/motion";
 import { TeamPicker } from "@/components/team-picker";
-import { useMyTeam, useSpaceSuggestions, useTeamCatalog } from "@/lib/my-team";
-import { trackEvent } from "@/lib/analytics";
-import {
-  TEAM_STEP_SUBTITLE,
-  alsoUseLabel,
-  spaceLabel,
-  teamStepTitle,
-} from "@scoutable/shared/lib/league-teams";
+import { useTeamAnswer } from "@/components/onboarding/use-team-answer";
 import type { TeamRole } from "@scoutable/shared/types/league-team";
 import type { OrgMembership } from "@scoutable/shared/types/org";
 
@@ -48,83 +39,18 @@ interface TeamDialogProps {
 }
 
 export function TeamDialog({ mode, org, otherSpaces, defaultChecked, initialTeamId, role, onDone, onDismiss }: TeamDialogProps) {
-  const { save } = useMyTeam();
-  const { teams, failed, retry } = useTeamCatalog();
-  const suggestedIds = useSpaceSuggestions(org.orgId, org.isPersonal);
-  const [selectedId, setSelectedId] = useState<string | null>(initialTeamId);
-  const [checked, setChecked] = useState<Set<string>>(() => new Set(defaultChecked));
-  const [noteMode, setNoteMode] = useState(false);
-  const [note, setNote] = useState("");
-  const [saving, setSaving] = useState(false);
-  const surface = mode === "step" ? "step" : "profile";
-
-  const orgIds = () => [org.orgId, ...otherSpaces.filter((o) => checked.has(o.orgId)).map((o) => o.orgId)];
-  const canSave = noteMode ? note.trim().length > 0 : selectedId !== null;
-
-  async function handleSave() {
-    if (!canSave || saving) return;
-    const ids = orgIds();
-    setSaving(true);
-    try {
-      if (noteMode) {
-        await save(ids, { unlistedTeam: note.trim() });
-        trackEvent("team_unlisted", { surface, spaces: ids.length });
-        toast.success("Thanks, we've noted it.");
-      } else {
-        const team = teams?.find((t) => t.id === selectedId);
-        await save(ids, { teamId: selectedId });
-        trackEvent("team_selected", {
-          surface,
-          league_id: team?.leagueId ?? null,
-          team_name: team?.name ?? null,
-          suggested: selectedId !== null && suggestedIds.has(selectedId),
-          spaces: ids.length,
-          includes_personal: [org, ...otherSpaces].some((o) => o.isPersonal && ids.includes(o.orgId)),
-        });
-        if (mode === "change") toast.success("Team saved");
-      }
-      onDone();
-    } catch (e) {
-      console.error("[team] save failed:", e);
-      toast.error("Couldn't save your team. Try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function handleSkip() {
-    setSaving(true);
-    try {
-      await save([org.orgId], {});
-      trackEvent("team_step_skipped");
-      onDone();
-    } catch (e) {
-      console.error("[team] skip failed:", e);
-      onDismiss(); // don't trap them in the step; it comes back next launch
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function toggle(orgId: string, on: boolean) {
-    setChecked((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(orgId);
-      else next.delete(orgId);
-      return next;
-    });
-  }
-
-  const spaceName = spaceLabel(org);
+  const a = useTeamAnswer({ mode, org, otherSpaces, defaultChecked, initialTeamId, onDone, onDismiss });
+  const t = a.t;
+  const roleKey = role ?? "none";
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !saving) onDismiss(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !a.saving) onDismiss(); }}>
       <DialogContent className="max-w-lg" showCloseButton={mode === "change"}>
         <DialogHeader>
-          <DialogTitle>{teamStepTitle(role)}</DialogTitle>
+          <DialogTitle>{t.teamTitle[roleKey]}</DialogTitle>
           <DialogDescription>
-            {org.isPersonal ? "For your personal space. " : `For ${spaceName}. `}
-            {mode === "step" ? TEAM_STEP_SUBTITLE : "We use it to find your games when you import."}
+            {org.isPersonal ? "" : `${t.forSpace(org.orgName)} `}
+            {mode === "step" ? t.teamSubtitleStep[roleKey] : t.teamSubtitleChange}
           </DialogDescription>
         </DialogHeader>
 
@@ -133,51 +59,49 @@ export function TeamDialog({ mode, org, otherSpaces, defaultChecked, initialTeam
         <AutoHeight>
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div
-              key={noteMode ? "note" : failed ? "failed" : teams === null ? "loading" : "list"}
+              key={a.noteMode ? "note" : a.failed ? "failed" : a.teams === null ? "loading" : "list"}
               variants={fadeVariants}
               initial="hidden"
               animate="visible"
               exit="exit"
             >
-              {noteMode ? (
+              {a.noteMode ? (
                 <div className="grid gap-1.5">
-                  <Label htmlFor="unlisted-team">Team and league</Label>
+                  <Label htmlFor="unlisted-team">{t.unlistedLabel}</Label>
                   <Input
                     id="unlisted-team"
                     autoFocus
                     maxLength={120}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
+                    value={a.note}
+                    onChange={(e) => a.setNote(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") void handleSave();
+                      if (e.key === "Enter") void a.saveAnswer();
                     }}
-                    placeholder="Sollentuna U16, Division 2"
+                    placeholder={t.unlistedPlaceholder}
                   />
-                  <p className="text-callout text-muted-foreground">
-                    We only cover a few leagues so far. Telling us yours helps us decide which to add next.
-                  </p>
+                  <p className="text-callout text-muted-foreground">{t.unlistedHelp}</p>
                 </div>
-              ) : failed ? (
+              ) : a.failed ? (
                 <Callout
                   tone="neutral"
                   action={
-                    <Button size="xs" variant="outline" onClick={retry}>
-                      Try again
+                    <Button size="xs" variant="ghost" onClick={a.retry}>
+                      {t.tryAgain}
                     </Button>
                   }
                 >
-                  Couldn&apos;t load the teams.
+                  {t.loadFailed}
                 </Callout>
-              ) : teams === null ? (
+              ) : a.teams === null ? (
                 <div className="flex h-40 items-center justify-center">
                   <Loader2 className="size-5 animate-spin text-muted-foreground" />
                 </div>
               ) : (
                 <TeamPicker
-                  teams={teams}
-                  suggestedIds={suggestedIds}
-                  selectedId={selectedId}
-                  onSelect={(t) => setSelectedId(t.id)}
+                  teams={a.teams}
+                  suggestedIds={a.suggestedIds}
+                  selectedId={a.selectedId}
+                  onSelect={(team) => a.setSelectedId(team.id)}
                 />
               )}
             </motion.div>
@@ -188,8 +112,8 @@ export function TeamDialog({ mode, org, otherSpaces, defaultChecked, initialTeam
           <GroupedList>
             {otherSpaces.map((o) => (
               <label key={o.orgId} className="flex min-h-10 cursor-default items-center gap-3 px-4 py-2 text-sm">
-                <span className="flex-1">{alsoUseLabel(o)}</span>
-                <Switch checked={checked.has(o.orgId)} onCheckedChange={(v) => toggle(o.orgId, v)} />
+                <span className="flex-1">{t.alsoUse(o.isPersonal ? t.personalSpace : o.orgName)}</span>
+                <Switch checked={a.checked.has(o.orgId)} onCheckedChange={(v) => a.toggleSpace(o.orgId, v)} />
               </label>
             ))}
           </GroupedList>
@@ -201,24 +125,24 @@ export function TeamDialog({ mode, org, otherSpaces, defaultChecked, initialTeam
           <Button
             variant="ghost"
             size="sm"
-            className="-ml-2 text-primary max-sm:basis-full max-sm:justify-start"
-            onClick={() => setNoteMode((v) => !v)}
+            className="-ml-2 text-muted-foreground max-sm:basis-full max-sm:justify-start"
+            onClick={() => a.setNoteMode(!a.noteMode)}
           >
-            {noteMode ? "Back to the list" : "My team isn't listed"}
+            {a.noteMode ? t.backToList : t.notListed}
           </Button>
           <div className="flex gap-2 max-sm:ml-auto">
             {mode === "step" ? (
-              <Button variant="ghost" onClick={handleSkip} disabled={saving}>
-                Skip for now
+              <Button variant="ghost" onClick={() => void a.skip()} disabled={a.saving}>
+                {t.skip}
               </Button>
             ) : (
-              <Button variant="ghost" onClick={onDismiss} disabled={saving}>
-                Cancel
+              <Button variant="ghost" onClick={onDismiss} disabled={a.saving}>
+                {t.cancel}
               </Button>
             )}
-            <Button onClick={handleSave} disabled={!canSave || saving}>
-              {saving && <Loader2 className="animate-spin" />}
-              {noteMode ? "Send" : mode === "step" ? "Continue" : "Save"}
+            <Button onClick={() => void a.saveAnswer()} disabled={!a.canSave || a.saving}>
+              {a.saving && <Loader2 className="animate-spin" />}
+              {a.noteMode ? t.send : mode === "step" ? t.continue : t.save}
             </Button>
           </div>
         </DialogFooter>

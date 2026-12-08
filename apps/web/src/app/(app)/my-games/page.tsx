@@ -4,22 +4,26 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
+import { FocusedStep } from "@/components/ui/focused-step";
 import { ClaimPlayer } from "@/components/my-games/claim-player";
 import { MyGamesList } from "@/components/my-games/my-games-list";
 import { createClient } from "@/lib/supabase/client";
 import { usePlayerLang } from "@/lib/player-copy";
-import { displayFont } from "@/lib/display-font";
+import { useCopy } from "@/lib/i18n";
+import { ONBOARDING_COPY } from "@/lib/i18n/messages/onboarding";
 import { Button } from "@/components/ui/button";
 import { getMyPlayer, type MyPlayer } from "@scoutable/shared/lib/my-player-db";
 
 /**
- * A player's home when they have no club: who they are in the league
- * (my_players), then their own games this season with their line from the
- * public box scores. No video and no import allowance: it shows what the
- * league already publishes about them, and the way to get clips.
+ * A player's own games: who they are in the league (my_players), then their
+ * season with their line from the public box scores. No video and no import
+ * allowance: it shows what the league already publishes about them, and the
+ * way to get clips. Claiming is the first run's last step, so it is a
+ * focused step, not a page with a list.
  */
 export default function MyGamesPage() {
-  const { lang, t, setLang } = usePlayerLang();
+  const { lang, t } = usePlayerLang();
+  const o = useCopy(ONBOARDING_COPY);
   const [mine, setMine] = useState<MyPlayer | null | undefined>(undefined);
   const [changing, setChanging] = useState(false);
 
@@ -33,15 +37,36 @@ export default function MyGamesPage() {
     };
   }, []);
 
-  const claiming = mine === null || changing;
+  if (mine !== undefined && (mine === null || changing)) {
+    const firstRun = mine === null;
+    return (
+      <FocusedStep
+        step={firstRun ? 2 : undefined}
+        steps={firstRun ? 2 : undefined}
+        onBack={firstRun ? undefined : () => setChanging(false)}
+        backLabel={o.back}
+        title={t.claimTitle}
+        subtitle={t.claimBody}
+      >
+        <ClaimPlayer
+          t={t}
+          changing={!firstRun}
+          onClaimed={(p) => {
+            setMine(p);
+            setChanging(false);
+          }}
+        />
+      </FocusedStep>
+    );
+  }
 
   return (
     <Page width="narrow">
       <Toolbar
-        title={mine === undefined ? "" : claiming ? t.claimTitle : t.gamesTitle}
-        inline={!claiming}
+        title={mine === undefined ? "" : t.gamesTitle}
+        inline
         actions={
-          mine && !changing ? (
+          mine ? (
             <Button variant="ghost" size="sm" onClick={() => setChanging(true)}>
               {t.notYou}
             </Button>
@@ -49,33 +74,14 @@ export default function MyGamesPage() {
         }
       />
       <PageContent className="space-y-7">
-        <div lang={lang} className={displayFont.variable}>
-          {mine === undefined ? (
+        <div lang={lang}>
+          {mine === undefined || mine === null ? (
             <div className="flex justify-center py-16">
               <Loader2 className="size-5 animate-spin text-muted-foreground" aria-hidden />
             </div>
-          ) : claiming ? (
-            <ClaimPlayer
-              t={t}
-              changing={mine !== null}
-              onClaimed={(p) => {
-                setMine(p);
-                setChanging(false);
-              }}
-              onCancel={mine !== null ? () => setChanging(false) : undefined}
-            />
           ) : (
             <MyGamesList player={mine} t={t} lang={lang} />
           )}
-        </div>
-        <div className="flex justify-center pb-4">
-          <button
-            type="button"
-            onClick={() => setLang(lang === "sv" ? "en" : "sv")}
-            className="rounded-md px-2 py-1 text-callout text-muted-foreground outline-none transition-colors duration-100 hover:bg-fill-1 hover:text-foreground focus-visible:ring-2 focus-visible:ring-selection"
-          >
-            {t.switchTo}
-          </button>
         </div>
       </PageContent>
     </Page>

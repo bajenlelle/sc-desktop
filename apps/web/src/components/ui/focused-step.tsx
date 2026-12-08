@@ -54,7 +54,7 @@ export function FocusedStep({
       transition={springs.gentle}
       className={cn(
         "flex flex-col bg-background",
-        overlay ? "fixed inset-0 z-40 overflow-y-auto" : "min-h-[calc(100dvh-var(--tab-bar-height,0px))]",
+        overlay ? "fixed inset-0 z-50 overflow-y-auto" : "min-h-[calc(100dvh-var(--tab-bar-height,0px))]",
         className,
       )}
     >

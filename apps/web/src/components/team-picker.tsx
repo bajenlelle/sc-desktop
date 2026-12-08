@@ -6,7 +6,9 @@ import { SearchField } from "@/components/ui/search-field";
 import { pressable } from "@/lib/pressable";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { groupTeams, searchTeams } from "@scoutable/shared/lib/league-teams";
+import { useCopy } from "@/lib/i18n";
+import { ONBOARDING_COPY } from "@/lib/i18n/messages/onboarding";
+import { LEAGUE_DISPLAY_ORDER, groupTeams, searchTeams } from "@scoutable/shared/lib/league-teams";
 import type { LeagueTeam } from "@scoutable/shared/types/league-team";
 
 function initials(name: string): string {
@@ -32,15 +34,15 @@ export function TeamCrest({ team, size = 28 }: { team: Pick<LeagueTeam, "name" |
         src={team.logoUrl}
         alt=""
         style={style}
-        className="shrink-0 rounded-full bg-white object-contain ring-1 ring-separator"
+        className="shrink-0 rounded-full bg-white object-contain p-[2px] ring-1 ring-separator"
         onError={() => setBroken(true)}
       />
     );
   }
   return (
     <span
-      style={style}
-      className="flex shrink-0 items-center justify-center rounded-full bg-muted text-caption font-semibold text-muted-foreground ring-1 ring-separator"
+      style={{ ...style, fontSize: Math.max(10, Math.round(size * 0.36)) }}
+      className="flex shrink-0 items-center justify-center rounded-full bg-fill-2 font-semibold text-muted-foreground ring-1 ring-separator"
     >
       {initials(team.name)}
     </span>
@@ -59,48 +61,88 @@ export function TeamLabel({ team, className }: { team: LeagueTeam; className?: s
   );
 }
 
+function leagueRank(leagueId: string): number {
+  const i = (LEAGUE_DISPLAY_ORDER as readonly string[]).indexOf(leagueId);
+  return i === -1 ? LEAGUE_DISPLAY_ORDER.length : i;
+}
+
 interface TeamPickerProps {
   teams: LeagueTeam[];
   suggestedIds: ReadonlySet<string>;
   selectedId: string | null;
   onSelect: (team: LeagueTeam) => void;
+  /** page: the first-run step, the list runs with the page. dialog: a fixed-height list inside a dialog. */
+  variant?: "page" | "dialog";
 }
 
-export function TeamPicker({ teams, suggestedIds, selectedId, onSelect }: TeamPickerProps) {
+/**
+ * Finding your team: a large search field, the leagues as chips to narrow
+ * the list, and rows led by the crest. The chosen row fills neutral with a
+ * check (selection isn't an accent). The club's own teams come first when
+ * the space has suggestions.
+ */
+export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant = "dialog" }: TeamPickerProps) {
+  const t = useCopy(ONBOARDING_COPY);
   const [query, setQuery] = useState("");
-  const sections = useMemo(
-    () => groupTeams(searchTeams(teams, query), suggestedIds),
-    [teams, query, suggestedIds],
-  );
+  const [league, setLeague] = useState<string | null>(null);
+
+  const leagues = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const team of teams) byId.set(team.leagueId, team.leagueName);
+    return [...byId.entries()]
+      .sort((a, b) => leagueRank(a[0]) - leagueRank(b[0]) || a[1].localeCompare(b[1], "sv"))
+      .map(([id, name]) => ({ id, name }));
+  }, [teams]);
+
+  const sections = useMemo(() => {
+    const inLeague = league ? teams.filter((x) => x.leagueId === league) : teams;
+    return groupTeams(searchTeams(inLeague, query), suggestedIds);
+  }, [teams, query, league, suggestedIds]);
+
+  const chip = (on: boolean) =>
+    cn(
+      "h-8 shrink-0 rounded-full px-3.5 text-[14px] font-medium outline-none transition-[background-color,color,transform] duration-100 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-selection",
+      on ? "bg-foreground text-background" : "bg-fill-1 text-foreground hover:bg-fill-2",
+    );
 
   return (
-    <div className="grid gap-2">
+    <div className="grid gap-3">
       <SearchField
-        autoFocus
+        autoFocus={variant === "dialog"}
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search teams or clubs"
+        placeholder={t.searchPlaceholder}
         spellCheck={false}
         autoCorrect="off"
         autoComplete="off"
-        aria-label="Search teams or clubs"
+        aria-label={t.searchPlaceholder}
+        inputClassName="h-11 rounded-[12px] pl-9 text-[16px] pointer-coarse:h-11 pointer-coarse:rounded-[12px] pointer-coarse:pl-9"
       />
+      {leagues.length > 1 && (
+        <div className="-mx-5 flex gap-2 overflow-x-auto px-5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
+          <button type="button" role="tab" aria-selected={league === null} className={chip(league === null)} onClick={() => setLeague(null)}>
+            {t.allLeagues}
+          </button>
+          {leagues.map((l) => (
+            <button key={l.id} type="button" role="tab" aria-selected={league === l.id} className={chip(league === l.id)} onClick={() => setLeague(l.id)}>
+              {l.name}
+            </button>
+          ))}
+        </div>
+      )}
       <div
-        className="h-72 overflow-y-auto rounded-window bg-card ring-1 ring-separator"
+        className={cn(variant === "dialog" ? "h-72 overflow-y-auto rounded-[12px] ring-1 ring-separator" : "-mx-5")}
         role="listbox"
-        aria-label="Teams"
+        aria-label={t.searchPlaceholder}
       >
-        {sections.length === 0 && (
-          <p className="px-4 py-8 text-center text-callout text-muted-foreground">
-            No teams match “{query.trim()}”. Try the club&apos;s name, or tell us your team isn&apos;t listed.
-          </p>
-        )}
+        {sections.length === 0 && <p className="px-5 py-10 text-center text-callout text-muted-foreground">{t.noMatch(query.trim())}</p>}
         {sections.map((section) => (
           <div key={section.kind === "club" ? "club" : section.leagueId}>
-            {/* Section headers float over the list as it scrolls under them. */}
-            <div className="sticky top-0 z-10 border-b border-separator bg-material-toolbar px-3 py-1.5 text-subheadline font-medium text-muted-foreground backdrop-blur-xl">
-              {section.kind === "club" ? "Your club's teams" : section.leagueName}
-            </div>
+            {(section.kind === "club" || league === null) && (
+              <div className="sticky top-0 z-10 bg-background/85 px-5 pt-4 pb-1.5 text-subheadline font-semibold text-muted-foreground backdrop-blur-xl">
+                {section.kind === "club" ? t.yourClub : section.leagueName}
+              </div>
+            )}
             {section.teams.map((team) => {
               const selected = team.id === selectedId;
               return (
@@ -110,24 +152,28 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect }: TeamPi
                   role="option"
                   aria-selected={selected}
                   className={cn(
-                    "flex w-full cursor-default items-center gap-3 px-3 py-2 text-left text-sm outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
-                    selected && "bg-primary/12 hover:bg-primary/15",
+                    "flex min-h-[60px] w-full cursor-default items-center gap-3.5 px-5 py-2 text-left outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
+                    selected && "bg-fill-2 hover:bg-fill-2",
                   )}
                 >
-                  <TeamCrest team={team} />
+                  <TeamCrest team={team} size={38} />
                   <span className="min-w-0 flex-1">
-                    <TeamLabel team={team} />
-                    {team.clubName && team.clubName !== team.name && (
-                      <span className="block truncate text-callout text-muted-foreground">{team.clubName}</span>
-                    )}
+                    <span className="block truncate text-[16px] font-semibold text-foreground">{team.name}</span>
+                    <span className="block truncate text-callout text-muted-foreground">
+                      {[team.clubName && team.clubName !== team.name ? team.clubName : null, league ? null : team.leagueName]
+                        .filter(Boolean)
+                        .join(" · ") || team.leagueName}
+                    </span>
                   </span>
-                  <Check
+                  <span
                     aria-hidden
                     className={cn(
-                      "size-4 shrink-0 stroke-[2.5] text-primary transition-[opacity,transform] duration-150",
-                      selected ? "scale-100 opacity-100" : "scale-75 opacity-0",
+                      "flex size-6 shrink-0 items-center justify-center rounded-full transition-[opacity,transform] duration-150",
+                      selected ? "scale-100 bg-foreground text-background opacity-100" : "scale-75 opacity-0",
                     )}
-                  />
+                  >
+                    <Check className="size-3.5 stroke-[3]" />
+                  </span>
                 </div>
               );
             })}
