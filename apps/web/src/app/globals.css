@@ -375,3 +375,13 @@
 @media (prefers-reduced-motion: reduce) {
   .auth-enter { animation: auth-fade 180ms ease-out both; }
 }
+
+/* The playing row's "now playing" bars (Spotify's queue). Still under reduced motion. */
+@keyframes eq-bar {
+  0%, 100% { height: 30%; }
+  50% { height: 100%; }
+}
+.eq-bar { height: 60%; animation: eq-bar 0.9s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .eq-bar { animation: none; }
+}

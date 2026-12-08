@@ -33,6 +33,11 @@ export function useWatchQueue({
   const [isQueueActive, setQueueActive] = useState(false);
   /** A text card's timer can be paused like footage. */
   const [cardPaused, setCardPaused] = useState(false);
+  /** The last item ended with the queue running: the end card's moment. */
+  const [finished, setFinished] = useState(false);
+  /** "Stay": the playing clip ends without moving on. */
+  const [staying, setStaying] = useState(false);
+  const stayRef = useRef(false);
 
   const itemsRef = useRef(items);
   const onWatchedRef = useRef(onWatched);
@@ -86,6 +91,9 @@ export function useWatchQueue({
         return;
       }
       clearTextTimer();
+      stayRef.current = false;
+      setStaying(false);
+      setFinished(false);
       indexRef.current = i;
       activeRef.current = true;
       setQueueActive(true);
@@ -127,7 +135,14 @@ export function useWatchQueue({
     const onEnded = () => {
       markIfWatched();
       if (!activeRef.current) return;
-      playIndexRef.current(indexRef.current + 1);
+      if (stayRef.current) return;
+      const nextIndex = indexRef.current + 1;
+      if (nextIndex >= itemsRef.current.length) {
+        playIndexRef.current(nextIndex);
+        setFinished(true);
+        return;
+      }
+      playIndexRef.current(nextIndex);
     };
     video.addEventListener("timeupdate", markIfWatched);
     video.addEventListener("ended", onEnded);
@@ -191,6 +206,14 @@ export function useWatchQueue({
     canNext: isQueueActive && position >= 0 && position < items.length - 1,
     cardPaused,
     toggleCard,
+    finished,
+    staying,
+    /** Keeps the playing clip on screen when it ends instead of moving on. */
+    stay: () => {
+      stayRef.current = true;
+      setStaying(true);
+    },
+    dismissFinished: () => setFinished(false),
     playFrom,
     playIndex,
     prev,

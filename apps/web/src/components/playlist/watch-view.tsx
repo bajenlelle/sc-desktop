@@ -1,10 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Play } from "lucide-react";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
-import { formatGameClock, personKey, playerName } from "@scoutable/shared/lib/events";
-import { playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
+import { personKey, playerName } from "@scoutable/shared/lib/events";
+import { fetchPlayerPhotos, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
+import { myPart } from "@scoutable/shared/lib/watch-story";
+import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import {
   NUDGE_FAR_SECONDS,
@@ -20,16 +23,22 @@ import { CardImage } from "@/components/stats-card/card-image";
 import { ClipCaption } from "@/components/player/clip-caption";
 import { DrawingLayer } from "@/components/player/drawing-layer";
 import { useClipEffects } from "@/components/player/use-clip-effects";
-import { ProgressBar } from "@/components/ui/progress-bar";
 import { useAuth } from "@/components/auth-context";
 import { useTeamColour } from "@/components/my-games/use-team-colour";
 import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { useCopy } from "@/lib/i18n";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
+import { WATCH_COPY } from "@/lib/i18n/messages/watch";
+import { createClient } from "@/lib/supabase/client";
+import { springs } from "@/lib/motion";
 import { useReducedMotionSafe } from "@/lib/motion";
+import { PersonAvatar } from "@/components/person-avatar";
 import { cn } from "@/lib/utils";
 import { WatchClipRow, WatchTextCardRow } from "./ClipRow";
+import { PlayCard } from "./play-card";
+import { StoryBar, type StorySegment } from "./story-bar";
+import { WatchEnd } from "./watch-end";
 import { useWatchQueue } from "./use-watch-queue";
 
 const SPEED_KEY = "scoutable_watch_speed";
@@ -71,6 +80,7 @@ export function WatchView({
   onAutoplayStarted,
   emptyText,
   canScrub,
+  coach = null,
 }: {
   title: string;
   items: WatchItem[];
@@ -87,6 +97,8 @@ export function WatchView({
   emptyText: string;
   /** False for a player: no timeline to drag, and no seeking ahead (see canScrubPlaylist). */
   canScrub: boolean;
+  /** Who shared the playlist: the voice of the notes. */
+  coach?: { name: string; avatarUrl?: string | null } | null;
 }) {
   const { element: video, ref: videoRef, attach: attachVideo } = useMediaElement<HTMLVideoElement>();
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
@@ -104,6 +116,37 @@ export function WatchView({
   const myColour = me ? (jersey.hex === UNREAD_JERSEY ? "var(--foreground)" : jersey.hex) : undefined;
   const isMine = (event: Parameters<typeof personKey>[0]) =>
     !!me && personKey(event) === me.player.personId;
+  const w = useCopy(WATCH_COPY);
+
+  // Every actor's league portrait, read once per playlist.
+  const [photos, setPhotos] = useState<Map<string, string>>(() => new Map());
+  const actorIds = useMemo(
+    () => [...new Set(items.flatMap((i) => (i.kind === "clip" ? [personKey(i.event)] : [])).filter((k): k is string => !!k))].sort().join(","),
+    [items],
+  );
+  useEffect(() => {
+    if (!actorIds) return;
+    let cancelled = false;
+    fetchPlayerPhotos(createClient(), actorIds.split(",")).then((m) => {
+      if (!cancelled) setPhotos(m);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [actorIds]);
+  const photoFor = useCallback(
+    (event: PlayByPlayEvent) => {
+      const key = personKey(event);
+      return key ? playerPhotoUrl(MEDIA_BASE, photos.get(key), "S1") : null;
+    },
+    [photos],
+  );
+
+  // The queue's filter: all clips, the player's own, or the ones with a coach's note.
+  const [filter, setFilter] = useState<"all" | "mine" | "notes">("all");
+  const mineItems = useMemo(() => items.filter((i) => i.kind === "clip" && isMine(i.event)), [items, me]); // eslint-disable-line react-hooks/exhaustive-deps
+  const noteItems = useMemo(() => items.filter((i) => i.kind === "clip" && !!i.note), [items]);
+  const shown = filter === "mine" ? mineItems : filter === "notes" ? noteItems : items;
 
   const setSpeed = useCallback((next: number) => {
     setSpeedState(next);
@@ -114,7 +157,7 @@ export function WatchView({
     }
   }, []);
 
-  const q = useWatchQueue({ video, videoRef, items, onWatched });
+  const q = useWatchQueue({ video, videoRef, items: shown, onWatched });
   const activeClip = q.activeItem?.kind === "clip" ? q.activeItem : null;
   const activeCard = q.activeItem?.kind === "text" ? q.activeItem.card : null;
   // The coach's drawings freeze their frames and slow motion slows its stretch, in the clip file's time.
@@ -128,9 +171,9 @@ export function WatchView({
 
   const { playFrom } = q;
   const resume = useCallback(() => {
-    if (items.length === 0) return;
-    playFrom(startKey ?? items[0].key);
-  }, [items, startKey, playFrom]);
+    if (shown.length === 0) return;
+    playFrom(startKey && shown.some((i) => i.key === startKey) ? startKey : shown[0].key);
+  }, [shown, startKey, playFrom]);
 
   // Opened with Resume: start once, on arrival (once the player exists).
   const startedRef = useRef(false);
@@ -193,17 +236,17 @@ export function WatchView({
       case "next":
       case "prev": {
         e.preventDefault();
-        if (items.length === 0) return;
-        if (q.position < 0) q.playIndex(action === "next" ? 0 : items.length - 1);
+        if (shown.length === 0) return;
+        if (q.position < 0) q.playIndex(action === "next" ? 0 : shown.length - 1);
         else if (action === "next") q.next();
         else q.prev();
         return;
       }
       case "first":
       case "last":
-        if (items.length === 0) return;
+        if (shown.length === 0) return;
         e.preventDefault();
-        q.playIndex(action === "first" ? 0 : items.length - 1);
+        q.playIndex(action === "first" ? 0 : shown.length - 1);
         return;
       case "toggle-play":
         e.preventDefault();
@@ -267,7 +310,60 @@ export function WatchView({
       ?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
   }, [q.activeKey, reduced]);
 
-  const pct = progress.total > 0 ? (progress.watched / progress.total) * 100 : 0;
+  // The story bar: one segment per clip in what's shown.
+  const segments: StorySegment[] = shown.map((item) => ({
+    key: item.key,
+    watched: item.kind === "clip" ? isWatched(item.matchId, item.event.eventId) : false,
+    mine: item.kind === "clip" && isMine(item.event),
+    note: item.kind === "clip" && !!item.note,
+  }));
+
+  // "Next" slides in over the last seconds of a clip (YouTube's Up Next), unless the player chose to stay.
+  const [nearEnd, setNearEnd] = useState(false);
+  const nextItem = q.position >= 0 && q.position < shown.length - 1 ? shown[q.position + 1] : null;
+  useEffect(() => {
+    if (!video) return;
+    const onTime = () => {
+      const d = video.duration;
+      setNearEnd(Number.isFinite(d) && d > 4 && d - video.currentTime < 2.5 && !video.paused);
+    };
+    video.addEventListener("timeupdate", onTime);
+    video.addEventListener("pause", onTime);
+    return () => {
+      video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("pause", onTime);
+    };
+  }, [video]);
+  const showUpNext = nearEnd && !!activeClip && !!nextItem && !q.staying && q.isQueueActive;
+
+  // Choosing a filter starts its first clip once the queue holds it.
+  const [pendingStart, setPendingStart] = useState(false);
+  useEffect(() => {
+    if (!pendingStart) return;
+    setPendingStart(false); // eslint-disable-line react-hooks/set-state-in-effect -- one-shot after the filter re-renders the queue
+    if (shown.length > 0) q.playIndex(0);
+  }, [pendingStart, shown, q]);
+  const chooseFilter = (next: "all" | "mine" | "notes", start: boolean) => {
+    if (next === filter && !start) return;
+    q.stop();
+    q.dismissFinished();
+    setFilter(next);
+    if (start) setPendingStart(true);
+  };
+
+  // Before anything plays, the card shows the clip that Play will start with.
+  const idleIndex = q.activeItem ? -1 : Math.max(0, startKey ? shown.findIndex((i) => i.key === startKey) : 0);
+  const idleItem = idleIndex >= 0 ? shown[idleIndex] : undefined;
+  const cardClip = activeClip ?? (idleItem?.kind === "clip" ? idleItem : null);
+  const cardIndex = activeClip ? q.position : idleIndex;
+
+  const mineCount = mineItems.length;
+  const notesCount = noteItems.length;
+  const chip = (on: boolean) =>
+    cn(
+      "h-8 shrink-0 rounded-full px-3.5 text-[14px] font-medium outline-none transition-[background-color,color,transform] duration-100 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-selection nums",
+      on ? "bg-foreground text-background" : "bg-fill-1 text-foreground hover:bg-fill-2",
+    );
 
   return (
     <div className="@container/watch pb-[calc(var(--safe-bottom)+1.5rem)]">
@@ -304,7 +400,7 @@ export function WatchView({
                 canScrub={canScrub}
                 fullscreen={fullscreen}
                 title={title}
-                position={q.position >= 0 ? { index: q.position, total: items.length } : null}
+                position={q.position >= 0 ? { index: q.position, total: shown.length } : null}
                 transport={{
                   canPrev: q.canPrev,
                   canNext: q.canNext,
@@ -336,9 +432,59 @@ export function WatchView({
                 {clipEffects.shown && !activeCard && (
                   <DrawingLayer key={clipEffects.shown.id} shapes={clipEffects.shown.shapes} step={drawingStep(clipEffects.shown)} />
                 )}
-                {activeClip?.note && !activeCard && <ClipCaption key={activeClip.key} text={activeClip.note} />}
+                {/* The coach's note sits under the play card; in full screen it stays on the footage. */}
+                {fullscreen.active && activeClip?.note && !activeCard && <ClipCaption key={activeClip.key} text={activeClip.note} />}
+                {shown.length > 1 && (
+                  <div className="pointer-events-none absolute inset-x-0 top-0 z-20 bg-gradient-to-b from-black/45 to-transparent px-2.5 pt-2 pb-5">
+                    <StoryBar segments={segments} activeKey={q.activeKey} video={video} colour={myColour === "var(--foreground)" ? "#ffffff" : myColour} />
+                  </div>
+                )}
+                <AnimatePresence>
+                  {showUpNext && nextItem && (
+                    <motion.div
+                      key="up-next"
+                      initial={reduced ? { opacity: 0 } : { opacity: 0, x: 24 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      exit={reduced ? { opacity: 0 } : { opacity: 0, x: 24 }}
+                      transition={springs.standard}
+                      onClick={(e) => e.stopPropagation()}
+                      className="dark absolute top-6 right-2.5 z-30 flex max-w-[70%] items-center gap-2 rounded-[12px] bg-black/65 py-1.5 pr-1.5 pl-3 text-white shadow-menu ring-1 ring-white/10 backdrop-blur-xl"
+                    >
+                      <span className="min-w-0 text-[13px] leading-tight">
+                        <span className="block text-white/60">{w.upNext}</span>
+                        <span className="block truncate font-semibold">
+                          {nextItem.kind === "clip" ? `${t.eventLabel(nextItem.event)} · ${playerName(nextItem.event)}` : nextItem.card.text || t.textCard}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={q.stay}
+                        className="shrink-0 rounded-[8px] bg-white/15 px-2.5 py-1.5 text-[13px] font-semibold outline-none hover:bg-white/25 focus-visible:ring-2 focus-visible:ring-white/60"
+                      >
+                        {w.stay}
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+                <AnimatePresence>
+                  {q.finished && (
+                    <WatchEnd
+                      key="end"
+                      total={shown.length}
+                      mine={(filter === "mine" ? [] : mineItems).flatMap((i) => (i.kind === "clip" ? [{ key: i.key, event: i.event }] : []))}
+                      colour={myColour === "var(--foreground)" ? undefined : myColour}
+                      photoFor={photoFor}
+                      onRewatchMine={() => chooseFilter("mine", true)}
+                      onRestart={() => {
+                        q.dismissFinished();
+                        q.playIndex(0);
+                      }}
+                      onClose={q.dismissFinished}
+                    />
+                  )}
+                </AnimatePresence>
                 {/* Narrow, the controls' own centre button plays instead. */}
-                {!q.isQueueActive && q.src === null && items.length > 0 && (
+                {!q.isQueueActive && q.src === null && shown.length > 0 && !q.finished && (
                   <div className="absolute inset-0 z-30 flex items-center justify-center @max-[559px]/stage:hidden">
                     <button
                       type="button"
@@ -355,48 +501,73 @@ export function WatchView({
                 )}
               </PlayerStage>
             </div>
+            {/* What's playing: the play card, and the coach's note as their voice. */}
+            {(cardClip || activeCard) && (
+              <div className="bg-background @min-[860px]/watch:bg-transparent">
+                {cardClip && (
+                  <PlayCard
+                    event={cardClip.event}
+                    photoUrl={photoFor(cardClip.event)}
+                    part={myPart(cardClip.event, me?.player.personId)}
+                    colour={myColour}
+                    position={cardIndex + 1}
+                    total={shown.length}
+                    canPrev={q.canPrev}
+                    canNext={q.canNext}
+                    onPrev={q.prev}
+                    onNext={q.next}
+                  />
+                )}
+                {activeClip?.note && (
+                  <div className="flex items-start gap-2.5 px-4 pb-3">
+                    {coach ? <PersonAvatar name={coach.name} url={coach.avatarUrl ?? null} className="size-7" /> : null}
+                    <motion.p
+                      key={activeClip.key}
+                      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={springs.standard}
+                      className="min-w-0 flex-1 rounded-[16px] rounded-tl-[6px] bg-fill-2 px-3.5 py-2.5 text-[15px] leading-snug text-foreground"
+                    >
+                      <span className="block text-caption font-semibold text-muted-foreground">{coach?.name ?? w.coach}</span>
+                      {activeClip.note}
+                    </motion.p>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {activeClip && (
-            <div className="hidden flex-col gap-2 px-1 @min-[860px]/watch:flex">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="inline-flex shrink-0 items-center rounded-full bg-fill-2 px-2 py-px text-callout font-medium text-foreground">
-                  {t.eventLabel(activeClip.event)}
-                </span>
-                <span className="type-title truncate text-[22px]">{playerName(activeClip.event)}</span>
-              </div>
-              <p className="text-callout text-muted-foreground nums">
-                {[
-                  t.period(activeClip.event.period),
-                  formatGameClock(activeClip.event.gameClockTime),
-                  activeClip.event.eventTeam?.teamName,
-                  matchTitleFor(activeClip.matchId),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            </div>
-          )}
         </div>
 
         {/* The list */}
         <div className="flex flex-col @min-[860px]/watch:w-[340px] @min-[860px]/watch:shrink-0">
-          <div className="flex items-center gap-3 px-4 pt-4 pb-2 sm:px-6 @min-[860px]/watch:px-3 @min-[860px]/watch:pt-0">
-            <span className="text-subheadline font-semibold text-muted-foreground">{t.clips}</span>
+          <div className="flex items-center gap-2 px-4 pt-3 pb-2 sm:px-6 @min-[860px]/watch:px-3 @min-[860px]/watch:pt-0">
+            {(mineCount > 0 || notesCount > 0) && (
+              <div className="-mx-1 flex min-w-0 gap-1.5 overflow-x-auto px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist">
+                <button type="button" role="tab" aria-selected={filter === "all"} className={chip(filter === "all")} onClick={() => chooseFilter("all", false)}>
+                  {w.filterAll(items.length)}
+                </button>
+                {mineCount > 0 && (
+                  <button type="button" role="tab" aria-selected={filter === "mine"} className={chip(filter === "mine")} onClick={() => chooseFilter("mine", false)}>
+                    {w.filterMine(mineCount)}
+                  </button>
+                )}
+                {notesCount > 0 && (
+                  <button type="button" role="tab" aria-selected={filter === "notes"} className={chip(filter === "notes")} onClick={() => chooseFilter("notes", false)}>
+                    {w.filterNotes(notesCount)}
+                  </button>
+                )}
+              </div>
+            )}
             {progress.total > 0 && (
-              <>
-                <ProgressBar percent={pct} className="h-1 flex-1" fillClassName="bg-foreground/60" />
-                <span className="shrink-0 text-subheadline text-muted-foreground nums">
-                  {t.watchedOf(progress.watched, progress.total)}
-                </span>
-              </>
+              <span className="ml-auto shrink-0 text-subheadline text-muted-foreground nums">{t.watchedOf(progress.watched, progress.total)}</span>
             )}
           </div>
           <div ref={listRef} className="flex flex-col sm:px-2 @min-[860px]/watch:px-0">
-            {items.length === 0 ? (
+            {shown.length === 0 ? (
               <p className="px-4 py-8 text-center text-callout text-muted-foreground">{emptyText}</p>
             ) : (
-              items.map((item) =>
+              shown.map((item) =>
                 item.kind === "text" ? (
                   <WatchTextCardRow
                     key={item.key}
@@ -416,6 +587,7 @@ export function WatchView({
                     watched={isWatched(item.matchId, item.event.eventId)}
                     active={q.activeKey === item.key}
                     mine={isMine(item.event) ? myColour : undefined}
+                    photoUrl={photoFor(item.event)}
                     onPlay={() => q.playFrom(item.key)}
                   />
                 ),
