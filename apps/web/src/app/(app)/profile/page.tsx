@@ -1,9 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useTheme } from "next-themes";
-import { motion } from "framer-motion";
 import posthog from "posthog-js";
 import { toast } from "sonner";
 import { ArrowUpRight, Laptop, Loader2, LogOut, MessageSquarePlus } from "lucide-react";
@@ -11,7 +9,7 @@ import type { OrgContext } from "@scoutable/shared/types/org";
 import type { Lang } from "@scoutable/shared/lib/lang";
 import { orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
 import { activePass, formatKronor, seasonLabel } from "@scoutable/shared/lib/player-access";
-import { choiceFor } from "@scoutable/shared/lib/league-teams";
+import { choiceFor, teamRoleIn } from "@scoutable/shared/lib/league-teams";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 import { useAuth } from "@/components/auth-context";
 import { DeleteAccountDialog } from "@/components/delete-account-dialog";
@@ -19,17 +17,15 @@ import { DevicesCard } from "@/components/devices-card";
 import { MarketingEmailToggle } from "@/components/marketing-email-toggle";
 import { MyTeamCard } from "@/components/my-team-card";
 import { PlayerAvatar } from "@/components/my-games/player-avatar";
+import { AccountAvatar, ProfileIdentity } from "@/components/profile-identity";
 import { ReportProblemDialog } from "@/components/report-problem-dialog";
-import { TeamCrest } from "@/components/team-picker";
 import { ThemePicker } from "@/components/theme-picker";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { DESKTOP_APP_URL } from "@/components/shell/sidebar";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { GroupFooter } from "@/components/ui/group";
 import { HairlineList, SectionLabel } from "@/components/ui/hairline-list";
-import { PROFILE_ROW, ProfileRow, QUIET_LINK } from "@/components/profile-rows";
+import { PROFILE_ROW, ProfileDisclosure, ProfileRow, QUIET_LINK } from "@/components/profile-rows";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -42,7 +38,6 @@ import { useMyTeam } from "@/lib/my-team";
 import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
 import { useCopy, useLang } from "@/lib/i18n";
 import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
-import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 // Query params must precede the fragment or the browser drops them.
@@ -66,7 +61,6 @@ export default function ProfilePage() {
   const { theme, setTheme } = useTheme();
   const { lang, setLang } = useLang();
   const t = useCopy(PROFILE_COPY);
-  const reduced = useReducedMotionSafe();
   const { choices } = useMyTeam();
 
   const [ctx, setCtx] = useState<OrgContext | null>(null);
@@ -294,10 +288,10 @@ export default function ProfilePage() {
   const usageWarn =
     showUsage && !usageAtCap && usageRatio >= (importQuota!.window === "lifetime" ? 0.65 : 0.8);
 
-  // Plan and usage as one sentence: "Du har Free · 2 av 2 gratismatcher kvar".
+  // Plan and usage as one line: "Free · 2 av 2 gratismatcher kvar".
   const planParts = activeOrgIsPersonal
     ? [
-        isTrialing ? t.planTrial(planLabel) : t.planPersonal(planLabel),
+        isTrialing ? t.planTrial(planLabel) : planLabel,
         periodDate ? (isTrialing ? t.trialEnds(periodDate) : t.renews(periodDate)) : null,
       ].filter((x): x is string => !!x)
     : [t.planClub(planLabel, activeOrg?.orgName ?? "")];
@@ -310,61 +304,56 @@ export default function ProfilePage() {
       : null;
   const usageAtLimit = usageAtCap || (playerMode && !!playerAccess && playerAccess.trialLeft <= 0);
   const boughtGames = playerMode && !!playerAccess && (!!pass || playerAccess.purchases.length > 0);
+  // How the plan works, for whoever asks: behind "Hur fungerar det?", not under the row.
+  const planHelp = playerMode
+    ? t.gamesFooter
+    : showUsage
+      ? importQuota!.window === "lifetime"
+        ? t.lifetimeNote
+        : t.monthlyNote
+      : !activeOrgIsPersonal
+        ? t.clubPlanNote
+        : null;
 
   const headerName = leaguePlayer?.player.name || fullName || user?.email?.split("@")[0] || "—";
   const leagueNumber = leaguePlayer?.player.number ?? null;
+  // Coach or player in this space: the club role, or what they said at signup in the personal space.
+  const teamRole = teamRoleIn(activeOrg ?? undefined, profile.declaredRole);
+  const roleWord = profile.isPlatformAdmin
+    ? t.role(null, true)
+    : teamRole
+      ? t.role(teamRole)
+      : !activeOrgIsPersonal
+        ? t.role(displayRole)
+        : null;
+  // "Tränare · Fryshuset Basketbollklubb": the league player keeps the league's own line.
   const headerMeta = leaguePlayer
     ? [myTeam?.name, myTeam?.leagueName, leagueNumber ? t.number(leagueNumber) : null]
-    : myTeam
-      ? [myTeam.name, myTeam.leagueName]
-      : [
-        !activeOrgIsPersonal || profile.isPlatformAdmin ? t.role(displayRole, profile.isPlatformAdmin) : null,
-        activeOrg && !activeOrg.isPersonal ? activeOrg.orgName : null,
-      ];
-
-  const accountAvatar = (size: string, fallbackText: string) => (
-    <Avatar className={size}>
-      {avatarPreview && <AvatarImage src={avatarPreview} alt="" className="object-cover" />}
-      <AvatarFallback className={cn("bg-fill-2 font-semibold text-foreground", fallbackText)}>{initials}</AvatarFallback>
-    </Avatar>
-  );
+    : [roleWord, myTeam?.name ?? (activeOrg && !activeOrg.isPersonal ? activeOrg.orgName : null)];
+  // The team's crest is the picture; the account's own photo rides on it as a badge.
+  const crestTeam = !leaguePlayer && myTeam?.logoUrl ? myTeam : null;
 
   return (
     <Page width="narrow">
       <Toolbar title={t.title} />
       <PageContent className="space-y-9">
-        {/* ── Identity: the league's picture of the player when there is one, else the account's own ── */}
-        <motion.div
-          initial={reduced ? false : { opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={springs.gentle}
-          className="flex items-center gap-4 pt-1"
-        >
-          {leaguePlayer ? (
-            <PlayerAvatar photoKey={leaguePlayer.photoKey} number={leagueNumber} name={leaguePlayer.player.name} size={84} />
-          ) : (
-            <button
-              type="button"
-              className="group relative size-[84px] shrink-0 rounded-full outline-none transition-transform duration-150 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label={t.changePhoto}
-            >
-              {accountAvatar("size-[84px]", "text-2xl")}
-              <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/0 text-callout font-medium text-white opacity-0 transition-[background-color,opacity] duration-150 group-hover:bg-black/30 group-hover:opacity-100">
-                {t.edit}
-              </span>
-            </button>
-          )}
-          <div className="min-w-0">
-            <h1 className="type-title text-[28px] text-foreground [overflow-wrap:anywhere]">{headerName}</h1>
-            {headerMeta.some(Boolean) && (
-              <p className="mt-1.5 flex items-center gap-1.5 text-callout text-muted-foreground">
-                {myTeam && headerMeta[0] === myTeam.name && <TeamCrest team={myTeam} size={18} />}
-                <span className="min-w-0">{headerMeta.filter(Boolean).join(" · ")}</span>
-              </p>
-            )}
-          </div>
-        </motion.div>
+        {/* ── Identity: the league's picture of the player, else the team's crest with the account's photo on it ── */}
+        <ProfileIdentity
+          name={headerName}
+          meta={headerMeta}
+          metaCrest={leaguePlayer ? myTeam : null}
+          leaguePicture={
+            leaguePlayer ? (
+              <PlayerAvatar photoKey={leaguePlayer.photoKey} number={leagueNumber} name={leaguePlayer.player.name} size={84} />
+            ) : null
+          }
+          crestTeam={crestTeam}
+          avatarSrc={avatarPreview}
+          initials={initials}
+          onChangePhoto={() => fileInputRef.current?.click()}
+          changePhotoLabel={t.changePhoto}
+          editLabel={t.edit}
+        />
         <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleAvatarFileChange} />
 
         {/* ── Plan and usage: one sentence, the upgrade a quiet link beside it ── */}
@@ -427,11 +416,7 @@ export default function ProfilePage() {
                 />
               ))}
           </HairlineList>
-          {playerMode ? (
-            <GroupFooter className="px-0.5">{t.gamesFooter}</GroupFooter>
-          ) : (
-            showUsage && <GroupFooter className="px-0.5">{importQuota!.window === "lifetime" ? t.lifetimeNote : t.monthlyNote}</GroupFooter>
-          )}
+          {planHelp && <ProfileDisclosure label={t.planHelp}>{planHelp}</ProfileDisclosure>}
         </section>
 
         <MyTeamCard />
@@ -441,19 +426,14 @@ export default function ProfilePage() {
           <section>
             <SectionLabel title={t.clubHeader} />
             <HairlineList>
-              <ProfileRow
-                label={<span className="font-semibold">{activeOrg.orgName}</span>}
-                description={[t.role(activeOrg.role), activeOrg.isNtOrg ? "NT" : null, ...activeOrgTeams.map((tm) => tm.name)]
-                  .filter(Boolean)
-                  .join(" · ")}
-                trailing={
-                  canManageActiveOrg ? (
-                    <Button variant="ghost" size="sm" asChild>
-                      <Link href="/organization">{t.manage}</Link>
-                    </Button>
-                  ) : undefined
-                }
-              />
+              {canManageActiveOrg ? (
+                <ProfileRow label={activeOrg.orgName} href="/organization" chevron />
+              ) : (
+                <ProfileRow
+                  label={activeOrg.orgName}
+                  value={[activeOrg.isNtOrg ? "NT" : null, ...activeOrgTeams.map((tm) => tm.name)].filter(Boolean).join(", ") || null}
+                />
+              )}
             </HairlineList>
           </section>
         )}
@@ -462,15 +442,7 @@ export default function ProfilePage() {
           <section>
             <SectionLabel title={t.personalSpaceHeader} />
             <HairlineList>
-              <ProfileRow
-                label={t.moveToClub}
-                description={t.moveToClubBody}
-                trailing={
-                  <Button variant="ghost" size="sm" asChild>
-                    <Link href="/profile/move-to-club">{t.chooseContent}</Link>
-                  </Button>
-                }
-              />
+              <ProfileRow label={t.moveToClub} href="/profile/move-to-club" chevron />
             </HairlineList>
           </section>
         )}
@@ -492,9 +464,8 @@ export default function ProfilePage() {
               />
             </div>
             <ProfileRow
-              leading={accountAvatar("size-9", "text-xs")}
+              leading={<AccountAvatar src={avatarPreview} initials={initials} className="size-9" textClassName="text-xs" />}
               label={t.photo}
-              description={t.photoHint}
               trailing={
                 <Button variant="ghost" size="sm" onClick={() => fileInputRef.current?.click()}>
                   {t.changePhotoButton}
@@ -514,10 +485,9 @@ export default function ProfilePage() {
         <section>
           <SectionLabel title={t.accountHeader} />
           <HairlineList>
-            <ProfileRow label={t.email} description={<span className="block truncate">{user?.email ?? ""}</span>} />
+            <ProfileRow label={t.email} value={user?.email ?? ""} />
             <ProfileRow
               label={t.password}
-              description={t.passwordHint}
               trailing={
                 <Button variant="ghost" size="sm" onClick={handleChangePassword}>
                   {t.changePassword}
@@ -540,15 +510,10 @@ export default function ProfilePage() {
               label={t.language}
               trailing={<SegmentedControl aria-label={t.language} value={lang} onValueChange={setLang} options={LANG_OPTIONS} />}
             />
-            {/* Beside its label from sm; under it, full width, on a phone. */}
-            <div className={cn(PROFILE_ROW, "flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:gap-4")}>
-              <div className="flex min-w-0 flex-1 flex-col">
-                <span className="text-[15px] text-foreground">{t.appearance}</span>
-                <span className="text-callout text-muted-foreground">{t.appearanceHint}</span>
-              </div>
+            <div className={PROFILE_ROW}>
+              <span className="min-w-0 flex-1 text-[15px] text-foreground">{t.appearance}</span>
               <SegmentedControl
                 aria-label={t.appearance}
-                className="max-sm:w-full max-sm:[&>button]:flex-1"
                 value={(theme as "system" | "light" | "dark" | undefined) ?? "system"}
                 onValueChange={(v) => setTheme(v)}
                 options={[
@@ -563,7 +528,6 @@ export default function ProfilePage() {
               <ThemePicker />
             </div>
           </HairlineList>
-          <GroupFooter className="px-0.5">{t.themeFooter}</GroupFooter>
         </section>
 
         {/* DevicesCard still draws grouped boxes; on this page they lie flat between hairlines like the rest. */}
@@ -605,11 +569,9 @@ export default function ProfilePage() {
         </section>
 
         <section>
-          <SectionLabel title={t.deleteHeader} />
           <HairlineList>
             <ProfileRow
               label={t.deleteRow}
-              description={t.deleteRowBody}
               trailing={
                 <DeleteAccountDialog
                   email={user?.email ?? ""}

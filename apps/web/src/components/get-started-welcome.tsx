@@ -1,59 +1,81 @@
 "use client";
 
-import { AnimatePresence, motion } from "framer-motion";
-import { Check, Download } from "lucide-react";
+import { useState } from "react";
+import { motion } from "framer-motion";
+import { Check, Download, Loader2, Mail } from "lucide-react";
+import type { LeagueTeam } from "@scoutable/shared/types/league-team";
 import { useAuth } from "@/components/auth-context";
 import { LogoMark } from "@/components/logo";
-import { ResendWelcome } from "@/components/resend-welcome";
+import { ProfileRow } from "@/components/profile-rows";
 import { TeamCrest } from "@/components/team-picker";
 import { Button } from "@/components/ui/button";
-import { HairlineList, HairlineRow } from "@/components/ui/hairline-list";
-import { GET_STARTED_STEPS, useGetStartedProgress, type GetStartedStep } from "@/lib/get-started-progress";
+import { HairlineList } from "@/components/ui/hairline-list";
+import { trackEvent } from "@/lib/analytics";
+import { GET_STARTED_STEPS, useGetStartedProgress, type GetStartedProgress, type GetStartedStep } from "@/lib/get-started-progress";
 import { useHandheld } from "@/lib/handheld";
 import { useCopy } from "@/lib/i18n";
 import { COACH_COPY } from "@/lib/i18n/messages/coach";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { useMyTeam } from "@/lib/my-team";
+import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 type Crest = { name: string; logoUrl: string | null };
 type T = (typeof COACH_COPY)["sv"];
+type ResendResult = "sent" | "too_soon" | "disabled" | "error";
 
-/** The round check: an empty ring until the step is done, then filled with ink. */
-function StepCheck({ done }: { done: boolean }) {
+/**
+ * On a phone: email the download link now, with the address to type on a
+ * computer as one line under the button. The automatic welcome is held a few
+ * minutes (20261122100000_welcome_hold_3_minutes), so this never claims it has
+ * already gone out.
+ */
+function EmailLinkAction({ t }: { t: T }) {
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState<ResendResult | null>(null);
+
+  async function send() {
+    setPending(true);
+    let next: ResendResult;
+    try {
+      const { data, error } = await createClient().rpc("resend_welcome_email");
+      next = error ? "error" : data === "sent" || data === "too_soon" || data === "disabled" ? data : "error";
+    } catch {
+      next = "error";
+    }
+    setResult(next);
+    setPending(false);
+    trackEvent("welcome_link_resent", { result: next });
+  }
+
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "flex size-[22px] shrink-0 items-center justify-center rounded-full transition-colors duration-200",
-        done ? "bg-foreground text-background" : "ring-[1.5px] ring-separator-strong ring-inset",
+    <div className="flex flex-col items-start gap-2">
+      <Button onClick={send} disabled={pending}>
+        {pending ? <Loader2 className="animate-spin" /> : <Mail />}
+        {t.resendButton}
+      </Button>
+      <p className="text-callout text-muted-foreground">
+        {t.orOpenBefore}
+        <span className="select-all font-medium text-foreground">scoutable.se/download</span>
+        {t.orOpenAfter}
+      </p>
+      {result && (
+        <p role="status" className="text-callout text-foreground">
+          {t.resendResults[result]}
+        </p>
       )}
-    >
-      {done && <Check className="size-3.5 stroke-[3]" />}
-    </span>
+    </div>
   );
 }
 
-/** The next step's action: the download (or the emailed link on a phone) first, then the desktop app itself. */
+/** The next step's action: the download (the emailed link on a phone) first, then the desktop app itself. */
 function StepAction({ step, handheld, t }: { step: GetStartedStep; handheld: boolean; t: T }) {
   if (step === "desktop") {
     return handheld ? (
-      <ResendWelcome
-        copy={{
-          body: (
-            <>
-              {t.resendBefore}
-              <span className="select-all font-medium text-foreground">scoutable.se/download</span>
-              {t.resendAfter}
-            </>
-          ),
-          button: t.resendButton,
-          results: t.resendResults,
-        }}
-      />
+      <EmailLinkAction t={t} />
     ) : (
       <div className="flex flex-col items-start gap-2">
-        <Button asChild size="lg">
+        <Button asChild>
           <a href={t.downloadHref} target="_blank" rel="noreferrer">
             <Download />
             {t.download}
@@ -68,36 +90,107 @@ function StepAction({ step, handheld, t }: { step: GetStartedStep; handheld: boo
   return handheld ? (
     <p className="text-callout text-muted-foreground">{t.inDesktopApp}</p>
   ) : (
-    <Button asChild size="lg">
+    <Button asChild>
       <a href="scoutable://open">{t.openApp}</a>
     </Button>
   );
 }
 
+/** A step still to do: its big number, its title and one line, and a picture of it from the app. */
+function OpenStep({ step, index, isNext, handheld, t }: { step: GetStartedStep; index: number; isNext: boolean; handheld: boolean; t: T }) {
+  const task = t.tasks[step];
+  return (
+    <div className="grid grid-cols-[2rem_minmax(0,1fr)_auto] gap-x-3.5 px-4 py-5 sm:grid-cols-[2.75rem_minmax(0,1fr)_auto] sm:gap-x-5 lg:px-1">
+      <span aria-hidden className="type-hero -mt-0.5 text-[56px] text-foreground sm:text-[64px]">
+        {index + 1}
+      </span>
+      <div className="min-w-0 self-center">
+        <p className="text-[18px] leading-snug font-semibold text-foreground">
+          {task.title}
+          <span className="sr-only">. {t.stepNotDone}</span>
+        </p>
+        <p className="mt-1 text-callout text-muted-foreground">{task.body}</p>
+      </div>
+      {/* eslint-disable-next-line @next/next/no-img-element -- a small still from our own app, already sized */}
+      <img
+        src={`/get-started/${step}.jpg`}
+        alt=""
+        width={144}
+        height={108}
+        loading="lazy"
+        className="aspect-[4/3] w-[112px] self-start rounded-[12px] bg-fill-2 object-cover ring-1 ring-separator sm:w-[144px]"
+      />
+      {isNext && (
+        <div className="col-span-2 col-start-2 pt-4">
+          <StepAction step={step} handheld={handheld} t={t} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A finished step folds to one line: the check and the struck-through title. */
+function DoneStep({ step, t }: { step: GetStartedStep; t: T }) {
+  return (
+    <div className="grid grid-cols-[2rem_minmax(0,1fr)] items-center gap-x-3.5 px-4 py-3 sm:grid-cols-[2.75rem_minmax(0,1fr)] sm:gap-x-5 lg:px-1">
+      <span aria-hidden className="flex size-[22px] items-center justify-center rounded-full bg-foreground text-background">
+        <Check className="size-3.5 stroke-[3]" />
+      </span>
+      <p className="text-[15px] text-muted-foreground line-through decoration-1">
+        {t.tasks[step].title}
+        <span className="sr-only">. {t.stepDone}</span>
+      </p>
+    </div>
+  );
+}
+
 /**
  * Get started for a coach in their personal space: their team leads (crest
- * and name), then a checklist read from their own data (the desktop app,
- * the first game, a shared playlist, the players invited), each row saying
- * what it brings. Only the first step not done carries an action. Joining a
- * team with a code is a quiet row.
+ * and name), then how far they are (four segments) and the steps read from
+ * their own data (the desktop app, the first game, a shared playlist, the
+ * players invited). A step still to do is a big number, a short line and a
+ * picture from the app; a finished one folds to a line. Only the first step
+ * not done carries an action. Joining with a code and the plan are quiet rows
+ * at the end.
  */
 export function GetStartedWelcome() {
-  const t = useCopy(COACH_COPY);
   const handheld = useHandheld();
-  const reduced = useReducedMotionSafe();
   const progress = useGetStartedProgress();
   const { activeOrgId } = useAuth();
   const { choices } = useMyTeam();
   const choice = choices.find((c) => c.orgId === activeOrgId && (c.team || c.unlistedTeam)) ?? choices.find((c) => c.team) ?? null;
   const team = choice?.team ?? null;
-  const teamName = team?.name ?? choice?.unlistedTeam ?? null;
+  return (
+    <GetStartedView
+      team={team}
+      teamName={team?.name ?? choice?.unlistedTeam ?? null}
+      progress={progress}
+      handheld={handheld}
+    />
+  );
+}
+
+/** The page itself, from what GetStartedWelcome reads: the team, the progress (null while it loads) and the device. */
+export function GetStartedView({
+  team,
+  teamName,
+  progress,
+  handheld,
+}: {
+  team: Pick<LeagueTeam, "name" | "logoUrl" | "leagueName"> | null;
+  teamName: string | null;
+  progress: GetStartedProgress | null;
+  handheld: boolean;
+}) {
+  const t = useCopy(COACH_COPY);
+  const reduced = useReducedMotionSafe();
   const crest: Crest = { name: teamName ?? t.yourTeam, logoUrl: team?.logoUrl ?? null };
 
   const next = progress ? (GET_STARTED_STEPS.find((s) => !progress[s]) ?? null) : null;
-  const left = progress ? GET_STARTED_STEPS.filter((s) => !progress[s]).length : null;
+  const doneCount = progress ? GET_STARTED_STEPS.filter((s) => progress[s]).length : 0;
 
   return (
-    <div className="space-y-10 pb-4">
+    <div className="space-y-9 pb-4">
       {/* The one entrance on this page: the team (or Scoutable) rises into place. */}
       <motion.section
         key={teamName ?? "welcome"}
@@ -119,52 +212,46 @@ export function GetStartedWelcome() {
       </motion.section>
 
       <section>
-        <div className="flex items-baseline justify-between gap-4 px-0.5 pb-3">
-          <h3 className="type-title text-[20px] text-foreground">{t.checklistTitle}</h3>
-          {left !== null && <span className="shrink-0 text-callout text-muted-foreground nums">{t.stepsLeft(left)}</span>}
+        <div className="flex items-baseline justify-between gap-4 px-0.5">
+          <h3 className="type-title text-[22px] text-foreground">{t.checklistTitle}</h3>
+          {progress && (
+            <span className="shrink-0 text-callout font-medium text-muted-foreground nums">
+              {t.progress(doneCount, GET_STARTED_STEPS.length)}
+            </span>
+          )}
         </div>
-        <HairlineList>
-          {GET_STARTED_STEPS.map((step) => {
-            const done = progress?.[step] ?? false;
-            const task = t.tasks[step];
-            return (
-              <div key={step} className="flex gap-3 px-4 py-3.5 lg:px-1">
-                <span className="pt-px">
-                  <StepCheck done={done} />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className={cn("text-[17px] leading-snug font-semibold", done ? "text-muted-foreground line-through decoration-1" : "text-foreground")}>
-                    {task.title}
-                    <span className="sr-only">. {done ? t.stepDone : t.stepNotDone}</span>
-                  </p>
-                  <p className="mt-0.5 text-callout text-muted-foreground">{task.body}</p>
-                  <AnimatePresence initial={false}>
-                    {step === next && (
-                      <motion.div
-                        key="action"
-                        initial={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
-                        transition={springs.standard}
-                        className="-mx-1 overflow-hidden px-1"
-                      >
-                        <div className="pt-3 pb-1">
-                          <StepAction step={step} handheld={handheld} t={t} />
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              </div>
-            );
-          })}
-        </HairlineList>
-        {left === 0 && <p className="px-0.5 pt-3 text-callout text-muted-foreground">{t.allDone}</p>}
+        <div aria-hidden className="mt-3 flex gap-1.5 px-0.5">
+          {/* Filled from the left, as many as are done, whichever steps they were. */}
+          {GET_STARTED_STEPS.map((step, i) => (
+            <span
+              key={step}
+              className={cn("h-1 flex-1 rounded-full transition-colors duration-300", i < doneCount ? "bg-foreground" : "bg-fill-3")}
+            />
+          ))}
+        </div>
+
+        {/* The steps wait for the reads, so a done step never shows as open and then folds. */}
+        <div className={cn("mt-5", !progress && "min-h-[22rem]")}>
+          {progress && (
+            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2, ease: "easeOut" }}>
+              <HairlineList>
+                {GET_STARTED_STEPS.map((step, i) =>
+                  progress[step] ? (
+                    <DoneStep key={step} step={step} t={t} />
+                  ) : (
+                    <OpenStep key={step} step={step} index={i} isNext={step === next} handheld={handheld} t={t} />
+                  ),
+                )}
+              </HairlineList>
+              {next === null && <p className="px-0.5 pt-3 text-callout text-muted-foreground">{t.allDone}</p>}
+            </motion.div>
+          )}
+        </div>
       </section>
 
       <HairlineList>
-        <HairlineRow href="/onboarding" title={t.joinWithCode} chevron />
-        <HairlineRow href="/profile" title={t.yourPlan} chevron />
+        <ProfileRow label={t.joinWithCode} href="/onboarding" chevron />
+        <ProfileRow label={t.yourPlan} href="/profile" chevron />
       </HairlineList>
     </div>
   );
