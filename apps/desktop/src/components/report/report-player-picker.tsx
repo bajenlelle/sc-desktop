@@ -269,7 +269,7 @@ export function ReportPlayerPicker({
                                 onChange={() => toggle(id)}
                                 onClick={(e) => e.stopPropagation()}
                                 aria-label={`${row.player.name} in the report`}
-                                className="size-4 accent-primary"
+                                className="size-4 accent-foreground"
                               />
                             </td>
                             <td className="px-2 py-1.5 text-right text-muted-foreground nums">{row.player.number ?? ""}</td>

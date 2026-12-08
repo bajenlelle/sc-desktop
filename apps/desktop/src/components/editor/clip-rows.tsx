@@ -132,7 +132,7 @@ function RowLead({
         onClick={onSelect}
         aria-label="Select"
         className={cn(
-          "size-3.5 rounded accent-primary transition-opacity duration-100",
+          "size-3.5 rounded accent-foreground transition-opacity duration-100",
           showCheckbox || isSelected ? "opacity-100" : REVEAL,
         )}
       />

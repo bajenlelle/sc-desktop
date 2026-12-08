@@ -276,7 +276,7 @@ function PlaylistOption({ playlist, selected, onChoose }: { playlist: Playlist; 
       className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:bg-fill-1"
       onClick={onChoose}
     >
-      <Check className={cn("size-3.5 shrink-0 text-primary", !selected && "invisible")} />
+      <Check className={cn("size-3.5 shrink-0 text-foreground", !selected && "invisible")} />
       <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
       {playlistIsShared(playlist) && <span className="shrink-0 text-xs text-muted-foreground">Shared</span>}
       <span className="shrink-0 text-xs nums text-muted-foreground">{clips}</span>

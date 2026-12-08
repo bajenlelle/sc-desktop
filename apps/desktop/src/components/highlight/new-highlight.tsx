@@ -55,7 +55,7 @@ export interface NewHighlightChoice {
 
 function Mark({ on, round }: { on: boolean; round: boolean }) {
   return (
-    <span className={cn("flex size-5 items-center justify-center border", round ? "rounded-full" : "rounded-[5px]", on ? "border-primary bg-primary text-primary-foreground" : "border-separator")}>
+    <span className={cn("flex size-5 items-center justify-center border", round ? "rounded-full" : "rounded-[5px]", on ? "border-foreground bg-foreground text-background" : "border-separator")}>
       {on && <Check className="size-3.5" />}
     </span>
   );

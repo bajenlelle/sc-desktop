@@ -155,7 +155,7 @@ export function DrawBar({
           onValueChange={onTool}
           options={TOOLS.map(({ tool: t, label, key, icon: Icon }) => ({
             value: t,
-            icon: <Icon className={cn(t === tool && "text-primary")} />,
+            icon: <Icon />,
             label: <span className={cn(t !== tool && "hidden @3xl:inline")}>{label}</span>,
             title: `${label} (${key})`,
           }))}

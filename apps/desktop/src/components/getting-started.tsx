@@ -399,7 +399,7 @@ export function ChecklistBody({ checklist, onNavigate }: { checklist: Checklist;
                 <span
                   className={cn(
                     "flex size-5 shrink-0 items-center justify-center rounded-full",
-                    step.done ? "bg-primary text-primary-foreground" : "ring-1 ring-inset ring-separator-strong text-transparent",
+                    step.done ? "bg-foreground text-background" : "ring-1 ring-inset ring-separator-strong text-transparent",
                   )}
                 >
                   <Check className="size-3 stroke-[2.5]" />

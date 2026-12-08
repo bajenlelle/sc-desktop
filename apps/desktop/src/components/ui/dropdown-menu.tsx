@@ -7,8 +7,8 @@ import { cn } from "@/lib/utils"
 
 /**
  * macOS menu conventions: a translucent material with a soft shadow, the
- * highlighted item filled with the accent colour, a check mark for checked
- * items. Opens and closes from its trigger (chrome-animate in index.css).
+ * highlighted item on the neutral fill (never the accent), a check mark for
+ * checked items. Opens and closes from its trigger (chrome-animate in index.css).
  */
 const contentClass =
   "z-50 min-w-[8rem] overflow-hidden rounded-lg bg-material-popover p-1 text-popover-foreground shadow-menu backdrop-blur-xl chrome-animate"

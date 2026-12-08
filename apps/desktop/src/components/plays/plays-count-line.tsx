@@ -134,7 +134,7 @@ function SelectAllCheck({ selection }: { selection: CountLineSelection }) {
             aria-hidden
             className={cn(
               "flex size-3.5 items-center justify-center rounded-[4px] border transition-[background-color,border-color] duration-100",
-              state === "none" ? "border-muted-foreground/50 hover:border-foreground/70" : "border-primary bg-primary text-primary-foreground",
+              state === "none" ? "border-muted-foreground/50 hover:border-foreground/70" : "border-foreground bg-foreground text-background",
             )}
           >
             {all && <Check className="size-2.5" strokeWidth={3.5} />}

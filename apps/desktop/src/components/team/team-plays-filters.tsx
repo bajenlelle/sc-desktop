@@ -36,7 +36,7 @@ function GamesPicker({ games, unticked, onChange }: { games: readonly TeamGame[]
               <label className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-fill-1">
                 <input
                   type="checkbox"
-                  className="size-3.5 rounded accent-primary"
+                  className="size-3.5 rounded accent-foreground"
                   checked={!unticked.has(g.gameId)}
                   // The last ticked game stays: an empty list would read as none of their games.
                   disabled={!unticked.has(g.gameId) && ticked === 1}

@@ -422,7 +422,7 @@ export function PlayerChooser({ players, value, onChoose }: {
       onPointerMove: () => activeKey !== key && setActiveKey(key),
     };
   };
-  const chosen = (key: string) => (key === (value ?? TEAM) ? <Check className="size-4 shrink-0 text-primary" aria-label="Chosen" /> : <span className="size-4 shrink-0" />);
+  const chosen = (key: string) => (key === (value ?? TEAM) ? <Check className="size-4 shrink-0 text-foreground" aria-label="Chosen" /> : <span className="size-4 shrink-0" />);
 
   return (
     <div className="flex max-h-[min(26rem,var(--radix-popover-content-available-height))] flex-col">

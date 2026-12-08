@@ -33,7 +33,7 @@ export function LevelSlider({ label, value, onCommit, disabled }: { label: strin
         value={Math.round(draft * 100)}
         disabled={disabled}
         aria-label={label}
-        className="min-w-0 flex-1 accent-primary disabled:opacity-40"
+        className="min-w-0 flex-1 accent-foreground disabled:opacity-40"
         onChange={(e) => setDraft(Number(e.target.value) / 100)}
         onPointerUp={commit}
         onKeyUp={commit}

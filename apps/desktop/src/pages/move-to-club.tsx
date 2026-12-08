@@ -68,7 +68,7 @@ function TriCheckbox({
       checked={state === "checked"}
       disabled={disabled}
       onChange={onToggle}
-      className="size-3.5 shrink-0 rounded accent-primary disabled:opacity-60"
+      className="size-3.5 shrink-0 rounded accent-foreground disabled:opacity-60"
     />
   );
 }

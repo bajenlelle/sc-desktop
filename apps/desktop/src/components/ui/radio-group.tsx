@@ -49,9 +49,9 @@ export function RadioGroup<T extends string>({
           <RadioGroupPrimitive.Item
             id={`${id}-${o.value}`}
             value={o.value}
-            className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-fill-2 shadow-[inset_0_0_0_1px_var(--separator)] outline-none transition-colors duration-150 data-[state=checked]:bg-primary data-[state=checked]:shadow-none focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+            className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-fill-2 shadow-[inset_0_0_0_1px_var(--separator)] outline-none transition-colors duration-150 data-[state=checked]:bg-foreground data-[state=checked]:shadow-none focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-1 focus-visible:ring-offset-background"
           >
-            <RadioGroupPrimitive.Indicator className="block size-1.5 rounded-full bg-white" />
+            <RadioGroupPrimitive.Indicator className="block size-1.5 rounded-full bg-background" />
           </RadioGroupPrimitive.Item>
           <span className="min-w-0 leading-5">
             {o.label}

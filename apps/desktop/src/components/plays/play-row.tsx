@@ -247,7 +247,7 @@ function RowCheck({ on, onToggle, className }: { on: boolean; onToggle: (shift: 
       }}
       className={cn(
         "flex size-3.5 items-center justify-center rounded-[4px] border transition-[background-color,border-color,opacity] duration-100",
-        on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50 hover:border-foreground/70",
+        on ? "border-foreground bg-foreground text-background" : "border-muted-foreground/50 hover:border-foreground/70",
         className,
       )}
     >

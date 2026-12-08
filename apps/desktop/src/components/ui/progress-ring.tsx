@@ -32,7 +32,7 @@ export function ProgressRing({
       style={{ width: size, height: size }}
     >
       {done ? (
-        <span className="flex size-full items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <span className="flex size-full items-center justify-center rounded-full bg-foreground text-background">
           <Check className="size-[62%] stroke-[3]" />
         </span>
       ) : (
@@ -50,7 +50,7 @@ export function ProgressRing({
             initial={false}
             animate={{ strokeDashoffset: 1 - v }}
             transition={springs.standard}
-            className={cn("stroke-primary", v === 0 && "opacity-0")}
+            className={cn("stroke-foreground", v === 0 && "opacity-0")}
           />
         </svg>
       )}
