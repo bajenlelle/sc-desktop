@@ -1,26 +1,22 @@
 "use client";
 
 /**
- * Admin-facing license card on /organization: remaining-oriented seat usage
- * (house convention: "2 of 10 coach seats left"), expiry with warning states,
- * and a "Request renewal" action that notifies Scoutable — replacing the old
- * one-line strip that had no warning threshold and no way to act.
+ * The club's seats and licence on /organization, for admins, as one or two
+ * sentences instead of meters: "8 av 15 spelarplatser och 3 av 5
+ * tränarplatser använda. Licensen gäller till 30 juni 2027." A clause turns
+ * the warning colour when its seats run low or the licence nears its end,
+ * and "Request renewal" (a quiet button) appears only then.
  */
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { GroupFooter, GroupHeader, GroupedList } from "@/components/ui/group";
-import { ProgressBar } from "@/components/ui/progress-bar";
 import { requestLicenseRenewal } from "@/lib/profile-db";
-import { formatDate } from "@/lib/format-date";
+import { useCopy, useLang } from "@/lib/i18n";
+import { CLUB_COPY } from "@/lib/i18n/messages/club";
+import { localeOf } from "@/lib/i18n/messages/coach";
 import { cn } from "@/lib/utils";
-import {
-  daysUntilExpiry,
-  getLicenseState,
-  seatsLeftLabel,
-  seatsRunningLow,
-} from "@scoutable/shared/lib/license-state";
+import { daysUntilExpiry, getLicenseState, seatsRunningLow } from "@scoutable/shared/lib/license-state";
 
 interface OrgLicenseCardProps {
   orgId: string;
@@ -29,24 +25,7 @@ interface OrgLicenseCardProps {
   expiresAt: string | null;
   coachCount: number;
   playerCount: number;
-}
-
-function SeatRow({ label, used, limit, kind }: { label: string; used: number; limit: number; kind: "coach" | "player" }) {
-  const low = seatsRunningLow(used, limit);
-  return (
-    // One line from sm; on a phone the bar takes its own line under the label.
-    <div className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2 sm:flex-nowrap">
-      <span className="flex-1 text-sm sm:w-32 sm:flex-none sm:shrink-0">{label}</span>
-      <ProgressBar
-        percent={limit > 0 ? (used / limit) * 100 : 0}
-        className="order-last h-1.5 w-full sm:order-none sm:w-auto sm:flex-1"
-        fillClassName={low ? "bg-warning" : undefined}
-      />
-      <span className={cn("shrink-0 text-right text-callout nums sm:w-36", low ? "font-medium text-warning" : "text-muted-foreground")}>
-        {seatsLeftLabel(used, limit, kind)}
-      </span>
-    </div>
-  );
+  className?: string;
 }
 
 export function OrgLicenseCard({
@@ -56,7 +35,10 @@ export function OrgLicenseCard({
   expiresAt,
   coachCount,
   playerCount,
+  className,
 }: OrgLicenseCardProps) {
+  const t = useCopy(CLUB_COPY);
+  const { lang } = useLang();
   const [requesting, setRequesting] = useState(false);
   // Persistent inline confirmation: a toast alone is easy to miss.
   const [requested, setRequested] = useState(false);
@@ -72,11 +54,11 @@ export function OrgLicenseCard({
     try {
       await requestLicenseRenewal(orgId);
       setRequested(true);
-      toast.success("Renewal requested. We'll be in touch.");
+      toast.success(t.renewalToast);
     } catch (e) {
       if ((e as Error).message === "renewal_already_requested") {
         setRequested(true);
-        toast.info("Renewal already requested. We're on it.");
+        toast.info(t.renewalAlready);
       } else {
         toast.error((e as Error).message);
       }
@@ -85,49 +67,59 @@ export function OrgLicenseCard({
     }
   }
 
+  // Players first: the seats a club runs out of.
+  const seats = [
+    playerSeatLimit != null && { role: "player" as const, used: playerCount, limit: playerSeatLimit },
+    coachSeatLimit != null && { role: "coach" as const, used: coachCount, limit: coachSeatLimit },
+  ].filter((s): s is { role: "player" | "coach"; used: number; limit: number } => !!s);
+
+  const expiry = !expiresAt
+    ? null
+    : expired
+      ? t.licenseExpired
+      : state === "expiring" && days !== null
+        ? t.licenseExpiresIn(days)
+        : t.licenseUntil(new Date(expiresAt).toLocaleDateString(localeOf(lang), { day: "numeric", month: "long", year: "numeric" }));
+
   return (
-    <section>
-      <GroupHeader title="Plan and seats" />
-      <GroupedList>
-        {coachSeatLimit != null && <SeatRow label="Coach seats" used={coachCount} limit={coachSeatLimit} kind="coach" />}
-        {playerSeatLimit != null && <SeatRow label="Player seats" used={playerCount} limit={playerSeatLimit} kind="player" />}
-        {expiresAt && (
-          <div className={cn("flex min-h-11 items-center gap-4 px-4 py-2", expired && "bg-destructive/6", state === "expiring" && "bg-warning/8")}>
-            <span className="shrink-0 text-sm sm:w-32">License</span>
-            <span
-              className={cn(
-                "flex-1 text-callout nums",
-                expired ? "font-medium text-destructive" : state === "expiring" ? "font-medium text-warning" : "text-muted-foreground",
-              )}
-            >
-              {expired
-                ? "Expired"
-                : state === "expiring"
-                  ? `Expires in ${days} day${days === 1 ? "" : "s"}`
-                  : `Expires ${formatDate(expiresAt)}`}
-            </span>
-            {(expired || state === "expiring") &&
-              (requested ? (
-                <span className="flex items-center gap-1 text-callout text-muted-foreground">
-                  <Check className="size-3.5 text-success" />
-                  Renewal requested
-                </span>
-              ) : (
-                <Button size="xs" variant="outline" disabled={requesting} onClick={handleRequestRenewal}>
-                  {requesting && <Loader2 className="animate-spin" />}
-                  Request renewal
-                </Button>
-              ))}
-          </div>
+    <section className={cn("space-y-2", className)}>
+      <p className="text-body text-muted-foreground">
+        {seats.length > 0 && (
+          <>
+            {seats.map((s, i) => {
+              const low = seatsRunningLow(s.used, s.limit);
+              return (
+                <Fragment key={s.role}>
+                  {i > 0 && t.seatsJoin}
+                  <span className={cn("nums", low ? "font-semibold text-warning" : "font-medium text-foreground")}>
+                    {t.seatsUsed(s.used, s.limit, s.role)}
+                    {low && ` (${t.seatsLeft(Math.max(0, s.limit - s.used))})`}
+                  </span>
+                </Fragment>
+              );
+            })}
+            {t.seatsTail}{" "}
+          </>
         )}
-      </GroupedList>
-      {expired && (
-        <GroupFooter>
-          {state === "grace"
-            ? "Inviting new members is paused. Importing, sharing and team changes pause when the grace period ends; existing members keep watching."
-            : "Inviting, importing, sharing and team changes are paused until the license is renewed. Existing playlists stay watchable."}
-        </GroupFooter>
-      )}
+        {expiry && (
+          <span className={cn(expired ? "font-semibold text-destructive" : state === "expiring" && "font-semibold text-warning")}>
+            {expiry}
+          </span>
+        )}
+      </p>
+      {(expired || state === "expiring") &&
+        (requested ? (
+          <p className="flex items-center gap-1.5 text-callout text-muted-foreground">
+            <Check className="size-3.5 text-success" />
+            {t.renewalRequested}
+          </p>
+        ) : (
+          <Button size="sm" variant="ghost" className="-ml-3" disabled={requesting} onClick={handleRequestRenewal}>
+            {requesting && <Loader2 className="animate-spin" />}
+            {t.requestRenewal}
+          </Button>
+        ))}
+      {expired && <p className="text-callout text-muted-foreground">{state === "grace" ? t.graceNote : t.lockedNote}</p>}
     </section>
   );
 }

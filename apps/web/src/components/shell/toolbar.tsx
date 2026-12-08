@@ -22,8 +22,8 @@ const SCROLL_EDGE: React.CSSProperties = {
  * On narrower screens it is iOS's navigation bar: the space (or the page's
  * `leading`, such as a back button) on the left, `actions` on the right, and
  * a large title under the bar that scrolls away and hands over to a small
- * centred title as it passes under the bar. `principal` and `search` sit
- * under the large title there, so they render twice, one copy showing per
+ * centred title as it passes under the bar. `principal` (first, so it never
+ * moves) and `search` sit under the large title there, so they render twice, one copy showing per
  * width: pass controlled elements. `inline` pages (details reached from
  * another page) keep the small title in the bar instead.
  */
@@ -147,9 +147,11 @@ export function Toolbar({
           {subtitle && <p className="mt-0.5 text-subheadline text-muted-foreground nums">{subtitle}</p>}
           {(search || principal) && (
             <div className="mt-3 flex flex-col gap-2.5">
+              {/* The view switcher first, then search: search comes and goes with
+                  the view (a tab with nothing to search has none), and the
+                  switcher must not move under the finger that just tapped it. */}
+              {principal && <div className="flex">{principal}</div>}
               {search}
-              {/* Full width, as iOS lays out a scope bar. */}
-              {principal && <div className="flex *:flex-1 [&>*>*]:flex-1">{principal}</div>}
             </div>
           )}
         </div>

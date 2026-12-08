@@ -2,6 +2,7 @@
 
 import {
   BookOpen,
+  CalendarDays,
   Building2,
   CircleUserRound,
   Compass,
@@ -19,6 +20,7 @@ export const DESTINATION_ICON: Record<DestinationId, LucideIcon> = {
   "shared-playlists": Share2,
   highlights: Sparkles,
   "get-started": Compass,
+  "my-games": CalendarDays,
   club: Building2,
   admin: ShieldCheck,
   profile: CircleUserRound,
@@ -36,5 +38,6 @@ export function useNavUser(): NavUser | null {
     activeOrgIsPersonal,
     activeOrgRole,
     isPlatformAdmin: !!(profile?.isPlatformAdmin || loadedProfile?.isPlatformAdmin),
+    declaredRole: loadedProfile?.declaredRole ?? null,
   };
 }

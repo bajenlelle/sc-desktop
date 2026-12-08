@@ -10,14 +10,11 @@ import { markPlanCelebrated } from "@/lib/profile-db";
 import { trackEvent } from "@/lib/analytics";
 import { orgPlanLabel } from "@scoutable/shared/lib/plan-tier";
 import { springs } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 
 /** Only paid tiers rank above free; franchise is org licensing, never Stripe. */
 const TIER_RANK: Record<string, number> = { free: 0, rookie: 1, pro: 2 };
-
-const TIER_PERKS: Record<"rookie" | "pro", string[]> = {
-  rookie: ["Export playlists as MP4", "6 game imports per month"],
-  pro: ["Unlimited game imports", "Export playlists as MP4"],
-};
 
 /**
  * One-time "thanks for upgrading" moment. Shows when the user's personal org
@@ -31,6 +28,7 @@ export function UpgradeCelebration() {
   const { profile, profileLoading, myOrgs } = useAuth();
   const [tier, setTier] = useState<"rookie" | "pro" | null>(null);
   const firedRef = useRef(false);
+  const t = useCopy(PROFILE_COPY);
 
   useEffect(() => {
     if (firedRef.current || profileLoading || !profile) return;
@@ -67,21 +65,21 @@ export function UpgradeCelebration() {
             <Check className="size-7 stroke-[3]" />
           </motion.span>
           <DialogHeader className="items-center text-center">
-            <DialogTitle>You&apos;re on {orgPlanLabel(tier)}</DialogTitle>
-            <DialogDescription>Thanks for upgrading. Here&apos;s what&apos;s yours now:</DialogDescription>
+            <DialogTitle>{t.celebrateTitle(orgPlanLabel(tier))}</DialogTitle>
+            <DialogDescription>{t.celebrateBody}</DialogDescription>
           </DialogHeader>
           <ul className="mt-4 flex flex-col gap-2 self-center text-left">
-            {TIER_PERKS[tier].map((perk) => (
+            {t.perks[tier].map((perk) => (
               <li key={perk} className="flex items-center gap-2 text-sm text-foreground">
-                <Check className="size-4 shrink-0 text-primary" />
+                <Check className="size-4 shrink-0 text-muted-foreground" />
                 {perk}
               </li>
             ))}
           </ul>
         </div>
         <DialogFooter className="sm:justify-center">
-          <Button className="w-full" onClick={() => setTier(null)}>
-            Done
+          <Button size="xl" onClick={() => setTier(null)}>
+            {t.done}
           </Button>
         </DialogFooter>
       </DialogContent>

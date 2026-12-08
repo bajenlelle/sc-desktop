@@ -62,3 +62,21 @@ export function matchRosterPlayer(fullName: string | null | undefined, roster: r
 export function rosterPlayerName(p: Pick<RosterPlayer, 'firstName' | 'familyName'>): string {
   return `${p.firstName} ${p.familyName}`.replace(/\s+/g, ' ').trim();
 }
+
+/**
+ * Players whose name, team or shirt number contain every word of the query
+ * ("#7" and "7" both find number 7). Accents and case don't matter. Nothing
+ * for a single letter, so the list never shows the whole league.
+ */
+export function searchPlayers<P extends Pick<RosterPlayer, 'firstName' | 'familyName' | 'shirtNumber'> & { teamName?: string }>(
+  players: readonly P[],
+  query: string,
+): P[] {
+  const terms = words(query.replace(/#/g, ' '));
+  const joined = terms.join('');
+  if (joined.length < 2 && !/^\d$/.test(joined)) return [];
+  return players.filter((p) => {
+    const name = words(`${p.firstName} ${p.familyName} ${p.teamName ?? ''}`);
+    return terms.every((t) => (/^\d+$/.test(t) ? p.shirtNumber === t : name.some((w) => w.startsWith(t))));
+  });
+}

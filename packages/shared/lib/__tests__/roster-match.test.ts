@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchRosterPlayer, rosterPlayerName, type RosterPlayer } from '../roster-match';
+import { searchPlayers, matchRosterPlayer, rosterPlayerName, type RosterPlayer } from '../roster-match';
 
 const p = (personId: string, firstName: string, familyName: string): RosterPlayer => ({
   personId,
@@ -63,5 +63,31 @@ describe('matchRosterPlayer', () => {
 describe('rosterPlayerName', () => {
   it('joins and tidies the names', () => {
     expect(rosterPlayerName({ firstName: 'Sam ', familyName: ' Lind Ek' })).toBe('Sam Lind Ek');
+  });
+});
+
+describe("searchPlayers", () => {
+  const players = [
+    { personId: "1", firstName: "Elias", familyName: "Nilsson", shirtNumber: "7", photoKey: null, teamName: "Northtown" },
+    { personId: "2", firstName: "Elsa", familyName: "Öberg", shirtNumber: "12", photoKey: null, teamName: "Southport" },
+    { personId: "3", firstName: "Alex", familyName: "Lind Berg", shirtNumber: "7", photoKey: null, teamName: "Southport" },
+  ];
+  const ids = (q: string) => searchPlayers(players, q).map((p) => p.personId);
+
+  it("matches word starts in name and team, ignoring accents", () => {
+    expect(ids("el")).toEqual(["1", "2"]);
+    expect(ids("oberg")).toEqual(["2"]);
+    expect(ids("berg")).toEqual(["3"]);
+    expect(ids("south")).toEqual(["2", "3"]);
+  });
+
+  it("reads a number as the shirt number", () => {
+    expect(ids("#7")).toEqual(["1", "3"]);
+    expect(ids("7 south")).toEqual(["3"]);
+  });
+
+  it("needs two characters", () => {
+    expect(ids("e")).toEqual([]);
+    expect(ids("  ")).toEqual([]);
   });
 });

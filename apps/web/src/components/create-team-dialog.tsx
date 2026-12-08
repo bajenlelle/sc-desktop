@@ -9,6 +9,8 @@ import { FormRow, GroupedList } from "@/components/ui/group";
 import { Input } from "@/components/ui/input";
 import { createTeam } from "@/lib/profile-db";
 import { trackEvent } from "@/lib/analytics";
+import { useCopy } from "@/lib/i18n";
+import { CLUB_COPY } from "@/lib/i18n/messages/club";
 
 interface CreateTeamDialogProps {
   open: boolean;
@@ -17,7 +19,9 @@ interface CreateTeamDialogProps {
   orgId?: string;
 }
 
+/** A new team: a name and, if the club uses them, a season. A small settings form, so it keeps the grouped rows. */
 export function CreateTeamDialog({ open, onClose, onCreated, orgId }: CreateTeamDialogProps) {
+  const t = useCopy(CLUB_COPY);
   const [name, setName] = useState("");
   const [season, setSeason] = useState("");
   const [creating, setCreating] = useState(false);
@@ -36,7 +40,7 @@ export function CreateTeamDialog({ open, onClose, onCreated, orgId }: CreateTeam
     try {
       await createTeam(name.trim(), season.trim() || undefined, orgId);
       trackEvent("team_created");
-      toast.success("Team created");
+      toast.success(t.teamCreated);
       setName("");
       setSeason("");
       onCreated();
@@ -56,11 +60,11 @@ export function CreateTeamDialog({ open, onClose, onCreated, orgId }: CreateTeam
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle>New team</DialogTitle>
-          <DialogDescription>Invites can name a team, so new members land in the right place.</DialogDescription>
+          <DialogTitle>{t.newTeamTitle}</DialogTitle>
+          <DialogDescription>{t.newTeamBody}</DialogDescription>
         </DialogHeader>
         <GroupedList>
-          <FormRow label="Name" htmlFor="team-name">
+          <FormRow label={t.name} htmlFor="team-name">
             <Input
               id="team-name"
               className="h-7 border-0 bg-transparent px-0 text-right shadow-none ring-0 focus-visible:ring-0"
@@ -71,7 +75,7 @@ export function CreateTeamDialog({ open, onClose, onCreated, orgId }: CreateTeam
               autoFocus
             />
           </FormRow>
-          <FormRow label="Season" htmlFor="team-season" description="Optional">
+          <FormRow label={t.season} htmlFor="team-season" description={t.optional}>
             <Input
               id="team-season"
               className="h-7 border-0 bg-transparent px-0 text-right shadow-none ring-0 focus-visible:ring-0"
@@ -83,12 +87,12 @@ export function CreateTeamDialog({ open, onClose, onCreated, orgId }: CreateTeam
           </FormRow>
         </GroupedList>
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)}>
-            Cancel
+          <Button variant="ghost" onClick={() => handleOpenChange(false)}>
+            {t.cancel}
           </Button>
           <Button onClick={handleCreate} disabled={!name.trim() || creating}>
             {creating && <Loader2 className="animate-spin" />}
-            Create team
+            {t.createTeam}
           </Button>
         </DialogFooter>
       </DialogContent>

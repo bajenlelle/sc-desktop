@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
  */
 export function BackButton({ href, label }: { href: string; label: string }) {
   return (
-    <Button asChild variant="ghost" size="sm" className="-ml-1 gap-0.5 px-1.5 text-primary lg:gap-1.5 lg:text-muted-foreground">
+    <Button asChild variant="ghost" size="sm" className="-ml-1 gap-0.5 px-1.5 text-foreground lg:gap-1.5 lg:text-muted-foreground">
       <Link href={href}>
         <ChevronLeft className="size-5 lg:size-4" />
         {label}

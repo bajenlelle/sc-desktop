@@ -12,6 +12,8 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { getHighlightShare } from "@scoutable/shared/lib/highlight-shares-db";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
+import { getLang } from "@/lib/i18n/server";
 import HighlightView, { type HighlightShareResult } from "./highlight-view";
 
 // Deduped between generateMetadata and the page render.
@@ -30,10 +32,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { shareId } = await params;
   const share = await loadShare(shareId);
   const robots = { index: false, follow: false };
+  const t = PUBLIC_COPY[await getLang()].highlight;
   if (!share.valid) {
-    return { title: "Highlight — Scoutable", robots };
+    return { title: `${t.metaTitle} — Scoutable`, robots };
   }
-  const description = "Basketball highlight made with Scoutable — every clip, every game, automatically.";
+  const description = t.metaDescription;
   return {
     title: `${share.title} — Scoutable`,
     description,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type * as React from "react";
 import { Loader2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { trackEvent } from "@/lib/analytics";
@@ -15,12 +16,19 @@ const RESULT_COPY: Record<Result, string> = {
   error: "We couldn't send it right now. Try again later.",
 };
 
+export interface ResendWelcomeCopy {
+  body: React.ReactNode;
+  button: string;
+  results: Record<Result, string>;
+}
+
 /**
  * Phone variant of the get-started welcome: the download address to type on a computer, and a button that
  * emails the link now. The automatic welcome is held 3–4 minutes (20261122100000_welcome_hold_3_minutes), so the
- * page must not claim it has already gone out.
+ * page must not claim it has already gone out. `copy` replaces the English text (the players' screens pass
+ * their own language).
  */
-export function ResendWelcome() {
+export function ResendWelcome({ copy }: { copy?: ResendWelcomeCopy } = {}) {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
 
@@ -41,17 +49,17 @@ export function ResendWelcome() {
   return (
     <>
       <p className="max-w-md text-sm text-muted-foreground">
-        Scoutable runs on Mac and Windows. On your computer, go to{" "}
+        {copy ? copy.body : <>Scoutable runs on Mac and Windows. On your computer, go to{" "}
         <span className="select-all font-medium text-foreground">scoutable.se/download</span> and sign in with this
-        account. We&apos;ll also email you the link.
+        account. We&apos;ll also email you the link.</>}
       </p>
       <Button className="mt-2" onClick={resend} disabled={pending}>
         {pending ? <Loader2 className="animate-spin" /> : <Mail />}
-        Email me the link
+        {copy?.button ?? "Email me the link"}
       </Button>
       {result && (
         <p role="status" className="text-callout text-muted-foreground">
-          {RESULT_COPY[result]}
+          {(copy?.results ?? RESULT_COPY)[result]}
         </p>
       )}
     </>

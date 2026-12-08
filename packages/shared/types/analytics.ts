@@ -26,6 +26,13 @@ export type AnalyticsEvent =
   | "team_selected" // surface, league_id, team_name, suggested, spaces, includes_personal
   | "team_step_skipped"
   | "team_unlisted" // surface, spaces
+  // Players' "Your games" (web, a player with no club)
+  | "player_claimed" // via (preselect | roster | search), changed
+  | "my_games_viewed" // games, played, unknown
+  | "my_game_opened" // status (played | dnp | unknown)
+  | "story_card_opened" // kind (season | game)
+  | "story_card_shared" // kind, method (share | download)
+  | "ask_coach_tapped" // method (share | copy | by_hand: the text shown to copy)
   // Import funnel (desktop)
   | "game_synced" // …, picked_from (latest_card | team_list | all_list), team_game, provider (genius | profixio)
   | "game_sync_failed"
@@ -186,6 +193,8 @@ export type AnalyticsEvent =
   | "highlights_nudge_opened" // ...its See how, to My highlights
   | "highlights_nudge_dismissed" // ...its Not now
   | "highlight_saved"
+  | "highlight_link_shared" // the public highlight page's Share: method (share | copy)
+  | "highlight_footer_clicked" // ...its "Make your own with Scoutable" link to the landing page
   | "invite_link_viewed"
   | "invite_link_copied"
   | "invite_emails_sent"

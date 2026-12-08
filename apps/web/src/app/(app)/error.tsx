@@ -11,5 +11,5 @@ export default function AppErrorPage({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  return <ErrorView error={error} reset={reset} className="flex-1 pb-[var(--tab-bar-height)]" />;
+  return <ErrorView error={error} reset={reset} inApp className="flex-1 pb-[var(--tab-bar-height)]" />;
 }

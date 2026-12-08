@@ -322,6 +322,21 @@ describe("toFeedPlaylists", () => {
     expect(fed.clipCount).toBe(2);
   });
 
+  it("takes the poster from the first shipped clip, skipping text cards and unshipped clips", () => {
+    const [withClip, without] = toFeedPlaylists(
+      [
+        pl({
+          id: "a",
+          items: [textCard({}), clip({ eventId: 1 }), clip({ eventId: 2, r2Url: "https://r2/2.mp4" }), clip({ eventId: 3, r2Url: "https://r2/3.mp4" })],
+        }),
+        pl({ id: "b", items: [textCard({}), clip({ eventId: 4 })] }),
+      ],
+      ctx({}),
+    );
+    expect(withClip.posterClipUrl).toBe("https://r2/2.mp4");
+    expect(without.posterClipUrl).toBeUndefined();
+  });
+
   it("derives watchedCount from clipViewKey membership in clipViews", () => {
     const playlist = pl({
       id: "plA",

@@ -11,6 +11,7 @@ import type { GeniusAction, GeniusFixture, GeniusPlayer } from "./genius";
 import type { CatalogLeague } from "../types/league";
 import type { SeasonPayload } from "./season-payload";
 import type { HostedSeasonPlayer } from "./hosted-stats";
+import type { PlayerGamesResponse } from "./player-games";
 
 export interface GeniusMatchData {
   fixture: GeniusFixture;
@@ -102,4 +103,16 @@ export function getGeniusPlayerSeason(
   personId: string,
 ): Promise<GeniusResult<{ player: HostedSeasonPlayer | null }>> {
   return invokeGenius(supabase, { action: "player_season", competitionId, personId });
+}
+
+/**
+ * One player's current-season games with their own box-score lines (the web's
+ * "Your games"). Read from the public box-score pages and cached per game
+ * server-side: no Warehouse quota, no import allowance.
+ */
+export function getGeniusPlayerGames(
+  supabase: SupabaseClient,
+  personId: string,
+): Promise<GeniusResult<PlayerGamesResponse>> {
+  return invokeGenius(supabase, { action: "player_games", personId });
 }

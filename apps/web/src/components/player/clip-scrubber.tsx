@@ -5,6 +5,8 @@ import { animate, motion, useMotionValue } from "framer-motion";
 import { clamp, rubberband } from "@scoutable/shared/lib/motion-math";
 import { formatClipTime } from "@scoutable/shared/lib/clip-timing";
 import { springs } from "@/lib/motion";
+import { useCopy } from "@/lib/i18n";
+import { PLAYER_CHROME_COPY } from "@/lib/i18n/messages/playlists";
 import { cn } from "@/lib/utils";
 import { useFrameSeek } from "./use-frame-seek";
 
@@ -41,6 +43,7 @@ export function ClipScrubber({
   className?: string;
 }) {
   const duration = Math.max(0.001, total);
+  const t = useCopy(PLAYER_CHROME_COPY);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
@@ -160,7 +163,7 @@ export function ClipScrubber({
         ref={trackRef}
         role="slider"
         tabIndex={0}
-        aria-label="Clip position"
+        aria-label={t.clipPosition}
         aria-valuemin={0}
         aria-valuemax={Math.round(duration * 10) / 10}
         // Constant here so React sets them once; paint() keeps them current.
@@ -223,6 +226,7 @@ export function ClipProgress({
   className?: string;
 }) {
   const duration = Math.max(0.001, total);
+  const t = useCopy(PLAYER_CHROME_COPY);
   const barRef = useRef<HTMLDivElement | null>(null);
   const fillRef = useRef<HTMLDivElement | null>(null);
   const elapsedRef = useRef<HTMLSpanElement | null>(null);
@@ -254,7 +258,7 @@ export function ClipProgress({
       <div
         ref={barRef}
         role="progressbar"
-        aria-label="Clip position"
+        aria-label={t.clipPosition}
         aria-valuemin={0}
         aria-valuemax={Math.round(duration * 10) / 10}
         // Constant here so React sets them once; the frame loop keeps them current.
@@ -312,12 +316,13 @@ function DrawingMarkers({
   track?: React.RefObject<HTMLDivElement | null>;
 }) {
   const passedRef = useRef(false);
+  const t = useCopy(PLAYER_CHROME_COPY);
   return (
     <>
       {(drawings ?? []).map((d) => {
         const frac = d.at / duration;
         if (frac < 0 || frac > 1) return null;
-        const label = `Drawing, ${d.hold} s`;
+        const label = t.drawing(d.hold);
         const className =
           "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] bg-white shadow ring-1 ring-black/40";
         return onSeek ? (

@@ -1,11 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { sharerFilterOptions } from "@scoutable/shared/lib/playlist-feed";
 import { canScrubPlaylist, isMultiGame } from "@scoutable/shared/lib/watch-queue";
 import { isClipItem, type Playlist } from "@scoutable/shared/types/match";
+import { choiceFor } from "@scoutable/shared/lib/league-teams";
+import type { FeedPlaylist } from "@scoutable/shared/lib/playlist-feed";
+import type { LeagueTeam } from "@scoutable/shared/types/league-team";
 import { useAuth } from "@/components/auth-context";
 import { AdminSetupCard } from "@/components/admin-setup-card";
 import { EMPTY_FEED_FILTERS, PlaylistFeed, type FeedFilters } from "@/components/playlist/PlaylistFeed";
@@ -19,11 +22,14 @@ import { Toolbar } from "@/components/shell/toolbar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Callout } from "@/components/ui/group";
-import { PopUpButton } from "@/components/ui/pop-up-button";
 import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { WelcomeCard } from "@/components/welcome-card";
 import { GetTheAppBanner } from "@/components/get-the-app-banner";
+import { TeamCrest } from "@/components/team-picker";
+import { useCopy } from "@/lib/i18n";
+import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
+import { useMyTeam } from "@/lib/my-team";
 
 /**
  * Playlists shared with the user (and, for coaches, the ones they share):
@@ -31,7 +37,7 @@ import { GetTheAppBanner } from "@/components/get-the-app-banner";
  * playlist named in ?p=.
  */
 export default function MyPlaylistsPage() {
-  const { activeOrgRole, isPlayerOnly, myOrgs } = useAuth();
+  const { activeOrgRole, isPlayerOnly, myOrgs, profile } = useAuth();
   const {
     loading,
     selectedId,
@@ -67,7 +73,33 @@ export default function MyPlaylistsPage() {
   const [shareUserIds, setShareUserIds] = useState<Set<string>>(new Set());
   const [sharing, setSharing] = useState(false);
 
+  const t = useCopy(PLAYLISTS_COPY);
+  const { choices } = useMyTeam();
   const sharerOptions = useMemo(() => sharerFilterOptions(feedItems), [feedItems]);
+
+  // The crest of the league team the player plays for in the club a playlist
+  // came through ("Your team"), else their one team when every club agrees.
+  const clubTeams = useMemo(() => {
+    const byId = new Map<string, LeagueTeam>();
+    for (const o of myOrgs) {
+      if (o.isPersonal) continue;
+      const team = choiceFor(choices, o.orgId)?.team;
+      if (team) byId.set(team.id, team);
+    }
+    return [...byId.values()];
+  }, [myOrgs, choices]);
+  const onlyTeam = clubTeams.length === 1 ? clubTeams[0] : null;
+  const crestFor = useCallback(
+    (p: FeedPlaylist): LeagueTeam | null => {
+      for (const id of p.teamIds ?? []) {
+        const orgId = teamMap.get(id)?.orgId;
+        const team = orgId ? choiceFor(choices, orgId)?.team : null;
+        if (team) return team;
+      }
+      return onlyTeam;
+    },
+    [teamMap, choices, onlyTeam],
+  );
   const multiGame = useMemo(() => isMultiGame(watchItems), [watchItems]);
 
   function openShare(pl: Playlist) {
@@ -83,7 +115,7 @@ export default function MyPlaylistsPage() {
     try {
       await shareTo(target, teamIds, userIds);
     } catch (e) {
-      toast.error("Couldn't update sharing", { description: (e as Error).message });
+      toast.error(t.shareFailed, { description: (e as Error).message });
       return;
     } finally {
       setSharing(false);
@@ -103,7 +135,7 @@ export default function MyPlaylistsPage() {
   const showDashboard = isCoachOrAdmin && coachTab === "by-me";
   // Matches the navigation's label for this page (shared/lib/app-nav.ts).
   const title =
-    !isPlayerOnly && (activeOrgRole === "coach" || activeOrgRole === "admin") ? "Shared playlists" : "My playlists";
+    !isPlayerOnly && (activeOrgRole === "coach" || activeOrgRole === "admin") ? t.titleShared : t.title;
 
   if (loading) {
     return (
@@ -125,8 +157,8 @@ export default function MyPlaylistsPage() {
     <Dialog open={shareTarget !== null} onOpenChange={(open) => !open && !sharing && setShareTarget(null)}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Share playlist</DialogTitle>
-          <DialogDescription>Choose the teams and members who can watch “{shareTarget?.name}”.</DialogDescription>
+          <DialogTitle>{t.shareTitle}</DialogTitle>
+          <DialogDescription>{t.shareBody(shareTarget?.name ?? "")}</DialogDescription>
         </DialogHeader>
         <ShareRecipients
           teams={allOrgTeams}
@@ -138,23 +170,21 @@ export default function MyPlaylistsPage() {
         />
         {unshipped > 0 && (
           <Callout tone="warning" icon={<AlertTriangle />}>
-            {unshipped === 1
-              ? "1 clip isn't uploaded yet, so recipients don't see it. Upload it from the desktop app."
-              : `${unshipped} clips aren't uploaded yet, so recipients don't see them. Upload them from the desktop app.`}
+            {t.unshipped(unshipped)}
           </Callout>
         )}
         <DialogFooter>
           {hasRecipients && (
             <Button variant="ghost" className="text-destructive sm:mr-auto" disabled={sharing} onClick={() => handleShare([], [])}>
-              Stop sharing
+              {t.stopSharing}
             </Button>
           )}
-          <Button variant="outline" disabled={sharing} onClick={() => setShareTarget(null)}>
-            Cancel
+          <Button variant="ghost" disabled={sharing} onClick={() => setShareTarget(null)}>
+            {t.cancel}
           </Button>
           <Button disabled={sharing} onClick={() => handleShare([...shareTeamIds], [...shareUserIds])}>
             {sharing && <Loader2 className="animate-spin" />}
-            Done
+            {t.done}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -171,15 +201,15 @@ export default function MyPlaylistsPage() {
     const own = !!currentUserId && selected.createdBy === currentUserId;
     // Named after where it goes: a coach returns to the view they came from
     // (coachTab survives the ?p= round trip).
-    const backLabel = !isCoachOrAdmin ? "My playlists" : coachTab === "by-me" ? "Shared by me" : "Shared with me";
+    const backLabel = !isCoachOrAdmin ? t.title : coachTab === "by-me" ? t.sharedByMe : t.sharedWithMe;
     return (
       <Page width="full">
         <Toolbar
           inline
           title={selected.name}
           subtitle={[
-            own ? "Your playlist" : `From ${sharer?.fullName ?? sharer?.email ?? "your coach"}`,
-            `${selectedProgress.total} clip${selectedProgress.total === 1 ? "" : "s"}`,
+            own ? t.yourPlaylist : t.from(sharer?.fullName ?? sharer?.email ?? t.yourCoach),
+            t.clipCount(selectedProgress.total),
           ].join(" · ")}
           leading={<BackButton href="/my-playlists" label={backLabel} />}
         />
@@ -195,12 +225,9 @@ export default function MyPlaylistsPage() {
           autoplay={autoplay}
           onAutoplayStarted={consumeAutoplay}
           canScrub={canScrubPlaylist({ userId: currentUserId, myOrgs }, selected)}
+          coach={own || !sharer ? null : { name: sharer.fullName ?? sharer.email ?? t.yourCoach, avatarUrl: sharer.avatarUrl }}
           emptyText={
-            own
-              ? "No clips yet. Add clips to this playlist in the desktop app."
-              : isCoachOrAdmin
-                ? "No clips to watch yet."
-                : "No clips to watch yet. Your coach may still be uploading them."
+            own ? t.emptyOwn : isCoachOrAdmin ? t.emptyStaff : t.emptyPlayer
           }
         />
       </Page>
@@ -208,34 +235,6 @@ export default function MyPlaylistsPage() {
   }
 
   // ---------------------------------------------------------------- lists
-  const filterButtons = !showDashboard && (sharerOptions.length > 0 || sourceOptions.length > 1) && (
-    <>
-      {sharerOptions.length > 0 && (
-        <PopUpButton
-          aria-label="From"
-          align="end"
-          size="sm"
-          value={feedFilters.sharer}
-          onValueChange={(sharer) => setFeedFilters((f) => ({ ...f, sharer }))}
-          options={[
-            { value: "all", label: "From everyone" },
-            ...sharerOptions.filter((o) => o.value !== "all").map((o) => ({ value: o.value, label: `From ${o.label}` })),
-          ]}
-        />
-      )}
-      {sourceOptions.length > 1 && (
-        <PopUpButton
-          aria-label="Team"
-          align="end"
-          size="sm"
-          value={feedFilters.source}
-          onValueChange={(source) => setFeedFilters((f) => ({ ...f, source }))}
-          options={sourceOptions}
-        />
-      )}
-    </>
-  );
-
   return (
     <Page width="medium">
       <Toolbar
@@ -243,12 +242,12 @@ export default function MyPlaylistsPage() {
         principal={
           isCoachOrAdmin ? (
             <SegmentedControl
-              aria-label="Shared playlists"
+              aria-label={t.titleShared}
               value={coachTab}
               onValueChange={setCoachTab}
               options={[
-                { value: "by-me", label: "Shared by me" },
-                { value: "with-me", label: "Shared with me" },
+                { value: "by-me", label: t.sharedByMe },
+                { value: "with-me", label: t.sharedWithMe },
               ]}
             />
           ) : undefined
@@ -256,21 +255,20 @@ export default function MyPlaylistsPage() {
         search={
           showDashboard ? (
             <SearchField
-              placeholder="Search playlists"
-              aria-label="Search playlists"
+              placeholder={t.searchPlaylists}
+              aria-label={t.searchPlaylists}
               value={dashboardQuery}
               onChange={(e) => setDashboardQuery(e.target.value)}
             />
           ) : feedItems.length > 0 ? (
             <SearchField
-              placeholder="Search playlists"
-              aria-label="Search playlists"
+              placeholder={t.searchPlaylists}
+              aria-label={t.searchPlaylists}
               value={feedFilters.query}
               onChange={(e) => setFeedFilters((f) => ({ ...f, query: e.target.value }))}
             />
           ) : undefined
         }
-        actions={filterButtons ? <div className="hidden items-center gap-2 lg:flex">{filterButtons}</div> : undefined}
       />
       <PageContent>
         {showDashboard ? (
@@ -292,17 +290,18 @@ export default function MyPlaylistsPage() {
             playlists={feedItems}
             filters={feedFilters}
             onWatchChange={(watch) => setFeedFilters((f) => ({ ...f, watch }))}
+            onSourceChange={(source) => setFeedFilters((f) => ({ ...f, source }))}
+            onSharerChange={(sharer) => setFeedFilters((f) => ({ ...f, sharer }))}
             onClearFilters={() => setFeedFilters(EMPTY_FEED_FILTERS)}
             onOpen={openPlaylist}
             onResume={resumePlaylist}
-            welcome={
-              <>
-                <GetTheAppBanner className="mb-4" />
-                <WelcomeCard />
-              </>
-            }
-            emptyBody={isCoachOrAdmin ? "Playlists other coaches share with you show up here." : undefined}
-            filterControls={filterButtons || undefined}
+            // One note at a time above the feed: the welcome until it's put away, then the app.
+            welcome={profile?.welcomeDismissedAt == null ? <WelcomeCard /> : <GetTheAppBanner />}
+            emptyBody={isCoachOrAdmin ? t.emptyBodyStaff : undefined}
+            emptyPicture={onlyTeam ? <TeamCrest team={onlyTeam} size={72} /> : undefined}
+            crestFor={crestFor}
+            sourceOptions={sourceOptions}
+            sharerOptions={sharerOptions}
           />
         )}
       </PageContent>

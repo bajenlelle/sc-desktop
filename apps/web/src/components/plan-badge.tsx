@@ -1,8 +1,12 @@
+"use client";
+
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { orgPlanColors, orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
 import type { OrgPlanTier } from "@scoutable/shared/types/org";
 import { cn } from "@/lib/utils";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 
 interface PlanBadgeProps {
   tier: OrgPlanTier;
@@ -33,6 +37,7 @@ interface PlanBadgeProps {
 }
 
 export function PlanBadge({ tier, size = "md", href, quota, onUpgrade, showArrow, className }: PlanBadgeProps) {
+  const t = useCopy(PROFILE_COPY);
   const colors = orgPlanColors(tier);
   const label = orgPlanLabel(tier);
 
@@ -59,14 +64,14 @@ export function PlanBadge({ tier, size = "md", href, quota, onUpgrade, showArrow
   const quotaText = !showQuota
     ? null
     : atCap
-      ? "Limit reached — Upgrade"
-      : `${quota.remaining} of ${quota.limit} imports left`;
+      ? t.badgeAtCap
+      : t.badgeLeft(quota.remaining!, quota.limit!);
 
   const title = !showQuota
-    ? "Manage plan"
+    ? t.badgeManage
     : lifetime
-      ? `${quota.remaining} of ${quota.limit} free game imports left — deleting doesn't restore them`
-      : `${quota.remaining} of ${quota.limit} imports left this month · resets on the 1st`;
+      ? t.badgeLifetime(quota.remaining!, quota.limit!)
+      : t.badgeMonthly(quota.remaining!, quota.limit!);
 
   const content = (
     <>
@@ -94,7 +99,7 @@ export function PlanBadge({ tier, size = "md", href, quota, onUpgrade, showArrow
   // An upgrade handler makes the chip THE plan entry point, always.
   if (onUpgrade) {
     return (
-      <button type="button" onClick={onUpgrade} title={`${title} — upgrade`} className={cn(base, chipColors, interactive, className)}>
+      <button type="button" onClick={onUpgrade} title={t.badgeUpgrade(title)} className={cn(base, chipColors, interactive, className)}>
         {content}
       </button>
     );

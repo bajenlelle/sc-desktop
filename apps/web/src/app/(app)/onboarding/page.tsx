@@ -2,33 +2,36 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { FocusedStep, StepTextAction } from "@/components/ui/focused-step";
+import { AuthError } from "@/components/auth/auth-frame";
 import { joinByCode } from "@/lib/profile-db";
 import { trackEvent } from "@/lib/analytics";
 import { signOutAndLeave } from "@/lib/sign-out";
 import { useAuth } from "@/components/auth-context";
-import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
-import { AuthError } from "@/components/auth/auth-frame";
-import { Page, PageContent } from "@/components/shell/page";
-import { Toolbar } from "@/components/shell/toolbar";
-import { BackButton } from "@/components/shell/back-button";
+import { useCopy } from "@/lib/i18n";
+import { JOIN_COPY } from "@/lib/i18n/messages/join";
 
+/** "ABC123", or the code out of a pasted join link. */
 function extractCode(input: string): string {
   const trimmed = input.trim();
-  // Handle full URL or path like https://example.com/join/ABC123 or /join/ABC123
   const match = trimmed.match(/\/join\/([A-Za-z0-9]{4,10})(?:\?|#|\/|$)/);
   if (match) return match[1].toUpperCase();
   return trimmed.toUpperCase();
 }
 
+/**
+ * Joining a team with a code: one question on the whole screen. The field
+ * takes the code from the coach or the whole link; Enter joins. Without a
+ * space this is the only page there is (proxy.ts sends every route here), so
+ * it carries its own way out.
+ */
 export default function OnboardingPage() {
   const router = useRouter();
+  const t = useCopy(JOIN_COPY);
   const { reloadProfile, setActiveOrg, myOrgs } = useAuth();
-  // Without a space this is the only page there is (proxy.ts sends every
-  // route here), so it carries its own way out; otherwise it's a step from
-  // Get started, and signing out lives in the account menu and Profile.
   const hasSpace = myOrgs.length > 0;
   const [input, setInput] = useState("");
   const [joining, setJoining] = useState(false);
@@ -42,8 +45,8 @@ export default function OnboardingPage() {
     try {
       const res = await joinByCode(code);
       trackEvent(res.type === "team" ? "team_joined" : "org_joined", { via: "code" });
-      toast.success("You've joined successfully!");
-      // Activate the joined space BEFORE reloading — resolveActiveOrg
+      toast.success(t.inTitle);
+      // Activate the joined space BEFORE reloading: resolveActiveOrg
       // validates the stored id against the fresh org list, so the new org
       // sticks and /my-playlists doesn't bounce back to /get-started.
       setActiveOrg(res.orgId);
@@ -56,37 +59,39 @@ export default function OnboardingPage() {
   }
 
   return (
-    <Page width="narrow">
-      <Toolbar title="Join a team" leading={hasSpace ? <BackButton href="/get-started" label="Get started" /> : undefined} />
-      <PageContent>
-        <div className="mx-auto grid max-w-sm gap-3 pt-2 lg:pt-6">
-          <p className="text-sm text-muted-foreground">
-            Enter your invite code, or paste the join link you were sent.
-          </p>
-          <Input
-            aria-label="Invite code or join link"
-            placeholder="ABC123 or app.scoutable.se/join/ABC123"
-            value={input}
-            onChange={(e) => { setInput(e.target.value); setError(null); }}
-            onKeyDown={(e) => e.key === "Enter" && handleJoin()}
-            autoFocus
-          />
-          <AuthError message={error} />
-          <Button className="w-full" onClick={handleJoin} disabled={joining || !input.trim()}>
-            {joining && <Loader2 className="animate-spin" />}
-            Join
-          </Button>
-          {!hasSpace && (
-            <button
-              type="button"
-              onClick={() => void signOutAndLeave()}
-              className="mt-3 justify-self-center text-callout text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-            >
-              Sign out
-            </button>
-          )}
-        </div>
-      </PageContent>
-    </Page>
+    <FocusedStep
+      onBack={hasSpace ? () => router.back() : undefined}
+      backLabel={t.back}
+      title={t.codeTitle}
+      subtitle={t.codeSubtitle}
+      action={
+        <Button size="xl" onClick={handleJoin} disabled={joining || !input.trim()}>
+          {joining && <Loader2 className="animate-spin" />}
+          {t.join}
+        </Button>
+      }
+      secondary={!hasSpace ? <StepTextAction onClick={() => void signOutAndLeave()}>{t.signOut}</StepTextAction> : undefined}
+    >
+      <label className="grid gap-2">
+        <span className="text-subheadline font-semibold text-muted-foreground">{t.codeLabel}</span>
+        <input
+          value={input}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setError(null);
+          }}
+          onKeyDown={(e) => e.key === "Enter" && handleJoin()}
+          autoFocus
+          autoCapitalize="characters"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder={t.codePlaceholder}
+          className="h-16 w-full rounded-[14px] bg-fill-1 px-4 font-[family-name:var(--font-display)] text-[30px] font-bold tracking-[0.12em] text-foreground uppercase ring-1 ring-separator outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-selection [font-stretch:80%]"
+        />
+      </label>
+      <div className="pt-2">
+        <AuthError message={error} />
+      </div>
+    </FocusedStep>
   );
 }

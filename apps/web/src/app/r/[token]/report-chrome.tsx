@@ -12,6 +12,8 @@ import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Wordmark } from "@/components/logo";
 import { trackEvent } from "@/lib/analytics";
+import { useCopy } from "@/lib/i18n";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 import { APP_OPEN_HASH, countsAsReaderOpen, recordScoutingReportOpen } from "@scoutable/shared/lib/scouting-reports-db";
@@ -50,9 +52,10 @@ export function ViewTracker({ valid, reason, id }: { valid: boolean; reason?: st
 
 /** "Made with Scoutable" at the foot of every report (on screen and in the saved PDF), with the click counted. */
 export function FooterMark() {
+  const t = useCopy(PUBLIC_COPY).report;
   return (
     <footer className="report-footer mt-auto flex items-center justify-center gap-2 pt-6 text-callout text-muted-foreground">
-      <span>Made with</span>
+      <span>{t.madeWith}</span>
       <a href={REPORT_FOOTER_URL} target="_blank" rel="noreferrer noopener" aria-label="scoutable." onClick={() => trackEvent("scouting_report_footer_clicked")}>
         <Wordmark className="h-4 w-auto" />
       </a>
@@ -77,6 +80,7 @@ async function printReport() {
 
 /** Save as PDF. Only where there is a pointer: on a phone the share sheet's own print is the way. */
 export function SaveAsPdf({ className }: { className?: string }) {
+  const t = useCopy(PUBLIC_COPY).report;
   // The desktop app opens the report in the system browser with #print: print on arrival.
   useEffect(() => {
     if (window.location.hash === "#print") {
@@ -87,7 +91,7 @@ export function SaveAsPdf({ className }: { className?: string }) {
   return (
     <Button variant="outline" size="sm" onClick={() => void printReport()} className={cn("report-screen-only hidden [@media(pointer:fine)]:inline-flex", className)}>
       <Printer />
-      Save as PDF
+      {t.savePdf}
     </Button>
   );
 }
@@ -99,6 +103,7 @@ export interface JumpItem {
 
 /** A row of section chips under the header (Team, then the players), for a report with three or more sections. */
 export function JumpBar({ items }: { items: JumpItem[] }) {
+  const t = useCopy(PUBLIC_COPY).report;
   const [active, setActive] = useState<string | null>(null);
 
   useEffect(() => {
@@ -118,7 +123,7 @@ export function JumpBar({ items }: { items: JumpItem[] }) {
 
   return (
     <nav
-      aria-label="Sections"
+      aria-label={t.sections}
       className="report-screen-only sticky top-0 z-10 -mx-5 border-b border-separator bg-material-toolbar px-5 py-2 backdrop-blur-xl [@media(prefers-reduced-transparency:reduce)]:bg-background [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none"
     >
       <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
@@ -143,6 +148,7 @@ export function JumpBar({ items }: { items: JumpItem[] }) {
 
 /** A QR that opens this player's section, for the printed page. Drawn after load, so the address is the page's own. */
 export function PrintQr({ anchor }: { anchor: string }) {
+  const t = useCopy(PUBLIC_COPY).report;
   // The page's own address: known in the browser, absent while rendering on the server.
   const page = useSyncExternalStore(
     () => () => {},
@@ -154,7 +160,7 @@ export function PrintQr({ anchor }: { anchor: string }) {
   return (
     <div className="report-print-only ml-auto w-[20mm] shrink-0 text-center">
       <QRCode value={url} size={256} style={{ width: "20mm", height: "20mm" }} />
-      <p className="mt-1 text-footnote text-muted-foreground">Watch the clips</p>
+      <p className="mt-1 text-footnote text-muted-foreground">{t.watchClips}</p>
     </div>
   );
 }

@@ -5,8 +5,10 @@ export const dynamic = "force-dynamic";
 import { useEffect, useState, Suspense } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { CircleCheck, Loader2, Mail } from "lucide-react";
-import { AuthError, AuthHeading, FieldGroup, GroupField } from "@/components/auth/auth-frame";
+import { Loader2 } from "lucide-react";
+import { AuthError, AuthHeading, AuthSwitch, FieldGroup, GroupField, PasswordField } from "@/components/auth/auth-frame";
+import { useCopy } from "@/lib/i18n";
+import { AUTH_COPY } from "@/lib/i18n/messages/auth";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { safeNext } from "@scoutable/shared/lib/safe-next";
@@ -23,6 +25,7 @@ type View = "choose" | "saved" | "request" | "sent";
  */
 function ResetPasswordContent() {
   const searchParams = useSearchParams();
+  const t = useCopy(AUTH_COPY);
   const [token] = useState(() => searchParams.get("token_hash"));
   // Read once: the address bar is cleaned below, query and all.
   const [next] = useState(() => safeNext(searchParams.get("next")));
@@ -34,7 +37,6 @@ function ResetPasswordContent() {
   const [verified, setVerified] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -46,10 +48,6 @@ function ResetPasswordContent() {
   async function savePassword(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (password !== confirm) {
-      setError("The passwords don't match.");
-      return;
-    }
     setLoading(true);
     const supabase = createClient();
     if (!verified && token) {
@@ -92,16 +90,10 @@ function ResetPasswordContent() {
 
   if (view === "saved") {
     return (
-      <div className="text-center">
-        <span className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-primary/12 text-primary">
-          <CircleCheck className="size-6" />
-        </span>
-        <h1 className="text-title-1">Password saved</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Sign in with your new password in the Scoutable app, or continue here.
-        </p>
-        <Button asChild className="mt-6 w-full">
-          <Link href={landing}>Continue on the web</Link>
+      <div>
+        <AuthHeading title={t.savedTitle} description={t.savedBody} />
+        <Button asChild size="xl">
+          <Link href={landing}>{t.continueWeb}</Link>
         </Button>
       </div>
     );
@@ -109,20 +101,11 @@ function ResetPasswordContent() {
 
   if (view === "sent") {
     return (
-      <div className="text-center">
-        <span className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-primary/12 text-primary">
-          <Mail className="size-6" />
-        </span>
-        <h1 className="text-title-1">Check your inbox</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          If <span className="font-medium text-foreground">{email}</span> has an account, a link to choose a new password
-          is on its way.
-        </p>
-        <p className="mt-6 text-callout">
-          <Link href={withNext("/login", next)} className="font-medium text-primary hover:underline">
-            Back to sign in
-          </Link>
-        </p>
+      <div>
+        <AuthHeading title={t.inboxTitle} description={t.resetInboxBody(email)} />
+        <Link href={withNext("/login", next)} className="text-callout font-semibold text-foreground underline-offset-4 hover:underline">
+          {t.backToSignIn}
+        </Link>
       </div>
     );
   }
@@ -130,21 +113,15 @@ function ResetPasswordContent() {
   if (view === "request") {
     return (
       <>
-        <AuthHeading
-          title="Reset your password"
-          description={
-            expired
-              ? "This link has expired or was already used. Enter your email to get a new one."
-              : "We'll email you a link to choose a new one."
-          }
-        />
+        <AuthHeading title={t.resetTitle} description={expired ? t.resetExpired : t.resetLead} />
         <form onSubmit={sendLink} className="grid gap-3">
           <FieldGroup>
             <GroupField
               type="email"
-              aria-label="Email"
-              placeholder="Email"
+              aria-label={t.email}
+              placeholder={t.email}
               autoComplete="email"
+              inputMode="email"
               required
               autoFocus
               value={email}
@@ -152,51 +129,38 @@ function ResetPasswordContent() {
             />
           </FieldGroup>
           <AuthError message={error} />
-          <Button type="submit" className="w-full" disabled={loading}>
+          <Button type="submit" size="xl" disabled={loading}>
             {loading && <Loader2 className="animate-spin" />}
-            Send link
+            {t.sendLink}
           </Button>
         </form>
-        <p className="mt-6 text-center text-callout">
-          <Link href={withNext("/login", next)} className="font-medium text-primary hover:underline">
-            Back to sign in
-          </Link>
-        </p>
+        <AuthSwitch question="" href={withNext("/login", next)} action={t.backToSignIn} />
       </>
     );
   }
 
   return (
     <>
-      <AuthHeading title="Choose a new password" />
+      <AuthHeading title={t.chooseTitle} />
       <form onSubmit={savePassword} className="grid gap-3">
         <FieldGroup>
-          <GroupField
-            type="password"
-            aria-label="New password"
-            placeholder="New password (at least 6 characters)"
+          <PasswordField
+            aria-label={t.newPassword}
+            placeholder={t.newPassword}
             autoComplete="new-password"
             required
             minLength={6}
             autoFocus
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-          />
-          <GroupField
-            type="password"
-            aria-label="Confirm new password"
-            placeholder="Confirm new password"
-            autoComplete="new-password"
-            required
-            aria-invalid={confirm !== "" && confirm !== password}
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
+            showLabel={t.showPassword}
+            hideLabel={t.hidePassword}
           />
         </FieldGroup>
         <AuthError message={error} />
-        <Button type="submit" className="w-full" disabled={loading}>
+        <Button type="submit" size="xl" disabled={loading}>
           {loading && <Loader2 className="animate-spin" />}
-          Save password
+          {t.savePassword}
         </Button>
       </form>
     </>

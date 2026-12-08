@@ -385,7 +385,7 @@ export default function OrgDetailPage() {
                 Rename…
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive focus:bg-destructive focus:text-white" onSelect={() => setDeleteDialogOpen(true)}>
+              <DropdownMenuItem className="text-destructive focus:bg-destructive/10 focus:text-destructive" onSelect={() => setDeleteDialogOpen(true)}>
                 Delete organization…
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -542,7 +542,7 @@ export default function OrgDetailPage() {
                                     </>
                                   )}
                                   <DropdownMenuItem
-                                    className="text-destructive focus:bg-destructive focus:text-white"
+                                    className="text-destructive focus:bg-destructive/10 focus:text-destructive"
                                     onSelect={() => setRemoveTarget(m)}
                                   >
                                     Remove from organization…

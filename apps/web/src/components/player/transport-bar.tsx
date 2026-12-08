@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCopy } from "@/lib/i18n";
+import { PLAYER_CHROME_COPY } from "@/lib/i18n/messages/playlists";
 import { cn } from "@/lib/utils";
 
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
@@ -109,12 +111,13 @@ export function PlayPauseGlyph({ paused }: { paused: boolean }) {
 
 /** The speed menu: the current rate, tinted when it isn't 1×. */
 export function SpeedMenu({ speed, onSpeedChange }: { speed: number; onSpeedChange: (speed: number) => void }) {
+  const t = useCopy(PLAYER_CHROME_COPY);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          aria-label="Playback speed"
+          aria-label={t.playbackSpeed}
           onClick={(e) => e.stopPropagation()}
           className={cn(
             "flex h-8 min-w-11 items-center justify-center rounded-lg px-2 text-xs font-semibold nums outline-none transition-[background-color,transform] duration-100 hover:bg-white/10 active:scale-95 active:bg-white/20 focus-visible:ring-2 focus-visible:ring-white/60 data-[state=open]:bg-white/15 pointer-coarse:h-11",
@@ -138,8 +141,9 @@ export function SpeedMenu({ speed, onSpeedChange }: { speed: number; onSpeedChan
 }
 
 export function FullscreenButton({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+  const t = useCopy(PLAYER_CHROME_COPY);
   return (
-    <ControlButton label={active ? "Exit full screen" : "Full screen"} shortcut="F" onClick={onToggle}>
+    <ControlButton label={active ? t.exitFullScreen : t.fullScreen} shortcut="F" onClick={onToggle}>
       {active ? <Minimize2 /> : <Maximize2 />}
     </ControlButton>
   );
@@ -169,25 +173,26 @@ export function TransportBar({
   single?: boolean;
 }) {
   const { paused, isQueueActive, canPrev, canNext } = transport;
+  const t = useCopy(PLAYER_CHROME_COPY);
   return (
     <div className="flex items-center gap-0.5">
       {!single && (
-        <ControlButton label="Previous clip" shortcut="↑" onClick={transport.onPrev} disabled={!canPrev}>
+        <ControlButton label={t.previousClip} shortcut="↑" onClick={transport.onPrev} disabled={!canPrev}>
           <SkipBack className="fill-current" />
         </ControlButton>
       )}
-      <ControlButton label="Replay clip" shortcut="R" onClick={transport.onReplay} disabled={!isQueueActive}>
+      <ControlButton label={t.replayClip} shortcut="R" onClick={transport.onReplay} disabled={!isQueueActive}>
         <RotateCcw />
       </ControlButton>
-      <ControlButton label={paused ? "Play" : "Pause"} shortcut="Space" onClick={transport.onTogglePlay} size="lg">
+      <ControlButton label={paused ? t.play : t.pause} shortcut="Space" onClick={transport.onTogglePlay} size="lg">
         <PlayPauseGlyph paused={paused} />
       </ControlButton>
       {!single && (
         <>
-          <ControlButton label="Next clip" shortcut="↓" onClick={transport.onNext} disabled={!canNext}>
+          <ControlButton label={t.nextClip} shortcut="↓" onClick={transport.onNext} disabled={!canNext}>
             <SkipForward className="fill-current" />
           </ControlButton>
-          <ControlButton label="Stop" onClick={transport.onStop} disabled={!isQueueActive}>
+          <ControlButton label={t.stop} onClick={transport.onStop} disabled={!isQueueActive}>
             <Square className="size-3.5 fill-current" />
           </ControlButton>
         </>

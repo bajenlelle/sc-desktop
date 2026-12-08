@@ -3,6 +3,8 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { AuthError } from "@/components/auth/auth-frame";
+import { useCopy } from "@/lib/i18n";
+import { AUTH_COPY } from "@/lib/i18n/messages/auth";
 
 function GoogleLogo() {
   return (
@@ -33,28 +35,26 @@ export function SocialSignIn({
 }: {
   onProvider: (provider: "apple" | "google") => Promise<void>;
 }) {
+  const t = useCopy(AUTH_COPY);
   const [error, setError] = React.useState<string | null>(null);
   const go = (provider: "apple" | "google") => async () => {
     setError(null);
     try {
       await onProvider(provider);
     } catch (e) {
-      setError(e instanceof Error ? e.message : `Couldn't open ${provider === "apple" ? "Apple" : "Google"} sign-in`);
+      setError(e instanceof Error ? e.message : t.errors.provider(provider === "apple" ? "Apple" : "Google"));
     }
   };
   return (
     <div className="grid gap-2">
-      <button
-        type="button"
-        onClick={go("apple")}
-        className="flex h-9 w-full items-center justify-center gap-2 rounded-md bg-black text-sm font-medium text-white outline-none transition-[background-color,transform] duration-100 hover:bg-black/85 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-selection focus-visible:ring-offset-2 pointer-coarse:h-11 dark:bg-white dark:text-black dark:hover:bg-white/90"
-      >
+      {/* Apple's outlined style (allowed by its guidelines): the ink button above stays the one primary. */}
+      <Button variant="outline" type="button" size="xl" className="shadow-none" onClick={go("apple")}>
         <AppleLogo />
-        Continue with Apple
-      </button>
-      <Button variant="outline" type="button" className="w-full" onClick={go("google")}>
+        {t.continueApple}
+      </Button>
+      <Button variant="outline" type="button" size="xl" className="shadow-none" onClick={go("google")}>
         <GoogleLogo />
-        Continue with Google
+        {t.continueGoogle}
       </Button>
       <AuthError message={error} />
     </div>

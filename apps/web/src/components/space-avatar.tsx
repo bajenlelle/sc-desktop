@@ -13,7 +13,7 @@ export function SpaceAvatar({ name, personal, className }: { name: string; perso
     <span
       className={cn(
         "flex size-7 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold",
-        personal ? "bg-fill-2 text-muted-foreground" : "bg-primary text-primary-foreground",
+        personal ? "bg-fill-2 text-muted-foreground" : "bg-foreground text-background",
         className,
       )}
     >

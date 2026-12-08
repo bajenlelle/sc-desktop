@@ -8,6 +8,8 @@ import { Callout } from "@/components/ui/group";
 import { useAuth } from "@/components/auth-context";
 import { trackEvent } from "@/lib/analytics";
 import { GET_THE_APP_PATH, storeUrlFor } from "@scoutable/shared/lib/store-links";
+import { useCopy } from "@/lib/i18n";
+import { GET_THE_APP_COPY } from "@/lib/i18n/messages/profile";
 
 const DISMISSED_KEY = "scoutable_app_banner_dismissed";
 
@@ -18,6 +20,7 @@ const DISMISSED_KEY = "scoutable_app_banner_dismissed";
 export function GetTheAppBanner({ className }: { className?: string }) {
   const { activeOrgRole, isPlayerOnly } = useAuth();
   const [show, setShow] = useState(false);
+  const t = useCopy(GET_THE_APP_COPY);
 
   useEffect(() => {
     let dismissed = false;
@@ -48,18 +51,18 @@ export function GetTheAppBanner({ className }: { className?: string }) {
       className={className}
       action={
         <div className="flex items-center gap-1">
-          <Button asChild size="xs">
+          <Button asChild size="xs" variant="secondary">
             <Link href={GET_THE_APP_PATH} onClick={() => trackEvent("app_download_clicked", { surface: "banner" })}>
-              Get the app
+              {t.bannerAction}
             </Link>
           </Button>
-          <Button size="xs" variant="ghost" aria-label="Dismiss" onClick={dismiss}>
+          <Button size="xs" variant="ghost" aria-label={t.dismiss} onClick={dismiss}>
             <X />
           </Button>
         </div>
       }
     >
-      Scoutable is better in the app: your playlists, and a notification when a coach shares one.
+      {t.bannerBody}
     </Callout>
   );
 }

@@ -25,6 +25,8 @@ export interface FeedPlaylist {
   teamIds?: string[];
   /** Resolved team names, shown muted next to the title. */
   teamNames?: string[];
+  /** The first playable clip's video: the feed draws a real frame of it as the poster. */
+  posterClipUrl?: string;
 }
 
 export type WatchState = "new" | "progress" | "watched";
@@ -267,6 +269,7 @@ export function toFeedPlaylists(playlists: Playlist[], ctx: FeedContext): FeedPl
         teamNames: (pl.teamIds ?? [])
           .map((id) => ctx.teamMap.get(id)?.name)
           .filter((n): n is string => !!n),
+        posterClipUrl: clips[0]?.r2Url,
       };
     });
 }

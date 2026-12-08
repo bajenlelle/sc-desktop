@@ -1,5 +1,7 @@
 # Web design audit: the desktop redesign brought to the web app
 
+> Since December 2026 the web follows [web-design-system.md](web-design-system.md): ink, not the accent, for actions and selection, and a picture on every row. The shell, type scale and motion below still hold.
+
 Date: 2026-10-09. Branch: `design/apple-redesign-web`, cut from `main`; local only, not merged.
 Audited build: `main` as deployed to app.scoutable.se, walked through at 1280 × 800 with a mouse and at 390 × 844 as a touch screen, in light, dark and Aubergine. Screenshots are kept outside the repository (they show real club, player and customer names).
 

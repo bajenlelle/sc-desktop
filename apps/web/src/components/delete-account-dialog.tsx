@@ -15,13 +15,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { signOutAndLeave } from "@/lib/sign-out";
 import { trackEvent } from "@/lib/analytics";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 
-function mapDeleteAccountError(status: number, body: { error?: string; orgName?: string }): string {
-  if (status === 401) return "Your session expired. Sign in again and retry.";
-  if (body.error === "last_admin") {
-    return `You're the only admin of ${body.orgName ?? "your club"}. Promote another admin or remove its members first.`;
-  }
-  return "Couldn't delete your account. Try again, or contact support.";
+type T = (typeof PROFILE_COPY)["sv"];
+
+function mapDeleteAccountError(status: number, body: { error?: string; orgName?: string }, t: T): string {
+  if (status === 401) return t.deleteSession;
+  if (body.error === "last_admin") return t.deleteLastAdmin(body.orgName);
+  return t.deleteFailed;
 }
 
 export function DeleteAccountDialog({
@@ -35,6 +37,7 @@ export function DeleteAccountDialog({
   const [confirmText, setConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const t = useCopy(PROFILE_COPY);
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
@@ -53,7 +56,7 @@ export function DeleteAccountDialog({
       const res = await fetch("/api/delete-account", { method: "POST" });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        setError(mapDeleteAccountError(res.status, body));
+        setError(mapDeleteAccountError(res.status, body, t));
         return;
       }
       // The server already revoked the user; the page goes now, and the
@@ -61,7 +64,7 @@ export function DeleteAccountDialog({
       leaving = true;
       await signOutAndLeave();
     } catch {
-      setError("Couldn't delete your account. Check your connection and try again.");
+      setError(t.deleteOffline);
     } finally {
       if (!leaving) setDeleting(false);
     }
@@ -72,21 +75,24 @@ export function DeleteAccountDialog({
       <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DialogContent className="max-w-sm">
         <DialogHeader>
-          <DialogTitle>Delete your account?</DialogTitle>
+          <DialogTitle>{t.deleteTitle}</DialogTitle>
           <DialogDescription>
-            This deletes <span className="font-medium text-foreground">{email}</span> with your games, playlists, shared
-            links and watch history, and cancels any subscription. It can&apos;t be undone.
+            {t.deleteBodyBefore}
+            <span className="font-medium text-foreground">{email}</span>
+            {t.deleteBodyAfter}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-1.5">
           <label htmlFor="delete-confirm" className="text-callout text-muted-foreground">
-            Type <span className="font-semibold text-foreground">DELETE</span> to confirm.
+            {t.typeBefore}
+            <span className="font-semibold text-foreground">{t.confirmWord}</span>
+            {t.typeAfter}
           </label>
           <Input
             id="delete-confirm"
             value={confirmText}
             onChange={(e) => setConfirmText(e.target.value)}
-            placeholder="DELETE"
+            placeholder={t.confirmWord}
             autoComplete="off"
             spellCheck={false}
           />
@@ -97,12 +103,12 @@ export function DeleteAccountDialog({
           </p>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={deleting}>
-            Cancel
+          <Button variant="ghost" onClick={() => handleOpenChange(false)} disabled={deleting}>
+            {t.cancel}
           </Button>
-          <Button variant="destructive" onClick={handleDelete} disabled={deleting || confirmText !== "DELETE"}>
+          <Button variant="destructive" onClick={handleDelete} disabled={deleting || confirmText !== t.confirmWord}>
             {deleting && <Loader2 className="animate-spin" />}
-            Delete account
+            {t.deleteAccount}
           </Button>
         </DialogFooter>
       </DialogContent>

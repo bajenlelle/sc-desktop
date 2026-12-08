@@ -9,6 +9,8 @@ import { LogoMark, Wordmark } from "@/components/logo";
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { DESTINATION_ICON, useNavUser } from "./nav";
+import { useCopy } from "@/lib/i18n";
+import { NAV_COPY } from "@/lib/i18n/messages/nav";
 import { SpaceSwitcher } from "./space-switcher";
 
 export const DESKTOP_APP_URL = "https://scoutable.se/en/download";
@@ -30,10 +32,11 @@ function NavItem({
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex h-7 items-center gap-2 rounded-md px-2 text-sm font-medium outline-none transition-[background-color,transform] duration-100 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-selection pointer-coarse:h-10",
-        active ? "bg-selection text-selection-foreground" : "text-foreground hover:bg-fill-1 active:bg-fill-2",
+        // A neutral fill for where you are; the rail stays quiet (Linear).
+        active ? "bg-fill-2 text-foreground" : "text-foreground/80 hover:bg-fill-1 hover:text-foreground active:bg-fill-2",
       )}
     >
-      <Icon className={cn("size-4 shrink-0", active ? "text-selection-foreground" : "text-primary")} />
+      <Icon className={cn("size-4 shrink-0", active ? "text-foreground" : "text-muted-foreground")} />
       <span className="truncate">{label}</span>
     </Link>
   );
@@ -45,6 +48,7 @@ function NavItem({
  * desktop app's sidebar shows its update card in this place).
  */
 function DesktopAppCard() {
+  const nav = useCopy(NAV_COPY);
   return (
     <a
       href={DESKTOP_APP_URL}
@@ -53,11 +57,11 @@ function DesktopAppCard() {
       className="group block rounded-lg bg-fill-1 p-3 outline-none transition-[background-color,transform] duration-100 hover:bg-fill-2 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-selection"
     >
       <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
-        <Laptop className="size-4 text-primary" />
-        Get the desktop app
+        <Laptop className="size-4 text-muted-foreground" />
+        {nav.desktopApp}
         <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />
       </span>
-      <span className="mt-0.5 block text-callout text-muted-foreground">Import games, cut clips and share them.</span>
+      <span className="mt-0.5 block text-callout text-muted-foreground">{nav.desktopAppHint}</span>
     </a>
   );
 }
@@ -71,6 +75,7 @@ export function Sidebar() {
   const pathname = usePathname();
   const { user, activeOrg, isPlayerOnly } = useAuth();
   const navUser = useNavUser();
+  const nav = useCopy(NAV_COPY);
   const destinations = navUser ? sidebarDestinations(navUser) : [];
   const active = activeDestination(pathname, destinations);
 
@@ -91,9 +96,9 @@ export function Sidebar() {
       )}
 
       {destinations.length > 0 && (
-        <nav aria-label="Main" className="mt-3 flex flex-col gap-0.5 px-2">
+        <nav aria-label={nav.main} className="mt-3 flex flex-col gap-0.5 px-2">
           {destinations.map((d) => (
-            <NavItem key={d.id} href={d.href} icon={DESTINATION_ICON[d.id]} label={d.label} active={active === d.id} />
+            <NavItem key={d.id} href={d.href} icon={DESTINATION_ICON[d.id]} label={nav.destination[d.id]} active={active === d.id} />
           ))}
         </nav>
       )}

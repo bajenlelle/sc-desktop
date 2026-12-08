@@ -1,18 +1,19 @@
 import Link from "next/link";
-import { Compass } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { StatusScreen } from "@/components/status-screen";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
+import { getLang } from "@/lib/i18n/server";
 
-export default function NotFound() {
+export default async function NotFound() {
+  const t = PUBLIC_COPY[await getLang()];
   return (
     <StatusScreen
       className="min-h-dvh"
-      icon={<Compass />}
-      title="Page not found"
-      body="The link may be broken, or the page may have moved."
+      title={t.notFound.title}
+      body={t.notFound.body}
       actions={
-        <Button asChild>
-          <Link href="/">Go to Scoutable</Link>
+        <Button asChild size="xl">
+          <Link href="/">{t.goHome}</Link>
         </Button>
       }
     />

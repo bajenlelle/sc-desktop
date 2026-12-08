@@ -6,13 +6,15 @@
  * for the purchase meanwhile, so this page only has to say what happened.
  */
 import type { Metadata } from "next";
+import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
+import { getLang } from "@/lib/i18n/server";
 import { fulfillCheckout, type FulfilResult } from "@/lib/player-purchase";
 import PurchaseCompleteView, { type CompleteState } from "./purchase-complete-view";
 
-export const metadata: Metadata = {
-  title: "Purchase — Scoutable",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = PUBLIC_COPY[await getLang()];
+  return { title: `${t.purchase.metaTitle} — Scoutable`, robots: { index: false, follow: false } };
+}
 
 export const dynamic = "force-dynamic";
 

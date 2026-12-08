@@ -14,7 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/group";
 import { useAuth } from "@/components/auth-context";
 import { requestLicenseRenewal } from "@/lib/profile-db";
-import { formatDate } from "@/lib/format-date";
+import { useCopy } from "@/lib/i18n";
+import { PROFILE_COPY } from "@/lib/i18n/messages/profile";
 import { getLicenseState, graceEndsAt } from "@scoutable/shared/lib/license-state";
 
 export function LicenseBanner({ className }: { className?: string }) {
@@ -22,6 +23,7 @@ export function LicenseBanner({ className }: { className?: string }) {
   const [requesting, setRequesting] = useState(false);
   // Persistent inline confirmation — a transient toast alone is easy to miss.
   const [requested, setRequested] = useState(false);
+  const t = useCopy(PROFILE_COPY);
 
   if (!activeOrg || activeOrg.isPersonal) return null;
   // License admin is a staff concern — players just keep watching what's
@@ -32,7 +34,9 @@ export function LicenseBanner({ className }: { className?: string }) {
 
   const isAdmin = activeOrg.role === "admin";
   const graceEnd = graceEndsAt(activeOrg.expiresAt);
-  const graceEndLabel = graceEnd ? formatDate(graceEnd) : null;
+  const graceEndLabel = graceEnd
+    ? new Date(graceEnd).toLocaleDateString(t.locale, { day: "numeric", month: "long", year: "numeric" })
+    : null;
 
   async function handleRequestRenewal() {
     if (!activeOrg) return;
@@ -40,11 +44,11 @@ export function LicenseBanner({ className }: { className?: string }) {
     try {
       await requestLicenseRenewal(activeOrg.orgId);
       setRequested(true);
-      toast.success("Renewal requested. We'll be in touch.");
+      toast.success(t.renewalRequestedToast);
     } catch (e) {
       if ((e as Error).message === "renewal_already_requested") {
         setRequested(true);
-        toast.info("Renewal already requested. We're on it.");
+        toast.info(t.renewalAlready);
       } else {
         toast.error((e as Error).message);
       }
@@ -63,23 +67,21 @@ export function LicenseBanner({ className }: { className?: string }) {
           requested ? (
             <span className="flex items-center gap-1 text-callout text-muted-foreground">
               <Check className="size-3.5 text-success" />
-              Renewal requested
+              {t.renewalRequested}
             </span>
           ) : (
             <Button size="xs" variant="outline" disabled={requesting} onClick={handleRequestRenewal}>
               {requesting && <Loader2 className="animate-spin" />}
-              Request renewal
+              {t.requestRenewal}
             </Button>
           )
         ) : undefined
       }
     >
-      <p className="font-medium text-foreground">{activeOrg.orgName}&apos;s license has expired</p>
+      <p className="font-medium text-foreground">{t.licenseExpired(activeOrg.orgName)}</p>
       <p className="text-muted-foreground">
-        {state === "grace"
-          ? `Importing, sharing and invites pause on ${graceEndLabel} unless it's renewed.`
-          : "Importing, sharing and invites are paused. Existing playlists stay watchable."}
-        {!isAdmin && " Ask your club's admin about renewing."}
+        {state === "grace" ? t.licenseGrace(graceEndLabel) : t.licenseLocked}
+        {!isAdmin && t.askAdmin}
       </p>
     </Callout>
   );
