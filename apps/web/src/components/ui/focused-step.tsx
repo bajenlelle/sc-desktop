@@ -72,7 +72,7 @@ export function FocusedStep({
           ) : (
             <span className="size-10" aria-hidden />
           )}
-          {steps && step ? (
+          {steps && steps > 1 && step ? (
             <div className="flex items-center gap-1.5" aria-hidden>
               {Array.from({ length: steps }, (_, i) => (
                 <span
@@ -99,7 +99,7 @@ export function FocusedStep({
         <div className="flex-1">{children}</div>
 
         {(action || secondary) && (
-          <div className="sticky bottom-0 -mx-5 mt-6 flex flex-col items-center gap-1 bg-gradient-to-t from-background via-background to-background/0 px-5 pt-6 pb-[calc(var(--safe-bottom)+0.25rem)]">
+          <div className="sticky bottom-0 -mx-5 mt-6 flex flex-col items-center gap-1 bg-background px-5 pt-3 pb-[calc(var(--safe-bottom)+0.25rem)] before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-gradient-to-t before:from-background before:to-background/0">
             {action}
             {secondary}
           </div>

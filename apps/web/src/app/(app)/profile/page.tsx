@@ -412,6 +412,7 @@ export default function ProfilePage() {
             {activeOrgIsPersonal && isFreeOrRookie && (
               <GroupRow
                 label={playerMode ? t.upgradePlayer : t.upgradeCoach}
+                description={playerMode ? t.upgradePlayerHint : t.upgradeCoachHint}
                 trailing={<ArrowUpRight className="size-4" />}
                 onClick={handleUpgrade}
                 disabled={loadingPortal}
@@ -544,7 +545,7 @@ export default function ProfilePage() {
         <section>
           <SectionLabel title={t.accountHeader} />
           <GroupedList>
-            <GroupRow label={t.email} trailing={<span className="truncate">{user?.email ?? ""}</span>} />
+            <GroupRow label={t.email} description={<span className="block truncate">{user?.email ?? ""}</span>} />
             <GroupRow
               label={t.password}
               description={t.passwordHint}

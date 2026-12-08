@@ -47,6 +47,7 @@ function NavItem({
  * desktop app's sidebar shows its update card in this place).
  */
 function DesktopAppCard() {
+  const nav = useCopy(NAV_COPY);
   return (
     <a
       href={DESKTOP_APP_URL}
@@ -56,10 +57,10 @@ function DesktopAppCard() {
     >
       <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
         <Laptop className="size-4 text-primary" />
-        Get the desktop app
+        {nav.desktopApp}
         <ArrowUpRight className="ml-auto size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />
       </span>
-      <span className="mt-0.5 block text-callout text-muted-foreground">Import games, cut clips and share them.</span>
+      <span className="mt-0.5 block text-callout text-muted-foreground">{nav.desktopAppHint}</span>
     </a>
   );
 }

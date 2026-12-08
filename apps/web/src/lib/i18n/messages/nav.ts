@@ -29,6 +29,8 @@ const sv = {
   dark: "Mörkt",
   sendFeedback: "Skicka feedback…",
   signOut: "Logga ut",
+  desktopApp: "Hämta datorappen",
+  desktopAppHint: "Importera matcher, klipp och dela.",
 };
 
 export const NAV_COPY: Copy<typeof sv> = {
@@ -61,5 +63,7 @@ export const NAV_COPY: Copy<typeof sv> = {
     dark: "Dark",
     sendFeedback: "Send feedback…",
     signOut: "Sign out",
+    desktopApp: "Get the desktop app",
+    desktopAppHint: "Import games, cut clips and share them.",
   },
 };

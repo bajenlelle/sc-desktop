@@ -21,6 +21,9 @@ import { needsTeamStep, spacesWithoutChoice, teamRoleIn, teamSpaces } from "@sco
 import type { TeamRole } from "@scoutable/shared/types/league-team";
 import type { OrgMembership } from "@scoutable/shared/types/org";
 
+/** sessionStorage: how many steps this first run has, read by the claim step on /my-games. */
+export const FIRST_RUN_STEPS = "sc_first_run_steps";
+
 /** "Spelar du eller tränar du?": only for accounts that skipped the signup form's choice (Apple, Google). */
 function RoleStep({ step, steps, onChosen }: { step: number; steps: number; onChosen: (role: TeamRole) => void }) {
   const t = useCopy(ONBOARDING_COPY);
@@ -218,6 +221,16 @@ export function TeamStep() {
   const showRole = open && (atRole ?? needsRole);
   const steps = (needsRole || atRole !== null ? 1 : 0) + 1 + (org?.isPersonal && role === "player" ? 1 : 0);
   const teamStepNumber = needsRole || atRole !== null ? 2 : 1;
+
+  // "Vem är du?" on /my-games is the run's last step: tell it how many steps there were.
+  useEffect(() => {
+    if (!open) return;
+    try {
+      sessionStorage.setItem(FIRST_RUN_STEPS, String(steps));
+    } catch {
+      // Without storage the claim screen counts two steps.
+    }
+  }, [open, steps]);
 
   useEffect(() => {
     if (!open || !org || shownRef.current.has(org.orgId)) return;

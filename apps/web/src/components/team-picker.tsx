@@ -160,9 +160,8 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[16px] font-semibold text-foreground">{team.name}</span>
                     <span className="block truncate text-callout text-muted-foreground">
-                      {[team.clubName && team.clubName !== team.name ? team.clubName : null, league ? null : team.leagueName]
-                        .filter(Boolean)
-                        .join(" · ") || team.leagueName}
+                      {/* The league is in the section's header (or the chip); here only the club, when it differs. */}
+                      {section.kind === "club" ? team.leagueName : team.clubName && team.clubName !== team.name ? team.clubName : null}
                     </span>
                   </span>
                   <span

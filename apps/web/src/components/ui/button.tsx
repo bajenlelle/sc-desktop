@@ -34,7 +34,7 @@ const buttonVariants = cva(
         sm: "h-8 rounded-md gap-1.5 px-3 has-[>svg]:px-2.5 pointer-coarse:h-10 pointer-coarse:px-4",
         lg: "h-10 rounded-md px-6 has-[>svg]:px-4 pointer-coarse:h-12",
         // The one primary action of a focused flow: full width, a pill, iOS's 50 pt.
-        xl: "h-[50px] w-full rounded-full px-6 text-[16px] font-semibold has-[>svg]:px-5 [&_svg:not([class*='size-'])]:size-[18px]",
+        xl: "h-[50px] w-full rounded-full px-6 text-[16px] font-semibold has-[>svg]:px-5 [&_svg:not([class*='size-'])]:size-[18px] disabled:bg-fill-2 disabled:text-muted-foreground disabled:opacity-100 disabled:hover:bg-fill-2",
         icon: "size-9 pointer-coarse:size-11",
         "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3 pointer-coarse:size-9",
         "icon-sm": "size-8 pointer-coarse:size-10",

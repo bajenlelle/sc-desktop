@@ -41,9 +41,9 @@ const sv = {
   opponent: "Motståndare",
   gameMeta: "Hemma · 142 klipp",
   sampleClips: [
-    { clock: "Q1 08:42", label: "Trepoängare", who: "#7" },
-    { clock: "Q2 04:15", label: "Offensiv retur", who: "#12" },
-    { clock: "Q3 06:03", label: "Bollvinst", who: "#4" },
+    { clock: "P1 08:42", label: "Trepoängare", who: "#7" },
+    { clock: "P2 04:15", label: "Offensiv retur", who: "#12" },
+    { clock: "P3 06:03", label: "Bollvinst", who: "#4" },
   ],
   samplePlaylist: "Försvar mot pick and roll",
   clipsN: (n: number) => `${n} klipp`,

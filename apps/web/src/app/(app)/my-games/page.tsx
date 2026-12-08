@@ -6,6 +6,7 @@ import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { FocusedStep } from "@/components/ui/focused-step";
 import { ClaimPlayer } from "@/components/my-games/claim-player";
+import { FIRST_RUN_STEPS } from "@/components/team-step";
 import { MyGamesList } from "@/components/my-games/my-games-list";
 import { createClient } from "@/lib/supabase/client";
 import { usePlayerLang } from "@/lib/player-copy";
@@ -39,10 +40,16 @@ export default function MyGamesPage() {
 
   if (mine !== undefined && (mine === null || changing)) {
     const firstRun = mine === null;
+    let steps = 2;
+    try {
+      steps = Math.max(2, Number(sessionStorage.getItem(FIRST_RUN_STEPS)) || 2);
+    } catch {
+      // Storage blocked: two steps (team, then this).
+    }
     return (
       <FocusedStep
-        step={firstRun ? 2 : undefined}
-        steps={firstRun ? 2 : undefined}
+        step={firstRun ? steps : undefined}
+        steps={firstRun ? steps : undefined}
         onBack={firstRun ? undefined : () => setChanging(false)}
         backLabel={o.back}
         title={t.claimTitle}
