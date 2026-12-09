@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, View, useWindowDimensions } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { router, useIsFocused } from "expo-router";
-import { Drawer } from "expo-router/drawer";
+import { Tabs } from "expo-router/tabs";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { feedCounts } from "@scoutable/shared/lib/playlist-feed";
 import { useAuth } from "@/lib/auth-context";
 import { usePlaylists } from "@/lib/playlists-store";
@@ -11,31 +12,34 @@ import { syncAppBadge } from "@/lib/notifications";
 import { offerTeamStepOnce, useMyTeam } from "@/lib/my-team";
 import { trackEvent } from "@/lib/analytics";
 import { needsTeamStep, teamRoleIn } from "@scoutable/shared/lib/league-teams";
-import { useAppTheme, useThemeColors } from "@/lib/theme-context";
-import { Sidebar } from "@/components/shell/Sidebar";
+import { useThemeColors } from "@/lib/theme-context";
+import { useCopy } from "@/lib/i18n";
+import { NAV_COPY } from "@/lib/i18n/messages/nav";
+import { TabBar, type TabItem } from "@/components/shell/TabBar";
+import { TAB_BAR_ROW, TabBarSpace } from "@/components/shell/tab-bar-space";
 
 /**
- * The app's root destinations behind a sidebar, as Claude's app: the screen
- * fills the window, a menu button (or a swipe from the left edge) slides the
- * sidebar in beside it, and the screen slides along under a dimmed overlay.
- * The same on iOS and Android. The routes are the tab routes they always
- * were (playlists, highlights) and the scouting reports, each its own stack, so every path, deep link
- * and notification target is unchanged. The watch screen, /team and the
- * settings sheet (/profile) live OUTSIDE this group, so they cover the
- * sidebar too.
+ * The app's root destinations on a tab bar (since 2026-12-09; the sidebar
+ * before it): players get Playlists, Reports and Me, coaches Shared by me,
+ * Shared with me and Reports. With three destinations a tab bar is one tap
+ * and always in sight (Apple's HIG; Linear and Strava). The routes are the
+ * ones they always were (playlists, reports, highlights = Me), each its own
+ * stack, so every path, deep link and notification target is unchanged. The
+ * watch screen, /team and the settings sheet (/profile) live OUTSIDE this
+ * group, so they cover the bar.
  *
- * Whether My highlights shows is decided once, when the first profile has
- * settled, and then kept: a later reload (a staff club switch reloads the
- * profile) never changes the sidebar under the user's finger.
+ * Whether Me shows is decided once, when the first profile has settled, and
+ * then kept: a later reload (a staff club switch reloads the profile) never
+ * changes the bar under the user's finger.
  */
 export default function TabsLayout() {
-  const { isPlayerOnly, activeOrg, profile, profileLoading } = useAuth();
+  const { isPlayerOnly, activeOrg, activeOrgRole, profile, profileLoading } = useAuth();
   const { choices, loaded: teamsLoaded } = useMyTeam();
   const { feedItems, loading } = usePlaylists();
   const { reports, loading: reportsLoading } = useReports();
   const colors = useThemeColors();
-  const { resolvedMode } = useAppTheme();
-  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const t = useCopy(NAV_COPY);
 
   const [playerOnlyLatch, setPlayerOnlyLatch] = useState<boolean | null>(null);
   useEffect(() => {
@@ -77,22 +81,56 @@ export default function TabsLayout() {
     );
   }
 
+  const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
+  const reportsItem: TabItem = {
+    key: "reports",
+    label: t.reports,
+    icon: "basketball",
+    pathname: "/reports",
+    dot: unreadReports > 0,
+    accessibilityLabel: unreadReports > 0 ? t.newCount(t.reports, unreadReports) : t.reports,
+  };
+  const items: TabItem[] = isCoachOrAdmin
+    ? [
+        { key: "by-me", label: t.sharedByMe, icon: "send", pathname: "/playlists", view: "by-me" },
+        {
+          key: "with-me",
+          label: t.sharedWithMe,
+          icon: "inbox",
+          pathname: "/playlists",
+          view: "with-me",
+          dot: newCount > 0,
+          accessibilityLabel: newCount > 0 ? t.newCount(t.sharedWithMe, newCount) : t.sharedWithMe,
+        },
+        ...(reports.length > 0 ? [reportsItem] : []),
+      ]
+    : [
+        {
+          key: "playlists",
+          label: t.playlists,
+          icon: "playlists",
+          pathname: "/playlists",
+          dot: newCount > 0,
+          accessibilityLabel: newCount > 0 ? t.newCount(t.playlists, newCount) : t.playlists,
+        },
+        reportsItem,
+        ...(playerOnlyLatch ? [{ key: "me", label: t.me, icon: "person", pathname: "/highlights" } as TabItem] : []),
+      ];
+
   return (
-    <Drawer
-      drawerContent={(props) => <Sidebar {...props} playerOnly={playerOnlyLatch} />}
-      screenOptions={{
-        headerShown: false,
-        drawerType: "slide",
-        drawerStyle: { width: Math.min(Math.round(width * 0.82), 360), backgroundColor: colors.background },
-        overlayColor: resolvedMode === "dark" ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.25)",
-        overlayAccessibilityLabel: "Close menu",
-        swipeEdgeWidth: 40,
-        sceneStyle: { backgroundColor: colors.background },
-      }}
-    >
-      <Drawer.Screen name="playlists" />
-      <Drawer.Screen name="reports" />
-      <Drawer.Screen name="highlights" />
-    </Drawer>
+    <TabBarSpace.Provider value={TAB_BAR_ROW + Math.max(insets.bottom, 8)}>
+      <Tabs
+        tabBar={() => <TabBar items={items} />}
+        screenOptions={{
+          headerShown: false,
+          sceneStyle: { backgroundColor: colors.background },
+          animation: "fade",
+        }}
+      >
+        <Tabs.Screen name="playlists" />
+        <Tabs.Screen name="reports" />
+        <Tabs.Screen name="highlights" />
+      </Tabs>
+    </TabBarSpace.Provider>
   );
 }

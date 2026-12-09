@@ -40,7 +40,7 @@ export default function TeamPage() {
                   description={teamNames.length > 0 ? teamNames.join(" · ") : undefined}
                   trailing={role ?? undefined}
                 />,
-                // Switching clubs lives in the sidebar. No "Manage…": the web app
+                // Switching clubs lives on the Settings page. No "Manage…": the web app
                 // reaches the pricing page, and App Review rejected build 5 for
                 // exactly that path (3.1.1 / 3.1.3(c)). Clubs are managed from the
                 // desktop or web app.

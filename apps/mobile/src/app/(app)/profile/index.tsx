@@ -1,3 +1,4 @@
+import { useMemo, useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { router } from "expo-router";
 import Constants from "expo-constants";
@@ -18,6 +19,9 @@ import { AccountCard } from "@/components/settings/AccountCard";
 import { LicenseNotice } from "@/components/LicenseNotice";
 import { GroupHeader, GroupRow, GroupedList } from "@/components/ui/Group";
 import { Text } from "@/components/ui/Text";
+import { PopoverMenu } from "@/components/ui/PopoverMenu";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
 /**
  * Settings, the sheet's first page, as Claude's and iOS's own: who you are
@@ -29,7 +33,13 @@ import { Text } from "@/components/ui/Text";
  * anything that links out to the web.
  */
 export default function SettingsScreen() {
-  const { user, myOrgs, activeOrg, isPlayerOnly } = useAuth();
+  const { user, myOrgs, activeOrg, activeOrgId, isPlayerOnly, setActiveOrg, reloadProfile } = useAuth();
+  const t = useCopy(SETTINGS_COPY);
+  const [clubsOpen, setClubsOpen] = useState(false);
+  const clubAnchor = useRef<View>(null);
+  // Clubs only: a personal space is never selectable (see resolveActiveOrg). Moved here from the sidebar.
+  const clubOptions = useMemo(() => myOrgs.filter((o) => !o.isPersonal).map((o) => ({ value: o.orgId, label: o.orgName })), [myOrgs]);
+  const showClub = !isPlayerOnly && clubOptions.length > 1 && !!activeOrg;
   const { choices, loaded } = useMyTeam();
   const { clubTeams } = usePlaylists();
   const { devices } = useMyDevices();
@@ -60,10 +70,23 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      {showTeam || showDevices ? (
+      {showTeam || showDevices || showClub ? (
         <View>
           <GroupHeader title="Account" />
           <GroupedList large inset={50}>
+            {showClub && activeOrg ? (
+              <View ref={clubAnchor} collapsable={false}>
+                <GroupRow
+                  large
+                  icon="club"
+                  label={t.club}
+                  trailing={activeOrg.orgName}
+                  accessibilityLabel={t.clubSwitch(activeOrg.orgName)}
+                  chevron
+                  onPress={() => setClubsOpen(true)}
+                />
+              </View>
+            ) : null}
             {showTeam ? (
               <GroupRow
                 large
@@ -131,6 +154,29 @@ export default function SettingsScreen() {
       <Text variant="footnote" nums className="text-center text-muted-foreground">
         Scoutable {Constants.expoConfig?.version ?? ""}
       </Text>
+
+      <PopoverMenu
+        visible={clubsOpen}
+        onClose={() => setClubsOpen(false)}
+        anchorRef={clubAnchor}
+        accessibilityLabel={t.club}
+        groups={[
+          {
+            key: "clubs",
+            items: clubOptions.map((o) => ({
+              key: o.value,
+              label: o.label,
+              icon: "club" as const,
+              checked: o.value === activeOrgId,
+              onSelect: () => {
+                if (o.value === activeOrgId) return;
+                setActiveOrg(o.value);
+                void reloadProfile();
+              },
+            })),
+          },
+        ]}
+      />
     </Screen>
   );
 }

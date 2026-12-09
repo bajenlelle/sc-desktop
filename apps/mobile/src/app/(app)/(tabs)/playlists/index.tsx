@@ -40,7 +40,7 @@ type Option = { value: string; label: string };
 
 /**
  * The playlists destination. Players see what was shared with them (My
- * playlists). Coaches have two views of it, chosen in the sidebar and kept in
+ * playlists). Coaches have two views of it, chosen on the tab bar and kept in
  * the `view` param so the path stays /playlists: Shared by me (who watched
  * what they shared) and Shared with me (what other coaches shared with
  * them). Search sits at the bottom; pull to refresh reloads both. A player's
