@@ -28,7 +28,7 @@ export interface ResendWelcomeCopy {
  * page must not claim it has already gone out. `copy` replaces the English text (the players' screens pass
  * their own language).
  */
-export function ResendWelcome({ copy }: { copy?: ResendWelcomeCopy } = {}) {
+export function ResendWelcome({ copy, bare = false, buttonClassName }: { copy?: ResendWelcomeCopy; bare?: boolean; buttonClassName?: string } = {}) {
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
 
@@ -48,17 +48,17 @@ export function ResendWelcome({ copy }: { copy?: ResendWelcomeCopy } = {}) {
 
   return (
     <>
-      <p className="max-w-md text-sm text-muted-foreground">
+      {!bare && <p className="max-w-md text-sm text-muted-foreground">
         {copy ? copy.body : <>Scoutable runs on Mac and Windows. On your computer, go to{" "}
         <span className="select-all font-medium text-foreground">scoutable.se/download</span> and sign in with this
         account. We&apos;ll also email you the link.</>}
-      </p>
-      <Button className="mt-2" onClick={resend} disabled={pending}>
+      </p>}
+      <Button className={buttonClassName ?? "mt-2"} onClick={resend} disabled={pending}>
         {pending ? <Loader2 className="animate-spin" /> : <Mail />}
         {copy?.button ?? "Email me the link"}
       </Button>
       {result && (
-        <p role="status" className="text-callout text-muted-foreground">
+        <p role="status" className={bare ? "text-callout opacity-90" : "text-callout text-muted-foreground"}>
           {(copy?.results ?? RESULT_COPY)[result]}
         </p>
       )}
