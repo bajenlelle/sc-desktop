@@ -1070,11 +1070,6 @@ export function GameWatchView({
           </button>
         )}
       </>
-    ) : sync.mode.kind === "find" && !sync.mode.narrow && (sync.mode.origin === "jump" || sync.mode.origin === "check") ? (
-      // The play may be gone from the video (lost in a jump): another one is asked about instead.
-      <button type="button" className={quietLink} data-sync="not-in-video" title="Ask about another play instead" onClick={sync.actions.notInVideo}>
-        Not in the video
-      </button>
     ) : null;
   const syncControl = !footage || sync.parts.length === 0 || sync.active ? null : (
     <>

@@ -528,7 +528,7 @@ test("a jump in the video is found, warned about, and checked: the fix starts at
   const firstAsked = await page.locator('[data-sync="main"]').innerText();
   await bar(page).getByRole("button", { name: "It’s off" }).click();
   await expect(label(page)).toHaveText("After the jump");
-  await page.locator('[data-sync="not-in-video"]').click();
+  await page.locator('[data-sync="not-in-video"]:visible').click();
   await expect(label(page), "back to asking, about another basket").toHaveText(/^Jump · Q1 \d+:\d\d$/);
   await expect(page.locator('[data-sync="main"]')).not.toHaveText(firstAsked);
   expect((await tracked()).find((e) => e.event === "sync_check_answered" && e.properties?.answer === "not_in_video")?.properties).toMatchObject({ purpose: "jump" });

@@ -152,6 +152,14 @@ export function GameSyncBar({ sync, links }: { sync: GameSync; links?: ReactNode
   const words = syncWords(sync);
   if (mode.kind === "idle" || !words) return null;
 
+  // Only while scrubbing is it clear the play isn't in the video (lost in a jump): another one is asked about.
+  const notInVideo =
+    mode.kind === "find" && !mode.narrow && (mode.origin === "jump" || mode.origin === "check") ? (
+      <Button variant="ghost" size="sm" data-sync="not-in-video" title="Ask about another play instead" onClick={actions.notInVideo} disabled={busy}>
+        Not in the video
+      </Button>
+    ) : null;
+
   let buttons: ReactNode;
   if (mode.kind === "ask") {
     buttons = (
@@ -177,6 +185,8 @@ export function GameSyncBar({ sync, links }: { sync: GameSync; links?: ReactNode
   } else if (mode.kind === "find") {
     buttons = (
       <>
+        {/* Beside the answers where the line has room; under them, by the words, where it hasn't. */}
+        {notInVideo && <span className="hidden @min-[900px]/player:inline-flex">{notInVideo}</span>}
         <Button variant="outline" size="sm" onClick={actions.cancel} disabled={busy}>
           Cancel
         </Button>
@@ -281,6 +291,7 @@ export function GameSyncBar({ sync, links }: { sync: GameSync; links?: ReactNode
           </span>
         </p>
         {links && <span className="flex shrink-0 items-center gap-3">{links}</span>}
+        {notInVideo && <span className="-mt-2 shrink-0 @min-[900px]/player:hidden">{notInVideo}</span>}
         {/* Its words on the line of the links beside it. */}
         <span className="-mt-2 shrink-0 @min-[640px]/player:hidden">{done}</span>
       </div>
