@@ -37,7 +37,7 @@ import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
 import { recallGamePosition, recallGameView, rememberGamePosition, rememberGameView } from "@/lib/game-tabs";
-import { useHotkeys, useKeyScope } from "@/lib/key-scope";
+import { useHotkeys, useKeyScope, useSpaceToPlay } from "@/lib/key-scope";
 import { togglePlayerMuted } from "@/lib/player-sound";
 import { getGameTimelineTipSeen, setGameTimelineTipSeen } from "@/lib/prefs";
 import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
@@ -763,6 +763,11 @@ export function GameWatchView({
 
   // ---- Keys ---------------------------------------------------------------------
   useKeyScope("game", true);
+  // Space plays and pauses whatever has focus (a button such as the fixes menu would otherwise take it), except in a
+  // field, an open menu or a dialog (lib/key-scope.ts); the handler below never sees it.
+  useSpaceToPlay("game", () => {
+    if (footage) stageHandle.current?.togglePlay();
+  });
   useHotkeys("game", (e) => {
     // While a play is being checked or found, Return answers and Escape steps back out; the keys that would leave
     // the play (another play, a quarter, adding, labelling) rest, and the ones that move the footage work as ever.
