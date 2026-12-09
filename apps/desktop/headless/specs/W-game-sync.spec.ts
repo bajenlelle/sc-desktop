@@ -546,4 +546,21 @@ test("a jump in the video is found, warned about, and checked: the fix starts at
   await expect(bar(page), "no jump left: back to watching").toHaveCount(0);
   await expect(banner, "the jump is answered").toHaveCount(0);
   expect((await tracked()).find((e) => e.event === "sync_fix_applied")?.properties).toMatchObject({ scope: "jump", surface: "game_view" });
+
+  // The fixes menu, opened and closed with the pointer, keeps the focus: Space still plays and pauses, and never opens
+  // the menu (it once did, and a second Space removed the fix).
+  const paused = () => page.evaluate(() => document.querySelector("video")?.paused ?? true);
+  await page.evaluate(() => document.querySelector("video")?.pause());
+  await page.locator('[data-sync="fixes"]').click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page.locator('[data-sync="fixes"]'), "the menu's button keeps the focus").toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("menu"), "Space doesn't open the menu").toHaveCount(0);
+  await expect.poll(paused, { message: "Space plays" }).toBe(false);
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect.poll(paused, { message: "and pauses" }).toBe(true);
+  expect(((saved.at(-1)! as Sync & { cuts?: unknown[] }).cuts ?? []).length, "the fix is still there").toBe(1);
 });
