@@ -6,7 +6,8 @@
 //              recipients, with its plays, video_url = `cloud:<key>`. Matches
 //              are owner-only (RLS), so every coach gets a row of their own;
 //              the id is cloudMatchId(user, game), so a rerun updates in place.
-//              A coach's own sync, once set, is kept.
+//              A game without a sync is refused (no_sync); a coach's own
+//              sync, once set, is kept.
 //   upload_start / upload_parts / upload_complete / upload_abort (the bot, with the secret):
 //            a multipart upload of a copy into the private bucket through
 //            presigned part URLs, so the job never holds bucket credentials.
@@ -209,6 +210,11 @@ async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Pro
   if (!Array.isArray(events) || events.length === 0 || events.length > MAX_EVENTS) return err(400, "invalid_events");
   if (events.some((e) => !e || typeof e !== "object" || !Number.isInteger(e.event_id) || typeof e.type !== "string")) return err(400, "invalid_events");
   if (onlyUserId && !UUID_RE.test(onlyUserId)) return err(400, "invalid_user");
+  // A cloud game is in a coach's library only once it is synced: one they would have to sync by hand isn't ready.
+  const sync = match.sync_point as Record<string, unknown> | null | undefined;
+  if (!sync || typeof sync.syncVideoTime !== "number" || typeof sync.syncRealWorldTime !== "string" || !sync.syncRealWorldTime) {
+    return err(409, "no_sync");
+  }
 
   const { data: cfgRow } = await admin.from("app_config").select("value").eq("key", "cloud_games_pilot").maybeSingle();
   let config;

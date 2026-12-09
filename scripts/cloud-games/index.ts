@@ -3,9 +3,11 @@
  * replays to the private R2 bucket and put each game into the chosen coaches'
  * libraries, synced, as if they had imported it with the video on disk.
  *
- *   npm run cloud-games -- [--max 4] [--games slug,slug] [--only-user <uuid>] [--dry-run] [--keep-sync]
+ *   npm run cloud-games -- [--max 4] [--games slug,slug] [--only-user <uuid>] [--tipoff <s>] [--dry-run]
  *
- * Flags fall back to the env vars MAX_GAMES, GAMES, ONLY_USER, DRY_RUN. Required
+ * Flags fall back to the env vars MAX_GAMES, GAMES, ONLY_USER, TIPOFF, DRY_RUN.
+ * `--tipoff` is the tip-off in the replay, in seconds, for the one game named
+ * in `--games` when the detection can't read that broadcast. Required
  * env: SUPABASE_URL, SUPABASE_ANON_KEY, TIPOFF_BOT_EMAIL, TIPOFF_BOT_PASSWORD,
  * BASKETTV_USERNAME, BASKETTV_PASSWORD, CLOUD_GAMES_SECRET. The copy goes up
  * through part URLs the `cloud-games` function signs, so no bucket keys here.
@@ -73,6 +75,7 @@ const maxGames = Number(flag("max") ?? env("MAX_GAMES") ?? 4);
 const only = list(flag("games") ?? env("GAMES"));
 const onlyUser = flag("only-user") ?? env("ONLY_USER");
 const dryRun = has("dry-run") || env("DRY_RUN") === "true";
+const tipoffOverride = flag("tipoff") ?? env("TIPOFF");
 const workDir = env("WORK_DIR") ?? join(process.cwd(), ".cloud-games-work");
 
 function required(name: string): string {
@@ -363,6 +366,11 @@ async function main(): Promise<number> {
     return 1;
   }
   console.log(`cloud-games: ${config.channel} / ${config.group}, competition ${config.competitionId}, ${config.recipients.length} coach(es), max ${maxGames}${only.length ? ` games=${only.join(",")}` : ""}${onlyUser ? " (one coach)" : ""}${dryRun ? " DRY RUN" : ""}`);
+  const manualTipoff = tipoffOverride != null ? Number(tipoffOverride) : null;
+  if (manualTipoff != null && (!Number.isFinite(manualTipoff) || manualTipoff < 0 || only.length !== 1)) {
+    console.error("--tipoff takes the tip-off in seconds and exactly one game in --games");
+    return 1;
+  }
   if (!config.enabled && !dryRun) {
     console.log("switched off (app_config cloud_games_pilot.enabled)");
     summary([], dryRun, config.channel);
@@ -446,16 +454,25 @@ async function main(): Promise<number> {
       if (!p) throw new Error("probe_failed");
       log(`replay ${(bytesIn / 1e9).toFixed(2)} GB, ${p.durationS.toFixed(0)} s ${p.width}x${p.height}@${p.fps}`);
 
-      // The tip-off, as the nightly job finds it; also a shared hint for whoever links this file.
+      // The tip-off, as the nightly job finds it (or as given by hand); also a shared hint for whoever links this file.
       const fp = await fingerprint(input, p);
-      const result = await runTipoffDetection(p.durationS, detectDeps(supabase, input, p, log), { strategy: "crop" });
       let tipoffS: number | null = null;
-      if (result.outcome === "found") {
-        tipoffS = result.estimate.seconds;
-        out.confidence = result.estimate.confidence;
-        if (!dryRun) await saveVideoSyncHint(supabase, { fp, tipoffVideoTime: tipoffS, method: "auto", confidence: result.estimate.confidence }).catch((e) => log(`hint not saved (${safeError(e)})`));
+      if (manualTipoff != null) {
+        tipoffS = manualTipoff;
+        out.confidence = 1;
+        if (!dryRun) await saveVideoSyncHint(supabase, { fp, tipoffVideoTime: tipoffS, method: "confirmed", confidence: 1 }).catch((e) => log(`hint not saved (${safeError(e)})`));
+        log(`tip-off: given by hand at ${tipoffS} s`);
+      } else {
+        const result = await runTipoffDetection(p.durationS, detectDeps(supabase, input, p, log), { strategy: "crop" });
+        if (result.outcome === "found") {
+          tipoffS = result.estimate.seconds;
+          out.confidence = result.estimate.confidence;
+          if (!dryRun) await saveVideoSyncHint(supabase, { fp, tipoffVideoTime: tipoffS, method: "auto", confidence: result.estimate.confidence }).catch((e) => log(`hint not saved (${safeError(e)})`));
+        }
+        log(`tip-off: ${result.outcome}${tipoffS != null ? ` at ${tipoffS} s (confidence ${out.confidence})` : ""}`);
       }
-      log(`tip-off: ${result.outcome}${tipoffS != null ? ` at ${tipoffS} s (confidence ${out.confidence})` : ""}`);
+      // A game goes into libraries only synced: without a tip-off it is tried again, or given one by hand (--tipoff).
+      if (tipoffS == null) throw new Error("no_tipoff");
 
       const trim = planTrim(tipoffS, tipoffS != null ? await keyframesNear(input, tipoffS - 180) : []);
       out.trimStartS = trim.trimStartS;

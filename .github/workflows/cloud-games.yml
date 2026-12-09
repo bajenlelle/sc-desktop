@@ -25,6 +25,10 @@ on:
         description: "Write the game for this one coach (user id) only"
         type: string
         default: ""
+      tipoff:
+        description: "Tip-off in the replay, in seconds, for the one game in `games` the detection can't read"
+        type: string
+        default: ""
       dry_run:
         description: "Download, detect and copy, but upload and write nothing"
         type: boolean
@@ -70,5 +74,6 @@ jobs:
           MAX_GAMES: ${{ inputs.max_games || '4' }}
           GAMES: ${{ inputs.games }}
           ONLY_USER: ${{ inputs.only_user }}
+          TIPOFF: ${{ inputs.tipoff }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
         run: npm run cloud-games
