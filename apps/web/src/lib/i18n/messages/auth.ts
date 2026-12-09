@@ -34,7 +34,12 @@ const sv = {
   // Check inbox
   inboxTitle: "Kolla din inkorg",
   inboxBody: (email: string) => `Vi har skickat en länk till ${email}. Öppna den för att aktivera kontot.`,
-  inboxDownload: "När du har bekräftat mejlar vi också länken till datorappen.",
+  // What happens after the link, by who signed up: only self-signed accounts get the welcome email with the desktop app.
+  inboxNext: {
+    coach: "När du har bekräftat mejlar vi också länken till datorappen.",
+    player: "Sen väljer du dig själv i ligans spelarlista och ser din säsong.",
+    invite: "Länken tar dig sedan in i laget.",
+  },
   wrongEmail: "Fel adress?",
   startOver: "Börja om",
   alreadyConfirmed: "Redan bekräftat?",
@@ -99,7 +104,11 @@ const en: typeof sv = {
   },
   inboxTitle: "Check your inbox",
   inboxBody: (email) => `We sent a link to ${email}. Open it to activate your account.`,
-  inboxDownload: "Once you confirm, we'll also email you the link to the desktop app.",
+  inboxNext: {
+    coach: "Once you confirm, we'll also email you the link to the desktop app.",
+    player: "Then pick yourself from the league's player list and see your season.",
+    invite: "The link then takes you into the team.",
+  },
   wrongEmail: "Wrong address?",
   startOver: "Start over",
   alreadyConfirmed: "Already confirmed?",
