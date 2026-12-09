@@ -13,11 +13,18 @@ function splitName(name: string): [string, string] {
   return [words[0], words.slice(1).join(" ")];
 }
 
+/** Smoothstep from clear to 94 % in eleven stops: no visible line where the scrim reaches its colour. */
+const SCRIM = `linear-gradient(to bottom, ${Array.from({ length: 11 }, (_, i) => {
+  const t = i / 10;
+  const a = Math.round(t * t * (3 - 2 * t) * 94);
+  return `color-mix(in srgb, var(--team-deep) ${a}%, transparent) ${t * 100}%`;
+}).join(", ")})`;
+
 /**
  * The player as a card: a light, physical object in both themes. The league
  * photo is a cut-out on white, so `multiply` lets the card's ground and the
- * big shirt number behind show through; the team-coloured plate carries the
- * name. Enters once: the player rises, the number slides in. Under a pointer
+ * big shirt number behind show through; a long, eased scrim in the team colour
+ * (deepened a third toward black) carries the name. Enters once: the player rises, the number slides in. Under a pointer
  * (or a finger pressed on it) it tilts a few degrees and a sheen follows,
  * like Airbnb's passport card; at rest under reduced motion.
  */
@@ -85,7 +92,7 @@ export function PlayerCard({
         showPhotoFrame ? "aspect-[4/5]" : "aspect-[5/4]",
         className,
       )}
-      style={{ ["--team" as string]: colour.hex, ["--team-ink" as string]: colour.ink, rotateX, rotateY, transformStyle: "preserve-3d" }}
+      style={{ ["--team" as string]: colour.hex, ["--team-deep" as string]: `color-mix(in srgb, ${colour.hex} 68%, black)`, ["--team-ink" as string]: colour.ink, rotateX, rotateY, transformStyle: "preserve-3d" }}
     >
       {!reduced && (
         <motion.span
@@ -120,7 +127,7 @@ export function PlayerCard({
           animate={{ opacity: 1, y: 0 }}
           transition={springs.gentle}
           onError={() => setPhotoBroken(true)}
-          className="absolute bottom-[24%] left-1/2 z-[1] w-[94%] max-w-none -translate-x-1/2 mix-blend-multiply"
+          className="absolute bottom-0 left-1/2 z-[1] w-[94%] max-w-none -translate-x-1/2 mix-blend-multiply"
         />
       ) : (
         !number && (
@@ -137,18 +144,13 @@ export function PlayerCard({
       <div
         className={cn(
           "absolute inset-x-0 bottom-0 z-[2] flex flex-col justify-end px-5 pb-5 transition-colors duration-500",
-          showPhotoFrame ? "h-[34%]" : "h-[46%]",
+          showPhotoFrame ? "h-[52%]" : "h-[46%]",
         )}
-        style={{ background: "var(--team)", color: "var(--team-ink)" }}
+        // With a photo: a long, eased scrim in the team colour a third of the way to black over the lower half of the
+        // portrait (a straight fade showed a line where it reached full colour, and a solid plate took the card over).
+        // Without one: the same deepened colour as a plate.
+        style={{ background: showPhotoFrame ? SCRIM : "var(--team-deep)", color: "var(--team-ink)" }}
       >
-        {/* Fades the photo into the plate; without a photo the plate starts clean. */}
-        {showPhotoFrame && (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-x-0 -top-16 h-16 transition-colors duration-500"
-            style={{ background: "linear-gradient(to bottom, transparent, var(--team))" }}
-          />
-        )}
         <h2 className="relative font-[family-name:var(--font-display)] leading-[0.86] uppercase [font-stretch:68%]">
           {first && <span className="block text-[22px] font-medium tracking-[0.01em] opacity-85">{first}</span>}
           <span className="block text-[clamp(34px,11vw,48px)] font-extrabold tracking-[-0.01em] [overflow-wrap:anywhere]">{family}</span>
