@@ -33,6 +33,7 @@ export type AnalyticsEvent =
   | "team_unlisted" // surface, spaces
   // Players' "Your games" (web, a player with no club)
   | "player_claimed" // via (preselect | roster | search), changed
+  | "player_claim_skipped" // first run: "Who are you?" skipped (not in the list)
   | "my_games_viewed" // games, played, unknown
   | "my_game_opened" // status (played | dnp | unknown)
   | "story_card_opened" // kind (season | game)
