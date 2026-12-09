@@ -5,6 +5,8 @@
  * count) and the screen's one filled button, Play, Resume or Pause. It
  * scrolls away under the player; the bar's small title takes over.
  */
+import { copyOf } from "@/lib/i18n";
+import { WATCH_COPY } from "@/lib/i18n/messages/watch";
 import type { ReactNode } from "react";
 import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
@@ -13,7 +15,7 @@ import { useLargeText } from "@/lib/a11y";
 import { Icon } from "@/components/ui/Icon";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
-import { displayStyle } from "@/lib/fonts";
+import { titleStyle, displayStyle } from "@/lib/fonts";
 import { selectionHaptic } from "@/lib/haptics";
 import { pressScale } from "@/lib/motion";
 import { useAppTheme, useThemeColors } from "@/lib/theme-context";
@@ -28,7 +30,7 @@ export function washAlpha(mode: "light" | "dark"): number {
 
 export type HeaderAction = "play" | "resume" | "pause";
 
-const ACTION_LABEL: Record<HeaderAction, string> = { play: "Play", resume: "Resume", pause: "Pause" };
+const ACTION_LABEL: Record<HeaderAction, string> = { play: copyOf(WATCH_COPY).play, resume: copyOf(WATCH_COPY).resume, pause: copyOf(WATCH_COPY).pause };
 
 export function WatchHeader({
   color,
@@ -45,8 +47,8 @@ export function WatchHeader({
   top,
   children,
 }: {
-  /** The team's colour (hex) for the wash. */
-  color: string;
+  /** A colour (hex) washing down behind the header, or nothing (the watch screen). */
+  color?: string | null;
   sharerName?: string | null;
   sharerAvatarUrl?: string | null;
   /** The team it came through ("Basketettan Dam"). */
@@ -71,15 +73,18 @@ export function WatchHeader({
   const who = [sharerName, source].filter(Boolean).join(" · ");
   return (
     <View className="px-4 pb-3 pt-4">
-      <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 10 10" pointerEvents="none">
-        <Defs>
-          <LinearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={color} stopOpacity={washAlpha(resolvedMode)} />
-            <Stop offset="1" stopColor={color} stopOpacity={0} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="10" height="10" fill="url(#wash)" />
-      </Svg>
+      {/* A wash only where the caller asks for one (the team colour means "you" in the house look: the watch screen sits on the plain page). */}
+      {color ? (
+        <Svg style={StyleSheet.absoluteFill} preserveAspectRatio="none" viewBox="0 0 10 10" pointerEvents="none">
+          <Defs>
+            <LinearGradient id="wash" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={color} stopOpacity={washAlpha(resolvedMode)} />
+              <Stop offset="1" stopColor={color} stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="10" height="10" fill="url(#wash)" />
+        </Svg>
+      ) : null}
 
       {top ?? (who ? (
         <View className="flex-row items-center gap-2">
@@ -95,7 +100,7 @@ export function WatchHeader({
           accessibilityRole="header"
           numberOfLines={3}
           maxFontSizeMultiplier={1.3}
-          style={[displayStyle(800), { fontSize: 38, lineHeight: 38, paddingTop: 8, textTransform: "uppercase", color: colors.foreground }]}
+          style={[titleStyle(28), { paddingTop: 6, color: colors.foreground }]}
         >
           {title}
         </Text>
@@ -109,14 +114,13 @@ export function WatchHeader({
         {total > 0 ? (
           <View
             accessible
-            accessibilityLabel={`${watched} of ${total} watched`}
+            accessibilityLabel={copyOf(WATCH_COPY).watchedOf(watched, total)}
             className="min-w-0 shrink flex-row items-center gap-2.5"
           >
             <ProgressRing value={watched / total} />
             <Text numberOfLines={1} className="shrink">
-              <Text style={[displayStyle(800), { fontSize: 22, color: colors.foreground }]}>{watched}</Text>
-              <Text variant="footnote" nums className="text-muted-foreground">
-                {` / ${total} watched`}
+              <Text variant="subheadline" nums className="text-muted-foreground">
+                {copyOf(WATCH_COPY).watchedOf(watched, total)}
               </Text>
             </Text>
           </View>
