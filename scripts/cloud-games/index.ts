@@ -53,6 +53,8 @@ import {
   type VideoFingerprint,
 } from "@scoutable/shared/lib/video-fingerprint";
 import { saveVideoSyncHint } from "@scoutable/shared/lib/video-sync-hints-db";
+import { CUT_THRESHOLD, saveVideoCutScan } from "@scoutable/shared/lib/video-cut-scans-db";
+import { scanCuts } from "./cuts.ts";
 import { BaskettvError, downloadUrl, login, watch } from "../nightly-tipoff/baskettv-client.ts";
 import { grabGray9x8, grabJpeg, grabRange, jpegSize, probe, type Probe } from "../nightly-tipoff/ffmpeg.ts";
 
@@ -531,6 +533,15 @@ async function main(): Promise<number> {
         out.rows = rows.filter((r) => !r.error && !r.skipped).length;
         if (rows.some((r) => r.error)) throw new Error(`ingest: ${rows.filter((r) => r.error).map((r) => r.error).join(", ")}`);
         out.status = "ready";
+        // The game is in the libraries; its jumps follow (a failure here leaves it ready, the desktop searches then).
+        try {
+          const t = Date.now();
+          const cuts = await scanCuts(output, copy.durationS);
+          await saveVideoCutScan(supabase, await fingerprint(output, copy), cuts, CUT_THRESHOLD);
+          log(`cuts: ${cuts.length} shared (${Math.round((Date.now() - t) / 1000)} s)`);
+        } catch (e) {
+          log(`cut search not shared (${safeError(e)})`);
+        }
       }
     } catch (e) {
       if (e !== null) {

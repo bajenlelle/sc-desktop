@@ -5,7 +5,8 @@ import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
-import { isLocalPath } from "@/lib/stream";
+import { isLocalPath, resolveVideoInput } from "@/lib/stream";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { probeVideoDuration, probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { cxAt, toSegmentKeyframes, type CropKeyframe } from "@scoutable/shared/lib/crop-path";
@@ -329,9 +330,15 @@ async function buildRustSegments(
   vertical: boolean,
 ): Promise<RustSegment[]> {
   for (const seg of segments) {
-    if (isVideo(seg) && !isLocalPath(seg.videoPath))
+    if (isVideo(seg) && !isLocalPath(seg.videoPath) && !isCloudVideo(seg.videoPath))
       throw new Error("Export requires a local video file for every session.");
   }
+  // What ffmpeg reads for each video: the path, or a cloud game's signed URL.
+  const inputs = new Map<string, string>();
+  for (const seg of segments) {
+    if (isVideo(seg) && !inputs.has(seg.videoPath)) inputs.set(seg.videoPath, await resolveVideoInput(seg.videoPath));
+  }
+  const inputOf = (videoPath: string) => inputs.get(videoPath) ?? videoPath;
 
   const cards = new Map<ExportSegment, RustSegment>();
   for (const seg of segments) {
@@ -433,7 +440,7 @@ async function buildRustSegments(
         // expression sees t from the seek point, so rebase onto the clip.
         return {
           kind: 'clip',
-          video_path: seg.videoPath,
+          video_path: inputOf(seg.videoPath),
           start,
           end,
           crop_keyframes: toSegmentKeyframes(seg.cropKeyframes, start, end),
@@ -443,7 +450,7 @@ async function buildRustSegments(
           ...zooms,
         };
       }
-      return { kind: 'clip', video_path: seg.videoPath, start, end, ...overlays, ...pieces, ...level, ...zooms };
+      return { kind: 'clip', video_path: inputOf(seg.videoPath), start, end, ...overlays, ...pieces, ...level, ...zooms };
     })
     .filter((s): s is RustSegment => s !== null);
 

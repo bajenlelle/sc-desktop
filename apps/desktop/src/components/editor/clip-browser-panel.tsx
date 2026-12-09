@@ -35,7 +35,7 @@ import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { useFilterPresets } from "@/lib/use-filter-presets";
 import { useListWindow } from "@/lib/use-list-window";
 import { usePlayerFullscreen } from "@/lib/use-player-fullscreen";
-import { isLocalPath, streamFileSrc } from "@/lib/stream";
+import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
 import type { VideoFileStatus } from "@/lib/video-probe";
 import { cn } from "@/lib/utils";
 import { LIST_GROUP, listSelecting, PLAY_ROW_HEIGHT, PlayRowCells, playRowClass, RowLabelButton, RowPlaylistSlot } from "@/components/plays/play-row";
@@ -717,11 +717,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   indexByKeyRef.current = indexByKey;
 
   const videoMatchId = activeEventKey ? activeEventKey.split(":")[0] : gameIds[0] ?? null;
-  const localVideoUrl = useMemo(() => {
-    const match = videoMatchId ? matchLookup.get(videoMatchId) : null;
-    if (!match?.videoUrl) return null;
-    return isLocalPath(match.videoUrl) ? streamFileSrc(match.videoUrl) : match.videoUrl;
-  }, [videoMatchId, matchLookup]);
+  const localVideoUrl = useVideoSrc(videoMatchId ? matchLookup.get(videoMatchId)?.videoUrl : null);
   // Which game's footage the element currently holds: a click on another
   // game's event must wait for its file before seeking (see pendingSeekRef).
   const loadedMatchIdRef = useRef<string | null>(null);

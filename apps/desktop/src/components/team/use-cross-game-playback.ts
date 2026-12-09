@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { nextPlayable, previousPlayable, type TeamPlayRow } from "@scoutable/shared/lib/team-video";
 import type { PlayByPlayEvent, StoredMatch } from "@/types/match";
-import { isLocalPath, streamFileSrc } from "@/lib/stream";
+import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
 
 type PlayRow = Extract<TeamPlayRow, { kind: "play" }>;
 
@@ -55,11 +55,7 @@ export function useCrossGamePlayback({
 
   const current = useMemo(() => rowOf(currentKey), [rowOf, currentKey, rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const gameId = current?.game.gameId ?? null;
-  const src = useMemo(() => {
-    const url = gameId ? matches.get(gameId)?.videoUrl : null;
-    if (!url) return null;
-    return isLocalPath(url) ? streamFileSrc(url) : url;
-  }, [gameId, matches]);
+  const src = useVideoSrc(gameId ? matches.get(gameId)?.videoUrl : null);
   useEffect(() => {
     loadedRef.current = src ? gameId : null;
   }, [src, gameId]);

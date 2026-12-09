@@ -201,7 +201,12 @@ pub fn is_video_file(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+/// A local video file, or an https URL (a cloud game's signed copy, read by
+/// ffmpeg over the network for a short window, e.g. find_cuts).
 fn checked_video_path(path: &str) -> Result<String, String> {
+    if path.starts_with("https://") {
+        return Ok(path.to_string());
+    }
     let p = std::path::Path::new(path);
     if !is_video_file(p) {
         return Err("video: not a video file".into());
@@ -421,6 +426,15 @@ pub async fn grab_frames(app: tauri::AppHandle, req: FrameGrabRequest) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_video_path_takes_an_https_url_and_refuses_what_isnt_a_video() {
+        let url = "https://acct.eu.r2.cloudflarestorage.com/b/k/game.mp4?X-Amz-Signature=abc";
+        assert_eq!(checked_video_path(url).unwrap(), url);
+        assert!(checked_video_path("http://example.com/game.mp4").is_err());
+        assert!(checked_video_path("/tmp/not-a-video.txt").is_err());
+        assert!(checked_video_path("/tmp/scoutable-missing-file.mp4").is_err());
+    }
 
     const STDERR_50FPS: &str = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'x.mp4':\n  Duration: 02:35:01.21, start: 0.000000, bitrate: 4763 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 4631 kb/s, 50 fps, 50 tbr, 12800 tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 128 kb/s (default)\n";
     const STDERR_30FPS: &str = "  Duration: 01:58:32.46, start: 0.000000, bitrate: 504 kb/s\n  Stream #0:0[0x1](und): Video: h264 (Main) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 640x360 [SAR 1:1 DAR 16:9], 404 kb/s, 30 fps, 30 tbr, 15360 tbn (default)\n";

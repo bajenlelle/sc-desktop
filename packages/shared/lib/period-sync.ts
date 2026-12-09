@@ -49,6 +49,8 @@ export function normalizeSyncPoint(raw: SyncPoint): SyncPoint {
 
   if ("breaksCut" in raw && typeof raw.breaksCut !== "boolean") delete out.breaksCut;
 
+  if ("basket" in raw && !(raw.basket && Number.isInteger(raw.basket.eventId) && isSeconds(raw.basket.videoTime))) delete out.basket;
+
   if ("cuts" in raw) {
     const cuts = (Array.isArray(raw.cuts) ? raw.cuts : []).filter(
       (c): c is SyncCut =>
@@ -462,7 +464,11 @@ export function describePeriodSyncs(sync: SyncPoint, events: PeriodEvent[]): Per
 
 /** A period's own sync, placed on its anchor at `videoTime` in the video. Period 1 is the game's sync point. */
 export function setPeriodSync(sync: SyncPoint, period: number, videoTime: number, anchor: PeriodAnchor): SyncPoint {
-  if (period <= 1) return { ...sync, syncVideoTime: videoTime };
+  if (period <= 1) {
+    // The tip-off set itself is no longer worked out from a basket.
+    const { basket: _basket, ...rest } = sync;
+    return { ...rest, syncVideoTime: videoTime };
+  }
   return {
     ...sync,
     periods: {
@@ -502,7 +508,7 @@ export function shiftPeriod(sync: SyncPoint, events: PeriodEvent[], period: numb
 }
 
 function movePeriodSync(sync: SyncPoint, events: PeriodEvent[], period: number, deltaSeconds: number): SyncPoint {
-  if (period <= 1) return { ...sync, syncVideoTime: sync.syncVideoTime + deltaSeconds };
+  if (period <= 1) return { ...sync, syncVideoTime: sync.syncVideoTime + deltaSeconds, ...movedBasket(sync, deltaSeconds) };
   const own = sync.periods?.[String(period)];
   if (own) {
     return {
@@ -588,14 +594,33 @@ export function carrySyncOver(previous: SyncPoint | undefined, next: SyncPoint, 
 /**
  * The game's sync with the tip-off (Q1) at `videoTime`; every quarter that
  * has its own sync, the league marks and the cut answer stay as they are.
+ * `tipoffRealWorldTime` is the tip-off on the wall clock for a game whose
+ * sync has none yet (no sync at all, or one saved without it): without it no
+ * play can be placed. A tip-off set here is no longer a basket's (`basket`).
  */
-export function withTipoff(sync: SyncPoint | undefined, videoTime: number): SyncPoint {
-  return { ...sync, syncVideoTime: videoTime, syncRealWorldTime: sync?.syncRealWorldTime ?? "" };
+export function withTipoff(sync: SyncPoint | undefined, videoTime: number, tipoffRealWorldTime?: string | null): SyncPoint {
+  const { basket: _basket, ...rest } = sync ?? ({} as Partial<SyncPoint>);
+  return { ...rest, syncVideoTime: videoTime, syncRealWorldTime: sync?.syncRealWorldTime || tipoffRealWorldTime || "" };
+}
+
+/** The game's sync placed by a basket the coach set: the tip-off it gives, and the basket kept to show and adjust. */
+export function withBasket(
+  sync: SyncPoint | undefined,
+  tipoffVideoTime: number,
+  basket: NonNullable<SyncPoint["basket"]>,
+  tipoffRealWorldTime?: string | null,
+): SyncPoint {
+  return { ...withTipoff(sync, tipoffVideoTime, tipoffRealWorldTime), basket };
+}
+
+/** The basket the game was synced on, moved with the tip-off it gives. */
+function movedBasket(sync: SyncPoint, deltaSeconds: number): Pick<SyncPoint, "basket"> {
+  return sync.basket ? { basket: { ...sync.basket, videoTime: sync.basket.videoTime + deltaSeconds } } : {};
 }
 
 /** Moves every period of the game by `deltaSeconds`. */
 export function shiftWholeGame(sync: SyncPoint, deltaSeconds: number): SyncPoint {
-  const next: SyncPoint = { ...sync, syncVideoTime: sync.syncVideoTime + deltaSeconds };
+  const next: SyncPoint = { ...sync, syncVideoTime: sync.syncVideoTime + deltaSeconds, ...movedBasket(sync, deltaSeconds) };
   if (sync.periods) {
     next.periods = Object.fromEntries(
       Object.entries(sync.periods).map(([k, ps]) => [k, { ...ps, syncVideoTime: ps.syncVideoTime + deltaSeconds }]),

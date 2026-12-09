@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeVideoTime } from "../clip-timing";
 import {
   withTipoff,
+  withBasket,
   clearAllPeriodSyncs,
   clearPeriodSync,
   describePeriodSyncs,
@@ -230,6 +231,24 @@ describe("withTipoff", () => {
 
   it("starts a sync for a game without one, with no wall-clock time yet", () => {
     expect(withTipoff(undefined, 50)).toEqual({ syncVideoTime: 50, syncRealWorldTime: "" });
+  });
+
+  it("takes the tip-off's wall-clock time when the sync has none", () => {
+    expect(withTipoff(undefined, 50, "2026-12-06T15:01:49Z")).toEqual({ syncVideoTime: 50, syncRealWorldTime: "2026-12-06T15:01:49Z" });
+    expect(withTipoff({ syncVideoTime: 9, syncRealWorldTime: "" }, 50, "2026-12-06T15:01:49Z").syncRealWorldTime).toBe("2026-12-06T15:01:49Z");
+    expect(withTipoff(sync, 50, "2026-12-06T15:01:49Z").syncRealWorldTime).toBe(sync.syncRealWorldTime);
+  });
+
+  it("moves the basket with the whole game, and drops it when Q1 is set itself", () => {
+    const onBasket = withBasket(sync, 30, { eventId: 7, videoTime: 61.5 });
+    expect(shiftWholeGame(onBasket, 2).basket).toEqual({ eventId: 7, videoTime: 63.5 });
+    expect(setPeriodSync(onBasket, 1, 33, { kind: "period_start", label: "Tip-off", realWorldTime: sync.syncRealWorldTime } as never).basket).toBeUndefined();
+  });
+
+  it("forgets a basket when the tip-off is set itself, and keeps one set with withBasket", () => {
+    const onBasket = withBasket(sync, 30, { eventId: 7, videoTime: 61.5 });
+    expect(onBasket).toEqual({ ...sync, syncVideoTime: 30, basket: { eventId: 7, videoTime: 61.5 } });
+    expect(withTipoff(onBasket, 40)).toEqual({ ...sync, syncVideoTime: 40 });
   });
 });
 

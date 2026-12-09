@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { quietControl } from "@/components/ui/filter-button";
 import { trackEvent } from "@/lib/analytics";
 import { fadeVariants, useReducedMotionSafe } from "@/lib/motion";
-import { isLocalPath } from "@/lib/stream";
+import { isLocalPath, resolveVideoInput } from "@/lib/stream";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { cn } from "@/lib/utils";
 import { findCuts } from "@/lib/video-frames";
 import type { PlayByPlayEvent } from "@/types/match";
@@ -100,11 +101,12 @@ export function useFirstBasket({
   /** Where the game's footage starts, from a hard cut between the tip-off and the basket; null when the footage runs unbroken. */
   const footageStartFor = useCallback(
     async (tip: number, basketSeconds: number): Promise<number | null> => {
-      if (!videoPath || !isLocalPath(videoPath)) return null;
+      // A file on disk, or a cloud game's copy read through its signed URL (only the stretch up to the basket).
+      if (!videoPath || (!isLocalPath(videoPath) && !isCloudVideo(videoPath))) return null;
       const from = Math.max(0, tip);
       if (basketSeconds - from < 4) return null;
       try {
-        return footageStartFromCuts(await findCuts(videoPath, from, basketSeconds - from), tip, basketSeconds);
+        return footageStartFromCuts(await findCuts(await resolveVideoInput(videoPath), from, basketSeconds - from), tip, basketSeconds);
       } catch {
         // No cuts to read: the footage is taken to run unbroken, as it always was.
         return null;
@@ -143,6 +145,12 @@ export function useFirstBasket({
     open,
     close: () => {
       if (!basketFirst) setActive(false);
+    },
+    /** Opens on the basket the game was synced on (`sync_point.basket`), or the first when it isn't among them. */
+    openAt: (eventId: number) => {
+      const i = baskets.findIndex((b) => b.event.eventId === eventId);
+      setActive(true);
+      goTo(i >= 0 ? i : 0);
     },
     next: () => goTo(Math.min(baskets.length - 1, index + 1)),
     previous: () => goTo(Math.max(0, index - 1)),

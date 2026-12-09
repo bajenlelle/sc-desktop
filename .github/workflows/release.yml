@@ -162,6 +162,9 @@ jobs:
             # A long filter is read from a file (spill_long_filters): -/vf needs ffmpeg 7.1 or later.
             "$bin" -v error -f lavfi -i nullsrc=s=16x16:d=0.1 -/vf graph_check.txt -f null - \
               || { echo "ERROR: $bin can't read a filter from a file (-/vf)"; exit 1; }
+            # Cloud games are cut and exported straight from a signed https URL (lib/cloud-video.ts).
+            "$bin" -hide_banner -protocols 2>/dev/null | grep -Eq '^ +https$' \
+              || { echo "ERROR: $bin can't read https"; exit 1; }
           done
           rm graph_check.txt
 
@@ -188,6 +191,9 @@ jobs:
           & $bin -v error -f lavfi -i nullsrc=s=16x16:d=0.1 -/vf graph_check.txt -f null -
           if ($LASTEXITCODE -ne 0) { Write-Error "ffmpeg.exe can't read a filter from a file (-/vf)"; exit 1 }
           Remove-Item graph_check.txt
+          # Cloud games are cut and exported straight from a signed https URL (lib/cloud-video.ts).
+          $protocols = & $bin -hide_banner -protocols 2>$null | Out-String
+          if ($protocols -notmatch "(?m)^ +https\s*$") { Write-Error "ffmpeg.exe can't read https"; exit 1 }
 
       - name: Import Apple certificate
         if: matrix.platform == 'macos-15'

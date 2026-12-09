@@ -4,6 +4,7 @@ import { DeleteMatchDialog } from "@/components/delete-match-dialog";
 import type { VideoFileStatus } from "@/lib/video-probe";
 import type { StoredMatch } from "@/types/match";
 import { formatDate } from "@/lib/format-date";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 
 /**
  * One game in a grouped list: title on the first line, teams, date and clip
@@ -49,6 +50,14 @@ export function MatchRow({
             </span>
           )}
           {openInTab && <span className="shrink-0 rounded-full bg-fill-2 px-1.5 py-px text-caption text-muted-foreground">Open</span>}
+          {isCloudVideo(match.videoUrl) && (
+            <span
+              className="shrink-0 rounded-full bg-fill-2 px-1.5 py-px text-caption text-muted-foreground"
+              title="This game's video plays from the cloud, on any computer"
+            >
+              Cloud
+            </span>
+          )}
         </div>
         <div className="truncate text-subheadline nums text-muted-foreground">
           {match.homeTeam.name} – {match.awayTeam.name} · {date} · {match.eventCount ?? match.events.length} clips

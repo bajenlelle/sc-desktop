@@ -255,6 +255,13 @@ export interface SyncPoint {
    * footage starts with the recording.
    */
   footageStart?: number;
+  /**
+   * The basket the coach synced on when the tip-off isn't in the video
+   * ("Tip-off not in the video?"): its play and where it is in the video. The
+   * tip-off above is worked out from it; this is what the game page shows
+   * and adjusts. Absent: the tip-off was set itself.
+   */
+  basket?: { eventId: number; videoTime: number };
 }
 
 export interface PlaylistClipItem {

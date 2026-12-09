@@ -241,11 +241,15 @@ export function PlayerStage({
   // go silently dark; the only report was an unhandled play() rejection.
   React.useEffect(() => {
     let bufferTimer: number | null = null;
+    // HAVE_FUTURE_DATA: enough to play on. Over the network WebKit also says
+    // `stalled` while the buffer is full and playback runs (a cloud game's
+    // signed URL), so the spinner shows only while data is really missing.
+    const starved = () => video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA;
     const armBuffering = () => {
       if (bufferTimer !== null) return;
       bufferTimer = window.setTimeout(() => {
         bufferTimer = null;
-        setBuffering(true);
+        if (starved() || video.seeking) setBuffering(true);
       }, 250);
     };
     const clearBuffering = () => {
@@ -266,6 +270,13 @@ export function PlayerStage({
         },
       });
     }
+    const onStalled = () => {
+      if (starved()) armBuffering();
+    };
+    // Playback moving on with data in hand ends a wait no `playing` event closes.
+    const onProgressing = () => {
+      if (!starved() && !video.seeking) clearBuffering();
+    };
     const onPlay = () => setPaused(false);
     const onPause = () => setPaused(true);
     const onEnded = () => setPaused(true);
@@ -286,7 +297,8 @@ export function PlayerStage({
     video.addEventListener("pause", onPause);
     video.addEventListener("ended", onEnded);
     video.addEventListener("waiting", armBuffering);
-    video.addEventListener("stalled", armBuffering);
+    video.addEventListener("stalled", onStalled);
+    video.addEventListener("timeupdate", onProgressing);
     video.addEventListener("seeking", armBuffering);
     video.addEventListener("playing", clearBuffering);
     video.addEventListener("canplay", clearBuffering);
@@ -302,7 +314,8 @@ export function PlayerStage({
       video.removeEventListener("pause", onPause);
       video.removeEventListener("ended", onEnded);
       video.removeEventListener("waiting", armBuffering);
-      video.removeEventListener("stalled", armBuffering);
+      video.removeEventListener("stalled", onStalled);
+      video.removeEventListener("timeupdate", onProgressing);
       video.removeEventListener("seeking", armBuffering);
       video.removeEventListener("playing", clearBuffering);
       video.removeEventListener("canplay", clearBuffering);

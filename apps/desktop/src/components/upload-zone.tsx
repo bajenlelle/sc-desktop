@@ -488,6 +488,8 @@ export function UploadZone({
   });
   // Where the game's footage starts in a recording that jumps into it (lib/sync-anchor.ts); found when the first basket is set.
   const [footageStart, setFootageStart] = useState<number | null>(null);
+  /** The basket the tip-off was worked out from, when it was set on one; saved with the sync. */
+  const [syncBasket, setSyncBasket] = useState<{ eventId: number; videoTime: number } | null>(null);
   const firstBasket = useFirstBasket({
     events: playByPlayEvents,
     tipoffRealWorldTime,
@@ -743,6 +745,7 @@ export function UploadZone({
     if (next === videoPath) return;
     setVideoPath(next);
     setSyncSeconds(null);
+    setSyncBasket(null);
   }
 
   async function handlePickVideo() {
@@ -826,6 +829,7 @@ export function UploadZone({
       breaksCutChoice,
       periodSyncs,
       footageStart,
+      basket: syncBasket,
       existing: existingMatch,
     });
     const syncPoint = storedMatch.syncPoint;
@@ -1410,12 +1414,15 @@ export function UploadZone({
                     if (!firstBasket.active) {
                       // The tip-off is in the footage: the game's footage starts with the recording.
                       setFootageStart(null);
+                      setSyncBasket(null);
                       return confirmQ1(secs);
                     }
+                    const eventId = firstBasket.basket?.event.eventId;
                     void firstBasket.set(secs).then((r) => {
                       if (!r) return;
                       confirmQ1(r.tip);
                       setFootageStart(r.footageStart);
+                      setSyncBasket(eventId != null ? { eventId, videoTime: secs } : null);
                     });
                   }}
                   // Q1: whichever came last, a quarter step back to the tip-off or the suggestion's "Use".

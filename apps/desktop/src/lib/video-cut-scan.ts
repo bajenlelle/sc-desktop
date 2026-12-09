@@ -1,5 +1,6 @@
 /**
- * The hard cuts in a game's local recording, found in the background
+ * The hard cuts in a game's recording (a local file, or a cloud game's copy
+ * read through its signed URL), found in the background
  * (docs/game-view.md, "Jumps in the video"). After an import, when a game
  * opens in the game view, and when the app starts with a search left
  * unfinished, a recording is looked up by its fingerprint among the scans
@@ -16,7 +17,8 @@ import type { VideoFingerprint } from "@scoutable/shared/lib/video-fingerprint";
 import { isolatedCuts } from "@scoutable/shared/lib/video-jumps";
 import { trackEvent } from "@/lib/analytics";
 import { Sentry } from "@/lib/sentry";
-import { isLocalPath } from "@/lib/stream";
+import { isLocalPath, resolveVideoInput } from "@/lib/stream";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { createClient } from "@/lib/supabase/client";
 import { computeVideoFingerprint } from "@/lib/video-fingerprint";
 import { findCuts } from "@/lib/video-frames";
@@ -94,7 +96,8 @@ async function share(fp: VideoFingerprint, progress: Progress) {
 async function scan(path: string) {
   set(path, { kind: "scanning" });
   setPending(path, true);
-  const { fingerprint: fp, probe } = await computeVideoFingerprint(path);
+  // A cloud game's copy is read through its signed URL (signed again when it runs low); a file as it is.
+  const { fingerprint: fp, probe } = await computeVideoFingerprint(await resolveVideoInput(path));
   const duration = probe.durationMs / 1000;
   const saved = readJson<Progress>(progressKey(fp.key));
 
@@ -122,7 +125,7 @@ async function scan(path: string) {
   const startedAt = performance.now();
   while (progress.doneTo < duration) {
     const span = Math.min(CHUNK_S, duration - progress.doneTo);
-    const cuts = await findCuts(path, progress.doneTo, span);
+    const cuts = await findCuts(await resolveVideoInput(path), progress.doneTo, span);
     progress.cuts = merged([...progress.cuts, ...cuts]);
     progress.doneTo = Math.min(duration, progress.doneTo + span);
     writeJson(progressKey(fp.key), progress);
@@ -167,7 +170,7 @@ function headlessCuts(): ((path: string) => Promise<number[] | null>) | null {
   return (window as unknown as { __headlessCutsFn?: (path: string) => Promise<number[] | null> }).__headlessCutsFn ?? null;
 }
 
-/** Starts finding a recording's cuts, unless it is known or on its way. Only for a file on this computer. */
+/** Starts finding a recording's cuts, unless it is known or on its way. For a file on this computer or a cloud game's copy. */
 export function scanVideoCuts(path: string | null | undefined) {
   if (!path) return;
   const given = headlessCuts();
@@ -177,7 +180,7 @@ export function scanVideoCuts(path: string | null | undefined) {
     void given(path).then((cuts) => set(path, cuts ? { kind: "done", cuts } : { kind: "failed" }));
     return;
   }
-  if (!isLocalPath(path)) return;
+  if (!isLocalPath(path) && !isCloudVideo(path)) return;
   const state = states.get(path);
   if (state && state.kind !== "failed") return;
   if (queue.includes(path)) return;
