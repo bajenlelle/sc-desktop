@@ -40,6 +40,13 @@ const NO_TEAM_TINT = TINT_PALETTE[7];
 
 /** One lookup per account, club, team and name per session; every screen that asks shares it. */
 const lookups = new Map<string, Promise<MyLeaguePlayer | null>>();
+const listeners = new Set<() => void>();
+
+/** After the player says who they are (the Me tab's claim): every screen looks again. */
+export function forgetMyLeaguePlayer() {
+  lookups.clear();
+  for (const l of listeners) l();
+}
 
 export function useMyLeaguePlayer(): MyLeaguePlayerState {
   const { user, profile, activeOrgId, activeOrgIsPersonal } = useAuth();
@@ -51,6 +58,14 @@ export function useMyLeaguePlayer(): MyLeaguePlayerState {
   const fullName = profile?.fullName ?? null;
   const key = `${user?.id ?? ""}|${clubId}|${team?.id ?? ""}|${fullName ?? ""}`;
   const [state, setState] = useState<{ key: string; player: MyLeaguePlayer | null } | null>(null);
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => {
+    const bump = () => setGeneration((g) => g + 1);
+    listeners.add(bump);
+    return () => {
+      listeners.delete(bump);
+    };
+  }, []);
 
   useEffect(() => {
     if (!teamsLoaded || !user) return;
@@ -83,9 +98,9 @@ export function useMyLeaguePlayer(): MyLeaguePlayerState {
     return () => {
       cancelled = true;
     };
-    // `key` covers the user, club, team and name.
+    // `key` covers the user, club, team and name; `generation` a claim made since.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, teamsLoaded]);
+  }, [key, teamsLoaded, generation]);
 
   const settled = state?.key === key;
   return { loaded: settled, player: settled ? state.player : null, tint: team ? teamTint(team.name) : NO_TEAM_TINT };
