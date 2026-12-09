@@ -22,6 +22,7 @@ import {
   describePeriodSyncs,
   setPeriodSync,
   videoLooksCut,
+  withBasket,
   withTipoff,
 } from "@scoutable/shared/lib/period-sync";
 import { isSuggestionPending, offeredSeconds, TipoffSuggestionStrip } from "@/components/tipoff-suggestion-strip";
@@ -424,7 +425,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
 
   async function saveSyncPoint(secs: number) {
     if (!storedMatch) return false;
-    return saveSync(withTipoff(storedMatch.syncPoint, secs));
+    return saveSync(withTipoff(storedMatch.syncPoint, secs, q1Start));
   }
 
   if (notFound || !storedMatch) {
@@ -467,6 +468,8 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
       })()
     : null;
   const tipoffSet = !!storedMatch.syncPoint;
+  /** The basket the game was synced on, when the tip-off wasn't in the video. */
+  const syncedBasket = storedMatch.syncPoint?.basket ?? null;
   const showPicker = canPick && (!tipoffSet || adjustingTipoff);
   const manualSecs = parseMMSS(syncInput);
 
@@ -728,12 +731,25 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
                 <GroupedList>
                   <div className="flex min-h-11 items-center gap-3 px-4 py-2">
                     <span className="flex-1 text-sm">
-                      Tip-off at <span className="font-medium nums">{formatMSSd(storedMatch.syncPoint!.syncVideoTime)}</span>
+                      {syncedBasket ? (
+                        <>
+                          Basket at <span className="font-medium nums">{formatMSSd(syncedBasket.videoTime)}</span>
+                        </>
+                      ) : (
+                        <>
+                          Tip-off at <span className="font-medium nums">{formatMSSd(storedMatch.syncPoint!.syncVideoTime)}</span>
+                        </>
+                      )}
                     </span>
                     <Button
                       size="xs"
                       variant="outline"
-                      onClick={() => (adjustingTipoff ? closePicker() : openPeriod(1))}
+                      onClick={() => {
+                        if (adjustingTipoff) return closePicker();
+                        openPeriod(1);
+                        // Synced on a basket: adjust the basket, where it was set.
+                        if (syncedBasket) firstBasket.openAt(syncedBasket.eventId);
+                      }}
                     >
                       {adjustingTipoff ? "Done" : "Adjust…"}
                     </Button>
@@ -802,9 +818,11 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
                           }
                           if (firstBasket.active) {
                             // The basket places the tip-off, and a jump into the game before it is where the footage starts.
+                            const eventId = firstBasket.basket?.event.eventId;
                             const r = await firstBasket.set(secs);
-                            if (!r) return;
-                            const next = withTipoff(storedMatch.syncPoint, r.tip);
+                            if (!r || eventId == null) return;
+                            // The basket is kept beside the tip-off it gives: the page shows and adjusts the basket.
+                            const next = withBasket(storedMatch.syncPoint, r.tip, { eventId, videoTime: secs }, q1Start);
                             if (r.footageStart !== null) next.footageStart = r.footageStart;
                             else delete next.footageStart;
                             if (await saveSync(next)) {

@@ -146,6 +146,12 @@ export function useFirstBasket({
     close: () => {
       if (!basketFirst) setActive(false);
     },
+    /** Opens on the basket the game was synced on (`sync_point.basket`), or the first when it isn't among them. */
+    openAt: (eventId: number) => {
+      const i = baskets.findIndex((b) => b.event.eventId === eventId);
+      setActive(true);
+      goTo(i >= 0 ? i : 0);
+    },
     next: () => goTo(Math.min(baskets.length - 1, index + 1)),
     previous: () => goTo(Math.max(0, index - 1)),
     copy: BASKET_COPY,

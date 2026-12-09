@@ -100,6 +100,8 @@ export interface ImportInput {
   periodSyncs: Record<string, PeriodSync>;
   /** Where the game's footage begins, when the recording jumps into the game after something else (lib/sync-anchor.ts). */
   footageStart?: number | null;
+  /** The basket the tip-off was worked out from, when it isn't in the video ("Tip-off not in the video?"). */
+  basket?: { eventId: number; videoTime: number } | null;
   /** The earlier import of this game, when it is one. */
   existing: { syncPoint?: SyncPoint; videoUrl?: string } | null;
 }
@@ -124,6 +126,7 @@ export function importedMatch(input: ImportInput): StoredMatch {
           ? { breaksCut: false }
           : {}),
       ...(input.footageStart != null && input.footageStart > 0 ? { footageStart: input.footageStart } : {}),
+      ...(input.basket ? { basket: input.basket } : {}),
     };
     syncPoint = carrySyncOver(input.existing?.syncPoint, syncPoint, !!input.videoUrl && input.existing?.videoUrl === input.videoUrl);
   }
