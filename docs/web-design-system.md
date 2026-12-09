@@ -4,8 +4,9 @@ How the web app looks and behaves since the December 2026 redesign (three rounds
 `feat/player-games`, researched against Strava, Airbnb, Notion, Linear, Instagram Stories,
 Spotify's queue and the NBA app). It supersedes the colour and selection rules in
 [web-design-audit.md](web-design-audit.md); the shell, type scale and motion from that audit
-still hold. Use this for every new screen and feature on the web. The desktop and mobile apps
-have their own audits and may adopt it later.
+still hold. Use this for every new screen and feature on the web and, since 2026-12-09, in the
+mobile app (section 9 says what differs there). The desktop has its own audit and has taken the
+ink controls.
 
 The `apple-design` skill still applies (springs, response on press, reduced motion). This
 document adds the house look on top of it.
@@ -142,3 +143,49 @@ numbers, as one plain sentence ("Senaste 5 matcherna: 13,2 poäng i snitt…").
 
 - Before-and-after storyboards of the three rounds are kept outside the repository (they show real players and clubs).
 - Research notes behind the rules are summarised in section 1; the sources were Linear's "How we redesigned the Linear UI" and 2026 refresh, Notion's page design update, Airbnb's 2025 app and Cereal, Strava's profile, Sticker Stats and Year in Sport, Instagram Stories, Spotify's queue, YouTube Up Next, Hudl and Veo player playlists.
+
+## 9. The mobile app
+
+Since 2026-12-09 (`design/mobile-ink`) the phone follows sections 1–7, adapted to native idioms.
+The research behind the differences: Apple's HIG on tab bars, materials and haptics, WWDC25's
+"Get to know the new design system", Linear's "A Linear spin on Liquid Glass", Google's Material 3
+Expressive research, Strava, Spotify Wrapped, Instagram Stories and Sofascore.
+
+- **Palette:** the base themes in `packages/shared/lib/themes.ts` (`THEME_TOKENS` scoutable-dark and
+  scoutable-light) carry the web's values; `theme-derived.ts` gives the dark base its popover.
+- **Navigation:** a frosted tab bar of the app's own (`components/shell/TabBar.tsx`), the same on iOS
+  and Android, the way Linear did it for iOS 26:
+  - blur with a hairline and a soft shadow, no refraction, solid under Reduce Transparency and on Android;
+  - monochrome, the current tab in the text colour with a heavier stroke;
+  - players: Spellistor · Rapporter · Jag; coaches: Delat av mig · Delat med mig · Rapporter;
+  - a dot, not a count, for new items. The root bars lead with your face (`AccountButton`), which
+    opens Settings; the club switcher lives on the Settings page.
+  - Screens pad for the bar with `useTabBarSpace`.
+- **Glass only for chrome:** bars, the search capsule, the player's controls. Never on content cards.
+  Upright, the player's controls are one row on a shade, not a panel over the footage.
+- **Type:** Inter for text (`titleStyle(size)` = the web's `type-title`), Barlow Condensed
+  (`displayStyle`) for the one hero.
+- **Pictures:**
+  - `components/media/ClipFrame.tsx`: a real frame, grabbed from the clip file by expo-video
+    (`lib/clip-frames.ts`: after `readyToPlay`, two at a time, 12 s timeout, kept for the session);
+  - `components/media/PlayFace.tsx`: league portraits;
+  - `TeamCrest`, and `findClubCrest` for a club by name.
+- **Haptics only for meaning:**
+  - a selection tick on a tab or chip change and a swipe that lands;
+  - success when a claim saves or a playlist is finished.
+- **Copy:** `lib/i18n.ts` (`useCopy`, `copyOf`), Swedish unless the phone's first language is English;
+  copy per area in `lib/i18n/messages/`. Dates and decimals by hand in `lib/format-lang.ts` (Intl's
+  data differs between iOS and Android). Shared with the web: `player-copy.ts`, `event-labels.ts`,
+  `game-log-lines.ts` in `packages/shared/lib`.
+- **The players' own page:** Me (`app/(app)/(tabs)/highlights/index.tsx`, route kept) is the web's
+  /my-games:
+  - claim yourself from the roster or the catalogue (`my_players`);
+  - the card, the season, highs, form and the game log.
+  - The reason to get the desktop app is a real highlight loop and an instruction, never a link
+    or a button (App Store 3.1.3).
+- **RN gotchas:**
+  - Reanimated views ignore `className`;
+  - `aspectRatio` on a `Pressable` collapses it, so give it a width and a height;
+  - `mixBlendMode` isn't applied to expo-image (the card draws its number over the portrait at low
+    opacity instead);
+  - a JSX comment can't open a ternary branch.
