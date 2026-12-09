@@ -47,7 +47,6 @@ import { trackEvent } from "@/lib/analytics";
 import { useCopy, useLang } from "@/lib/i18n";
 import { ME_COPY } from "@/lib/i18n/messages/me";
 import { useMyPlayerGames } from "@/lib/use-my-player-games";
-import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
 import { successHaptic } from "@/lib/haptics";
 import { timing } from "@/lib/motion";
 import { titleStyle } from "@/lib/fonts";
@@ -68,6 +67,9 @@ const REEL_URL = "https://scoutable.se/videos/highlights-pedro.mp4";
 const REEL_POSTER_URL = "https://scoutable.se/posters/highlights-pedro.jpg";
 
 // Reanimated views ignore className, so their gaps go in style.
+/** The web's neutral when no jersey colour is read (use-team-colour.ts NEUTRAL). */
+const JERSEY_NEUTRAL = "#1f2328";
+
 const sectionIn = FadeIn.duration(timing.fadeIn * 2).reduceMotion(ReduceMotion.System);
 const SEARCH_LIMIT = 24;
 
@@ -86,7 +88,12 @@ export default function MeScreen() {
   const t = PLAYER_COPY[useLang()];
   const m = useCopy(ME_COPY);
   const { phase, claim, retry } = useMyPlayerGames();
-  const { tint } = useMyLeaguePlayer();
+  // The web's rule (use-team-colour.ts): the jersey's colour read from the photo, else a neutral near-black, never a
+  // colour guessed from the team's name. The phone can't read the photo's pixels yet, so it is the neutral for now;
+  // what marks "yours" on the page (highs, record, form) is the text colour.
+  const colors = useThemeColors();
+  const tint = JERSEY_NEUTRAL;
+  const accent = colors.foreground;
   const [chosen, setChosen] = useState<RosterPlayer | null>(null);
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState<{
@@ -241,7 +248,7 @@ export default function MeScreen() {
       );
     }
 
-    return <Season phase={phase} retry={retry} tint={tint} />;
+    return <Season phase={phase} retry={retry} tint={tint} accent={accent} />;
   }
 }
 
@@ -249,10 +256,13 @@ function Season({
   phase,
   retry,
   tint,
+  accent,
 }: {
   phase: Extract<ReturnType<typeof useMyPlayerGames>["phase"], { kind: "ready" }>;
   retry: () => void;
   tint: string;
+  /** What marks "yours" on the page: highs, the record, winning form bars. */
+  accent: string;
 }) {
   const lang = useLang();
   const t = PLAYER_COPY[lang];
@@ -323,11 +333,11 @@ function Season({
               t={t}
             />
           ) : null}
-          {highs.length > 0 ? <SeasonHighs highs={highs} tint={tint} t={t} onPick={setOpen} /> : null}
+          {highs.length > 0 ? <SeasonHighs highs={highs} tint={accent} t={t} onPick={setOpen} /> : null}
           {games.some((g) => g.status === "played") ? (
             <FormBars
               bars={formBars(games)}
-              tint={tint}
+              tint={accent}
               t={t}
               sentence={form ? t.formSentence(form.games, oneDecimal(form.ppg, lang), form.diff, oneDecimal(Math.abs(form.diff), lang)) : null}
               onPick={(id) => setOpen(games.find((g) => g.team.game.uuid === id) ?? null)}
@@ -340,7 +350,7 @@ function Season({
                 {t.noGames}
               </Text>
             ) : (
-              <GameLog games={games} record={pointsRecord(games)} tint={tint} t={t} onOpen={setOpen} />
+              <GameLog games={games} record={pointsRecord(games)} tint={accent} t={t} onOpen={setOpen} />
             )}
           </View>
         </Animated.View>
