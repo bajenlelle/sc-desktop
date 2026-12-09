@@ -160,7 +160,8 @@ import {
   DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { isLocalPath, streamFileSrc } from "@/lib/stream";
+import { isLocalPath, resolveVideoSrc, streamFileSrc } from "@/lib/stream";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { exportPlaylist, notifyExportSuccess, type ExportSegment } from "@/lib/export";
 import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import { ProgressBar } from "@/components/ui/progress-bar";
@@ -1603,7 +1604,20 @@ export function PlaylistsPage() {
     const m = matchLookupRef.current.get(activeMatchId);
     if (!m?.videoUrl) { setLocalVideoUrl(null); return; }
     const url = m.videoUrl;
-    setLocalVideoUrl(isLocalPath(url) ? streamFileSrc(url) : url);
+    if (!isCloudVideo(url)) {
+      setLocalVideoUrl(isLocalPath(url) ? streamFileSrc(url) : url);
+      return;
+    }
+    // A cloud game plays from a signed URL: nothing shows until it is signed.
+    setLocalVideoUrl(null);
+    let live = true;
+    resolveVideoSrc(url).then(
+      (src) => live && setLocalVideoUrl(src),
+      (e) => console.warn("[cloud-video]", e),
+    );
+    return () => {
+      live = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeMatchId]);
 
@@ -5817,7 +5831,7 @@ export function PlaylistsPage() {
       const m = matchLookup.get(mId);
       if (m?.isDemo)
         return "The sample game can't be exported — import your own game to export";
-      if (!m?.videoUrl || !isLocalPath(m.videoUrl))
+      if (!m?.videoUrl || (!isLocalPath(m.videoUrl) && !isCloudVideo(m.videoUrl)))
         return "All games need a local video file for export";
       if (videoStatusByMatch.get(mId) === "missing" || videoStatusByMatch.get(mId) === "unreadable")
         return "A game's video file can't be found — open the game to locate it";

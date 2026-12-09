@@ -13,7 +13,8 @@ import { Sentry } from "@/lib/sentry";
 import { Wordmark } from "@/components/logo";
 
 interface VideoPlayerProps {
-  src: string;
+  /** Null while there is nothing to load yet (a cloud game's URL being signed): the box stays black, no failure. */
+  src: string | null;
   videoRef: RefObject<HTMLVideoElement | null>;
   /** The source can't be shown (null again once a new source starts loading). */
   onLoadFailure?: (failure: MediaFailure | null) => void;
@@ -60,8 +61,8 @@ export function VideoPlayer({ src, videoRef, onLoadFailure }: VideoPlayerProps) 
         tags: {
           kind,
           media_error_code: String(video?.error?.code ?? 0),
-          ext: src.match(/\.([a-z0-9]{1,5})(?:[?#]|$)/i)?.[1]?.toLowerCase() ?? "none",
-          local: String(isLocalSource(src)),
+          ext: (src ?? "").match(/\.([a-z0-9]{1,5})(?:[?#]|$)/i)?.[1]?.toLowerCase() ?? "none",
+          local: String(isLocalSource(src ?? "")),
         },
       });
     }
@@ -112,14 +113,14 @@ export function VideoPlayer({ src, videoRef, onLoadFailure }: VideoPlayerProps) 
         pause (and every clip change); it only added a 30 ms pop-in at JPEG
         quality. Don't bring it back without reproducing a black frame first.
       */}
-      <video ref={videoRef} src={src} className="h-full w-full" playsInline />
+      <video ref={videoRef} src={src ?? undefined} className="h-full w-full" playsInline />
       {failure && (
         <div
           role="alert"
           className="absolute inset-0 z-10 flex items-center justify-center bg-black/80 p-6 text-center text-sm text-white"
         >
           <p className="max-w-sm">
-            {mediaFailureMessage(failure, { remote: !isLocalSource(src) })}
+            {mediaFailureMessage(failure, { remote: !isLocalSource(src ?? "") })}
           </p>
         </div>
       )}

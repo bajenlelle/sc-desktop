@@ -13,6 +13,7 @@ import { Sentry } from "@/lib/sentry";
 import { clipAndShip } from "@/lib/clip-and-ship";
 import { shipScheduler } from "@/lib/background-ship";
 import { isLocalPath } from "@/lib/stream";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { probeVideoPath } from "@/lib/video-probe";
 import { createClient } from "@/lib/supabase/client";
 import { createLatestRuns } from "@scoutable/shared/lib/latest";
@@ -47,6 +48,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** The video can be cut here: a local file that is where the game says it is. */
 async function canCutHere(videoUrl: string | undefined): Promise<boolean> {
+  // A cloud game cuts from its copy wherever the coach is.
+  if (isCloudVideo(videoUrl)) return true;
   if (!videoUrl || !isLocalPath(videoUrl)) return false;
   return probeVideoPath(videoUrl).then((p) => p.status === "ok", () => false);
 }

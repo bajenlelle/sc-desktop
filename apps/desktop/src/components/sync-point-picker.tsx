@@ -12,7 +12,7 @@ import { togglePlayerMuted } from "@/lib/player-sound";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { cn } from "@/lib/utils";
-import { isLocalPath, streamFileSrc } from "@/lib/stream";
+import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
 import { probeVideo } from "@/lib/video-frames";
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { fadeVariants, springs } from "@/lib/motion";
@@ -173,8 +173,8 @@ export function SyncPointPicker({
   const videoFailed = loadFailure !== null;
   const failureMessage = loadFailure ? mediaFailureMessage(loadFailure) : undefined;
 
-  // The sample game's video is a remote R2 URL, not a local file.
-  const src = isLocalPath(videoPath) ? streamFileSrc(videoPath) : videoPath;
+  // The sample game's video is a remote R2 URL, a cloud game's a signed one, not a local file.
+  const src = useVideoSrc(videoPath);
 
   // Read from stable callbacks (seekBy, togglePlay, the key handler).
   const onUserActionRef = useRef(onUserAction);
@@ -488,7 +488,7 @@ export function SyncPointPicker({
             <Button
               data-tour="tipoff-set"
               variant={hasPendingSuggestion ? "outline" : "default"}
-              disabled={videoFailed || !!confirmDisabledReason}
+              disabled={videoFailed || !src || !!confirmDisabledReason}
               title={failureMessage ?? confirmDisabledReason}
               onClick={confirmHere}
             >

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { isLocalPath } from "@/lib/stream";
+import { isLocalPath, resolveVideoInput } from "@/lib/stream";
+import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { uploadToR2 } from "@/lib/r2-upload";
 import { replaceClipR2Url, updateClipR2Url } from "@/lib/playlists-db";
@@ -47,16 +48,17 @@ export async function clipAndShip(
 ): Promise<ClipShipResult> {
   const clipSegments = segments.filter((s): s is ClipSegment => s.kind === "clip");
 
-  // Programming/state error, not a per-clip failure: nothing can ship
-  // without local video, so surface it before touching anything.
+  // Programming/state error, not a per-clip failure: a clip cuts from a
+  // file on disk or a cloud game's copy, so surface anything else before
+  // touching anything.
   for (const seg of clipSegments) {
-    if (!isLocalPath(seg.videoPath))
+    if (!isLocalPath(seg.videoPath) && !isCloudVideo(seg.videoPath))
       throw new Error(`Clip & Ship requires a local video file (got: ${seg.videoPath})`);
   }
   // Machine-switch guard: a moved/deleted file would otherwise fail every
   // clip twice (the run + the automatic retry) with raw ffmpeg stderr.
   {
-    const paths = [...new Set(clipSegments.map((s) => s.videoPath))];
+    const paths = [...new Set(clipSegments.map((s) => s.videoPath).filter(isLocalPath))];
     const probes = await Promise.all(paths.map((p) => probeVideoPath(p)));
     const gone = paths.find((_, i) => probes[i].status !== "ok");
     if (gone) {
@@ -65,6 +67,9 @@ export async function clipAndShip(
       );
     }
   }
+  // What ffmpeg reads: the path, or a cloud game's signed URL (signed again
+  // per clip: a long send can outlast one, and a fresh one is cached).
+  const inputOf = (videoPath: string) => resolveVideoInput(videoPath);
 
   const tempDir = await invoke<string>("get_temp_dir");
   const total = clipSegments.length;
@@ -105,7 +110,7 @@ export async function clipAndShip(
     opts?.signal?.addEventListener("abort", stopCut, { once: true });
     try {
       await invoke<void>("export_clip_for_ship", {
-        videoPath: seg.videoPath,
+        videoPath: await inputOf(seg.videoPath),
         start,
         end,
         outputPath: tempPath,

@@ -40,7 +40,7 @@ import { recallGamePosition, recallGameView, rememberGamePosition, rememberGameV
 import { useHotkeys, useKeyScope } from "@/lib/key-scope";
 import { togglePlayerMuted } from "@/lib/player-sound";
 import { getGameTimelineTipSeen, setGameTimelineTipSeen } from "@/lib/prefs";
-import { isLocalPath, streamFileSrc } from "@/lib/stream";
+import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
 import { useVideoCuts } from "@/lib/video-cut-scan";
 import { useClipLabels } from "@/lib/use-clip-labels";
 import { useFilterPresets } from "@/lib/use-filter-presets";
@@ -180,8 +180,10 @@ export function GameWatchView({
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   const synced = !!match.syncPoint;
-  const src = videoStatus === "ok" && match.videoUrl && synced ? (isLocalPath(match.videoUrl) ? streamFileSrc(match.videoUrl) : match.videoUrl) : null;
-  const footage = src !== null;
+  const playable = videoStatus === "ok" && match.videoUrl && synced ? match.videoUrl : null;
+  // A cloud game's src arrives once its URL is signed; the page is laid out for footage meanwhile.
+  const src = useVideoSrc(playable);
+  const footage = playable !== null;
 
   // ---- The game, read ------------------------------------------------------
   const { marks, reading: readingMarks } = useGameMarks(match);

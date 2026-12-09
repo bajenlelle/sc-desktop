@@ -85,7 +85,8 @@ export function probeVideoDuration(path: string, timeoutMs = 8000): Promise<numb
       window.clearTimeout(timer);
       done(null);
     };
-    video.src = streamFileSrc(path);
+    // A URL (a cloud game's signed one, the sample game's) loads as it is.
+    video.src = isLocalPath(path) ? streamFileSrc(path) : path;
   });
 }
 
