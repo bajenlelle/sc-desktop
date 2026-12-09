@@ -21,6 +21,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, View, useWindowDimensions } from "react-native";
 import { router, useIsFocused } from "expo-router";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { PLAYER_COPY } from "@scoutable/shared/lib/player-copy";
 import { pointsRecord } from "@scoutable/shared/lib/game-log-lines";
@@ -59,6 +60,8 @@ import { Text } from "@/components/ui/Text";
 import { ReelLoop } from "@/components/highlights/ReelLoop";
 import { PlayerCard } from "@/components/me/PlayerCard";
 import { ClaimDone, ClaimHeader, RosterGrid } from "@/components/me/Claim";
+import { NotListed } from "@/components/me/NotListed";
+import { useAuth } from "@/lib/auth-context";
 import { FormBars, GameDetail, GameLog, SeasonHighs, SeasonNumbers, SectionHead } from "@/components/me/SeasonParts";
 import { oneDecimal } from "@/lib/format-lang";
 
@@ -84,10 +87,43 @@ function loadCatalog(): Promise<CatalogPlayer[]> {
   return catalog;
 }
 
+/**
+ * "Who are you?" skipped, kept per account so the tab opens on Not listed until they look again or claim.
+ * null until it is read, so the roster doesn't flash before Not listed.
+ */
+const skipKey = (userId: string) => `scoutable.claimSkipped.${userId}`;
+
+function useClaimSkip(userId: string | undefined) {
+  const [skipped, setSkipped] = useState<boolean | null>(null);
+  useEffect(() => {
+    setSkipped(null);
+    if (!userId) return;
+    let live = true;
+    AsyncStorage.getItem(skipKey(userId))
+      .then((v) => {
+        if (live) setSkipped(v === "1");
+      })
+      .catch(() => {
+        if (live) setSkipped(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [userId]);
+  function remember(value: boolean) {
+    setSkipped(value);
+    if (!userId) return;
+    (value ? AsyncStorage.setItem(skipKey(userId), "1") : AsyncStorage.removeItem(skipKey(userId))).catch(() => {});
+  }
+  return [skipped, remember] as const;
+}
+
 export default function MeScreen() {
   const t = PLAYER_COPY[useLang()];
   const m = useCopy(ME_COPY);
   const { phase, claim, retry } = useMyPlayerGames();
+  const { user } = useAuth();
+  const [skipped, rememberSkip] = useClaimSkip(user?.id);
   // The web's rule (use-team-colour.ts): the jersey's colour read from the photo, else a neutral near-black, never a
   // colour guessed from the team's name. The phone can't read the photo's pixels yet, so it is the neutral for now;
   // what marks "yours" on the page (highs, record, form) is the text colour.
@@ -127,6 +163,7 @@ export default function MeScreen() {
     setSaving(true);
     try {
       await claim(chosen);
+      rememberSkip(false);
       successHaptic();
       trackEvent("player_claimed", {
         guessed: guess?.personId === chosen.personId,
@@ -152,12 +189,20 @@ export default function MeScreen() {
   );
 
   function body() {
-    if (phase.kind === "loading") {
+    if (phase.kind === "loading" || (phase.kind === "claim" && skipped === null)) {
       return (
         <Screen title={m.title} menu scroll={false}>
           <View className="flex-1 items-center justify-center">
             <ActivityIndicator />
           </View>
+        </Screen>
+      );
+    }
+
+    if (phase.kind === "claim" && skipped && phase.team && phase.roster.length > 0) {
+      return (
+        <Screen title={m.title} menu contentClassName="pb-4">
+          <NotListed t={t} how={m.reelHow} team={phase.team} onLookAgain={() => rememberSkip(false)} />
         </Screen>
       );
     }
@@ -184,6 +229,17 @@ export default function MeScreen() {
                 />
                 <Button size="xl" onPress={confirm} disabled={!chosen} loading={saving}>
                   {t.confirm}
+                </Button>
+                {/* Not in the list (another league, a new signing): the way on without picking anyone. */}
+                <Button
+                  variant="ghost"
+                  onPress={() => {
+                    trackEvent("player_claim_skipped", { app: "mobile" });
+                    rememberSkip(true);
+                  }}
+                  disabled={saving}
+                >
+                  {t.claimSkip}
                 </Button>
               </View>
             ) : undefined
