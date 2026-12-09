@@ -6,8 +6,8 @@ import type { RankedStat, RankLabel } from "./player-ranks";
  * Copy for the players' "Who are you?" and "Your games" screens, shared by the
  * web (/my-games) and the mobile app (the Me tab). Each app
  * picks the language its own way (lib/lang's rule: Swedish unless the
- * reader's first language is English). Keys with a URL (`downloadUrl`,
- * `shareText`) are web-only: the iOS app links nowhere (App Store 3.1.3).
+ * reader's first language is English). The key with a URL (`downloadUrl`)
+ * is web-only: the iOS app links nowhere (App Store 3.1.3).
  */
 export type PlayerLang = Lang;
 
@@ -81,9 +81,6 @@ const sv = {
   ) => string,
   noVideoTitle: "Ingen video än",
   noVideoBody: "När matchen finns i Scoutable får du varje poäng, assist och steal som ett eget klipp.",
-  askCoach: "Fråga coachen",
-  copied: "Kopierat. Klistra in det till din coach.",
-  copyByHand: "Kopiera texten och skicka den till din coach:",
   shooting: (m: Shooting) =>
     [
       m.min !== null ? `${m.min} min` : null,
@@ -93,8 +90,6 @@ const sv = {
     ]
       .filter(Boolean)
       .join(" · "),
-  shareText: (opponent: string, url: string) =>
-    `Hej! Kan vi lägga in matchen mot ${opponent} i Scoutable? Då får alla spelare sina klipp direkt: ${url}`,
   clipYourself: "Klipp själv",
   clipYourselfBody: "Scoutable klipper hela matchen åt dig i datorappen för Mac och Windows.",
   download: "Ladda ner Scoutable",
@@ -134,8 +129,8 @@ const sv = {
     [reb > 0 ? `${reb} returer` : null, ast > 0 ? `${ast} assist` : null].filter(Boolean).join(" och "),
   bestMeta: (date: string, won: boolean, score: string) => `${date} · ${won ? "vinst" : "förlust"} ${score}`,
   logMeta: (games: number, wins: number, losses: number) => `${games} matcher · ${wins} vinster, ${losses} förluster`,
-  bandTitle: "Se dina klipp",
-  bandBody: "När matchen finns i Scoutable blir varje poäng, assist och steal ett eget klipp.",
+  bandTitle: "Klipp dina matcher själv",
+  bandBody: "Datorappen klipper hela matchen åt dig: varje poäng, assist och steal blir ett eget klipp. Gratis för Mac och Windows.",
   shareSeason: "Dela ditt kort",
   shareGame: "Dela matchen",
   cardTitleSeason: "Ditt kort",
@@ -208,9 +203,6 @@ const en: PlayerCopy = {
   stat: (s, n) => (s === "tpm" ? (n === 1 ? "three" : "threes") : { pts: "pts", reb: "reb", ast: "ast", stl: "stl", blk: "blk" }[s]),
   noVideoTitle: "No video yet",
   noVideoBody: "Once the game is in Scoutable, every basket, assist and steal is its own clip.",
-  askCoach: "Ask your coach",
-  copied: "Copied. Paste it to your coach.",
-  copyByHand: "Copy this and send it to your coach:",
   shooting: (m) =>
     [
       m.min !== null ? `${m.min} min` : null,
@@ -220,8 +212,6 @@ const en: PlayerCopy = {
     ]
       .filter(Boolean)
       .join(" · "),
-  shareText: (opponent: string, url: string) =>
-    `Hi! Could we add the game against ${opponent} to Scoutable? Then every player gets their clips right away: ${url}`,
   clipYourself: "Clip it yourself",
   clipYourselfBody: "Scoutable clips the whole game for you in the desktop app for Mac and Windows.",
   download: "Download Scoutable",
@@ -259,8 +249,8 @@ const en: PlayerCopy = {
   bestWith: (reb, ast) => [reb > 0 ? `${reb} rebounds` : null, ast > 0 ? `${ast} assists` : null].filter(Boolean).join(" and "),
   bestMeta: (date, won, score) => `${date} · ${won ? "won" : "lost"} ${score}`,
   logMeta: (games, wins, losses) => `${games} games · ${wins} wins, ${losses} losses`,
-  bandTitle: "See your clips",
-  bandBody: "Once the game is in Scoutable, every basket, assist and steal is its own clip.",
+  bandTitle: "Clip your games yourself",
+  bandBody: "The desktop app clips the whole game for you: every basket, assist and steal is its own clip. Free for Mac and Windows.",
   shareSeason: "Share your card",
   shareGame: "Share this game",
   cardTitleSeason: "Your card",

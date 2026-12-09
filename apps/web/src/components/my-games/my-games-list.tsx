@@ -1,13 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, MessageCircle, Share } from "lucide-react";
+import { Loader2, Share } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Callout } from "@/components/ui/group";
 import { PlayerCard } from "@/components/my-games/player-card";
 import { SeasonNumbers } from "@/components/my-games/season-numbers";
 import { FormChart } from "@/components/my-games/form-chart";
-import { GameLog, useAskCoach } from "@/components/my-games/game-log";
+import { ClipYourself, GameLog } from "@/components/my-games/game-log";
 import { useTeamColour } from "@/components/my-games/use-team-colour";
 import { ShareCardDialog } from "@/components/my-games/share-card";
 import { displayFont } from "@/lib/display-font";
@@ -87,29 +87,18 @@ function SeasonHighs({
   );
 }
 
-/** The ask for video, once, at the end: the team colour carrying the one action. */
-function VideoBand({ latest, t }: { latest: PlayerGame | null; t: PlayerCopy }) {
-  const { ask, feedback } = useAskCoach(t);
+/** Once, at the end: how to get clips of your games yourself, the team colour carrying the one action. */
+function ClipBand({ t }: { t: PlayerCopy }) {
   return (
-    <section className="space-y-3">
+    <section>
       <div
-        className="rounded-[18px] px-5 pt-5 pb-4 transition-colors duration-500"
+        className="flex flex-col items-start rounded-[18px] px-5 pt-5 pb-4 transition-colors duration-500"
         style={{ background: "var(--team)", color: "var(--team-ink)" }}
       >
         <p className="text-[19px] leading-tight font-semibold">{t.bandTitle}</p>
         <p className="mt-1 text-callout leading-snug opacity-90">{t.bandBody}</p>
-        {latest && (
-          <button
-            type="button"
-            onClick={() => ask(latest.team.opponent.name)}
-            className="mt-4 flex items-center gap-1.5 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-[#111] outline-none transition-transform duration-100 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-white/70"
-          >
-            <MessageCircle className="size-4" />
-            {t.askCoach}
-          </button>
-        )}
+        <ClipYourself t={t} band />
       </div>
-      {feedback}
     </section>
   );
 }
@@ -333,7 +322,7 @@ export function MyGamesList({ player, t, lang }: { player: MyPlayer; t: PlayerCo
         </section>
       )}
 
-      {games && <VideoBand latest={latest} t={t} />}
+      {games && <ClipBand t={t} />}
 
       <ShareCardDialog
         open={card !== null}

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Download, MessageCircle, Scissors, Share } from "lucide-react";
+import { Download, Scissors, Share } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ResendWelcome } from "@/components/resend-welcome";
 import { useHandheld } from "@/lib/handheld";
@@ -10,57 +10,42 @@ import { pressable } from "@/lib/pressable";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
-import { ASK_COACH_URL, type PlayerCopy } from "@/lib/player-copy";
+import type { PlayerCopy } from "@/lib/player-copy";
 import { gameShooting as shooting, gameSmallLine as smallLine, pointsRecord } from "@scoutable/shared/lib/game-log-lines";
 import type { PlayerGame } from "@scoutable/shared/lib/player-games";
 
-/** Share the ask with the coach: the share sheet, else the clipboard, else the text to copy by hand. */
-export function useAskCoach(t: PlayerCopy) {
-  const [state, setState] = useState<{ copied: boolean; byHand: string | null }>({ copied: false, byHand: null });
-  async function ask(opponent: string) {
-    const text = t.shareText(opponent, ASK_COACH_URL);
-    if (typeof navigator.share === "function") {
-      try {
-        await navigator.share({ text });
-        trackEvent("ask_coach_tapped", { method: "share" });
-        return;
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") return;
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      setState({ copied: true, byHand: null });
-      trackEvent("ask_coach_tapped", { method: "copy" });
-    } catch {
-      setState({ copied: false, byHand: text });
-      trackEvent("ask_coach_tapped", { method: "by_hand" });
-    }
+/**
+ * How to get clips of a game without a coach: the desktop app clips it. On a computer, the download; on a phone
+ * (no desktop app to run there), the link by email to open later on a computer. `band` is the team-coloured ask
+ * at the foot of the page, with a white button; `inline` sits in a game's detail.
+ */
+export function ClipYourself({ t, band = false }: { t: PlayerCopy; band?: boolean }) {
+  const handheld = useHandheld();
+  const buttonClass = band
+    ? "mt-4 h-10 rounded-full bg-white px-4 text-sm font-semibold text-[#111] hover:bg-white/90"
+    : "mt-2";
+  if (handheld) {
+    return band ? (
+      <ResendWelcome bare buttonClassName={buttonClass} copy={{ body: "", button: t.emailLink, results: t.emailResult }} />
+    ) : (
+      <ResendWelcome copy={{ body: `${t.clipYourselfBody} ${t.emailLinkBody}`, button: t.emailLink, results: t.emailResult }} />
+    );
   }
-  const feedback = (
+  return (
     <>
-      {state.copied && (
-        <p role="status" className="text-callout text-muted-foreground">
-          {t.copied}
-        </p>
-      )}
-      {state.byHand && (
-        <div role="status" className="space-y-1">
-          <p className="text-callout text-muted-foreground">{t.copyByHand}</p>
-          <p className="select-all rounded-md bg-card px-3 py-2 text-callout text-foreground ring-1 ring-separator [overflow-wrap:anywhere]">
-            {state.byHand}
-          </p>
-        </div>
-      )}
+      {!band && <p className="text-callout text-muted-foreground">{t.clipYourselfBody}</p>}
+      <Button asChild size="sm" className={buttonClass}>
+        <a href={t.downloadUrl} target="_blank" rel="noreferrer" onClick={() => trackEvent("download_clicked", { placement: band ? "web_my_games_band" : "web_my_games" })}>
+          <Download />
+          {t.download}
+        </a>
+      </Button>
     </>
   );
-  return { ask, feedback };
 }
 
 function GameDetail({ game, t, onShare }: { game: PlayerGame; t: PlayerCopy; onShare?: (game: PlayerGame) => void }) {
-  const handheld = useHandheld();
   const [clipOpen, setClipOpen] = useState(false);
-  const { ask, feedback } = useAskCoach(t);
   const shots = game.status === "played" && game.line ? t.shooting(shooting(game.line)) : "";
   return (
     <div className="space-y-3 pb-4 pl-[66px] pr-4">
@@ -75,32 +60,13 @@ function GameDetail({ game, t, onShare }: { game: PlayerGame; t: PlayerCopy; onS
         <span className="inline-block size-1.5 rounded-full" style={{ background: "var(--team)" }} />
         {t.noVideoTitle}
       </p>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="sm" onClick={() => ask(game.team.opponent.name)}>
-          <MessageCircle />
-          {t.askCoach}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setClipOpen((o) => !o)} aria-expanded={clipOpen}>
-          <Scissors />
-          {t.clipYourself}
-        </Button>
-      </div>
-      {feedback}
+      <Button variant="secondary" size="sm" onClick={() => setClipOpen((o) => !o)} aria-expanded={clipOpen}>
+        <Scissors />
+        {t.clipYourself}
+      </Button>
       {clipOpen && (
         <div className="flex flex-col items-start gap-1 pt-1">
-          {handheld ? (
-            <ResendWelcome copy={{ body: `${t.clipYourselfBody} ${t.emailLinkBody}`, button: t.emailLink, results: t.emailResult }} />
-          ) : (
-            <>
-              <p className="text-callout text-muted-foreground">{t.clipYourselfBody}</p>
-              <Button asChild size="sm" className="mt-2">
-                <a href={t.downloadUrl} target="_blank" rel="noreferrer" onClick={() => trackEvent("download_clicked", { placement: "web_my_games" })}>
-                  <Download />
-                  {t.download}
-                </a>
-              </Button>
-            </>
-          )}
+          <ClipYourself t={t} />
         </div>
       )}
     </div>
