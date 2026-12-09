@@ -826,6 +826,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
                             if (r.footageStart !== null) next.footageStart = r.footageStart;
                             else delete next.footageStart;
                             if (await saveSync(next)) {
+                              toast("Game synced", { description: `On the basket at ${formatMSSd(secs)}. Clips follow the new sync.` });
                               tipoffSuggestion.recordResolved(r.tip);
                               void tipoffSuggestion.saveConfirmed(r.tip);
                               firstBasket.close();
@@ -834,6 +835,7 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
                             return;
                           }
                           if (await saveSyncPoint(secs)) {
+                            toast("Game synced", { description: `On the tip-off at ${formatMSSd(secs)}. Clips follow the new sync.` });
                             tipoffSuggestion.recordResolved(secs);
                             void tipoffSuggestion.saveConfirmed(secs);
                             closePicker();
