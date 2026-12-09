@@ -12,16 +12,16 @@ describe("rgba", () => {
 describe("deriveThemeColors", () => {
   it("derives fills and separators from the foreground, as the web's color-mix does", () => {
     const light = deriveThemeColors("scoutable-light", "light");
-    expect(light.fill1).toBe("rgba(2, 4, 5, 0.05)");
-    expect(light.fill2).toBe("rgba(2, 4, 5, 0.08)");
-    expect(light.fill3).toBe("rgba(2, 4, 5, 0.12)");
-    expect(light.fill4).toBe("rgba(2, 4, 5, 0.18)");
-    expect(light.separator).toBe("rgba(2, 4, 5, 0.1)");
-    expect(light.separatorStrong).toBe("rgba(2, 4, 5, 0.18)");
+    expect(light.fill1).toBe("rgba(31, 30, 28, 0.05)");
+    expect(light.fill2).toBe("rgba(31, 30, 28, 0.08)");
+    expect(light.fill3).toBe("rgba(31, 30, 28, 0.12)");
+    expect(light.fill4).toBe("rgba(31, 30, 28, 0.18)");
+    expect(light.separator).toBe("rgba(31, 30, 28, 0.1)");
+    expect(light.separatorStrong).toBe("rgba(31, 30, 28, 0.18)");
 
     const dark = deriveThemeColors("scoutable-dark", "dark");
-    expect(dark.separator).toBe("rgba(216, 223, 228, 0.1)");
-    expect(dark.materialToolbar).toBe("rgba(9, 19, 26, 0.72)");
+    expect(dark.separator).toBe("rgba(226, 225, 223, 0.1)");
+    expect(dark.materialToolbar).toBe("rgba(27, 26, 25, 0.72)");
   });
 
   it("strengthens separators under Increase Contrast", () => {
@@ -35,6 +35,7 @@ describe("deriveThemeColors", () => {
   });
 
   it("uses the card colour for popovers except where themes.css sets its own", () => {
+    expect(deriveThemeColors("scoutable-dark", "dark").popover).toBe("#272625");
     expect(deriveThemeColors("film-room", "dark").popover).toBe("#2a2a2e");
     expect(deriveThemeColors("mocha", "dark").popover).toBe("#313244");
     expect(deriveThemeColors("aubergine", "dark").popover).toBe(THEME_TOKENS.aubergine.card);
@@ -42,7 +43,7 @@ describe("deriveThemeColors", () => {
   });
 
   it("falls back to the mode's default theme for an unknown or wrong-mode id", () => {
-    expect(deriveThemeColors("nope", "dark").popover).toBe(THEME_TOKENS["scoutable-dark"].card);
+    expect(deriveThemeColors("nope", "dark").popover).toBe("#272625");
     expect(deriveThemeColors("courtside", "dark").selection).toBe(THEME_TOKENS["scoutable-dark"].primary);
   });
 
@@ -107,10 +108,10 @@ describe("themeVarMap", () => {
 
   it("writes solid colours as RGB triplets and derived ones as rgba()", () => {
     const map = themeVarMap(THEME_TOKENS["scoutable-light"], deriveThemeColors("scoutable-light", "light"));
-    expect(map["--color-background"]).toBe("252 252 252");
-    expect(map["--color-canvas"]).toBe("245 245 245");
+    expect(map["--color-background"]).toBe("255 255 255");
+    expect(map["--color-canvas"]).toBe("246 244 242");
     expect(map["--color-success"]).toBe("22 139 73");
-    expect(map["--color-fill-2"]).toBe("rgba(2, 4, 5, 0.08)");
+    expect(map["--color-fill-2"]).toBe("rgba(31, 30, 28, 0.08)");
     for (const [k, v] of Object.entries(map)) {
       expect(v, k).toMatch(/^(\d{1,3} \d{1,3} \d{1,3}|rgba\(\d{1,3}, \d{1,3}, \d{1,3}, [\d.]+\))$/);
     }

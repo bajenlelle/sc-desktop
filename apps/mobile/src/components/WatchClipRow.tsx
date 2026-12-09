@@ -113,7 +113,7 @@ export function PlayTile({
       }}
     >
       {playing ? (
-        <PlayingBars color={colors.primary} />
+        <PlayingBars color={colors.foreground} />
       ) : code ? (
         <Text
           accessible={false}

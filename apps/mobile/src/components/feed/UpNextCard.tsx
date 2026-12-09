@@ -71,13 +71,13 @@ export function UpNextCard({
             width: PLAY,
             height: PLAY,
             borderRadius: PLAY / 2,
-            backgroundColor: colors.primary,
+            backgroundColor: colors.foreground,
             alignItems: "center",
             justifyContent: "center",
             paddingLeft: 3,
           }}
         >
-          <Icon name="play" size={22} color={colors.primaryForeground} />
+          <Icon name="play" size={22} color={colors.background} />
         </View>
       </View>
     </Tappable>

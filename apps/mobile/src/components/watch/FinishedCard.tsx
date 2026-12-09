@@ -42,14 +42,14 @@ export function FinishedCard({ total, color }: { total: number; color: string })
               height: RING,
               borderRadius: RING / 2,
               borderWidth: 4,
-              borderColor: colors.primary,
+              borderColor: colors.foreground,
               alignItems: "center",
               justifyContent: "center",
             },
             ringStyle,
           ]}
         >
-          <Icon name="check" size={28} color={colors.primary} />
+          <Icon name="check" size={28} color={colors.foreground} />
         </Animated.View>
         <Text maxFontSizeMultiplier={1.3} style={[displayStyle(800), { fontSize: 28, lineHeight: 30, textTransform: "uppercase", color: colors.foreground }]}>
           All {total} watched

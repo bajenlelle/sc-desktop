@@ -54,11 +54,13 @@ const STATUS: Record<ThemeMode, Pick<DerivedThemeColors, "success" | "successFor
 };
 
 /**
- * Menus and sheets use `popover`, which equals `card` except in these two
- * themes (themes.css: oklch(0.287 0.007 285.9) and oklch(0.324 0.032 282)).
+ * Menus and sheets use `popover`, which equals `card` except in these
+ * themes: the base dark (the web's oklch(0.268 0.002 70), Notion's #252525),
+ * Film Room and Mocha (themes.css: oklch(0.287 0.007 285.9) and oklch(0.324 0.032 282)).
  * Kept here so THEME_TOKENS stays the 12 tokens its registry test pins.
  */
 const POPOVERS: Record<string, string> = {
+  "scoutable-dark": "#272625",
   "film-room": "#2a2a2e",
   mocha: "#313244",
 };

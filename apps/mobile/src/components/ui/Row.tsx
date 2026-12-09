@@ -77,7 +77,7 @@ export function NoticeRow({
           <View className="flex-row flex-wrap gap-4">
             {actions.map((a) => (
               <Tappable key={a.label} scaleTo={0.97} hitSlop={8} accessibilityRole="button" onPress={a.onPress}>
-                <Text variant="footnote" className={a.primary ? "font-semibold text-primary" : "text-muted-foreground"}>
+                <Text variant="footnote" className={a.primary ? "font-semibold text-foreground underline" : "text-muted-foreground"}>
                   {a.label}
                 </Text>
               </Tappable>
@@ -91,7 +91,7 @@ export function NoticeRow({
 
 /**
  * A text action inside a row or a line of text (Resume, Remind, Clear): the
- * label in the primary colour, no box, a 44 pt touch area through hitSlop.
+ * label in ink and underlined (the web's text buttons), no box, a 44 pt touch area through hitSlop.
  */
 export function TextButton({
   label,
@@ -120,7 +120,7 @@ export function TextButton({
       onPress={onPress}
       className={disabled ? "opacity-50" : undefined}
     >
-      <Text variant={size} className={muted ? "text-muted-foreground" : "font-semibold text-primary"}>
+      <Text variant={size} className={muted ? "text-muted-foreground" : "font-semibold text-foreground underline"}>
         {label}
       </Text>
     </Tappable>

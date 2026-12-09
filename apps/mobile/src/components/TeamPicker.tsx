@@ -198,7 +198,7 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
               </Text>
             ) : null}
           </View>
-          {selected ? <Icon name="check" size={18} strokeWidth={2.5} color={colors.primary} /> : null}
+          {selected ? <Icon name="check" size={18} strokeWidth={2.5} color={colors.foreground} /> : null}
         </Tappable>
       </View>
     );
@@ -295,7 +295,7 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
               onPress={() => toggle(o.orgId)}
               className="min-h-9 flex-row items-center gap-2.5"
             >
-              <Icon name={on ? "checkboxOn" : "checkboxOff"} size={20} color={on ? colors.primary : colors.mutedForeground} />
+              <Icon name={on ? "checkboxOn" : "checkboxOff"} size={20} color={on ? colors.foreground : colors.mutedForeground} />
               <Text variant="subheadline" className="flex-1">
                 {alsoUseLabel(o)}
               </Text>

@@ -16,7 +16,7 @@ export default function Index() {
   if (loading || (user && profileLoading)) {
     return (
       <View className="flex-1 items-center justify-center bg-background">
-        <ActivityIndicator size="large" color={colors.primary} />
+        <ActivityIndicator size="large" color={colors.mutedForeground} />
       </View>
     );
   }

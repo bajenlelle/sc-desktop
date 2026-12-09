@@ -21,9 +21,9 @@ export function BackButton({ label, onPress }: { label?: string; onPress?: () =>
       onPress={onPress ?? (() => (router.canGoBack() ? router.back() : router.replace("/")))}
       style={{ height: 44, flexDirection: "row", alignItems: "center", gap: 1, marginLeft: -6, paddingRight: 6 }}
     >
-      <Icon name="chevronLeft" size={26} strokeWidth={2} color={colors.primary} />
+      <Icon name="chevronLeft" size={26} strokeWidth={2} color={colors.foreground} />
       {label ? (
-        <RNText maxFontSizeMultiplier={1.3} numberOfLines={1} style={[{ fontSize: 17, lineHeight: 22, letterSpacing: -0.2, color: colors.primary }, interStyle(400)]}>
+        <RNText maxFontSizeMultiplier={1.3} numberOfLines={1} style={[{ fontSize: 17, lineHeight: 22, letterSpacing: -0.2, color: colors.foreground }, interStyle(400)]}>
           {label}
         </RNText>
       ) : null}

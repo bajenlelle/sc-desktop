@@ -68,7 +68,7 @@ function ProgressBar({ value }: { value: number }) {
   const colors = useThemeColors();
   return (
     <View style={{ height: 3, borderRadius: 2, backgroundColor: colors.fill2, overflow: "hidden", marginTop: 6 }}>
-      <View style={{ width: `${Math.round(Math.max(0.04, Math.min(1, value)) * 100)}%`, height: "100%", backgroundColor: colors.primary }} />
+      <View style={{ width: `${Math.round(Math.max(0.04, Math.min(1, value)) * 100)}%`, height: "100%", backgroundColor: colors.foreground }} />
     </View>
   );
 }
@@ -124,7 +124,7 @@ function FeedRow({
         {state === "progress" ? <ProgressBar value={progress} /> : null}
       </View>
       {state === "new" ? (
-        <Dot color={colors.primary} />
+        <Dot color={colors.foreground} />
       ) : state === "watched" ? (
         <Icon name="check" size={16} color={colors.mutedForeground} />
       ) : null}

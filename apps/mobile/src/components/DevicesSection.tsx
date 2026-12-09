@@ -80,7 +80,7 @@ export function DevicesSection() {
         {inactive.map((d) => renderRow(d, true))}
         {devices.length > 1 ? (
           <GroupRow
-            label={<Text className="text-primary">{signingOut ? "Signing out…" : "Sign out everywhere else"}</Text>}
+            label={<Text className="text-foreground">{signingOut ? "Signing out…" : "Sign out everywhere else"}</Text>}
             disabled={signingOut}
             onPress={confirmSignOutOthers}
             accessibilityLabel="Sign out everywhere else"

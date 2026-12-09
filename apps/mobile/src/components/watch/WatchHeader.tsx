@@ -136,13 +136,13 @@ export function WatchHeader({
               width: PLAY,
               height: PLAY,
               borderRadius: PLAY / 2,
-              backgroundColor: colors.primary,
+              backgroundColor: colors.foreground,
               alignItems: "center",
               justifyContent: "center",
               paddingLeft: action === "pause" ? 0 : 3,
             }}
           >
-            <Icon name={action === "pause" ? "pause" : "play"} size={24} color={colors.primaryForeground} />
+            <Icon name={action === "pause" ? "pause" : "play"} size={24} color={colors.background} />
           </Tappable>
         ) : null}
       </View>

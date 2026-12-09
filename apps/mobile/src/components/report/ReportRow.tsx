@@ -103,7 +103,7 @@ function ReportCard({ report, onOpen, featured }: { report: InboxReport; onOpen:
         <Text variant="subheadline" nums numberOfLines={large ? 3 : 1} className="min-w-0 flex-1 text-muted-foreground">
           {featured && watched > 0 ? `${meta} · ${watched} of ${total} watched` : meta}
         </Text>
-        {isNew ? <Dot color={colors.primary} /> : null}
+        {isNew ? <Dot color={colors.foreground} /> : null}
       </View>
     </Tappable>
   );
