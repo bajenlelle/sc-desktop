@@ -54,6 +54,8 @@ function SignupContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Shown under the role tiles, not with the form's other errors, and gone once a role is picked.
+  const [roleMissing, setRoleMissing] = useState(false);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -68,7 +70,8 @@ function SignupContent() {
 
     if (!declaredRole) {
       trackEvent("signup_failed", { reason: "missing_role", surface: "web" });
-      setError(t.errors.role);
+      setRoleMissing(true);
+      document.getElementById("signup-role")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
     if (!firstName.trim() || !lastName.trim()) {
@@ -150,7 +153,9 @@ function SignupContent() {
     return (
       <div>
         <AuthHeading title={t.inboxTitle} description={t.inboxBody(email)} />
-        <p className="text-body text-muted-foreground">{t.inboxDownload}</p>
+        <p className="text-body text-muted-foreground">
+          {pendingInvite ? t.inboxNext.invite : declaredRole === "player" ? t.inboxNext.player : t.inboxNext.coach}
+        </p>
         <div className="mt-8 flex flex-col items-start gap-1">
           <Button asChild size="xl">
             <Link href={withNext("/login", next)}>{t.alreadyConfirmed} {t.signIn}</Link>
@@ -173,14 +178,20 @@ function SignupContent() {
       <AuthHeading title={t.signupTitle[roleKey]} description={t.signupLead[roleKey]} />
       <form onSubmit={handleSubmit} className="grid gap-3">
         <ChoiceTiles
+          id="signup-role"
           label={t.roleLabel}
           value={declaredRole}
-          onChange={setDeclaredRole}
+          invalid={roleMissing}
+          onChange={(role) => {
+            setDeclaredRole(role);
+            setRoleMissing(false);
+          }}
           options={[
             { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint, picture: <RolePicture role="player" /> },
             { value: "coach", title: t.roleCoach, hint: t.roleCoachHint, picture: <RolePicture role="coach" /> },
           ]}
         />
+        {roleMissing && <AuthError message={t.errors.role} />}
         <FieldGroup className="mt-2">
           <div className="flex divide-x divide-separator">
             <GroupField
