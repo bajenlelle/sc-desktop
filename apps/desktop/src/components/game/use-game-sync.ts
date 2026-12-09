@@ -565,6 +565,14 @@ export function useGameSync({
       else if (mode.origin === "jump") nextJump();
       else setMode({ kind: "idle" });
     };
+    /** Searching for a play that isn't in the video (lost in a jump, or before the recording): another one is asked about. */
+    const notInVideo = () => {
+      if (mode.kind !== "find" || mode.narrow || busy) return;
+      trackEvent("sync_check_answered", { answer: "not_in_video", purpose: mode.origin === "jump" ? "jump" : "check", period: mode.event.period });
+      tried.current.add(mode.event.eventId);
+      if (mode.origin === "jump") nextJump();
+      else if (mode.origin === "check") advance();
+    };
     const back = () => {
       if (mode.kind === "confirm") setMode({ kind: "find", event: mode.event, mapped: mode.mapped, origin: mode.origin, narrow: null });
     };
@@ -640,7 +648,7 @@ export function useGameSync({
       else if (mode.kind === "confirm") back();
       else if (mode.kind === "offer") done();
     };
-    return { looksRight, itsOff, another, skip, replay, stop, here, cancel, back, moveOnlyThis, moveOn, checkEarlier, done, primary, escape, exit };
+    return { looksRight, itsOff, another, skip, replay, stop, here, cancel, notInVideo, back, moveOnlyThis, moveOn, checkEarlier, done, primary, escape, exit };
   }, [mode, busy, video, match.events, plays, lead, seek, commit, advance, finish, enterFind, nextNarrow, finishNarrow, backToPlay, inFile, nextJump, finishJumps]);
 
   // A question plays its clip once: from before the play to a little after it.
