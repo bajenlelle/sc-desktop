@@ -7,34 +7,30 @@ import { useEffect, useState } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
 import { getInvitePreview, joinByCode } from "@scoutable/shared/lib/profile-db";
-import type { InviteInvalidReason } from "@scoutable/shared/types/org";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth-context";
 import { trackEvent } from "@/lib/analytics";
 import { successHaptic } from "@/lib/haptics";
 import { setPendingJoinCode } from "@/lib/pending-join";
 import { useThemeColors } from "@/lib/theme-context";
+import { useCopy } from "@/lib/i18n";
+import { JOIN_COPY } from "@/lib/i18n/messages/join";
+import { AuthStatus } from "@/components/auth/AuthFrame";
+import { FocusedStep } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
-import { StatusScreen } from "@/components/ui/EmptyState";
 import { Text } from "@/components/ui/Text";
+import { titleStyle } from "@/lib/fonts";
 
-const INVALID_COPY: Record<InviteInvalidReason, string> = {
-  not_found: "This invite link doesn't exist. Double-check the link or ask your coach for a new one.",
-  expired_invite: "This invite has expired. Ask your coach for a new link.",
-  exhausted: "This invite has already been used the maximum number of times.",
-  // No renewal call to action on iOS — see the note in LicenseNotice.tsx.
-  // The player can't act on it anyway; their coach handles it on the web.
-  expired_license:
-    "This organization's license has expired. Ask your coach to get in touch with us.",
-  seat_limit_reached:
-    "This organization has used all its seats for this role. The organization admin has been notified. Ask them to free a seat or add more.",
-};
+// A dead invite says why in the web's words. No renewal call to action for an
+// expired licence (see the note in LicenseNotice.tsx): the player can't act on
+// it anyway; their coach handles it on the web.
 
 export default function JoinScreen() {
   const { code } = useLocalSearchParams<{ code: string }>();
   const { user, loading, setActiveOrg, reloadProfile } = useAuth();
   const colors = useThemeColors();
-  const [error, setError] = useState<string | null>(null);
+  const t = useCopy(JOIN_COPY);
+  const [error, setError] = useState<{ title: string; body: string } | null>(null);
   const [orgName, setOrgName] = useState<string | null>(null);
 
   const normalized = typeof code === "string" ? code.toUpperCase() : "";
@@ -47,7 +43,7 @@ export default function JoinScreen() {
         const preview = await getInvitePreview(supabase, normalized).catch(() => null);
         if (cancelled) return;
         if (preview && !preview.valid) {
-          setError(INVALID_COPY[preview.reason ?? "not_found"] ?? INVALID_COPY.not_found);
+          setError(t.invalid[preview.reason ?? "not_found"] ?? t.invalid.not_found);
           return;
         }
         if (preview?.orgName) setOrgName(preview.orgName);
@@ -59,7 +55,7 @@ export default function JoinScreen() {
         await reloadProfile();
         router.replace("/playlists");
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Failed to join");
+        if (!cancelled) setError({ title: t.couldntJoin, body: e instanceof Error && e.message ? e.message : t.failedBody });
       }
     })();
     return () => {
@@ -76,21 +72,32 @@ export default function JoinScreen() {
 
   if (error) {
     return (
-      <StatusScreen
-        icon="error"
-        title="Can't join"
-        body={error}
-        actions={<Button onPress={() => router.replace("/playlists")}>Go to my playlists</Button>}
-      />
+      <FocusedStep
+        action={
+          <Button size="xl" onPress={() => router.replace("/playlists")}>
+            {t.goPlaylists}
+          </Button>
+        }
+      >
+        <AuthStatus icon="error" title={error.title}>
+          {error.body}
+        </AuthStatus>
+      </FocusedStep>
     );
   }
 
+  // The club's name, large, while the join goes through.
   return (
-    <View className="flex-1 items-center justify-center gap-4 bg-background px-6">
-      <ActivityIndicator color={colors.mutedForeground} />
-      <Text variant="subheadline" className="text-muted-foreground">
-        {orgName ? `Joining ${orgName}…` : "Checking your invite…"}
-      </Text>
+    <View className="flex-1 justify-center gap-4 bg-background px-5">
+      {orgName ? (
+        <Text accessibilityRole="header" style={titleStyle(30)}>
+          {orgName}
+        </Text>
+      ) : null}
+      <View className="flex-row items-center gap-3">
+        <ActivityIndicator color={colors.mutedForeground} />
+        <Text className="text-muted-foreground">{orgName ? t.joiningClub(orgName) : t.checking}</Text>
+      </View>
     </View>
   );
 }

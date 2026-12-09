@@ -9,7 +9,9 @@ import { useAuth } from "@/lib/auth-context";
 import { interStyle } from "@/lib/fonts";
 import { successHaptic } from "@/lib/haptics";
 import { useThemeColors } from "@/lib/theme-context";
-import { Avatar } from "@/components/Avatar";
+import { AccountPicture } from "@/components/settings/AccountPicture";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 import { GlassButton, SheetBackButton } from "@/components/shell/GlassButton";
 import { Icon } from "@/components/ui/Icon";
 import { Screen } from "@/components/shell/Screen";
@@ -18,7 +20,8 @@ import { GroupFooter, GroupRow, GroupedList } from "@/components/ui/Group";
 import { Text } from "@/components/ui/Text";
 
 /**
- * Settings › Profile, as Claude's: the picture large, then your name (edited
+ * Settings › Profile, as Claude's: the picture large (a player's league
+ * portrait when there is one), then your name (edited
  * in place, saved with the check in the bar) and email, the password, and
  * Delete account last, apart and in red. Leaving with an unsaved name asks
  * first, by Back or by swiping the sheet down (iOS holds the sheet and the
@@ -29,6 +32,7 @@ import { Text } from "@/components/ui/Text";
 export default function ProfilePage() {
   const { user, profile, patchProfile } = useAuth();
   const colors = useThemeColors();
+  const t = useCopy(SETTINGS_COPY);
   const navigation = useNavigation();
   const roleLine = useRoleLine();
   const [resetting, setResetting] = useState(false);
@@ -48,9 +52,9 @@ export default function ProfilePage() {
   // An unsaved name: Back, Android back and a swipe on the sheet ask first.
   usePreventRemove(dirty && !saving, ({ data }) => {
     Keyboard.dismiss();
-    Alert.alert("Discard changes?", "Your new name hasn't been saved.", [
-      { text: "Keep editing", style: "cancel" },
-      { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+    Alert.alert(t.discardTitle, t.discardBody, [
+      { text: t.keepEditing, style: "cancel" },
+      { text: t.discard, style: "destructive", onPress: () => navigation.dispatch(data.action) },
     ]);
   });
 
@@ -71,7 +75,7 @@ export default function ProfilePage() {
       await updateMyFullName(supabase, user.id, next);
     } catch {
       setSaving(false);
-      Alert.alert("Couldn't save your name", "Check your connection and try again.");
+      Alert.alert(t.nameFailed, t.checkConnection);
       return;
     }
     // The saved value goes straight into the loaded profile: no reload,
@@ -89,8 +93,8 @@ export default function ProfilePage() {
     try {
       // As on web: the reset link completes on the web app.
       const { error } = await supabase.auth.resetPasswordForEmail(user.email);
-      if (error) Alert.alert("Something went wrong", error.message);
-      else Alert.alert("Check your email", "We sent a link to set a new password.");
+      if (error) Alert.alert(t.somethingWrong, error.message);
+      else Alert.alert(t.checkEmail, t.resetSent);
     } finally {
       setResetting(false);
     }
@@ -98,11 +102,11 @@ export default function ProfilePage() {
 
   return (
     <Screen
-      title="Profile"
+      title={t.profile}
       sheet
       leading={<SheetBackButton />}
       trailing={
-        <GlassButton accessibilityLabel="Save" disabled={!canSave} busy={saving} onPress={handleSave}>
+        <GlassButton accessibilityLabel={t.save} disabled={!canSave} busy={saving} onPress={handleSave}>
           {saving ? (
             <ActivityIndicator size="small" color={colors.foreground} />
           ) : (
@@ -114,7 +118,7 @@ export default function ProfilePage() {
       contentClassName="gap-6 px-4 pt-2"
     >
       <View className="items-center gap-2">
-        <Avatar name={profile?.fullName} url={profile?.avatarUrl} size={96} />
+        <AccountPicture size={96} />
         {roleLine ? (
           <Text variant="subheadline" className="text-muted-foreground">
             {roleLine}
@@ -127,12 +131,12 @@ export default function ProfilePage() {
           <View className="min-h-[52px] flex-row items-center gap-3 px-4">
             {/* The field carries the same label for screen readers. */}
             <Text accessibilityElementsHidden importantForAccessibility="no">
-              Name
+              {t.name}
             </Text>
             <TextInput
               value={name}
               onChangeText={setDraft}
-              placeholder="Your name"
+              placeholder={t.namePlaceholder}
               placeholderTextColor={colors.mutedForeground}
               maxLength={FULL_NAME_MAX}
               autoCapitalize="words"
@@ -142,34 +146,34 @@ export default function ProfilePage() {
               returnKeyType="done"
               onSubmitEditing={handleSave}
               editable={!saving}
-              accessibilityLabel="Name"
+              accessibilityLabel={t.name}
               style={[styles.input, { color: colors.foreground }, interStyle(400)]}
             />
           </View>
-          <GroupRow large label="Email" trailing={user?.email ?? ""} />
+          <GroupRow large label={t.email} trailing={user?.email ?? ""} />
         </GroupedList>
-        <GroupFooter>Your name shows on the playlists you share and in your club.</GroupFooter>
+        <GroupFooter>{t.nameFooter}</GroupFooter>
       </View>
 
       <View>
         <GroupedList large>
           <GroupRow
             large
-            label="Change password"
-            accessibilityLabel="Change password. We'll email you a reset link."
+            label={t.changePassword}
+            accessibilityLabel={t.changePasswordA11y}
             chevron={!resetting}
             trailing={resetting ? <ActivityIndicator size="small" color={colors.mutedForeground} /> : undefined}
             onPress={handleChangePassword}
           />
         </GroupedList>
-        <GroupFooter>We&apos;ll email you a link to set a new one.</GroupFooter>
+        <GroupFooter>{t.passwordFooter}</GroupFooter>
       </View>
 
       <GroupedList large>
         <GroupRow
           large
           icon="trash"
-          label="Delete account"
+          label={t.deleteRow}
           destructive
           chevron
           onPress={() => router.push("/profile/delete-account")}

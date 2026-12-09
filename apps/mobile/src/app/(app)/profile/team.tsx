@@ -5,6 +5,8 @@ import { Screen } from "@/components/shell/Screen";
 import { TeamSection } from "@/components/TeamSection";
 import { ROLE_LABEL } from "@/components/settings/AccountCard";
 import { GroupRow } from "@/components/ui/Group";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
 /**
  * Settings › Team: the team you coach or play for in each space (each row
@@ -16,11 +18,12 @@ import { GroupRow } from "@/components/ui/Group";
 export default function TeamPage() {
   const { activeOrg, activeOrgRole, isPlayerOnly } = useAuth();
   const { teamMap, clubTeams } = usePlaylists();
+  const t = useCopy(SETTINGS_COPY);
   const teamNames = [...teamMap.values()].map((t) => t.name);
   const role = activeOrgRole ? ROLE_LABEL[activeOrgRole] : null;
 
   return (
-    <Screen title="Team" sheet leading={<SheetBackButton />} grouped contentClassName="px-4 pt-2">
+    <Screen title={t.team} sheet leading={<SheetBackButton />} grouped contentClassName="px-4 pt-2">
       <TeamSection>
         {isPlayerOnly
           ? clubTeams.map((c) => (

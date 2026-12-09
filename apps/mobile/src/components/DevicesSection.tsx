@@ -7,6 +7,8 @@
  */
 import { ActivityIndicator, View } from "react-native";
 import { formatDate } from "@/lib/format";
+import { copyOf, useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 import { useMyDevices } from "@/lib/use-my-devices";
 import { useThemeColors } from "@/lib/theme-context";
 import { GroupFooter, GroupRow, GroupedList } from "@/components/ui/Group";
@@ -14,21 +16,23 @@ import { Icon, type IconName } from "@/components/ui/Icon";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
 import type { UserDevice } from "@scoutable/shared/lib/devices-db";
-import { appKindLabel, partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
+import { partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
 
 const APP_ICON: Record<string, IconName> = { desktop: "laptop", mobile: "phone", web: "web" };
 
 function lastActive(iso: string): string {
   const d = new Date(iso);
   const days = Math.floor((Date.now() - d.getTime()) / 86_400_000);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  // In English like the rest of the app, with the year once it isn't this one.
+  const t = copyOf(SETTINGS_COPY);
+  if (days <= 0) return t.today;
+  if (days === 1) return t.yesterday;
+  // A short date, with the year once it isn't this one.
   return formatDate(d, d.getFullYear() === new Date().getFullYear() ? "short" : "medium");
 }
 
 export function DevicesSection() {
   const colors = useThemeColors();
+  const t = useCopy(SETTINGS_COPY);
   const { devices, ownDeviceId, removingId, signingOut, confirmRemove, confirmSignOutOthers } = useMyDevices();
 
   if (devices === null) return <ActivityIndicator className="py-6" color={colors.mutedForeground} />;
@@ -37,7 +41,7 @@ export function DevicesSection() {
   const { active, inactive } = partitionDevicesByActivity(devices);
 
   const renderRow = (d: UserDevice, muted: boolean) => {
-    const name = d.deviceName ?? d.platform ?? "Unknown device";
+    const name = d.deviceName ?? d.platform ?? t.unknownDevice;
     const isThis = d.deviceId === ownDeviceId;
     return (
       <View key={d.deviceId} className="min-h-12 flex-row items-center gap-3 px-4 py-2">
@@ -47,12 +51,12 @@ export function DevicesSection() {
             {name}
           </Text>
           <Text variant="subheadline" className="text-muted-foreground">
-            {appKindLabel(d.app)} · Last active {lastActive(d.lastSeen)}
+            {t.lastActiveLine(t.appKind[d.app], lastActive(d.lastSeen))}
           </Text>
         </View>
         {isThis ? (
           <Text variant="subheadline" className="text-muted-foreground">
-            This device
+            {t.thisDevice}
           </Text>
         ) : removingId === d.deviceId ? (
           <ActivityIndicator color={colors.mutedForeground} />
@@ -60,7 +64,7 @@ export function DevicesSection() {
           <Tappable
             scaleTo={0.9}
             accessibilityRole="button"
-            accessibilityLabel={`Remove ${name}`}
+            accessibilityLabel={t.removeNamed(name)}
             disabled={removingId !== null}
             onPress={() => confirmRemove(d)}
             hitSlop={8}
@@ -80,14 +84,14 @@ export function DevicesSection() {
         {inactive.map((d) => renderRow(d, true))}
         {devices.length > 1 ? (
           <GroupRow
-            label={<Text className="text-foreground">{signingOut ? "Signing out…" : "Sign out everywhere else"}</Text>}
+            label={<Text className="text-foreground">{signingOut ? t.signingOut : t.signOutOthers}</Text>}
             disabled={signingOut}
             onPress={confirmSignOutOthers}
-            accessibilityLabel="Sign out everywhere else"
+            accessibilityLabel={t.signOutOthers}
           />
         ) : null}
       </GroupedList>
-      <GroupFooter>Devices not used in the last 30 days don&apos;t count toward your device limit.</GroupFooter>
+      <GroupFooter>{t.devicesFooter}</GroupFooter>
     </View>
   );
 }

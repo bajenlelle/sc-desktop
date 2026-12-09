@@ -1,7 +1,11 @@
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { router } from "expo-router";
 import { signOutAndCleanup } from "@/lib/notifications";
-import { AuthShell } from "@/components/auth/AuthFrame";
+import { useCopy } from "@/lib/i18n";
+import { ONBOARDING_COPY } from "@/lib/i18n/messages/onboarding";
+import { useThemeColors } from "@/lib/theme-context";
+import { ClipRowsPicture } from "@/components/auth/ChoiceTiles";
+import { FocusedStep, StepTextAction } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 
@@ -14,33 +18,41 @@ import { Text } from "@/components/ui/Text";
  * screen that clearly says its Scoutable lives in the desktop app. It stays
  * the same for all of them. Branching on plan tier would unlock a screen on
  * the strength of a web purchase (3.1.1). No plan names, prices or links
- * either: anywhere on scoutable.se is two taps from the price list. The copy
- * is exactly what App Review saw; restyle it, don't reword it.
+ * either: anywhere on scoutable.se is two taps from the price list. The
+ * English is exactly what App Review saw, and the Swedish says the same;
+ * restyle it, don't reword it. The picture is what a club member gets: the
+ * clips their coach shares, drawn with the app's own rows.
  */
 export default function NoOrg() {
+  const t = useCopy(ONBOARDING_COPY);
+  const colors = useThemeColors();
   return (
-    <AuthShell>
-      <Text variant="title2" accessibilityRole="header" className="text-center">
-        This app is for club members
-      </Text>
-      <View className="mt-2 gap-3">
-        <Text variant="subheadline" className="text-center text-muted-foreground">
-          It shows the playlists your club shares with you.
-        </Text>
-        <Text variant="subheadline" className="text-center text-muted-foreground">
-          Using Scoutable on your own? Your games, playlists and highlights are in the Scoutable desktop app for Mac and
-          Windows.
-        </Text>
-        <Text variant="subheadline" className="text-center text-muted-foreground">
-          Joining a club? Ask your coach for an invite code.
-        </Text>
-      </View>
-      <View className="mt-8 gap-1">
-        <Button onPress={() => router.push("/onboarding")}>I have an invite code</Button>
-        <Button variant="link" size="xs" textClassName="font-medium text-muted-foreground" onPress={() => signOutAndCleanup()}>
-          Sign out
+    <FocusedStep
+      wordmark
+      title={t.noOrgTitle}
+      action={
+        <Button size="xl" onPress={() => router.push("/onboarding")}>
+          {t.haveCode}
         </Button>
+      }
+      secondary={<StepTextAction label={t.signOut} onPress={() => void signOutAndCleanup()} />}
+    >
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        className="mb-6 gap-3 rounded-[14px] bg-card p-3.5"
+        style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.separator }}
+      >
+        <Text variant="footnote" className="font-semibold text-muted-foreground">
+          {t.pictureShared}
+        </Text>
+        <ClipRowsPicture clips={t.pictureClips} />
       </View>
-    </AuthShell>
+      <View className="gap-3">
+        <Text className="text-muted-foreground">{t.noOrgShows}</Text>
+        <Text className="text-muted-foreground">{t.noOrgOwn}</Text>
+        <Text className="text-muted-foreground">{t.noOrgJoin}</Text>
+      </View>
+    </FocusedStep>
   );
 }

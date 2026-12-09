@@ -1,12 +1,14 @@
 /**
- * Settings' appearance: Light, Dark or System as three preview tiles (as
+ * Settings' appearance: Ljust, Mörkt or System as three preview tiles (as
  * Claude's and iOS's own settings draw them), each painted in the theme the
  * user picked for that mode, and the theme pickers for the Theme page
  * (swatches for the light and the dark slot). A pick applies at once and
  * follows the account to the other apps through ThemeSync; picking a theme
  * from the other mode also switches the mode (setColorTheme handles that,
- * and the analytics).
+ * and the analytics). The chosen tile or swatch is ringed in ink, outside
+ * it so the row doesn't shift.
  */
+import { THEME_TOKENS } from "@scoutable/shared/lib/themes";
 import { useId } from "react";
 import { StyleSheet, View } from "react-native";
 import Svg, { Circle, ClipPath, Defs, G, Polygon, Rect } from "react-native-svg";
@@ -16,12 +18,20 @@ import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
 import { selectionHaptic } from "@/lib/haptics";
 import { useAppTheme, useThemeColors } from "@/lib/theme-context";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
 const COLUMNS = 3;
 const TILE_W = 124;
 const TILE_H = 80;
 
 type Swatch = ColorTheme["swatch"];
+
+/** The tile's colours from the palette the phone really draws (THEME_TOKENS; the base themes moved to the web's greys), its button in ink. */
+function phoneSwatch(theme: ColorTheme): Swatch {
+  const t = THEME_TOKENS[theme.id];
+  return t ? { bg: t.background, surface: t.card === t.background ? t.muted : t.card, primary: t.foreground, accent: theme.swatch.accent } : theme.swatch;
+}
 
 /** A window in miniature: a card with two lines of text and the theme's accent dot. */
 function Miniature({ swatch, dark }: { swatch: Swatch; dark: boolean }) {
@@ -101,15 +111,16 @@ function AppearanceTile({
 /** Light, Dark or System, as three tiles in the theme picked for each mode. */
 export function AppearanceTiles() {
   const { modeSetting, setModeSetting, slots } = useAppTheme();
-  const light = (getTheme(slots.light) ?? getTheme(DEFAULT_THEME.light))!.swatch;
-  const dark = (getTheme(slots.dark) ?? getTheme(DEFAULT_THEME.dark))!.swatch;
+  const t = useCopy(SETTINGS_COPY);
+  const light = phoneSwatch((getTheme(slots.light) ?? getTheme(DEFAULT_THEME.light))!);
+  const dark = phoneSwatch((getTheme(slots.dark) ?? getTheme(DEFAULT_THEME.dark))!);
   const tiles: { value: ThemeModeSetting; label: string }[] = [
-    { value: "light", label: "Light" },
-    { value: "dark", label: "Dark" },
-    { value: "system", label: "System" },
+    { value: "light", label: t.light },
+    { value: "dark", label: t.dark },
+    { value: "system", label: t.system },
   ];
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" className="flex-row gap-3 px-4 pb-3 pt-4">
+    <View accessibilityRole="radiogroup" accessibilityLabel={t.appearance} className="flex-row gap-3 px-4 pb-3 pt-4">
       {tiles.map((t) => (
         <AppearanceTile
           key={t.value}
@@ -161,6 +172,7 @@ function ThemeSwatch({ theme, active, onPress }: { theme: ColorTheme; active: bo
 
 export function ThemeGrid({ heading, themes, chosen }: { heading: string; themes: ColorTheme[]; chosen: string }) {
   const { setColorTheme } = useAppTheme();
+  const t = useCopy(SETTINGS_COPY);
   const rows: (ColorTheme | null)[][] = [];
   for (let i = 0; i < themes.length; i += COLUMNS) {
     const row: (ColorTheme | null)[] = themes.slice(i, i + COLUMNS);
@@ -172,7 +184,7 @@ export function ThemeGrid({ heading, themes, chosen }: { heading: string; themes
       <Text variant="subheadline" className="px-4 pb-2 pt-4 text-muted-foreground">
         {heading}
       </Text>
-      <View accessibilityRole="radiogroup" accessibilityLabel={`${heading} themes`} className="gap-3.5 px-4">
+      <View accessibilityRole="radiogroup" accessibilityLabel={t.themesLabel(heading)} className="gap-3.5 px-4">
         {rows.map((row, i) => (
           <View key={i} className="flex-row gap-3">
             {row.map((t, j) =>

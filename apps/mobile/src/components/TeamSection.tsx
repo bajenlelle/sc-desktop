@@ -5,13 +5,9 @@ import { useMyTeam } from "@/lib/my-team";
 import { TeamCrest } from "@/components/TeamCrest";
 import { GroupFooter, GroupRow, GroupedList } from "@/components/ui/Group";
 import { Text } from "@/components/ui/Text";
-import {
-  groupChoicesForProfile,
-  spaceListLabel,
-  teamRoleIn,
-  teamRoleLine,
-  teamSpaces,
-} from "@scoutable/shared/lib/league-teams";
+import { groupChoicesForProfile, teamRoleIn, teamSpaces } from "@scoutable/shared/lib/league-teams";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 
 /**
@@ -24,6 +20,7 @@ import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 export function TeamSection({ children }: { children?: ReactNode }) {
   const { myOrgs, profile } = useAuth();
   const { choices, loaded } = useMyTeam();
+  const t = useCopy(SETTINGS_COPY);
 
   const spaces = sortOrgsClubFirst(teamSpaces(myOrgs));
   const rows = loaded && spaces.length > 0 ? groupChoicesForProfile(spaces, choices) : [];
@@ -32,34 +29,36 @@ export function TeamSection({ children }: { children?: ReactNode }) {
 
   return (
     <>
-      <GroupedList large inset={56}>
+      <GroupedList large inset={66}>
         {rows.map((row) => {
-          const roleLine = teamRoleLine(teamRoleIn(row.orgs[0], profile?.declaredRole));
-          const used = `${single ? "Used in" : "In"} ${spaceListLabel(row.orgs)}`;
-          const lead = row.team ? roleLine : row.unlistedTeam ? "Not in a league we cover yet" : null;
+          const role = teamRoleIn(row.orgs[0], profile?.declaredRole);
+          const roleLine = role === "coach" ? t.youCoach : role === "player" ? t.youPlay : null;
+          const places = row.orgs.map((o) => (o.isPersonal ? t.personalSpace : o.orgName));
+          const used = single ? t.usedIn(places) : t.inPlaces(places);
+          const lead = row.team ? roleLine : row.unlistedTeam ? t.unlisted : null;
           return (
             <GroupRow
               key={row.key}
-              leading={row.team ? <TeamCrest team={row.team} size={28} /> : undefined}
+              leading={row.team ? <TeamCrest team={row.team} size={38} /> : undefined}
               label={
                 row.team ? (
                   row.team.name
                 ) : row.unlistedTeam ? (
                   row.unlistedTeam
                 ) : (
-                  <Text className="text-muted-foreground">No team yet</Text>
+                  <Text className="text-muted-foreground">{t.noTeam}</Text>
                 )
               }
               description={[row.team?.leagueName, lead, used].filter(Boolean).join(" · ")}
               chevron
-              accessibilityLabel={row.team || row.unlistedTeam ? `Change team, ${row.team?.name ?? row.unlistedTeam}` : "Choose your team"}
+              accessibilityLabel={row.team || row.unlistedTeam ? t.changeTeam(row.team?.name ?? row.unlistedTeam ?? "") : t.chooseTeam}
               onPress={() => router.push({ pathname: "/profile/choose-team", params: { mode: "change", orgId: row.orgs[0].orgId } })}
             />
           );
         })}
         {children}
       </GroupedList>
-      {rows.length > 0 ? <GroupFooter>The team you coach or play for. It finds your games when you import.</GroupFooter> : null}
+      {rows.length > 0 ? <GroupFooter>{t.teamFooter}</GroupFooter> : null}
     </>
   );
 }

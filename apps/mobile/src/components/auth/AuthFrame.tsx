@@ -1,14 +1,16 @@
 /**
- * The signed-out screens' frame (the web's components/auth/auth-frame.tsx):
- * a narrow column on the page's background under the app's mark, the way a
- * Mac app asks you to sign in. No card around it: the page is the surface.
- * Fields sit in one rounded box with hairlines between them.
+ * The signed-out screens' parts (the web's components/auth/auth-frame.tsx).
+ * The screens themselves are focused steps (FocusedStep): the wordmark, a
+ * title that says what you get, the fields in one rounded box with
+ * hairlines between them, and the one ink action at the foot.
  */
 import { Children, cloneElement, forwardRef, isValidElement, useState, type ReactElement, type ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View, type TextInputProps } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { StyleSheet, TextInput, View, type TextInputProps } from "react-native";
 import Svg, { Circle, G, Path, Rect } from "react-native-svg";
+import { Eye, EyeOff } from "lucide-react-native";
+import { StepTitle } from "@/components/auth/FocusedStep";
 import { Icon, type IconName } from "@/components/ui/Icon";
+import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
 import { useAppTheme, useThemeColors } from "@/lib/theme-context";
 import { cn } from "@/lib/cn";
@@ -43,53 +45,6 @@ export function LogoMark({ size = 56 }: { size?: number }) {
   );
 }
 
-/** The column: keyboard-aware, scrollable when the fields don't fit, clear of the notch and home indicator. */
-export function AuthShell({ children }: { children: ReactNode }) {
-  const insets = useSafeAreaInsets();
-  return (
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} className="flex-1 bg-background">
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
-        className="flex-1"
-        contentContainerStyle={{
-          flexGrow: 1,
-          alignItems: "center",
-          justifyContent: "center",
-          paddingHorizontal: 16,
-          paddingTop: insets.top + 40,
-          paddingBottom: insets.bottom + 40,
-        }}
-      >
-        <View className="w-full items-stretch" style={{ maxWidth: 340 }}>
-          <View className="mb-6 items-center">
-            <LogoMark size={48} />
-          </View>
-          {children}
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
-  );
-}
-
-export function AuthHeading({ title, description }: { title: string; description?: ReactNode }) {
-  return (
-    <View className="mb-6 items-center">
-      <Text variant="title2" accessibilityRole="header" className="text-center">
-        {title}
-      </Text>
-      {description ? (
-        typeof description === "string" ? (
-          <Text variant="subheadline" className="mt-1 text-center text-muted-foreground">
-            {description}
-          </Text>
-        ) : (
-          description
-        )
-      ) : null}
-    </View>
-  );
-}
-
 type Edge = "only" | "first" | "middle" | "last";
 
 /** Fields stacked in one rounded box with hairlines between them. */
@@ -98,12 +53,12 @@ export function FieldGroup({ children }: { children: ReactNode }) {
   const rows = Children.toArray(children).filter(isValidElement) as ReactElement<{ edge?: Edge }>[];
   return (
     <View
-      className="overflow-hidden rounded-window bg-card"
+      className="overflow-hidden rounded-[14px] bg-card"
       style={{ borderWidth: StyleSheet.hairlineWidth, borderColor: colors.separatorStrong }}
     >
       {rows.map((row, i) => (
         <View key={row.key ?? i}>
-          {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 12, backgroundColor: colors.separator }} />}
+          {i > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 16, backgroundColor: colors.separator }} />}
           {cloneElement(row, {
             edge: rows.length === 1 ? "only" : i === 0 ? "first" : i === rows.length - 1 ? "last" : "middle",
           })}
@@ -128,7 +83,7 @@ export function FieldRow({ children, edge }: { children: ReactNode; edge?: Edge 
   );
 }
 
-const RADIUS = 10;
+const RADIUS = 14;
 
 /** A borderless field for a FieldGroup; the focus ring sits inside the box. */
 export const GroupField = forwardRef<TextInput, TextInputProps & { edge?: Edge; invalid?: boolean }>(function GroupField(
@@ -154,7 +109,7 @@ export const GroupField = forwardRef<TextInput, TextInputProps & { edge?: Edge; 
           setFocused(false);
           onBlur?.(e);
         }}
-        className={cn("h-11 w-full px-3 text-foreground", className)}
+        className={cn("h-12 w-full px-4 text-foreground", className)}
         style={[{ fontSize: 17, letterSpacing: -0.2 }, interStyle(400), style]}
         {...props}
       />
@@ -179,51 +134,69 @@ export const GroupField = forwardRef<TextInput, TextInputProps & { edge?: Edge; 
 });
 
 /**
- * "Check your inbox" and its kind: a quiet icon, the title, one paragraph
- * (with the address in semibold), the way back under it. No tinted circle.
+ * "Kolla din inkorg" and its kind, as a focused step's content: a quiet
+ * icon, the title, one line (with the address in semibold). No tinted circle.
  */
 export function AuthStatus({ icon = "mail", title, children }: { icon?: IconName; title: string; children: ReactNode }) {
   const colors = useThemeColors();
   return (
-    <View className="items-center">
-      <View className="mb-3">
+    <View>
+      <View className="pt-6">
         <Icon name={icon} size={28} color={colors.mutedForeground} />
       </View>
-      <Text variant="title2" accessibilityRole="header" className="text-center">
-        {title}
-      </Text>
-      <Text variant="subheadline" className="mt-1 text-center text-muted-foreground">
-        {children}
-      </Text>
+      <StepTitle title={title} subtitle={<Text className="text-muted-foreground">{children}</Text>} />
     </View>
   );
 }
+
+/** A password field with a show/hide toggle, in place of a second "confirm" field. */
+export const PasswordField = forwardRef<
+  TextInput,
+  TextInputProps & { edge?: Edge; invalid?: boolean; showLabel: string; hideLabel: string }
+>(function PasswordField({ showLabel, hideLabel, style, ...props }, ref) {
+  const colors = useThemeColors();
+  const [shown, setShown] = useState(false);
+  return (
+    <View>
+      <GroupField ref={ref} {...props} secureTextEntry={!shown} style={[{ paddingRight: 48 }, style]} />
+      <Tappable
+        scaleTo={0.9}
+        accessibilityRole="button"
+        accessibilityLabel={shown ? hideLabel : showLabel}
+        accessibilityState={{ selected: shown }}
+        onPress={() => setShown((v) => !v)}
+        className="absolute bottom-0 right-1 top-0 w-11 items-center justify-center"
+      >
+        {shown ? (
+          <EyeOff size={18} color={colors.mutedForeground} strokeWidth={1.75} />
+        ) : (
+          <Eye size={18} color={colors.mutedForeground} strokeWidth={1.75} />
+        )}
+      </Tappable>
+    </View>
+  );
+});
 
 /** An inline error under a form: announced, never a box. */
 export function AuthError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <Text variant="footnote" accessibilityRole="alert" accessibilityLiveRegion="polite" className="px-1 text-destructive">
+    <Text variant="callout" accessibilityRole="alert" accessibilityLiveRegion="polite" className="px-1 text-destructive">
       {message}
     </Text>
   );
 }
 
-export function AuthDivider() {
+export function AuthDivider({ label }: { label: string }) {
   return (
-    <View className="my-5 flex-row items-center gap-3" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+    <View className="my-6 flex-row items-center gap-3" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       <View className="flex-1 bg-separator" style={{ height: StyleSheet.hairlineWidth }} />
-      <Text variant="footnote" className="text-muted-foreground">
-        or
+      <Text variant="subheadline" className="text-muted-foreground">
+        {label}
       </Text>
       <View className="flex-1 bg-separator" style={{ height: StyleSheet.hairlineWidth }} />
     </View>
   );
-}
-
-/** "New to Scoutable? Create an account": a line with its link at the end. */
-export function AuthFootnote({ children }: { children: ReactNode }) {
-  return <View className="mt-6 flex-row flex-wrap items-center justify-center gap-1">{children}</View>;
 }
 
 export function GoogleLogo({ size = 17 }: { size?: number }) {
