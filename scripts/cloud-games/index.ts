@@ -54,6 +54,7 @@ import {
 } from "@scoutable/shared/lib/video-fingerprint";
 import { saveVideoSyncHint } from "@scoutable/shared/lib/video-sync-hints-db";
 import { CUT_THRESHOLD, saveVideoCutScan } from "@scoutable/shared/lib/video-cut-scans-db";
+import { scanCuts } from "./cuts.ts";
 import { BaskettvError, downloadUrl, login, watch } from "../nightly-tipoff/baskettv-client.ts";
 import { grabGray9x8, grabJpeg, grabRange, jpegSize, probe, type Probe } from "../nightly-tipoff/ffmpeg.ts";
 
@@ -231,49 +232,6 @@ async function copyFrom(input: string, startS: number, output: string): Promise<
     ["-hide_banner", "-loglevel", "error", "-y", ...(startS > 0 ? ["-ss", startS.toFixed(3)] : []), "-i", input, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart", "-avoid_negative_ts", "make_zero", output],
     { maxBuffer: 16 * 1024 * 1024 },
   );
-}
-
-/** The desktop's cut search (src-tauri video_frames.rs find_cuts), over the whole copy: its scene filter and pieces. */
-const CUT_CHUNK_S = 900;
-
-function parseSceneCuts(stderr: string, offset: number): number[] {
-  return stderr
-    .split("\n")
-    .map((line) => line.split("pts_time:")[1]?.trim().split(/\s+/)[0])
-    .map((n) => Number(n))
-    .filter((t) => Number.isFinite(t) && t >= 0)
-    .map((t) => Math.round((t + offset) * 1000) / 1000);
-}
-
-/**
- * The hard cuts in the copy (jumps where the stream dropped), found as the
- * desktop finds them and shared by the copy's fingerprint (video_cut_scans):
- * the game view warns about the jumps without reading the video itself.
- */
-async function scanCuts(path: string, durationS: number): Promise<number[]> {
-  const starts = Array.from({ length: Math.ceil(durationS / CUT_CHUNK_S) }, (_, i) => i * CUT_CHUNK_S);
-  const found = await parallel(
-    starts,
-    async (start) => {
-      const span = Math.min(CUT_CHUNK_S, durationS - start);
-      let stderr = "";
-      try {
-        const r = await run(
-          FFMPEG,
-          ["-hide_banner", "-nostats", "-threads", "1", "-ss", start.toFixed(3), "-t", span.toFixed(3), "-i", path, "-an", "-sn", "-vf", `scale=160:-2,select='gt(scene,${CUT_THRESHOLD})',metadata=print`, "-f", "null", "-"],
-          { maxBuffer: 64 * 1024 * 1024 },
-        );
-        stderr = r.stderr;
-      } catch (e) {
-        stderr = (e as { stderr?: string }).stderr ?? "";
-        if (!stderr) throw e;
-      }
-      return parseSceneCuts(stderr, start);
-    },
-    4,
-  );
-  const sorted = found.flat().sort((a, b) => a - b);
-  return sorted.filter((t, i) => i === 0 || t - sorted[i - 1] > 0.5);
 }
 
 /** Multipart parts: 64 MiB (a 6 GB copy is ~100 parts), four in flight. */
