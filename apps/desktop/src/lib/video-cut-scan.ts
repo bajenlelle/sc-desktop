@@ -1,6 +1,5 @@
 /**
- * The hard cuts in a game's recording (a local file, or a cloud game's copy
- * read through its signed URL), found in the background
+ * The hard cuts in a game's recording, found in the background
  * (docs/game-view.md, "Jumps in the video"). After an import, when a game
  * opens in the game view, and when the app starts with a search left
  * unfinished, a recording is looked up by its fingerprint among the scans
@@ -8,6 +7,11 @@
  * here, fifteen minutes of video at a time, one recording at a time, with
  * the progress kept on this computer so a search cut short by quitting picks
  * up where it stopped. A finished search is shared.
+ *
+ * A cloud game's copy is never read whole here: the cloud-games job searches
+ * it when it copies the game and shares the cuts, so the copy is only looked
+ * up by its fingerprint (a few frames through its signed URL), at once,
+ * beside the queue (`lookUpCloud`).
  *
  * Nothing waits on it: the game view warns about jumps once the cuts are in.
  */
@@ -96,8 +100,7 @@ async function share(fp: VideoFingerprint, progress: Progress) {
 async function scan(path: string) {
   set(path, { kind: "scanning" });
   setPending(path, true);
-  // A cloud game's copy is read through its signed URL (signed again when it runs low); a file as it is.
-  const { fingerprint: fp, probe } = await computeVideoFingerprint(await resolveVideoInput(path));
+  const { fingerprint: fp, probe } = await computeVideoFingerprint(path);
   const duration = probe.durationMs / 1000;
   const saved = readJson<Progress>(progressKey(fp.key));
 
@@ -125,7 +128,7 @@ async function scan(path: string) {
   const startedAt = performance.now();
   while (progress.doneTo < duration) {
     const span = Math.min(CHUNK_S, duration - progress.doneTo);
-    const cuts = await findCuts(await resolveVideoInput(path), progress.doneTo, span);
+    const cuts = await findCuts(path, progress.doneTo, span);
     progress.cuts = merged([...progress.cuts, ...cuts]);
     progress.doneTo = Math.min(duration, progress.doneTo + span);
     writeJson(progressKey(fp.key), progress);
@@ -170,7 +173,28 @@ function headlessCuts(): ((path: string) => Promise<number[] | null>) | null {
   return (window as unknown as { __headlessCutsFn?: (path: string) => Promise<number[] | null> }).__headlessCutsFn ?? null;
 }
 
-/** Starts finding a recording's cuts, unless it is known or on its way. For a file on this computer or a cloud game's copy. */
+/**
+ * A cloud game's cuts, as the job shared them: the copy's fingerprint through
+ * its signed URL, then the lookup. None shared yet: no cuts, asked again the
+ * next time the game opens.
+ */
+async function lookUpCloud(path: string) {
+  set(path, { kind: "scanning" });
+  try {
+    const { fingerprint: fp } = await computeVideoFingerprint(await resolveVideoInput(path));
+    const found = await findVideoCutScan(createClient(), fp);
+    if (found) {
+      trackEvent("video_cut_scan_done", { source: "shared", cuts: found.cuts.length, jumps: isolatedCuts(found.cuts).length, cloud: true });
+      return set(path, { kind: "done", cuts: found.cuts });
+    }
+    set(path, { kind: "failed" });
+  } catch (e) {
+    set(path, { kind: "failed" });
+    Sentry.captureException(e, { tags: { feature: "video_cut_scan", step: "cloud_lookup" } });
+  }
+}
+
+/** Starts finding a recording's cuts, unless it is known or on its way. A file on this computer is searched; a cloud game's copy is looked up. */
 export function scanVideoCuts(path: string | null | undefined) {
   if (!path) return;
   const given = headlessCuts();
@@ -180,7 +204,12 @@ export function scanVideoCuts(path: string | null | undefined) {
     void given(path).then((cuts) => set(path, cuts ? { kind: "done", cuts } : { kind: "failed" }));
     return;
   }
-  if (!isLocalPath(path) && !isCloudVideo(path)) return;
+  if (isCloudVideo(path)) {
+    const state = states.get(path);
+    if (!state || state.kind === "failed") void lookUpCloud(path);
+    return;
+  }
+  if (!isLocalPath(path)) return;
   const state = states.get(path);
   if (state && state.kind !== "failed") return;
   if (queue.includes(path)) return;
@@ -191,7 +220,11 @@ export function scanVideoCuts(path: string | null | undefined) {
 
 /** The searches a quit cut short: on again from where they stopped. */
 export function resumePendingScans() {
-  for (const path of pending()) scanVideoCuts(path);
+  for (const path of pending()) {
+    // A cloud copy is never searched here (an earlier build did): it is looked up when its game opens.
+    if (isCloudVideo(path)) setPending(path, false);
+    else scanVideoCuts(path);
+  }
 }
 
 /** A recording's cuts, once found; null while they are being looked for, or when they can't be. Starts the search. */
