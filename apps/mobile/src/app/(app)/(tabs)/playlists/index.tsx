@@ -21,6 +21,7 @@ import { FilterChips } from "@/components/ui/FilterChips";
 import { UpNextCard } from "@/components/feed/UpNextCard";
 import { Text } from "@/components/ui/Text";
 import { useCopy } from "@/lib/i18n";
+import { setCoachView, useCoachView } from "@/lib/coach-view";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import {
   activeDashboardFilterCount,
@@ -61,7 +62,11 @@ export default function PlaylistsScreen() {
   const colors = useThemeColors();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const coachTab: "by-me" | "with-me" = view === "with-me" ? "with-me" : "by-me";
+  // A deep link's `view` sets the coach's view once; after that the tab bar does (lib/coach-view).
+  useEffect(() => {
+    if (view === "with-me" || view === "by-me") setCoachView(view);
+  }, [view]);
+  const coachTab = useCoachView();
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<FeedFilters>(NO_FEED_FILTERS);
   const [dashFilters, setDashFilters] = useState<DashboardFilters>(NO_DASHBOARD_FILTERS);

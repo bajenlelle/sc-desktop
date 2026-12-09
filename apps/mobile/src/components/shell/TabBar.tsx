@@ -11,7 +11,8 @@
  * them. Content scrolls under the bar; screens pad by `useTabBarSpace`.
  */
 import { View } from "react-native";
-import { router, useGlobalSearchParams, usePathname } from "expo-router";
+import { router, usePathname } from "expo-router";
+import { setCoachView, useCoachView } from "@/lib/coach-view";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Material, useSolidMaterial } from "@/components/shell/Material";
 import { TAB_BAR_ROW } from "@/components/shell/tab-bar-space";
@@ -41,8 +42,7 @@ export function TabBar({ items }: { items: TabItem[] }) {
   const colors = useThemeColors();
   const solid = useSolidMaterial();
   const pathname = usePathname();
-  const { view } = useGlobalSearchParams<{ view?: string }>();
-  const currentView = view === "with-me" ? "with-me" : "by-me";
+  const currentView = useCoachView();
 
   const isActive = (t: TabItem) =>
     t.pathname === "/playlists"
@@ -52,11 +52,8 @@ export function TabBar({ items }: { items: TabItem[] }) {
   const go = (t: TabItem) => {
     if (isActive(t)) return;
     selectionHaptic();
-    if (t.pathname === "/playlists" && pathname === "/playlists" && t.view) {
-      // The coach's two views share the route: switch in place.
-      router.setParams({ view: t.view });
-      return;
-    }
+    if (t.view) setCoachView(t.view);
+    if (t.pathname === "/playlists" && pathname === "/playlists") return;
     router.navigate(t.view ? { pathname: t.pathname, params: { view: t.view } } : t.pathname);
   };
 
