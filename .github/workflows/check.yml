@@ -147,3 +147,6 @@ jobs:
 
       - name: Type-check the nightly tip-off script
         run: npx tsc -p scripts/nightly-tipoff
+
+      - name: Type-check the cloud games script
+        run: npx tsc -p scripts/cloud-games

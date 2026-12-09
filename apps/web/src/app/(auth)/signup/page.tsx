@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { useCopy, useLang } from "@/lib/i18n";
 import { AUTH_COPY } from "@/lib/i18n/messages/auth";
 import { createClient } from "@/lib/supabase/client";
-import { trackEvent, getStashedAttribution } from "@/lib/analytics";
+import { aliasUser, getStashedAttribution, identifyUser, trackEvent } from "@/lib/analytics";
 import { safeNext } from "@scoutable/shared/lib/safe-next";
 import { DEFAULT_NEXT, withNext } from "@/lib/with-next";
 import { INVITE_CODE } from "@/lib/pending-invite";
@@ -54,6 +54,8 @@ function SignupContent() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  // Shown under the role tiles, not with the form's other errors, and gone once a role is picked.
+  const [roleMissing, setRoleMissing] = useState(false);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -67,17 +69,20 @@ function SignupContent() {
     setError(null);
 
     if (!declaredRole) {
-      setError(t.errors.role);
+      trackEvent("signup_failed", { reason: "missing_role", surface: "web" });
+      setRoleMissing(true);
+      document.getElementById("signup-role")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
     if (!firstName.trim() || !lastName.trim()) {
+      trackEvent("signup_failed", { reason: "missing_name", surface: "web", declared_role: declaredRole });
       setError(t.errors.name);
       return;
     }
 
     setLoading(true);
     const supabase = createClient();
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
@@ -94,16 +99,35 @@ function SignupContent() {
     });
 
     if (error) {
+      trackEvent("signup_failed", { reason: error.code ?? "unknown", surface: "web", declared_role: declaredRole });
       setError(error.message);
       setLoading(false);
       return;
     }
 
+    const attribution = getStashedAttribution();
+    // An address that already has an account comes back as a user with no
+    // identities (Supabase doesn't say so, to keep addresses private): the
+    // inbox screen still shows, but it made no account.
+    if (data.user && (data.user.identities?.length ?? 0) === 0) {
+      trackEvent("signup_failed", { reason: "email_taken", surface: "web", declared_role: declaredRole });
+      setSuccess(true);
+      setLoading(false);
+      return;
+    }
+    // The account exists now: tie this visit (and the landing page's) to it.
+    // The email link opens in a new tab with a fresh anonymous visitor, so
+    // without this the signup never joins up with what the person does next.
+    if (data.user) {
+      identifyUser(data.user.id, { email, declared_role: declaredRole });
+      if (attribution.ph_did) aliasUser(attribution.ph_did);
+    }
     trackEvent("signed_up", {
       declared_role: declaredRole,
+      surface: "web",
       lang: lang ?? "none",
       role_prefilled: rolePrefilled,
-      ...getStashedAttribution(),
+      ...attribution,
     });
     setSuccess(true);
     setLoading(false);
@@ -129,7 +153,9 @@ function SignupContent() {
     return (
       <div>
         <AuthHeading title={t.inboxTitle} description={t.inboxBody(email)} />
-        <p className="text-body text-muted-foreground">{t.inboxDownload}</p>
+        <p className="text-body text-muted-foreground">
+          {pendingInvite ? t.inboxNext.invite : declaredRole === "player" ? t.inboxNext.player : t.inboxNext.coach}
+        </p>
         <div className="mt-8 flex flex-col items-start gap-1">
           <Button asChild size="xl">
             <Link href={withNext("/login", next)}>{t.alreadyConfirmed} {t.signIn}</Link>
@@ -152,14 +178,20 @@ function SignupContent() {
       <AuthHeading title={t.signupTitle[roleKey]} description={t.signupLead[roleKey]} />
       <form onSubmit={handleSubmit} className="grid gap-3">
         <ChoiceTiles
+          id="signup-role"
           label={t.roleLabel}
           value={declaredRole}
-          onChange={setDeclaredRole}
+          invalid={roleMissing}
+          onChange={(role) => {
+            setDeclaredRole(role);
+            setRoleMissing(false);
+          }}
           options={[
             { value: "player", title: t.rolePlayer, hint: t.rolePlayerHint, picture: <RolePicture role="player" /> },
             { value: "coach", title: t.roleCoach, hint: t.roleCoachHint, picture: <RolePicture role="coach" /> },
           ]}
         />
+        {roleMissing && <AuthError message={t.errors.role} />}
         <FieldGroup className="mt-2">
           <div className="flex divide-x divide-separator">
             <GroupField

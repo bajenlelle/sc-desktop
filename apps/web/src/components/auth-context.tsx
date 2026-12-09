@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getMyProfile, getMyOrgs } from "@/lib/profile-db";
 import { touchThisDevice } from "@/lib/device-registry";
 import { isLeaving } from "@/lib/sign-out";
+import { takeSignupConfirmed } from "@/lib/signup-confirmed";
 import type { UserProfile, OrgMembership, OrgPlanTier } from "@scoutable/shared/types/org";
 import { sortOrgsClubFirst, isPlayerOnly as derivePlayerOnly } from "@scoutable/shared/lib/orgs";
 import { keepIfSame } from "@scoutable/shared/lib/keep-if-same";
@@ -249,6 +250,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const phDid = getStashedAttribution().ph_did;
           if (phDid) aliasUser(phDid);
           trackEvent("signed_in");
+        }
+        // Arrived from the email link: the session came in cookies, so there
+        // was no SIGNED_IN above. Mark the new account's first session.
+        const confirmedVia = takeSignupConfirmed();
+        if (confirmedVia) {
+          enablePersistentTracking();
+          identifyUser(session.user.id, { email: session.user.email });
+          trackEvent("signup_confirmed", { via: confirmedVia });
         }
         // Fire-and-forget: the gate flips on asynchronously; profile loading
         // never waits on registry plumbing.

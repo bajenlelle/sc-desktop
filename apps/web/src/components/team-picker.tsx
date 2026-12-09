@@ -129,10 +129,12 @@ export function TeamPicker({ teams, suggestedIds, selectedId, onSelect, variant 
     );
 
   return (
-    <div className={cn(dialog ? "flex min-h-0 flex-1 flex-col" : "grid gap-3")}>
+    <div className={cn(dialog ? "flex min-h-0 flex-1 flex-col" : "grid grid-cols-[minmax(0,1fr)] gap-3")}>
+      {/* Grid tracks here are minmax(0, 1fr): an auto track grows to its content,
+          and the search input's intrinsic width pushed it off a 375 px phone. */}
       <div
         className={cn(
-          "grid gap-3",
+          "grid grid-cols-[minmax(0,1fr)] gap-3",
           dialog && "relative -mx-5 px-5 pb-3 transition-[box-shadow] duration-150 sm:-mx-6 sm:px-6",
           dialog && scrolled && "shadow-[0_0.5px_0_var(--separator)]",
         )}

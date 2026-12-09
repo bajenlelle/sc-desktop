@@ -11,7 +11,12 @@ export type AnalyticsEvent =
   // Lifecycle & identity
   | "app_started"
   | "signed_in"
-  | "signed_up"
+  | "signed_up" // declared_role, surface (web | mobile; desktop sends none), lang, role_prefilled, utm_*
+  // The account form didn't make an account. reason: missing_role | missing_name | password_short
+  // (client checks) | email_taken | Supabase's error code (weak_password, over_email_send_rate_limit, …); surface
+  | "signup_failed"
+  // The first session after the email link (web, whichever app signed up). via: signup link type
+  | "signup_confirmed"
   | "signed_out"
   | "signup_provider_clicked"
   | "login_provider_clicked"
@@ -28,6 +33,7 @@ export type AnalyticsEvent =
   | "team_unlisted" // surface, spaces
   // Players' "Your games" (web, a player with no club)
   | "player_claimed" // via (preselect | roster | search), changed
+  | "player_claim_skipped" // first run: "Who are you?" skipped (not in the list)
   | "my_games_viewed" // games, played, unknown
   | "my_game_opened" // status (played | dnp | unknown)
   | "story_card_opened" // kind (season | game)

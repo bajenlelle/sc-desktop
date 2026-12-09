@@ -1,10 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
 import { Eye, EyeOff } from "lucide-react";
 import { Wordmark } from "@/components/logo";
-import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 
 /**
@@ -12,24 +10,22 @@ import { cn } from "@/lib/utils";
  * wordmark at the top, a headline that says what you get, and the form. No
  * card: the page is the surface. Left-aligned like a statement, not centred
  * like a template. Safe-area padding keeps it clear of the notch and the
- * home indicator; it enters once.
+ * home indicator.
+ *
+ * It enters once, in CSS (globals.css .auth-enter), so the form is on screen
+ * as soon as the HTML is: a JS entrance rendered it at opacity 0 until the
+ * bundle had loaded, which on a phone in Instagram's browser is seconds of a
+ * blank page. The (auth) pages pass `enter={false}`: their template fades
+ * each page in instead, and the frame stays put between them.
  */
-export function AuthShell({ children }: { children: React.ReactNode }) {
-  const reduced = useReducedMotionSafe();
+export function AuthShell({ children, enter = true }: { children: React.ReactNode; enter?: boolean }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background px-5 pt-[calc(1.25rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))]">
       <div className="mx-auto flex w-full max-w-[400px] flex-1 flex-col">
         <a href="https://scoutable.se" aria-label="Scoutable" className="self-start py-2">
           <Wordmark className="h-[22px] w-auto" />
         </a>
-        <motion.div
-          initial={reduced ? { opacity: 0 } : { opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={springs.gentle}
-          className="flex flex-1 flex-col justify-center py-8"
-        >
-          {children}
-        </motion.div>
+        <div className={cn("flex flex-1 flex-col justify-center py-8", enter && "auth-enter")}>{children}</div>
       </div>
     </div>
   );
@@ -99,18 +95,23 @@ export function PasswordField({
  * (2 px, no fill) rather than tinted.
  */
 export function ChoiceTiles<T extends string>({
+  id,
   label,
   value,
+  invalid = false,
   onChange,
   options,
 }: {
+  id?: string;
   label: string;
   value: T | null;
+  /** Nothing chosen when it had to be: the tiles take the error's colour until one is. */
+  invalid?: boolean;
   onChange: (v: T) => void;
   options: { value: T; title: string; hint: string; picture?: React.ReactNode }[];
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="grid grid-cols-2 gap-3">
+    <div id={id} role="radiogroup" aria-label={label} aria-invalid={invalid || undefined} className="grid scroll-mt-6 grid-cols-2 gap-3">
       {options.map((o) => {
         const on = value === o.value;
         return (
@@ -122,7 +123,11 @@ export function ChoiceTiles<T extends string>({
             onClick={() => onChange(o.value)}
             className={cn(
               "relative flex flex-col items-start overflow-hidden rounded-[14px] text-left outline-none transition-[box-shadow,transform] duration-150 active:scale-[0.98] focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-              on ? "shadow-[inset_0_0_0_2px_var(--foreground)]" : "shadow-[inset_0_0_0_1px_var(--separator-strong)] hover:shadow-[inset_0_0_0_1px_var(--foreground)]",
+              on
+                ? "shadow-[inset_0_0_0_2px_var(--foreground)]"
+                : invalid
+                  ? "shadow-[inset_0_0_0_1.5px_var(--destructive)] hover:shadow-[inset_0_0_0_1.5px_var(--foreground)]"
+                  : "shadow-[inset_0_0_0_1px_var(--separator-strong)] hover:shadow-[inset_0_0_0_1px_var(--foreground)]",
             )}
           >
             {o.picture && (

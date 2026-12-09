@@ -194,8 +194,9 @@ async function drawPlayerCard(p: Paint, player: StoryPlayer, x: number, y: numbe
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 56);
   ctx.clip();
+  // White only above the plate: under the plate's rounded corners the clip's soft edge would let it show through as a light hairline.
   ctx.fillStyle = "#ffffff";
-  ctx.fillRect(x, y, w, h);
+  ctx.fillRect(x, y, w, h - plateH);
 
   if (player.number) {
     const size = photo ? Math.round(h * 0.78) : Math.round((h - plateH) * 0.95);

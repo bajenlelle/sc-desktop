@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { BackHandler, View, type TextInput } from "react-native";
 import { router } from "expo-router";
 import { supabase } from "@/lib/supabase";
+import { identifyUser, trackEvent } from "@/lib/analytics";
 import { useCopy } from "@/lib/i18n";
 import { AUTH_COPY } from "@/lib/i18n/messages/auth";
 import { AuthError, AuthStatus, FieldGroup, FieldRow, GroupField, PasswordField } from "@/components/auth/AuthFrame";
@@ -55,12 +56,13 @@ export default function SignUp() {
     if (!firstName.trim() || !email.trim() || !password || submitting) return;
     setError(null);
     if (password.length < 6) {
+      trackEvent("signup_failed", { reason: "password_short", surface: "mobile", declared_role: role });
       setError(t.passwordShort);
       return;
     }
     setSubmitting(true);
     try {
-      const { error: err } = await supabase.auth.signUp({
+      const { data, error: err } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
@@ -70,8 +72,21 @@ export default function SignUp() {
           },
         },
       });
-      if (err) setError(err.message);
-      else setDone(true);
+      if (err) {
+        trackEvent("signup_failed", { reason: err.code ?? "unknown", surface: "mobile", declared_role: role });
+        setError(err.message);
+      } else {
+        // An address that already has an account comes back with no identities
+        // (Supabase keeps that private): the inbox screen shows, but no account was made.
+        if (data.user && (data.user.identities?.length ?? 0) === 0) {
+          trackEvent("signup_failed", { reason: "email_taken", surface: "mobile", declared_role: role });
+        } else {
+          // Tie this device to the new account now, so the signup joins up with the sign-in after the email.
+          if (data.user) identifyUser(data.user.id, { email: email.trim(), declared_role: role });
+          trackEvent("signed_up", { declared_role: role, surface: "mobile" });
+        }
+        setDone(true);
+      }
     } finally {
       setSubmitting(false);
     }
