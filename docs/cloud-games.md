@@ -1,0 +1,71 @@
+# Cloud games (the Basketettan pilot)
+
+A league group's games appear in chosen coaches' desktop libraries by
+themselves, synced, with their video in the cloud: no import, no file. Built
+for the Blackeberg pilot (Basketettan Herr Norra, December 2026) so the
+federation can feel what a Solidsport partnership would be like.
+
+## How it fits together
+
+1. **The job** (`scripts/cloud-games`, `.github/workflows/cloud-games.yml`,
+   every 15 minutes) lists the league channel's BasketTV replays, keeps the
+   group's finished ones not yet done (`selectCloudGames`), and per game:
+   - finds the Genius fixture (`matchBaskettvToGenius`: both teams, the
+     closest start within three hours) and waits while it isn't COMPLETE;
+   - downloads the replay in parallel byte ranges (BasketTV's subscriber
+     download, `allow_download`);
+   - finds the tip-off with the deployed `tipoff-detect` as the bot user (as
+     the nightly job does; the hint is saved too);
+   - stream-copies from the last keyframe three minutes before the tip-off,
+     index first (`planTrim`, `-c copy -movflags +faststart`), so the copy
+     starts just before the game and plays and seeks over HTTP at once;
+   - uploads it through part URLs the function signs (the job holds no
+     bucket keys);
+   - builds the match exactly as a desktop import does (`loadGeniusGame`,
+     `importedMatch`, `matchRowData`, `eventRowData`) and sends it to
+     `ingest`;
+   - records the outcome in `cloud_game_videos` (`record_cloud_game_video`).
+2. **The function** `supabase/functions/cloud-games`:
+   - `ingest` (bot + `CLOUD_GAMES_SECRET`): one `matches` row per coach in
+     the config's `recipients`, id `cloudMatchId(user, Genius match)` so a
+     rerun updates in place, `video_url = cloud:<key>`, plus the plays. A coach
+     who has set the sync keeps it. Matches are owner-only (RLS), which is
+     why every coach gets a row of their own.
+   - `upload_*` (bot + secret): the multipart upload into the private bucket.
+   - `play_url` (any user): a 12-hour presigned GET for each key the caller
+     has a match row for.
+3. **The desktop** reads `cloud:<key>` as a third kind of video beside a path
+   and an http URL (`lib/stream.ts`, `lib/cloud-video.ts`): players get the
+   signed URL (`useVideoSrc`, `resolveVideoSrc`), and Clip & Ship, export and
+   the re-cut after a sync change hand ffmpeg the signed URL
+   (`resolveVideoInput`). The Games row says Cloud. Cut scans, first basket
+   and the tip-off suggestion skip cloud games (they would read the whole
+   file; the job has synced them), and so do highlights for now. Desktops
+   released before this see "Video file not found".
+
+## Config
+
+`app_config.cloud_games_pilot` (JSON text, `parseCloudGamesConfig`):
+
+```json
+{"enabled": true, "channel": "basketettan-herr", "group": "norra-basketettan-herr",
+ "competitionId": 50039, "leagueId": "basketettan-herr", "seasonId": "2026-27",
+ "stageId": "regular", "seasonStart": "2026-08-01",
+ "recipients": [{"orgId": "<space>", "userId": "<coach>"}]}
+```
+
+A recipient must be a coach or admin of the space; anyone else is skipped.
+Adding a coach later: add them, then rerun the games (`games` input) for
+them alone (`only_user`).
+
+## Running it
+
+- Secrets: GitHub `CLOUD_GAMES_SECRET` beside the nightly job's
+  (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TIPOFF_BOT_*`, `BASKETTV_*`); the
+  function's `CLOUD_GAMES_SECRET` (same value) and `R2_VIDEOS_*`.
+- By hand: Actions → cloud-games → Run workflow (`max_games`, `games`,
+  `only_user`, `dry_run`). Locally: `npm run cloud-games -- --games <slug>`
+  with the same env (and `WORK_DIR` with ~12 GB free).
+- A replay is published about five minutes after BasketTV's scheduled
+  `live_end_at` (start + ~3 h), not at the final buzzer: that, not the job,
+  sets how soon a game appears.

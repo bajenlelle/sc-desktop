@@ -184,6 +184,8 @@ playlists, and share them with teams; players watch on web/mobile.
   into the feature's doc. Put durable "how it works" knowledge there, not in personal memory.
   So far: `scouting-reports.md`.
 - `docs/scouting-reports.md`: the scouting report: its draft, the desktop view and the public page.
+- `docs/cloud-games.md`: the cloud games pilot: a league group's BasketTV replays copied to the
+  private bucket and put into chosen coaches' libraries (`cloud:<key>` videos), the job, the function, the config.
 - `docs/game-view.md`: the desktop game page: the whole game on one timeline, what it
   reads from the stats, game marks, collecting plays into a playlist, and the
   Stats view (box score, four factors against each team's season, shots, lineups; every

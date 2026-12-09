@@ -134,6 +134,60 @@ function rowToStoredMatch(row: MatchRow, events: EventRow[]): StoredMatch {
 // Save (upsert match + bulk-insert events)
 // ---------------------------------------------------------------------------
 
+/**
+ * The `matches` row a save writes for its owner. The cloud-games job sends the
+ * same columns to its edge function, which writes one row per coach.
+ */
+export function matchRowData(match: StoredMatch, userId: string): Record<string, unknown> {
+  const row: Record<string, unknown> = {
+    id: match.id,
+    user_id: userId,
+    title: match.title,
+    game_date: match.date || null,
+    home_team: match.homeTeam,
+    away_team: match.awayTeam,
+    home_roster: match.homeRoster,
+    away_roster: match.awayRoster,
+    video_url: match.videoUrl ?? null,
+  };
+  if (match.syncPoint !== undefined) row.sync_point = match.syncPoint;
+  if (match.leagueId !== undefined) row.league_id = match.leagueId;
+  if (match.seasonId !== undefined) row.season_id = match.seasonId;
+  if (match.stageId !== undefined) row.stage_id = match.stageId;
+  if (match.orgId !== undefined) row.org_id = match.orgId;
+  if (match.sourceGameId !== undefined) row.source_game_id = match.sourceGameId;
+  return row;
+}
+
+/** The `play_by_play_events` rows of a match (plays without an id are never stored). */
+export function eventRowData(match: StoredMatch): Array<Record<string, unknown>> {
+  return match.events
+    .filter((e) => e.eventId != null)
+    .map((e) => ({
+      match_id: match.id,
+      event_id: e.eventId,
+      type: e.type,
+      sub_type: e.subType || null,
+      period: e.period || null,
+      game_clock_time: e.gameClockTime || null,
+      // A play placed by its game clock on read is stored with the feed's own stamp, as it came.
+      real_world_time: (e.loggedAt ?? e.realWorldTime) || null,
+      is_successful: e.isSuccessful,
+      player: e.player ?? null,
+      event_team: e.eventTeam ?? null,
+      qualifiers: e.qualifiers.length > 0 ? e.qualifiers : null,
+      x: e.x ?? null,
+      y: e.y ?? null,
+      area: e.area ?? null,
+      shot_clock: e.shotClock ?? null,
+      previous_action: e.previousAction ?? null,
+      on_court_home: e.onCourtHome ?? null,
+      on_court_away: e.onCourtAway ?? null,
+      score_home: e.scoreHome ?? null,
+      score_away: e.scoreAway ?? null,
+    }));
+}
+
 export async function saveMatch(
   supabase: SupabaseClient,
   match: StoredMatch,
@@ -149,35 +203,7 @@ export async function saveMatch(
   const { data: { user }, error: authError } = await supabase.auth.getUser();
   if (authError || !user) throw new Error("Not authenticated");
 
-  const matchData: Record<string, unknown> = {
-    id: match.id,
-    user_id: user.id,
-    title: match.title,
-    game_date: match.date || null,
-    home_team: match.homeTeam,
-    away_team: match.awayTeam,
-    home_roster: match.homeRoster,
-    away_roster: match.awayRoster,
-    video_url: match.videoUrl ?? null,
-  };
-  if (match.syncPoint !== undefined) {
-    matchData.sync_point = match.syncPoint;
-  }
-  if (match.leagueId !== undefined) {
-    matchData.league_id = match.leagueId;
-  }
-  if (match.seasonId !== undefined) {
-    matchData.season_id = match.seasonId;
-  }
-  if (match.stageId !== undefined) {
-    matchData.stage_id = match.stageId;
-  }
-  if (match.orgId !== undefined) {
-    matchData.org_id = match.orgId;
-  }
-  if (match.sourceGameId !== undefined) {
-    matchData.source_game_id = match.sourceGameId;
-  }
+  const matchData = matchRowData(match, user.id);
   const { error: matchError } = await supabase.from("matches").upsert(matchData, { onConflict: "id" });
   if (matchError) {
     if (matchError.message.includes("license_locked"))
@@ -197,31 +223,7 @@ export async function saveMatch(
 
 async function saveEvents(supabase: SupabaseClient, match: StoredMatch, refreshEvents: boolean): Promise<void> {
   if (match.events.length > 0) {
-    const eventRows = match.events
-      .filter((e) => e.eventId != null)
-      .map((e) => ({
-        match_id: match.id,
-        event_id: e.eventId,
-        type: e.type,
-        sub_type: e.subType || null,
-        period: e.period || null,
-        game_clock_time: e.gameClockTime || null,
-        // A play placed by its game clock on read is stored with the feed's own stamp, as it came.
-        real_world_time: (e.loggedAt ?? e.realWorldTime) || null,
-        is_successful: e.isSuccessful,
-        player: e.player ?? null,
-        event_team: e.eventTeam ?? null,
-        qualifiers: e.qualifiers.length > 0 ? e.qualifiers : null,
-        x: e.x ?? null,
-        y: e.y ?? null,
-        area: e.area ?? null,
-        shot_clock: e.shotClock ?? null,
-        previous_action: e.previousAction ?? null,
-        on_court_home: e.onCourtHome ?? null,
-        on_court_away: e.onCourtAway ?? null,
-        score_home: e.scoreHome ?? null,
-        score_away: e.scoreAway ?? null,
-      }));
+    const eventRows = eventRowData(match);
 
     if (eventRows.length > 0) {
       const { error: eventsError } = await supabase
