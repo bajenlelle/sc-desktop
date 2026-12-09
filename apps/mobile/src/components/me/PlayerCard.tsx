@@ -1,9 +1,9 @@
 /**
  * The player as a trading card (the web's PlayerCard): their league portrait,
  * a cut-out on white, with their number huge over it in a faint tint of the
- * team colour, and a plate in the team colour at
- * the foot with the name in the condensed face (the screen's hero), the crest,
- * the team and the league. Dragging tilts it in 3D with a sheen that follows
+ * team colour, and at the foot a long, eased scrim in a deepened team colour
+ * with the name in the condensed face (the screen's hero), the crest, the team
+ * and the league. Dragging tilts it in 3D with a sheen that follows
  * the finger, and it springs back flat on release (the one playful touch on
  * the screen; still under Reduce Motion).
  */
@@ -18,6 +18,23 @@ import { springs } from "@/lib/motion";
 import { Text } from "@/components/ui/Text";
 import { lightTint } from "@/lib/format-lang";
 import { rgba } from "@scoutable/shared/lib/theme-derived";
+
+/** Smoothstep from clear to 0.94, eleven stops: no visible line where the scrim reaches its colour. */
+const SCRIM_STOPS: [number, number][] = Array.from({ length: 11 }, (_, i) => {
+  const t = i / 10;
+  return [t, Math.round(t * t * (3 - 2 * t) * 0.94 * 1000) / 1000];
+});
+
+/** A hex colour mixed toward black by `amount` (0–1). */
+function deepen(hex: string, amount: number): string {
+  const h = hex.replace("#", "");
+  const n = parseInt(h.length === 3 ? h.split("").map((c) => c + c).join("") : h, 16);
+  const k = 1 - amount;
+  const r = Math.round(((n >> 16) & 255) * k);
+  const g = Math.round(((n >> 8) & 255) * k);
+  const b = Math.round((n & 255) * k);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
 
 export function PlayerCard({
   name,
@@ -80,7 +97,8 @@ export function PlayerCard({
     transform: [{ translateX: ry.value * 14 }, { translateY: -rx.value * 14 }],
   }));
 
-  const plate = tint;
+  // The team colour a third of the way to black: still theirs, but quieter than the raw tint, and white reads on it.
+  const plate = deepen(tint, 0.32);
   return (
     <GestureDetector gesture={pan}>
       <Animated.View
@@ -118,20 +136,23 @@ export function PlayerCard({
           </Text>
         ) : null}
         {showPhoto ? (
-          // Fades the portrait into the plate, across the card's full width (outside the plate's padding).
-          <View pointerEvents="none" style={styles.fade}>
+          // A long, eased scrim from clear to a deepened team colour over the lower half of the portrait, so the name
+          // reads without a hard block. Many stops along a smoothstep curve: a straight alpha ramp shows a visible line
+          // where it reaches full colour.
+          <View pointerEvents="none" style={styles.scrim}>
             <Svg width="100%" height="100%" preserveAspectRatio="none" viewBox="0 0 10 10">
               <Defs>
                 <LinearGradient id="plateFade" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0" stopColor={plate} stopOpacity={0} />
-                  <Stop offset="1" stopColor={plate} stopOpacity={1} />
+                  {SCRIM_STOPS.map(([at, alpha]) => (
+                    <Stop key={at} offset={at} stopColor={plate} stopOpacity={alpha} />
+                  ))}
                 </LinearGradient>
               </Defs>
               <Rect width="10" height="10" fill="url(#plateFade)" />
             </Svg>
           </View>
         ) : null}
-        <View style={[styles.plate, { backgroundColor: plate, height: showPhoto ? "34%" : "46%" }]}>
+        <View style={[styles.plate, showPhoto ? null : { backgroundColor: plate, height: "46%" }]}>
           {first ? (
             <Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[displayStyle(700), styles.first]}>
               {first}
@@ -176,9 +197,9 @@ const styles = StyleSheet.create({
     borderColor: "rgba(0,0,0,0.06)",
   },
   number: { position: "absolute", fontVariant: ["tabular-nums"] },
-  photo: { position: "absolute", left: "3%", right: "3%", top: "4%", bottom: "24%" },
+  photo: { position: "absolute", left: "3%", right: "3%", top: "4%", bottom: 0 },
   plate: { position: "absolute", left: 0, right: 0, bottom: 0, justifyContent: "flex-end", paddingHorizontal: 20, paddingBottom: 18 },
-  fade: { position: "absolute", left: 0, right: 0, bottom: "34%", height: 64 },
+  scrim: { position: "absolute", left: 0, right: 0, bottom: 0, height: "52%" },
   first: { color: "rgba(255,255,255,0.88)", fontSize: 22, lineHeight: 22, paddingTop: 4, textTransform: "uppercase" },
   family: { color: "#ffffff", fontSize: 46, lineHeight: 44, paddingTop: 6, textTransform: "uppercase" },
   metaRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
