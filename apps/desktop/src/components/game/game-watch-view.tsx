@@ -1013,7 +1013,13 @@ export function GameWatchView({
     () => (footage && match.syncPoint ? videoLooksCut({ durationSeconds: duration, events: match.events, sync: match.syncPoint }).cut : false),
     [footage, match.syncPoint, match.events, duration],
   );
-  const banner = !footage ? null : timeline.pastEnd > 0 ? (
+  const pastEndWords = `${timeline.pastEnd} ${timeline.pastEnd === 1 ? "play falls" : "plays fall"} past the end of the video until they are fixed.`;
+  // Jumps lose play, so a video with jumps is shorter than the game: that, not skipped breaks, is why plays fall past its end.
+  const banner = !footage ? null : timeline.pastEnd > 0 && sync.jumpsLeft.length > 0 && !sync.active ? (
+    <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={sync.startJumps}>Check the jumps</Button>}>
+      {`${jumpWords(sync.jumpsLeft)} ${pastEndWords}`}
+    </Callout>
+  ) : timeline.pastEnd > 0 ? (
     <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={() => onOpenDetails({ openQuarters: true })}>Set quarters</Button>}>
       {looksCut
         ? `This video skips the breaks, so ${timeline.pastEnd} ${timeline.pastEnd === 1 ? "play falls" : "plays fall"} past its end. Set each quarter to line them up.`
