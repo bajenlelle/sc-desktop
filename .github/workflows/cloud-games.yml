@@ -1,0 +1,74 @@
+name: cloud-games
+
+# The cloud games pilot (scripts/cloud-games): copies a league group's BasketTV
+# replays to the private R2 bucket and puts each game into the chosen coaches'
+# libraries. Which league, group and coaches: app_config 'cloud_games_pilot'
+# (the job does nothing while it is switched off). Every quarter hour, so a
+# game is in the app soon after its replay is published; run it by hand from
+# the Actions tab to backfill, redo games, or try one coach first.
+# Never triggered by pull requests: the secrets stay out of fork builds.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      max_games:
+        description: "At most this many games in one run"
+        type: string
+        default: "4"
+      games:
+        description: "Specific BasketTV game slugs, comma-separated (redone even when ready)"
+        type: string
+        default: ""
+      only_user:
+        description: "Write the game for this one coach (user id) only"
+        type: string
+        default: ""
+      dry_run:
+        description: "Download, detect and copy, but upload and write nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-games
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install -g npm@11
+      - run: npm ci
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg
+      # A replay and its copy take up to ~13 GB; the runner's second disk has the room.
+      - name: Scratch space
+        run: |
+          sudo mkdir -p /mnt/cloud-games && sudo chown "$USER" /mnt/cloud-games
+          df -h / /mnt | sed 's/^/  /'
+      - name: Copy games
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          TIPOFF_BOT_EMAIL: ${{ secrets.TIPOFF_BOT_EMAIL }}
+          TIPOFF_BOT_PASSWORD: ${{ secrets.TIPOFF_BOT_PASSWORD }}
+          BASKETTV_USERNAME: ${{ secrets.BASKETTV_USERNAME }}
+          BASKETTV_PASSWORD: ${{ secrets.BASKETTV_PASSWORD }}
+          CLOUD_GAMES_SECRET: ${{ secrets.CLOUD_GAMES_SECRET }}
+          WORK_DIR: /mnt/cloud-games
+          # Inputs reach the script as env vars (no shell interpolation of free text).
+          MAX_GAMES: ${{ inputs.max_games || '4' }}
+          GAMES: ${{ inputs.games }}
+          ONLY_USER: ${{ inputs.only_user }}
+          DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+        run: npm run cloud-games
