@@ -23,7 +23,7 @@ import { useThemeColors } from "@/lib/theme-context";
 import { cn } from "@/lib/cn";
 import { Text } from "@/components/ui/Text";
 import { Tappable } from "@/components/ui/Tappable";
-import { oneDecimal, shortDate } from "@/components/me/format";
+import { oneDecimal, shortDate } from "@/lib/format-lang";
 
 /** A section's small heading, with an optional note at the right ("poäng per match"). */
 export function SectionHead({ title, note }: { title: string; note?: string | null }) {

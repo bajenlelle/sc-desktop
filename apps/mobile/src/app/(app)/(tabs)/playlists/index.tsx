@@ -11,11 +11,7 @@ import {
   filterFeed,
   sharerFilterOptions,
 } from "@scoutable/shared/lib/playlist-feed";
-import { playlistCover, type PlaylistCover } from "@scoutable/shared/lib/playlist-cover";
-import { choiceFor } from "@scoutable/shared/lib/league-teams";
-import { teamTint } from "@scoutable/shared/lib/watch-queue";
 import { useAuth } from "@/lib/auth-context";
-import { useMyTeam } from "@/lib/my-team";
 import { usePlaylists } from "@/lib/playlists-store";
 import { usePlaylistOpener } from "@/lib/use-playlist-opener";
 import { useThemeColors } from "@/lib/theme-context";
@@ -24,6 +20,8 @@ import { FilterButton } from "@/components/ui/FilterButton";
 import { FilterChips } from "@/components/ui/FilterChips";
 import { UpNextCard } from "@/components/feed/UpNextCard";
 import { Text } from "@/components/ui/Text";
+import { useCopy } from "@/lib/i18n";
+import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import {
   activeDashboardFilterCount,
   NO_DASHBOARD_FILTERS,
@@ -52,20 +50,10 @@ type Option = { value: string; label: string };
  */
 
 export default function PlaylistsScreen() {
-  const { activeOrgRole, activeOrgId } = useAuth();
+  const { activeOrgRole } = useAuth();
+  const t = useCopy(PLAYLISTS_COPY);
   const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
-  const { loading, allPlaylists, feedItems, directPlaylistIds, teamMap, matchLookup, refresh } = usePlaylists();
-  // Every playlist's cover, from what the store already holds; apart from
-  // feedItems so the badges that read it don't recompute when plays arrive.
-  const covers = useMemo(() => {
-    const out = new Map<string, PlaylistCover>();
-    for (const p of allPlaylists) out.set(p.id, playlistCover(p, matchLookup));
-    return out;
-  }, [allPlaylists, matchLookup]);
-  const { choices } = useMyTeam();
-  // The empty feed's sample cover wears the player's team colour: this club's answer, else any.
-  const myTeam = (choiceFor(choices, activeOrgId)?.team ?? choices.find((c) => c.team)?.team) || null;
-  const emptyTint = myTeam ? teamTint(myTeam.name) : null;
+  const { loading, allPlaylists, feedItems, directPlaylistIds, teamMap, refresh } = usePlaylists();
   const { openPlaylist, resumePlaylist } = usePlaylistOpener();
   const { reports, refresh: refreshReports } = useReports();
   const featured = useMemo(() => featuredReport(reports), [reports]);
@@ -97,15 +85,15 @@ export default function PlaylistsScreen() {
 
   // Only teams that actually have playlists appear as filter options.
   const sourceOptions = useMemo<Option[]>(() => {
-    const opts: Option[] = [{ value: "all", label: "All teams" }];
-    if (directPlaylistIds.size > 0) opts.push({ value: "direct", label: "Just for you" });
+    const opts: Option[] = [{ value: "all" as const, label: t.allTeams }];
+    if (directPlaylistIds.size > 0) opts.push({ value: "direct", label: t.justForYou });
     for (const [teamId, team] of teamMap) {
       if (allPlaylists.some((p) => (p.teamIds ?? []).includes(teamId))) {
         opts.push({ value: `team:${teamId}`, label: team.name });
       }
     }
     return opts;
-  }, [directPlaylistIds, allPlaylists, teamMap]);
+  }, [directPlaylistIds, allPlaylists, teamMap, t]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -128,10 +116,10 @@ export default function PlaylistsScreen() {
   /** The active filters in words, for the line under the search field. */
   const activeLabels = useMemo(() => {
     const out: string[] = [];
-    if (filters.source !== "all") out.push(sourceOptions.find((o) => o.value === filters.source)?.label ?? "One team");
-    if (filters.sharer !== "all") out.push(`From ${sharerOptions.find((o) => o.value === filters.sharer)?.label ?? "one coach"}`);
+    if (filters.source !== "all") out.push(sourceOptions.find((o) => o.value === filters.source)?.label ?? t.oneTeam);
+    if (filters.sharer !== "all") out.push(t.from(sharerOptions.find((o) => o.value === filters.sharer)?.label ?? t.aCoach));
     return out;
-  }, [filters, sourceOptions, sharerOptions]);
+  }, [filters, sourceOptions, sharerOptions, t]);
 
   // The feed's filter menu: which team, which coach (what to show is the chips).
   const feedMenu = useMemo<PopoverGroup[]>(() => {
@@ -153,7 +141,7 @@ export default function PlaylistsScreen() {
         key: "from",
         items: sharerOptions.map((o) => ({
           key: o.value,
-          label: o.value === "all" ? "All coaches" : o.label,
+          label: o.value === "all" ? t.allCoaches : o.label,
           icon: o.value === "all" ? "team" : "person",
           checked: filters.sharer === o.value,
           onSelect: () => setFilters((f) => ({ ...f, sharer: o.value })),
@@ -177,7 +165,7 @@ export default function PlaylistsScreen() {
 
   return (
     <Screen
-      title={isCoachOrAdmin ? (coachTab === "by-me" ? "Shared by me" : "Shared with me") : "My playlists"}
+      title={isCoachOrAdmin ? (coachTab === "by-me" ? t.sharedByMe : t.sharedWithMe) : t.title}
       menu
       // Shared by me is cards on the grouped floor; the feed is rows on the page.
       grouped={showDashboard}
@@ -198,23 +186,24 @@ export default function PlaylistsScreen() {
         {!showDashboard && !loading && feedItems.length > 0 ? (
           <View className="pb-2 pt-1">
             <FilterChips
-              accessibilityLabel="Show"
+              accessibilityLabel={t.chipsLabel}
               value={filters.watch}
               onChange={(watch) => setFilters((f) => ({ ...f, watch }))}
+              // No counts: the list under them is the count (the web's chips).
               chips={[
-                { value: "all", label: "All" },
-                { value: "new", label: "New", count: counts.new },
-                { value: "progress", label: "In progress", count: counts.progress },
-                { value: "watched", label: "Watched", count: counts.watched },
-              ]}
+                { value: "all" as const, label: t.all },
+                { value: "new" as const, label: t.new },
+                { value: "progress" as const, label: t.progress },
+                { value: "watched" as const, label: t.watched },
+              ].filter((c) => c.value === "all" || counts[c.value as "new" | "progress" | "watched"] > 0)}
             />
           </View>
         ) : null}
         {!showDashboard && activeLabels.length > 0 && (
           <Text variant="footnote" className="px-4 pb-1 text-muted-foreground">
             {activeLabels.join(" · ")} ·{" "}
-            <Text variant="footnote" accessibilityRole="button" onPress={clearFilters} className="font-semibold text-primary">
-              Clear
+            <Text variant="footnote" accessibilityRole="button" onPress={clearFilters} className="font-semibold text-foreground underline">
+              {t.clear}
             </Text>
           </Text>
         )}
@@ -242,17 +231,15 @@ export default function PlaylistsScreen() {
           {featured && query.length === 0 && activeFilters === 0 ? (
             <FeaturedReportCard report={featured} onOpen={() => router.push(`/reports/${featured.id}`)} />
           ) : null}
-          {upNext ? <UpNextCard hero={upNext} cover={covers.get(upNext.playlist.id)} onPlay={() => resumePlaylist(upNext.playlist.id)} /> : null}
+          {upNext ? <UpNextCard hero={upNext} onPlay={() => resumePlaylist(upNext.playlist.id)} /> : null}
           <PlaylistFeed
             playlists={feedItems}
-            covers={covers}
-            emptyTint={emptyTint}
             query={query}
             filters={filters}
             onClearFilters={clearFilters}
             onOpen={openPlaylist}
             onResume={resumePlaylist}
-            emptyCopy={isCoachOrAdmin ? "Playlists other coaches share with you show up here." : undefined}
+            coach={isCoachOrAdmin}
           />
           </>
         )}
@@ -260,7 +247,7 @@ export default function PlaylistsScreen() {
           visible={filtersOpen && !showDashboard}
           onClose={() => setFiltersOpen(false)}
           anchorRef={filterAnchor}
-          accessibilityLabel="Filters"
+          accessibilityLabel={t.filters}
           groups={feedMenu}
         />
     </Screen>

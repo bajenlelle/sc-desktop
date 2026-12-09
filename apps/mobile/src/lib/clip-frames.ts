@@ -17,6 +17,8 @@ let running = 0;
 const MAX_RUNNING = 2;
 const AT_SECONDS = 1;
 const MAX_WIDTH = 480;
+/** A grab that hasn't answered by then gives up, so a stalled file never holds a slot. */
+const TIMEOUT_MS = 12000;
 
 /** The frame already grabbed for this clip, if any. */
 export function cachedFrame(url: string): Entry | undefined {
@@ -58,14 +60,36 @@ function pump() {
 
 async function grab(url: string): Promise<Entry> {
   const player = createVideoPlayer(null);
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     player.muted = true;
-    await player.replaceAsync({ uri: url });
-    const [thumb] = await player.generateThumbnailsAsync(AT_SECONDS, { maxWidth: MAX_WIDTH });
-    return thumb ?? "failed";
-  } catch {
+    const work = (async () => {
+      // Generating needs a loaded item: wait for readyToPlay (or an error) after loading the clip.
+      const ready = new Promise<boolean>((resolve) => {
+        const sub = player.addListener("statusChange", ({ status, error }) => {
+          if (status === "readyToPlay" || status === "error") {
+            sub.remove();
+            if (__DEV__ && status === "error") console.warn("[clip-frames] load error:", error?.message);
+            resolve(status === "readyToPlay");
+          }
+        });
+      });
+      await player.replaceAsync({ uri: url });
+      if (player.status !== "readyToPlay" && !(await ready)) return "failed" as const;
+      const [thumb] = await player.generateThumbnailsAsync(AT_SECONDS, { maxWidth: MAX_WIDTH });
+      return thumb ?? ("failed" as const);
+    })();
+    const timeout = new Promise<"failed">((resolve) => {
+      timer = setTimeout(() => resolve("failed"), TIMEOUT_MS);
+    });
+    const out = await Promise.race([work, timeout]);
+    if (__DEV__ && out === "failed") console.warn("[clip-frames] no frame:", url);
+    return out;
+  } catch (e) {
+    if (__DEV__) console.warn("[clip-frames] grab failed:", url.slice(0, 80), e);
     return "failed";
   } finally {
+    if (timer) clearTimeout(timer);
     player.release();
   }
 }

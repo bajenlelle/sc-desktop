@@ -61,7 +61,7 @@ import { ReelLoop } from "@/components/highlights/ReelLoop";
 import { PlayerCard } from "@/components/me/PlayerCard";
 import { ClaimDone, ClaimHeader, RosterGrid } from "@/components/me/Claim";
 import { FormBars, GameDetail, GameLog, SeasonHighs, SeasonNumbers, SectionHead } from "@/components/me/SeasonParts";
-import { oneDecimal } from "@/components/me/format";
+import { oneDecimal } from "@/lib/format-lang";
 
 // Twelve seconds of a real highlight, 640×1136, no audio track (sc-landing public/videos), and its first frame.
 const REEL_URL = "https://scoutable.se/videos/highlights-pedro.mp4";

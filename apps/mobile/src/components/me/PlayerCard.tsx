@@ -16,7 +16,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { displayStyle } from "@/lib/fonts";
 import { springs } from "@/lib/motion";
 import { Text } from "@/components/ui/Text";
-import { lightTint } from "@/components/me/format";
+import { lightTint } from "@/lib/format-lang";
 import { rgba } from "@scoutable/shared/lib/theme-derived";
 
 export function PlayerCard({

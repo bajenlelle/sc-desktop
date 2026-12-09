@@ -22,7 +22,7 @@ import { selectionHaptic } from "@/lib/haptics";
 import { useThemeColors } from "@/lib/theme-context";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
-import { lightTint } from "@/components/me/format";
+import { lightTint } from "@/lib/format-lang";
 
 export function ClaimHeader({ t }: { t: PlayerCopy }) {
   return (

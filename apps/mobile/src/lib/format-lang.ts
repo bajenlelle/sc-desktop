@@ -1,5 +1,5 @@
 /**
- * Dates and decimals for the Me tab in the app's language, by hand: Intl's
+ * Dates, times and decimals in the app's language (lib/i18n), by hand: Intl's
  * locale data differs between iOS and Android (lib/format.ts says why).
  */
 import type { Lang } from "@/lib/i18n";
@@ -44,4 +44,35 @@ export function lightTint(hex: string, amount = 0.22): string {
   const g = mix((n >> 8) & 255);
   const b = mix(n & 255);
   return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+/** "nyss", "5 min sedan", "3 tim sedan", "2 d sedan", then a short date; English alike. */
+export function relativeTimeLang(iso: string | null | undefined, lang: Lang, now: number = Date.now()): string | null {
+  if (!iso) return null;
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return null;
+  const mins = Math.floor((now - then) / 60000);
+  const sv = lang === "sv";
+  if (mins < 1) return sv ? "nyss" : "just now";
+  if (mins < 60) return sv ? `${mins} min sedan` : `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return sv ? `${hours} tim sedan` : `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return sv ? "i går" : "yesterday";
+  if (days < 7) return sv ? `${days} d sedan` : `${days}d ago`;
+  return shortDate(iso, lang);
+}
+
+/** A share-time section's title (shareTimeSections' keys: this-week, last-week, earlier, "2026-11") in the app's language. */
+export function sectionTitle(key: string, fallback: string, lang: Lang, now: Date = new Date()): string {
+  const sv = lang === "sv";
+  if (key === "this-week") return sv ? "Den här veckan" : "This week";
+  if (key === "last-week") return sv ? "Förra veckan" : "Last week";
+  if (key === "earlier") return sv ? "Tidigare" : "Earlier";
+  const m = /^(\d{4})-(\d{2})$/.exec(key);
+  if (!m) return fallback;
+  const year = Number(m[1]);
+  const name = MONTHS_LONG[lang][Number(m[2]) - 1];
+  const title = sv ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+  return year === now.getFullYear() ? title : `${title} ${year}`;
 }
