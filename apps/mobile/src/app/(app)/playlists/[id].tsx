@@ -185,7 +185,8 @@ export default function WatchScreen() {
     [photoKeys],
   );
   const myId = me.player?.personId ?? null;
-  const mineColour = myId ? me.tint : null;
+  // The text colour marks your own plays (rings, story bar), as the Me tab does: never a colour guessed from the team name.
+  const mineColour = myId ? colors.foreground : null;
   const [nudge, setNudge] = useState<"hidden" | "shown" | "gone">("hidden");
   useEffect(() => {
     if (!finished || nudge !== "hidden" || !isPlayerOnly || !nudgeMemory.loaded || myClips < NUDGE_MIN_CLIPS) return;
