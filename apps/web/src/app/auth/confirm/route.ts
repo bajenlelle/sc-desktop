@@ -5,6 +5,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { safeNext } from "@scoutable/shared/lib/safe-next";
 import { DEFAULT_NEXT } from "@/lib/with-next";
 import { pendingInvitePath } from "@/lib/pending-invite";
+import { signupConfirmedCookie } from "@/lib/signup-confirmed";
 
 /**
  * Where the confirmation email lands (supabase/templates/confirm.html):
@@ -55,5 +56,8 @@ export async function GET(request: NextRequest) {
     login.searchParams.set("notice", "link_used");
     return NextResponse.redirect(login);
   }
-  return NextResponse.redirect(`${origin}${next ?? pendingInvitePath(data.user) ?? DEFAULT_NEXT}`);
+  const res = NextResponse.redirect(`${origin}${next ?? pendingInvitePath(data.user) ?? DEFAULT_NEXT}`);
+  // A new account's first session: analytics marks it (lib/signup-confirmed.ts).
+  if (type === "signup") res.cookies.set(signupConfirmedCookie(type));
+  return res;
 }

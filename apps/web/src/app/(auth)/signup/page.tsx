@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { useCopy, useLang } from "@/lib/i18n";
 import { AUTH_COPY } from "@/lib/i18n/messages/auth";
 import { createClient } from "@/lib/supabase/client";
-import { trackEvent, getStashedAttribution } from "@/lib/analytics";
+import { aliasUser, getStashedAttribution, identifyUser, trackEvent } from "@/lib/analytics";
 import { safeNext } from "@scoutable/shared/lib/safe-next";
 import { DEFAULT_NEXT, withNext } from "@/lib/with-next";
 import { INVITE_CODE } from "@/lib/pending-invite";
@@ -67,17 +67,19 @@ function SignupContent() {
     setError(null);
 
     if (!declaredRole) {
+      trackEvent("signup_failed", { reason: "missing_role", surface: "web" });
       setError(t.errors.role);
       return;
     }
     if (!firstName.trim() || !lastName.trim()) {
+      trackEvent("signup_failed", { reason: "missing_name", surface: "web", declared_role: declaredRole });
       setError(t.errors.name);
       return;
     }
 
     setLoading(true);
     const supabase = createClient();
-    const { error } = await supabase.auth.signUp({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
       options: {
@@ -94,16 +96,35 @@ function SignupContent() {
     });
 
     if (error) {
+      trackEvent("signup_failed", { reason: error.code ?? "unknown", surface: "web", declared_role: declaredRole });
       setError(error.message);
       setLoading(false);
       return;
     }
 
+    const attribution = getStashedAttribution();
+    // An address that already has an account comes back as a user with no
+    // identities (Supabase doesn't say so, to keep addresses private): the
+    // inbox screen still shows, but it made no account.
+    if (data.user && (data.user.identities?.length ?? 0) === 0) {
+      trackEvent("signup_failed", { reason: "email_taken", surface: "web", declared_role: declaredRole });
+      setSuccess(true);
+      setLoading(false);
+      return;
+    }
+    // The account exists now: tie this visit (and the landing page's) to it.
+    // The email link opens in a new tab with a fresh anonymous visitor, so
+    // without this the signup never joins up with what the person does next.
+    if (data.user) {
+      identifyUser(data.user.id, { email, declared_role: declaredRole });
+      if (attribution.ph_did) aliasUser(attribution.ph_did);
+    }
     trackEvent("signed_up", {
       declared_role: declaredRole,
+      surface: "web",
       lang: lang ?? "none",
       role_prefilled: rolePrefilled,
-      ...getStashedAttribution(),
+      ...attribution,
     });
     setSuccess(true);
     setLoading(false);

@@ -11,7 +11,12 @@ export type AnalyticsEvent =
   // Lifecycle & identity
   | "app_started"
   | "signed_in"
-  | "signed_up"
+  | "signed_up" // declared_role, surface (web | mobile; desktop sends none), lang, role_prefilled, utm_*
+  // The account form didn't make an account. reason: missing_role | missing_name | password_short
+  // (client checks) | email_taken | Supabase's error code (weak_password, over_email_send_rate_limit, …); surface
+  | "signup_failed"
+  // The first session after the email link (web, whichever app signed up). via: signup link type
+  | "signup_confirmed"
   | "signed_out"
   | "signup_provider_clicked"
   | "login_provider_clicked"

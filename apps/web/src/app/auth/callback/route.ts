@@ -5,6 +5,7 @@ import { safeNext } from "@scoutable/shared/lib/safe-next";
 import { DEFAULT_NEXT } from "@/lib/with-next";
 import { pendingInvitePath } from "@/lib/pending-invite";
 import { SIGNUP_LANG_COOKIE, parseSignupLang } from "@/lib/signup-lang";
+import { signupConfirmedCookie } from "@/lib/signup-confirmed";
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
@@ -46,6 +47,7 @@ export async function GET(request: NextRequest) {
       }
       const res = NextResponse.redirect(`${origin}${next ?? pendingInvitePath(data.user) ?? DEFAULT_NEXT}`);
       res.cookies.delete(SIGNUP_LANG_COOKIE);
+      if (flow === "signup") res.cookies.set(signupConfirmedCookie("signup"));
       return res;
     }
   }
