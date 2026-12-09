@@ -313,7 +313,12 @@ export function MatchDetailPage({ viewSwitch }: { viewSwitch?: ReactNode } = {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openQuartersRequested, storedMatch?.id, storedMatch?.syncPoint, videoStatus]);
   // When the game's first quarter started on the wall clock: what a basket or the first points are measured from.
-  const q1Start = storedMatch?.syncPoint?.syncRealWorldTime || storedMatch?.syncPoint?.marks?.["1"]?.anchor.realWorldTime || null;
+  // A game with no sync yet (a cloud game whose broadcast lost the tip-off) takes it from the league's game marks.
+  const q1Start =
+    storedMatch?.syncPoint?.syncRealWorldTime ||
+    storedMatch?.syncPoint?.marks?.["1"]?.anchor.realWorldTime ||
+    storedMatch?.gameMarks?.periods?.["1"]?.startRealWorldTime ||
+    null;
   // A Profixio game syncs on its first basket: its protocol has no tip-off (lib/profixio-import.ts).
   const basketFirst = !!storedMatch && matchProvider(storedMatch) === "profixio";
   // Shared hints for the linked recording; the detector only runs while the game has no tip-off.
