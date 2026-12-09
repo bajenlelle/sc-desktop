@@ -6,10 +6,11 @@ import { useReducedMotion } from "react-native-reanimated";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { eventHue, eventShortLabel } from "@scoutable/shared/lib/events";
 import { MEDIA_BASE } from "@scoutable/shared/lib/player-photos";
-import { reportJumpItems, reportSectionTitle } from "@scoutable/shared/lib/scouting-report";
 import { clipsProgress, firstUnwatchedClip, reportQueueClips, sectionClips, type ReportQueueClip } from "@scoutable/shared/lib/scouting-report-inbox";
 import { useReports } from "@/lib/reports-store";
 import { useThemeColors } from "@/lib/theme-context";
+import { useCopy } from "@/lib/i18n";
+import { REPORTS_COPY } from "@/lib/i18n/messages/reports";
 import { cn } from "@/lib/cn";
 import { useClipQueue } from "@/hooks/use-clip-queue";
 import { ClipCaption } from "@/components/player/ClipCaption";
@@ -24,6 +25,7 @@ import { StatusScreen } from "@/components/ui/EmptyState";
 import { Icon } from "@/components/ui/Icon";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
+import { sectionLabel } from "@/components/report/report-parts";
 
 /**
  * A report clip's row, built like the watch list's: the play's code on a tile
@@ -44,6 +46,7 @@ function ReportClipRow({
   onLayout: (e: LayoutChangeEvent) => void;
 }) {
   const colors = useThemeColors();
+  const t = useCopy(REPORTS_COPY);
   const c = item.clip;
   const meta = [[c.period, c.clock].filter(Boolean).join(" "), c.game, ...c.labels].filter(Boolean).join(" · ");
   const code = eventShortLabel({ type: c.type, subType: c.subType, isSuccessful: c.made ? 1 : 0 } as Parameters<typeof eventShortLabel>[0]);
@@ -52,7 +55,7 @@ function ReportClipRow({
       scaleTo={1}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
-      accessibilityLabel={[c.label, meta, c.note ? `note from your coach: ${c.note}` : null, active ? "playing" : watched ? "watched" : null].filter(Boolean).join(", ")}
+      accessibilityLabel={[c.label, meta, c.note ? t.noteA11y(c.note) : null, active ? t.playingA11y : watched ? t.watchedA11y : null].filter(Boolean).join(", ")}
       onPress={onPlay}
       onLayout={onLayout}
       className={({ pressed }) => cn("min-h-[60px] flex-row items-center gap-3 px-4 py-2", pressed && !active && "bg-fill-1")}
@@ -89,7 +92,7 @@ const FOLLOW_PAUSE_MS = 6000;
 export default function ReportClipsScreen() {
   const { id, section: sectionId, clip: clipId } = useLocalSearchParams<{ id: string; section: string; clip?: string }>();
   const { pageFor, loadReport, watchedFor, markWatched } = useReports();
-  const colors = useThemeColors();
+  const t = useCopy(REPORTS_COPY);
   const reduceMotion = useReducedMotion();
   const fullscreen = useStageFullscreen();
   const [scrubbing, setScrubbing] = useState(false);
@@ -103,11 +106,7 @@ export default function ReportClipsScreen() {
   const items = useMemo(() => (section ? reportQueueClips(section, MEDIA_BASE) : []), [section]);
   const watched = useMemo(() => (id ? watchedFor(id) : new Set<string>()), [id, watchedFor]);
   const progress = useMemo(() => (section ? clipsProgress(sectionClips(section), watched) : { watched: 0, total: 0 }), [section, watched]);
-  const title = section
-    ? section.player
-      ? (reportJumpItems([section])[0]?.label ?? section.player.name)
-      : reportSectionTitle(section.kind, section.title)
-    : "";
+  const title = section ? sectionLabel(section, t) : "";
 
   const onWatched = useCallback(
     (item: ReportQueueClip) => {
@@ -151,9 +150,9 @@ export default function ReportClipsScreen() {
         {page ? (
           <StatusScreen
             icon="basketball"
-            title="These clips aren't available"
-            body="Your coach may have changed the report or stopped sharing it."
-            actions={<Button onPress={() => router.back()}>Back to the report</Button>}
+            title={t.clipsGone}
+            body={t.clipsGoneBody}
+            actions={<Button onPress={() => router.back()}>{t.backToReport}</Button>}
           />
         ) : null}
       </Screen>
@@ -201,7 +200,7 @@ export default function ReportClipsScreen() {
           position={queue.position >= 0 ? { index: queue.position, total: items.length } : null}
           buffering={!!activeClip && queue.loading}
           failed={!!activeClip && queue.failed}
-          idleLabel={!queue.isQueueActive && items.length > 0 ? (progress.watched > 0 && progress.watched < progress.total ? "Resume" : "Play") : null}
+          idleLabel={!queue.isQueueActive && items.length > 0 ? (progress.watched > 0 && progress.watched < progress.total ? t.resume : t.play) : null}
           cardShowing={false}
           onScrubbingChange={(on) => {
             if (on) queue.cancelHold();
@@ -236,9 +235,9 @@ export default function ReportClipsScreen() {
         }}
       >
         <View className="flex-row items-baseline justify-between gap-3 px-4 pb-1.5 pt-4">
-          <Text variant="headline">Clips</Text>
+          <Text variant="headline">{t.clipsHeading}</Text>
           <Text variant="subheadline" nums className="shrink-0 text-muted-foreground">
-            {progress.watched} of {progress.total} watched
+            {t.ofWatched(progress.watched, progress.total)}
           </Text>
         </View>
         <View
