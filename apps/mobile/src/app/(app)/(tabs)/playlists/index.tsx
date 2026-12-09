@@ -167,8 +167,8 @@ export default function PlaylistsScreen() {
     <Screen
       title={isCoachOrAdmin ? (coachTab === "by-me" ? t.sharedByMe : t.sharedWithMe) : t.title}
       menu
-      // Shared by me is cards on the grouped floor; the feed is rows on the page.
-      grouped={showDashboard}
+      // Both views are rows on the page.
+      grouped={false}
       refreshing={refreshing}
       onRefresh={handleRefresh}
       trailing={
