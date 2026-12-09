@@ -1,24 +1,22 @@
 /**
  * One section of a scouting report as the phone draws it, the web page's
- * report-document.tsx at phone width, in the watch screen's look: a player
- * as a trading card (photo, the jersey number on a disc in the team's
- * colour, the name); their numbers as one strip, the display face for the
- * figures; the coach's note in a card with the coach's initials (it's the
- * coach speaking); the section's own blocks (keys numbered in the team's
- * colour, How they play as rows, their games as a list); then the section's
- * clips as one rail of posters, each marked with its play's code, and a
- * Play all button. A clip
- * opens the section's clips in the player (reports/[id]/play), so a player
- * watches a section through like a playlist.
+ * report-document.tsx at phone width, in the house look: a player as a
+ * portrait with the jersey number on an ink disc, then the name. Their
+ * numbers are big condensed figures in a row with the label under each, no
+ * boxes, and the line that says what they are under them. The coach's note
+ * sits in a soft card with the coach's initials (it's the coach speaking).
+ * Then the section's own blocks: keys numbered, How they play as rows,
+ * their games as a list. Last, the section's clips as one rail of real
+ * frames, each marked with its play's code, with a quiet Play all button.
+ * A clip opens the section's clips in the player (reports/[id]/play), so a
+ * player watches a section through like a playlist.
  */
 import { ScrollView, View } from "react-native";
 import { Image } from "expo-image";
 import { eventHue, eventShortLabel } from "@scoutable/shared/lib/events";
-import { rgba } from "@scoutable/shared/lib/theme-derived";
 import { playerPhotoUrl, MEDIA_BASE } from "@scoutable/shared/lib/player-photos";
 import { clipsProgress, reportClipLine, sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
 import {
-  reportSectionTitle,
   type ReportClip,
   type ReportGamesBlock,
   type ReportProfileBlock,
@@ -26,14 +24,19 @@ import {
   type ReportStats,
 } from "@scoutable/shared/lib/scouting-report";
 import { useLargeText } from "@/lib/a11y";
-import { displayStyle } from "@/lib/fonts";
+import { displayStyle, titleStyle } from "@/lib/fonts";
 import { useThemeColors } from "@/lib/theme-context";
+import { useCopy, useLang } from "@/lib/i18n";
+import { REPORTS_COPY } from "@/lib/i18n/messages/reports";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/Avatar";
+import { ClipFrame } from "@/components/media/ClipFrame";
+import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { Dot } from "@/components/ui/Row";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
+import { sectionLabel, statsContext } from "./report-parts";
 
 const POSTER_W = 168;
 const POSTER_H = Math.round((POSTER_W * 9) / 16);
@@ -43,53 +46,40 @@ function mediaUrl(key: string | null): string | null {
 }
 
 /**
- * A player's numbers as one strip, the box score's way: up to five side by
- * side (three at large text sizes), more in rows of four, hairlines between.
+ * A player's numbers as big condensed figures in a row, the label under
+ * each (as the Me tab's season numbers): no boxes, the figures are the
+ * picture. Four to a row (three at large text sizes), more wrap. The line
+ * under them says what they are ("Säsongssnitt · Superettan · 18 matcher").
  */
-export function StatTiles({ stats }: { stats: ReportStats }) {
-  const colors = useThemeColors();
+export function StatFigures({ stats }: { stats: ReportStats }) {
   const large = useLargeText();
+  const lang = useLang();
   if (stats.cells.length === 0 && !stats.context) return null;
+  // Five figures still fit one row on a phone at a smaller size; large text wraps at three.
   const n = stats.cells.length;
-  const cols = Math.min(large ? 3 : n <= 5 ? n : 4, Math.max(1, n));
-  const rows: (typeof stats.cells)[] = [];
-  for (let i = 0; i < n; i += cols) rows.push(stats.cells.slice(i, i + cols));
+  const perRow = large ? 3 : Math.min(5, Math.max(1, n));
+  const size = perRow >= 5 ? 30 : perRow === 4 ? 36 : 40;
+  // The feed writes "15.3"; Swedish readers get "15,3".
+  const local = (v: string) => (lang === "sv" ? v.replace(/(\d)\.(\d)/g, "$1,$2") : v);
   return (
-    <View className="gap-1.5">
-      {n > 0 ? (
-        <View className="overflow-hidden rounded-window bg-fill-1">
-          {rows.map((row, r) => (
-            <View key={r} className="flex-row" style={r > 0 ? { borderTopWidth: 0.5, borderTopColor: colors.separator } : undefined}>
-              {Array.from({ length: cols }, (_, i) => {
-                const c = row[i];
-                return (
-                  <View
-                    key={c?.label ?? `empty-${i}`}
-                    accessible={!!c}
-                    accessibilityLabel={c ? `${c.label} ${c.value}` : undefined}
-                    className="flex-1 items-center px-1 py-2.5"
-                    style={i > 0 ? { borderLeftWidth: 0.5, borderLeftColor: colors.separator } : undefined}
-                  >
-                    {c ? (
-                      <>
-                        <Text maxFontSizeMultiplier={1.4} numberOfLines={1} style={[displayStyle(800), { fontSize: 26, lineHeight: 28, color: colors.foreground }]}>
-                          {c.value}
-                        </Text>
-                        <Text variant="caption" numberOfLines={1} className="uppercase tracking-wider text-muted-foreground" style={{ fontSize: 11 }}>
-                          {c.label}
-                        </Text>
-                      </>
-                    ) : null}
-                  </View>
-                );
-              })}
+    <View className="gap-2">
+      {stats.cells.length > 0 ? (
+        <View className="flex-row flex-wrap" style={{ rowGap: 12 }}>
+          {stats.cells.map((c, i) => (
+            <View key={`${c.label}-${i}`} accessible accessibilityLabel={`${local(c.value)} ${c.label}`} style={{ width: `${100 / perRow}%`, paddingRight: 8 }}>
+              <Text maxFontSizeMultiplier={1.2} nums numberOfLines={1} style={[displayStyle(800), { fontSize: size, lineHeight: size + 2, paddingTop: 4 }]}>
+                {local(c.value)}
+              </Text>
+              <Text variant="subheadline" numberOfLines={1} className="text-muted-foreground">
+                {c.label}
+              </Text>
             </View>
           ))}
         </View>
       ) : null}
       {stats.context ? (
-        <Text variant="footnote" className="text-muted-foreground">
-          {stats.context}
+        <Text variant="footnote" nums className="text-muted-foreground">
+          {statsContext(stats.context, lang)}
         </Text>
       ) : null}
     </View>
@@ -108,12 +98,13 @@ function CoachNote({ text, coach }: { text: string; coach?: string | null }) {
   );
 }
 
-function KeysList({ items, tint }: { items: string[]; tint: string }) {
+function KeysList({ items }: { items: string[] }) {
+  const colors = useThemeColors();
   return (
     <View className="gap-3">
       {items.map((item, i) => (
         <View key={i} className="flex-row items-baseline gap-3">
-          <Text importantForAccessibility="no" className="w-5 text-right" style={[displayStyle(800), { fontSize: 24, lineHeight: 26, color: tint }]}>
+          <Text importantForAccessibility="no" className="w-5 text-right" style={[displayStyle(800), { fontSize: 24, lineHeight: 26, color: colors.foreground }]}>
             {i + 1}
           </Text>
           <Text variant="title3" className="min-w-0 flex-1">
@@ -127,28 +118,30 @@ function KeysList({ items, tint }: { items: string[]; tint: string }) {
 
 function ProfileRows({ block }: { block: ReportProfileBlock }) {
   const colors = useThemeColors();
+  const t = useCopy(REPORTS_COPY);
+  const lang = useLang();
   const cell = (v: string, place: string | null) => (place ? `${v} · ${place}` : v);
   return (
     <View className="gap-2">
       {block.context ? (
         <Text variant="footnote" className="text-muted-foreground">
-          {block.context}
+          {statsContext(block.context, lang)}
         </Text>
       ) : null}
       <View className="flex-row gap-3 pb-1">
         <View className="flex-1" />
         <Text variant="footnote" className="w-[34%] text-right text-muted-foreground">
-          With the ball
+          {t.withBall}
         </Text>
         <Text variant="footnote" className="w-[30%] text-right text-muted-foreground">
-          They allow
+          {t.theyAllow}
         </Text>
       </View>
       {block.rows.map((r) => (
         <View
           key={r.label}
           accessible
-          accessibilityLabel={`${r.label}: ${cell(r.own, r.ownPlace)} with the ball, they allow ${cell(r.allowed, r.allowedPlace)}`}
+          accessibilityLabel={t.profileA11y(r.label, cell(r.own, r.ownPlace), cell(r.allowed, r.allowedPlace))}
           className="flex-row items-baseline gap-3 py-2"
           style={{ borderTopWidth: 0.5, borderTopColor: colors.separator }}
         >
@@ -176,6 +169,7 @@ function ProfileRows({ block }: { block: ReportProfileBlock }) {
 
 function GamesList({ block }: { block: ReportGamesBlock }) {
   const colors = useThemeColors();
+  const t = useCopy(REPORTS_COPY);
   return (
     <View>
       {block.rows.map((g, i) => (
@@ -188,10 +182,10 @@ function GamesList({ block }: { block: ReportGamesBlock }) {
             {g.date}
           </Text>
           <Text variant="callout" numberOfLines={1} className="min-w-0 flex-1">
-            {g.home ? "vs" : "at"} {g.opponent}
+            {g.home ? t.vs : t.at} {g.opponent}
           </Text>
           <Text variant="callout" nums className={g.result ? undefined : "text-muted-foreground"}>
-            {g.result ?? "To play"}
+            {g.result ?? t.toPlay}
           </Text>
         </View>
       ))}
@@ -202,18 +196,23 @@ function GamesList({ block }: { block: ReportGamesBlock }) {
 function ClipPoster({ clip, watched, onPlay }: { clip: ReportClip; watched: boolean; onPlay: () => void }) {
   const colors = useThemeColors();
   const large = useLargeText();
+  const t = useCopy(REPORTS_COPY);
   const poster = mediaUrl(clip.posterKey);
   const hue = eventHue({ type: clip.type, isSuccessful: clip.made });
   return (
     <Tappable
       scaleTo={0.97}
       accessibilityRole="button"
-      accessibilityLabel={[reportClipLine(clip), clip.note ? `note from your coach: ${clip.note}` : null, watched ? "watched" : null].filter(Boolean).join(", ")}
+      accessibilityLabel={[reportClipLine(clip), clip.note ? t.noteA11y(clip.note) : null, watched ? t.watchedA11y : null].filter(Boolean).join(", ")}
       onPress={onPlay}
       style={{ width: POSTER_W }}
     >
-      <View style={{ width: POSTER_W, height: POSTER_H, borderRadius: 10, overflow: "hidden", backgroundColor: colors.fill2 }}>
-        {poster ? <Image source={{ uri: poster }} style={{ flex: 1 }} contentFit="cover" transition={150} recyclingKey={clip.id} /> : null}
+      <View style={{ width: POSTER_W, height: POSTER_H, borderRadius: 12, overflow: "hidden", backgroundColor: colors.fill2 }}>
+        {poster ? (
+          <Image source={{ uri: poster }} style={{ flex: 1 }} contentFit="cover" transition={150} recyclingKey={clip.id} />
+        ) : (
+          <ClipFrame url={mediaUrl(clip.clipKey)} radius={12} style={{ flex: 1 }} />
+        )}
         {/* The play's code in the top corner (broadcast scoreboards sit along the bottom): its colour as a dot on a dark chip, legible on any frame. */}
         <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1 rounded-[6px] px-1.5" style={{ backgroundColor: "rgba(0,0,0,0.62)", height: 20 }}>
           <Dot size={6} color={colors.eventDot[hue]} />
@@ -241,22 +240,13 @@ function ClipPoster({ clip, watched, onPlay }: { clip: ReportClip; watched: bool
   );
 }
 
-/** The section's own play button: a quiet pill (the header's cyan one is the screen's main action). */
+/** The section's own play button: quiet (the header's ink circle is the screen's main action). */
 function PlayAllButton({ label, onPress }: { label: string; onPress: () => void }) {
   const colors = useThemeColors();
   return (
-    <Tappable
-      scaleTo={0.97}
-      accessibilityRole="button"
-      onPress={onPress}
-      hitSlop={6}
-      className={({ pressed }) => cn("h-8 flex-row items-center gap-1.5 rounded-full px-3", pressed ? "bg-fill-3" : "bg-fill-2")}
-    >
-      <Icon name="play" size={12} color={colors.foreground} />
-      <Text variant="subheadline" className="font-semibold">
-        {label}
-      </Text>
-    </Tappable>
+    <Button variant="secondary" size="xs" className="rounded-full" hitSlop={6} icon={<Icon name="play" size={12} color={colors.foreground} />} onPress={onPress}>
+      {label}
+    </Button>
   );
 }
 
@@ -269,14 +259,15 @@ function ClipRail({
   watched: ReadonlySet<string>;
   onPlay: (clipId: string | null) => void;
 }) {
+  const t = useCopy(REPORTS_COPY);
   const progress = clipsProgress(clips, watched);
   return (
     <View className="gap-2">
       <View className="flex-row items-center justify-between gap-3 px-4">
         <Text variant="subheadline" nums className="text-muted-foreground">
-          {progress.watched > 0 ? `${progress.watched} of ${progress.total} watched` : `${clips.length} clip${clips.length === 1 ? "" : "s"}`}
+          {progress.watched > 0 ? t.ofWatched(progress.watched, progress.total) : t.clips(clips.length)}
         </Text>
-        <PlayAllButton label={clips.length === 1 ? "Play" : "Play all"} onPress={() => onPlay(null)} />
+        <PlayAllButton label={clips.length === 1 ? t.play : t.playAll} onPress={() => onPlay(null)} />
       </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-3 px-4">
         {clips.map((c) => (
@@ -289,8 +280,9 @@ function ClipRail({
 
 const PHOTO = 64;
 
-function SectionHeading({ section, tint }: { section: ReportSection; tint: string }) {
+function SectionHeading({ section }: { section: ReportSection }) {
   const colors = useThemeColors();
+  const t = useCopy(REPORTS_COPY);
   const p = section.player;
   if (p) {
     const photo = playerPhotoUrl(MEDIA_BASE, p.photoKey, "S1");
@@ -299,16 +291,16 @@ function SectionHeading({ section, tint }: { section: ReportSection; tint: strin
         className="flex-row items-center gap-4"
         accessible
         accessibilityRole="header"
-        accessibilityLabel={[p.number ? `Number ${p.number}` : null, p.name, p.teamName].filter(Boolean).join(", ")}
+        accessibilityLabel={[p.number ? t.numberA11y(p.number) : null, p.name, p.teamName].filter(Boolean).join(", ")}
       >
-        {/* A trading card's corner: the photo ringed in the team's colour, the number on a disc. */}
         <View>
-          <View style={{ width: PHOTO + 6, height: PHOTO + 6, borderRadius: (PHOTO + 6) / 2, borderWidth: 2, borderColor: rgba(tint, 0.55), alignItems: "center", justifyContent: "center" }}>
+          <View style={{ width: PHOTO, height: PHOTO, borderRadius: PHOTO / 2, overflow: "hidden", borderWidth: 1, borderColor: colors.separator, alignItems: "center", justifyContent: "center", backgroundColor: photo ? "#ffffff" : colors.fill2 }}>
             {photo ? (
               <Image
                 source={{ uri: photo }}
-                style={{ width: PHOTO, height: PHOTO, borderRadius: PHOTO / 2, backgroundColor: colors.fill2 }}
+                style={{ width: PHOTO, height: PHOTO }}
                 contentFit="cover"
+                contentPosition="top"
                 transition={150}
                 accessibilityIgnoresInvertColors
               />
@@ -326,21 +318,21 @@ function SectionHeading({ section, tint }: { section: ReportSection; tint: strin
                 height: 28,
                 paddingHorizontal: 5,
                 borderRadius: 14,
-                backgroundColor: tint,
+                backgroundColor: colors.foreground,
                 borderWidth: 2.5,
                 borderColor: colors.background,
                 alignItems: "center",
                 justifyContent: "center",
               }}
             >
-              <Text maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 16, lineHeight: 18, color: "#fff" }]}>
+              <Text maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 16, lineHeight: 18, color: colors.background }]}>
                 {p.number}
               </Text>
             </View>
           ) : null}
         </View>
         <View className="min-w-0 flex-1">
-          <Text variant="title3">{p.name}</Text>
+          <Text style={titleStyle(22)}>{p.name}</Text>
           {p.teamName ? (
             <Text variant="footnote" className="text-muted-foreground">
               {p.teamName}
@@ -351,8 +343,8 @@ function SectionHeading({ section, tint }: { section: ReportSection; tint: strin
     );
   }
   return (
-    <Text accessibilityRole="header" style={[displayStyle(800), { fontSize: 26, lineHeight: 28, textTransform: "uppercase", color: colors.foreground }]}>
-      {reportSectionTitle(section.kind, section.title)}
+    <Text accessibilityRole="header" style={titleStyle(22)}>
+      {sectionLabel(section, t)}
     </Text>
   );
 }
@@ -360,14 +352,11 @@ function SectionHeading({ section, tint }: { section: ReportSection; tint: strin
 export function ReportSectionView({
   section,
   watched,
-  tint,
   coach,
   onPlay,
 }: {
   section: ReportSection;
   watched: ReadonlySet<string>;
-  /** The scouted team's colour (teamTint): the number disc, the keys. */
-  tint: string;
   /** Who wrote it: the initials on the coach's notes. */
   coach?: string | null;
   /** Plays the section's clips from one (null: from where the reader stopped). */
@@ -377,8 +366,8 @@ export function ReportSectionView({
   return (
     <View className="gap-4 py-6">
       <View className="gap-4 px-4">
-        <SectionHeading section={section} tint={tint} />
-        {section.stats ? <StatTiles stats={section.stats} /> : null}
+        <SectionHeading section={section} />
+        {section.stats ? <StatFigures stats={section.stats} /> : null}
         {section.note ? <CoachNote text={section.note} coach={coach} /> : null}
         {section.blocks.map((b, i) => {
           switch (b.kind) {
@@ -386,12 +375,12 @@ export function ReportSectionView({
               // The coach's own summary (a report from before sections keeps it here).
               return <CoachNote key={i} text={b.text} coach={coach} />;
             case "keys":
-              return <KeysList key={i} items={b.items} tint={tint} />;
+              return <KeysList key={i} items={b.items} />;
             case "stats":
               return (
                 <View key={i} className="gap-2">
                   {b.heading ? <Text variant="headline">{b.heading}</Text> : null}
-                  <StatTiles stats={b.stats} />
+                  <StatFigures stats={b.stats} />
                 </View>
               );
             case "profile":
@@ -422,6 +411,7 @@ export function JumpBar({
   photoFor?: (id: string) => string | null;
 }) {
   const colors = useThemeColors();
+  const t = useCopy(REPORTS_COPY);
   return (
     <View style={{ backgroundColor: colors.background, borderBottomWidth: 0.5, borderBottomColor: colors.separator }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-1.5 px-4 py-2">
@@ -433,10 +423,10 @@ export function JumpBar({
               scaleTo={0.97}
               accessibilityRole="button"
               accessibilityState={{ selected: on }}
-              accessibilityLabel={`Go to ${it.label}`}
+              accessibilityLabel={t.goTo(it.label)}
               onPress={() => onJump(it.id)}
               className={({ pressed }) =>
-                cn("min-h-9 flex-row items-center gap-1.5 rounded-full pr-3.5", photoFor?.(it.id) ? "pl-1.5" : "pl-3.5", on ? "bg-fill-3" : pressed ? "bg-fill-2" : "bg-fill-1")
+                cn("min-h-9 flex-row items-center gap-1.5 rounded-full pr-3.5", photoFor?.(it.id) ? "pl-1.5" : "pl-3.5", on ? "bg-foreground" : pressed ? "bg-fill-2" : "bg-fill-1")
               }
             >
               {photoFor?.(it.id) ? (
@@ -447,7 +437,7 @@ export function JumpBar({
                   accessibilityIgnoresInvertColors
                 />
               ) : null}
-              <Text variant="subheadline" numberOfLines={1} className={on ? "font-semibold" : undefined}>
+              <Text variant="subheadline" numberOfLines={1} className={on ? "font-semibold text-background" : undefined}>
                 {it.label}
               </Text>
             </Tappable>

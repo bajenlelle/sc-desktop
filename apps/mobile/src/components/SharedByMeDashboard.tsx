@@ -1,18 +1,17 @@
-import { useEffect, useMemo, useState, type RefObject } from "react";
-import { ActivityIndicator, Alert, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import { getMySharedPlaylists, type SharedPlaylist } from "@scoutable/shared/lib/playlists-db";
 import { getTeamMembers, type TeamMemberRef } from "@scoutable/shared/lib/teams-db";
 import { listPlaylistClipViews, type PlaylistClipView } from "@scoutable/shared/lib/clip-views-db";
 import { sendPlaylistReminder } from "@scoutable/shared/lib/reminders-db";
-import { shareTimeSections } from "@scoutable/shared/lib/share-time";
 import {
   buildDashboardRows,
   teamFilterOptions,
   filterByTeamAndQuery,
   dashboardCounts,
+  summarizeDashboard,
   visibleDashboardRows,
   behindRecipients,
-  dashboardScopeLabel,
   type DashboardRow,
   type DashboardSort,
   type RecipientRow,
@@ -20,20 +19,26 @@ import {
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/lib/auth-context";
 import { usePlaylists } from "@/lib/playlists-store";
-import { relativeTime } from "@/lib/format";
-import { successHaptic } from "@/lib/haptics";
+import { successHaptic, selectionHaptic } from "@/lib/haptics";
 import { useThemeColors } from "@/lib/theme-context";
 import { useLargeText } from "@/lib/a11y";
-import { RecipientsSheet, progressLine } from "@/components/RecipientsSheet";
-import { Card } from "@/components/ui/Card";
+import { displayStyle, titleStyle } from "@/lib/fonts";
+import { pressScale } from "@/lib/motion";
+import { useCopy, useLang } from "@/lib/i18n";
+import { COACH_COPY, agoPhrase } from "@/lib/i18n/messages/coach";
+import { relativeTimeLang } from "@/lib/format-lang";
+import { RecipientsSheet } from "@/components/RecipientsSheet";
+import { DoneFaces, firstClipUrl } from "@/components/coach/Faces";
+import { ClipFrame } from "@/components/media/ClipFrame";
+import { ProgressRing } from "@/components/watch/ProgressRing";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Icon } from "@/components/ui/Icon";
+import { Icon, type IconName } from "@/components/ui/Icon";
 import { NoticeRow, TextButton } from "@/components/ui/Row";
 import { PopoverMenu } from "@/components/ui/PopoverMenu";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
 import { useToast } from "@/components/ui/Toast";
-import { WatchBar } from "@/components/ui/WatchBar";
 import { cn } from "@/lib/cn";
 
 export type StatusFilter = "all" | "attention" | "done" | "issues";
@@ -51,22 +56,22 @@ export function activeDashboardFilterCount(f: DashboardFilters): number {
   return (f.status !== "all" ? 1 : 0) + (f.team !== "all" ? 1 : 0);
 }
 
-const STATUS_LABEL: Record<StatusFilter, string> = {
-  all: "All",
-  attention: "Not finished",
-  done: "Finished",
-  issues: "Upload issues",
-};
+const SORT_ICON: Record<DashboardSort, IconName> = { recent: "clock", least: "sortLeast", name: "sortName" };
+
+const FRAME_W = 88;
+const FRAME_H = 50;
 
 /**
- * The coach's side of sharing, as Claude's Artifacts list: one card per
- * shared playlist on the grouped floor, by week and month while sorted by
- * Recently shared. A card's tile carries how many finished over the web's
- * watch bar; beside it the name, where it went and when. Tapping a card
- * opens its recipients in a sheet, with Remind, Remind all and Watch as a
- * player. Status, team and sort live in the title bar's pop-up menu (its
- * counts replace the old roll-up line). Renders inside the screen's scroll
- * view; the search is the screen's floating capsule.
+ * The coach's side of sharing, as the web's Shared by me
+ * (apps/web/src/components/playlist/SharedByMe.tsx): the latest share as the
+ * one hero (its frame, how many have watched it all with their faces, one
+ * ink Remind button), the whole picture as one sentence, status and team
+ * chips with a quiet sort button, then the other playlists as rows on the
+ * page (frame, title, one meta line, who finished, a ring). Opening one shows
+ * its recipients in a sheet. The hero is always the latest share whatever the
+ * filters say, so the page doesn't jump when a chip is picked. The title
+ * bar's filter button still opens the full menu; the search is the screen's
+ * floating capsule. All derivation lives in @scoutable/shared/lib/shared-by-me.
  */
 export function SharedByMeDashboard({
   query,
@@ -94,6 +99,8 @@ export function SharedByMeDashboard({
 }) {
   const colors = useThemeColors();
   const toast = useToast();
+  const t = useCopy(COACH_COPY);
+  const lang = useLang();
   const { teamMap, memberMap } = usePlaylists();
   const { user, activeOrg, activeOrgId } = useAuth();
   const currentUserId = user?.id ?? null;
@@ -104,6 +111,8 @@ export function SharedByMeDashboard({
   // The playlist whose recipients sheet is up (kept while it slides away).
   const [sheetRowId, setSheetRowId] = useState<string | null>(null);
   const [recipientsOpen, setRecipientsOpen] = useState(false);
+  const [sortOpen, setSortOpen] = useState(false);
+  const sortAnchor = useRef<View | null>(null);
   /** key = `${playlistId}:${userId}` — per-recipient nudge lifecycle. */
   const [remindState, setRemindState] = useState<Map<string, "sending" | "sent">>(new Map());
   const [remindingPlaylistId, setRemindingPlaylistId] = useState<string | null>(null);
@@ -130,13 +139,29 @@ export function SharedByMeDashboard({
     };
   }, [activeOrgId, refreshNonce]);
 
-  // All derivation lives in @scoutable/shared/lib/shared-by-me (tested there);
-  // this component only wires state to it and renders.
   const rows = useMemo<DashboardRow[]>(
     () => (shared ? buildDashboardRows({ shared, teamMembers, views, memberMap, teamMap, currentUserId }) : []),
     [shared, teamMembers, views, memberMap, teamMap, currentUserId],
   );
-  const teamOptions = useMemo(() => teamFilterOptions(rows, teamMap), [rows, teamMap]);
+  const summary = useMemo(() => summarizeDashboard(rows), [rows]);
+  // The sentence of figures: what went out, how much of it, how many came to watch.
+  const totals = useMemo(() => {
+    const watchers = new Set<string>();
+    let clips = 0;
+    for (const r of rows) {
+      clips += r.playableCount;
+      for (const rec of r.recipients) if (rec.watched > 0) watchers.add(rec.userId);
+    }
+    return { clips, watchers: watchers.size };
+  }, [rows]);
+  const teamOptions = useMemo(
+    () =>
+      teamFilterOptions(rows, teamMap).map((o) => ({
+        value: o.value,
+        label: o.value === "all" ? t.allTeams : o.value === "direct" ? t.direct : o.label,
+      })),
+    [rows, teamMap, t],
+  );
   const inTeam = useMemo(() => filterByTeamAndQuery(rows, filters.team, query), [rows, filters.team, query]);
   const counts = useMemo(() => dashboardCounts(inTeam), [inTeam]);
   const visibleRows = useMemo(() => visibleDashboardRows(inTeam, filters.status, filters.sort), [inTeam, filters.status, filters.sort]);
@@ -145,6 +170,7 @@ export function SharedByMeDashboard({
     onRowCountChange?.(shared === null ? null : rows.length);
   }, [shared, rows.length, onRowCountChange]);
   const setStatus = (status: StatusFilter) => onFiltersChange({ ...filters, status });
+  const setSort = (sort: DashboardSort) => onFiltersChange({ ...filters, sort });
 
   async function handleRemind(playlistId: string, recipient: RecipientRow) {
     const key = `${playlistId}:${recipient.userId}`;
@@ -159,19 +185,19 @@ export function SharedByMeDashboard({
         next.delete(key);
         return next;
       });
-      Alert.alert("Couldn't send reminder", (e as Error).message);
+      Alert.alert(t.remindOneFailed, (e as Error).message);
     }
   }
 
-  /** Everyone behind on one playlist (its "Remind all" action). */
+  /** Everyone behind on one playlist (its Remind button). */
   async function bulkRemind(targets: { playlistId: string; userId: string }[]) {
     let sent = 0;
     let failed = 0;
-    for (const t of targets) {
+    for (const target of targets) {
       try {
-        await sendPlaylistReminder(supabase, t.playlistId, t.userId);
+        await sendPlaylistReminder(supabase, target.playlistId, target.userId);
         sent++;
-        setRemindState((prev) => new Map(prev).set(`${t.playlistId}:${t.userId}`, "sent"));
+        setRemindState((prev) => new Map(prev).set(`${target.playlistId}:${target.userId}`, "sent"));
       } catch (e) {
         // Cooldown hits are expected on repeat taps — not failures.
         if (!(e as Error).message.includes("24 hours")) failed++;
@@ -179,13 +205,13 @@ export function SharedByMeDashboard({
     }
     if (sent > 0) successHaptic();
     if (sent > 0 && failed === 0) {
-      toast.show(`Reminded ${sent} player${sent === 1 ? "" : "s"}.`);
+      toast.show(t.remindedN(sent));
     } else if (sent > 0) {
-      toast.show(`Reminded ${sent}; ${failed} couldn't be sent.`, { tone: "warning" });
+      toast.show(t.remindedPartial(sent, failed), { tone: "warning" });
     } else if (failed === 0) {
-      toast.show("Everyone was already reminded in the last 24 hours.", { tone: "neutral" });
+      toast.show(t.alreadyReminded, { tone: "neutral" });
     } else {
-      Alert.alert("Couldn't send reminders", "Try again in a moment.");
+      Alert.alert(t.remindFailedTitle, t.remindFailed);
     }
   }
 
@@ -201,22 +227,30 @@ export function SharedByMeDashboard({
     }
   }
 
-  // The filter button's pop-up menu: what to show, which team, how to sort.
-  const sheet = (
+  const sortItems = (["recent", "least", "name"] as const).map((value) => ({
+    key: value,
+    label: t.sort[value],
+    icon: SORT_ICON[value],
+    checked: filters.sort === value,
+    onSelect: () => setSort(value),
+  }));
+
+  // The title bar's filter button: what to show, which team, how to sort.
+  const filterMenu = (
     <PopoverMenu
       visible={sheetOpen}
       onClose={onCloseSheet}
       anchorRef={menuAnchor}
-      accessibilityLabel="Filters"
+      accessibilityLabel={t.filters}
       groups={[
         {
           key: "show",
           items: [
-            { key: "all", label: "All", icon: "send", count: counts.all, checked: filters.status === "all", onSelect: () => setStatus("all") },
-            { key: "attention", label: "Not finished", icon: "circleDashed", count: counts.attention, checked: filters.status === "attention", onSelect: () => setStatus("attention") },
-            { key: "done", label: "Finished", icon: "checkCircle", count: counts.done, checked: filters.status === "done", onSelect: () => setStatus("done") },
+            { key: "all", label: t.segAll, icon: "send", count: counts.all, checked: filters.status === "all", onSelect: () => setStatus("all") },
+            { key: "attention", label: t.segNotFinished, icon: "circleDashed", count: counts.attention, checked: filters.status === "attention", onSelect: () => setStatus("attention") },
+            { key: "done", label: t.segFinished, icon: "checkCircle", count: counts.done, checked: filters.status === "done", onSelect: () => setStatus("done") },
             ...(uploadIssues > 0
-              ? [{ key: "issues", label: "Upload issues", icon: "warning" as const, count: uploadIssues, checked: filters.status === "issues", onSelect: () => setStatus("issues") }]
+              ? [{ key: "issues", label: t.segIssues, icon: "warning" as const, count: uploadIssues, checked: filters.status === "issues", onSelect: () => setStatus("issues") }]
               : []),
           ],
         },
@@ -234,22 +268,7 @@ export function SharedByMeDashboard({
               },
             ]
           : []),
-        {
-          key: "sort",
-          items: (
-            [
-              { value: "recent", label: "Recently shared", icon: "clock" },
-              { value: "least", label: "Least watched first", icon: "sortLeast" },
-              { value: "name", label: "Name", icon: "sortName" },
-            ] as const
-          ).map((o) => ({
-            key: o.value,
-            label: o.label,
-            icon: o.icon,
-            checked: filters.sort === o.value,
-            onSelect: () => onFiltersChange({ ...filters, sort: o.value as DashboardSort }),
-          })),
-        },
+        { key: "sort", items: sortItems },
       ]}
     />
   );
@@ -267,90 +286,144 @@ export function SharedByMeDashboard({
     // teams and invites, which happen on the web (named in plain text: no
     // link, App Review rejected build 5 over a path to the pricing page).
     const canManageOrg = !!activeOrg && !activeOrg.isPersonal && (activeOrg.role === "coach" || activeOrg.role === "admin");
-    return (
-      <EmptyState
-        icon="send"
-        title="Nothing shared yet"
-        body={
-          canManageOrg
-            ? "Share a playlist from the desktop editor and you'll see here who has watched what. New club? Create teams and invite coaches and players from the web."
-            : "Share a playlist from the desktop editor and you'll see here who has watched what."
-        }
-      />
-    );
+    return <EmptyState icon="send" title={t.nothingShared} body={canManageOrg ? t.nothingSharedClub : t.nothingSharedBody} />;
   }
 
-  const activeLabels = [
-    filters.status !== "all" ? STATUS_LABEL[filters.status] : null,
-    filters.team !== "all" ? (teamOptions.find((o) => o.value === filters.team)?.label ?? "One team") : null,
-  ].filter((x): x is string => !!x);
-
-  // Newest first by week and month, as the feed; other sorts are one list.
-  const sections =
-    filters.sort === "recent"
-      ? shareTimeSections(visibleRows, (r) => r.newestSharedAt)
-      : [{ key: "all", title: "", items: visibleRows }];
+  // The hero is always the latest share, whatever the filters say.
+  const hero = visibleDashboardRows(rows, "all", "recent")[0] ?? null;
+  const listRows = hero ? visibleRows.filter((r) => r.playlist.id !== hero.playlist.id) : visibleRows;
   const sheetRow = rows.find((r) => r.playlist.id === sheetRowId) ?? null;
+  const open = (row: DashboardRow) => {
+    setSheetRowId(row.playlist.id);
+    setRecipientsOpen(true);
+  };
+
+  const statusChips = (
+    [
+      ["all", t.segAll],
+      ["attention", t.segNotFinished],
+      ["done", t.segFinished],
+      ["issues", t.segIssues],
+    ] as const
+  ).filter(([value]) =>
+    value === "all" ? true : value === "issues" ? filters.status === "issues" : counts[value] > 0 || filters.status === value,
+  );
+  const teamChips = teamOptions.length > 2 ? teamOptions.filter((o) => o.value !== "all") : [];
 
   return (
     <View>
-      {activeLabels.length > 0 && (
-        <Text variant="footnote" className="px-4 pb-2 text-muted-foreground">
-          {activeLabels.join(" · ")} ·{" "}
-          <Text variant="footnote" accessibilityRole="button" onPress={onClearFilters} className="font-semibold text-primary">
-            Clear
-          </Text>
+      {hero ? (
+        <HeroCard
+          row={hero}
+          onOpen={() => open(hero)}
+          onRemind={() => handleRemindPlaylist(hero)}
+          reminding={remindingPlaylistId === hero.playlist.id}
+          remindBusy={remindingPlaylistId !== null}
+        />
+      ) : null}
+
+      {/* The whole picture as one sentence, and who is behind as a quiet way in. */}
+      <View className="px-4 pt-6">
+        <Text variant="subheadline" nums className="text-muted-foreground">
+          {t.overview(totals.clips, summary.playlists, totals.watchers, summary.recipients)}
         </Text>
-      )}
+        {summary.behind > 0 && filters.status !== "attention" ? (
+          <Tappable
+            scaleTo={pressScale.button}
+            accessibilityRole="button"
+            accessibilityHint={t.behindHint}
+            onPress={() => {
+              selectionHaptic();
+              setStatus("attention");
+            }}
+            className={({ pressed }) => cn("-ml-1.5 mt-0.5 flex-row items-center self-start rounded-md px-1.5 py-1", pressed && "bg-fill-2")}
+          >
+            <Text variant="subheadline" nums className="font-semibold">
+              {t.behind(summary.behind)}
+            </Text>
+            <Icon name="chevronRight" size={15} color={colors.foreground} style={{ marginLeft: 2 }} />
+          </Tappable>
+        ) : null}
+      </View>
 
       {uploadIssues > 0 && (
         <NoticeRow
           icon="warning"
-          className="pb-3"
+          className="pt-3"
           actions={[
             {
-              label: filters.status === "issues" ? "Show all" : "Show",
+              label: filters.status === "issues" ? t.showAll : t.show,
               onPress: () => setStatus(filters.status === "issues" ? "all" : "issues"),
               primary: true,
             },
           ]}
         >
-          {uploadIssues === 1
-            ? "1 playlist has clips recipients can't see yet. Upload them from the desktop app."
-            : `${uploadIssues} playlists have clips recipients can't see yet. Upload them from the desktop app.`}
+          {t.issues(uploadIssues)}
         </NoticeRow>
       )}
 
-      {visibleRows.length === 0 ? (
-        <EmptyState
-          title="Nothing matches"
-          body="No shared playlists match these filters."
-          action={<TextButton label="Clear filters" onPress={onClearFilters} />}
-        />
-      ) : (
-        sections.map((sec, i) => (
-          <View key={sec.key}>
-            {sec.title ? (
-              <Text variant="subheadline" accessibilityRole="header" className={cn("px-4 pb-2 text-muted-foreground", i === 0 ? "pt-1" : "pt-6")}>
-                {sec.title}
-              </Text>
-            ) : null}
-            <View className="gap-3">
-              {sec.items.map((row) => (
-                <PlaylistCard
-                  key={row.playlist.id}
-                  row={row}
-                  onOpen={() => {
-                    setSheetRowId(row.playlist.id);
-                    setRecipientsOpen(true);
-                  }}
-                />
-              ))}
-            </View>
+      {rows.length > 1 ? (
+        <View className="flex-row items-center pb-1 pt-4">
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            accessibilityRole="tablist"
+            accessibilityLabel={t.chipsLabel}
+            className="flex-1"
+            contentContainerClassName="gap-2 pl-4 pr-2"
+          >
+            {statusChips.map(([value, label]) => (
+              <Chip
+                key={value}
+                label={label}
+                on={filters.status === value}
+                onPress={() => setStatus(filters.status === value && value !== "all" ? "all" : value)}
+              />
+            ))}
+            {teamChips.map((o) => (
+              <Chip
+                key={o.value}
+                label={o.label}
+                on={filters.team === o.value}
+                onPress={() => onFiltersChange({ ...filters, team: filters.team === o.value ? "all" : o.value })}
+              />
+            ))}
+          </ScrollView>
+          <View ref={sortAnchor} collapsable={false} className="mr-2">
+            <Tappable
+              scaleTo={pressScale.button}
+              accessibilityRole="button"
+              accessibilityLabel={`${t.sortLabel}: ${t.sort[filters.sort]}`}
+              onPress={() => setSortOpen(true)}
+              className={({ pressed }) => cn("h-11 w-11 items-center justify-center rounded-full", pressed && "bg-fill-2")}
+            >
+              <Icon name={SORT_ICON[filters.sort]} size={19} color={colors.mutedForeground} />
+            </Tappable>
           </View>
-        ))
+        </View>
+      ) : null}
+
+      {visibleRows.length === 0 ? (
+        <EmptyState title={t.nothingHere} body={t.nothingHereBody} action={<TextButton label={t.clearFilters} onPress={onClearFilters} />} />
+      ) : (
+        <View className="pt-1">
+          {listRows.map((row, i) => (
+            <View key={row.playlist.id}>
+              {i > 0 ? <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: colors.separator, marginLeft: 16 + FRAME_W + 12 }} /> : null}
+              <PlaylistRow row={row} lang={lang} onOpen={() => open(row)} />
+            </View>
+          ))}
+        </View>
       )}
-      {sheet}
+
+      {filterMenu}
+      <PopoverMenu
+        visible={sortOpen}
+        onClose={() => setSortOpen(false)}
+        anchorRef={sortAnchor}
+        accessibilityLabel={t.sortLabel}
+        groups={[{ key: "sort", items: sortItems }]}
+      />
       <RecipientsSheet
         row={sheetRow}
         visible={recipientsOpen}
@@ -365,81 +438,184 @@ export function SharedByMeDashboard({
   );
 }
 
-const TILE_W = 112;
-const TILE_H = 76;
+/** A filter chip: ink when on, a neutral fill when off (FilterChips' look, for two groups in one row). */
+function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () => void }) {
+  const colors = useThemeColors();
+  return (
+    <Tappable
+      scaleTo={pressScale.tab}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: on }}
+      onPress={() => {
+        selectionHaptic();
+        onPress();
+      }}
+      style={{
+        height: 34,
+        paddingHorizontal: 14,
+        borderRadius: 17,
+        justifyContent: "center",
+        backgroundColor: on ? colors.foreground : colors.fill2,
+      }}
+    >
+      <Text variant="subheadline" maxFontSizeMultiplier={1.4} numberOfLines={1} className="font-medium" style={{ color: on ? colors.background : colors.foreground }}>
+        {label}
+      </Text>
+    </Tappable>
+  );
+}
+
+/** Where a playlist went, in the reader's language: "Superettan Herr, 2 medlemmar". */
+function useReach() {
+  const t = useCopy(COACH_COPY);
+  return (row: DashboardRow) =>
+    [...row.teamNames, row.directCount > 0 ? t.membersN(row.directCount) : null].filter(Boolean).join(", ") || t.noRecipients;
+}
 
 /**
- * One shared playlist as Claude's Artifacts card: a tile on the left with
- * the one number that matters (how many finished, over the watch bar), then
- * the name, where it went and when. Tapping opens the recipients sheet.
+ * The latest share as the screen's one hero: a real frame from its first
+ * clip (16:9, 16 pt corners), the name as a title, one meta line, then how
+ * many have watched it all in the display face with their faces, and one ink
+ * action: Remind the ones behind, or a quiet "everyone has watched it".
  */
-function PlaylistCard({ row, onOpen }: { row: DashboardRow; onOpen: () => void }) {
+function HeroCard({
+  row,
+  onOpen,
+  onRemind,
+  reminding,
+  remindBusy,
+}: {
+  row: DashboardRow;
+  onOpen: () => void;
+  onRemind: () => void;
+  reminding: boolean;
+  remindBusy: boolean;
+}) {
   const colors = useThemeColors();
+  const t = useCopy(COACH_COPY);
+  const lang = useLang();
   const largeText = useLargeText();
+  const reach = useReach();
   const total = row.recipients.length;
-  const reach = dashboardScopeLabel(row);
-  const when = relativeTime(row.newestSharedAt ?? undefined);
-  const meta = [when ? `Shared ${when}` : null, `${row.playableCount} clip${row.playableCount === 1 ? "" : "s"}`]
-    .filter(Boolean)
-    .join(" · ");
-  const progress = progressLine(row);
+  const behind = behindRecipients(row).length;
+  const ago = agoPhrase(row.newestSharedAt, lang);
+  const meta = [reach(row), ago ? t.sharedAgo(ago) : null, t.clipsN(row.playableCount)].filter(Boolean).join(" · ");
+  const seen = total > 0 ? `${row.completedCount} / ${total} ${t.seenAll}` : "";
 
   return (
-    <Card>
+    <View className="px-4 pt-1">
+      <Text variant="subheadline" accessibilityRole="header" className="mb-2 font-semibold text-muted-foreground">
+        {t.latestLabel}
+      </Text>
       <Tappable
-        scaleTo={1}
+        scaleTo={pressScale.control}
         accessibilityRole="button"
-        accessibilityLabel={`${row.playlist.name}. ${reach ? `${reach}. ` : ""}${meta}. ${progress}`}
-        accessibilityHint="Shows who it was shared with"
+        accessibilityLabel={[row.playlist.name, meta, seen].filter(Boolean).join(". ")}
+        accessibilityHint={t.showRecipients}
         onPress={onOpen}
-        className={({ pressed }) => cn("flex-row items-center gap-3.5 p-3", pressed && "bg-fill-1")}
       >
-        <View
-          accessible={false}
-          className="items-center justify-center overflow-hidden rounded-window bg-fill-2"
-          style={{ width: TILE_W, height: TILE_H }}
-        >
-          {total > 0 ? (
-            <>
-              <Text variant="title3" nums maxFontSizeMultiplier={1.3} className="font-semibold">
-                {`${row.completedCount}/${total}`}
-              </Text>
-              <Text variant="footnote" maxFontSizeMultiplier={1.3} className="mb-2.5 text-muted-foreground">
-                finished
-              </Text>
-              <View style={{ position: "absolute", left: 10, right: 10, bottom: 9 }}>
-                <WatchBar done={row.completedCount} started={row.startedCount} total={total} />
-              </View>
-            </>
-          ) : (
-            <Icon name="send" size={22} color={colors.mutedForeground} />
-          )}
-        </View>
-        <View className="min-w-0 flex-1">
-          <Text variant="headline" numberOfLines={largeText ? 3 : 2}>
+        <ClipFrame url={firstClipUrl(row.playlist.items)} radius={16} style={{ width: "100%", aspectRatio: 16 / 9 }} />
+        <View className="pt-3">
+          <Text numberOfLines={3} maxFontSizeMultiplier={1.3} style={titleStyle(24)}>
             {row.playlist.name}
           </Text>
-          <View className="mt-1 flex-row items-center gap-1.5">
-            <Icon name={row.teamNames.length > 0 || row.directCount === 0 ? "team" : "person"} size={14} color={colors.mutedForeground} />
-            <Text variant="subheadline" numberOfLines={largeText ? 2 : 1} className="shrink text-muted-foreground">
-              {reach || "No recipients"}
-            </Text>
-          </View>
-          <Text variant="subheadline" nums numberOfLines={largeText ? undefined : 1} className="text-muted-foreground">
+          <Text variant="subheadline" nums numberOfLines={largeText ? undefined : 1} className="mt-1 text-muted-foreground">
             {meta}
           </Text>
-          {row.uploadingCount > 0 && (
-            <View className="mt-1 flex-row items-start gap-1.5">
-              <Icon name="warning" size={14} color={colors.mutedForeground} style={{ marginTop: 2 }} />
-              <Text variant="footnote" className="shrink text-muted-foreground">
-                {row.uploadingCount === 1
-                  ? "1 clip isn't uploaded, so recipients can't see it"
-                  : `${row.uploadingCount} clips aren't uploaded, so recipients can't see them`}
-              </Text>
+          {row.uploadingCount > 0 ? <UploadWarning count={row.uploadingCount} /> : null}
+          {total > 0 ? (
+            <View className="mt-2 flex-row flex-wrap items-center gap-x-4 gap-y-2">
+              <View className="flex-row items-baseline gap-2">
+                <Text nums maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 44, lineHeight: 50, color: colors.foreground }]}>
+                  {row.completedCount}
+                  <Text nums style={[displayStyle(800), { color: colors.mutedForeground }]}>{` / ${total}`}</Text>
+                </Text>
+                <Text className="text-muted-foreground">{t.seenAll}</Text>
+              </View>
+              <DoneFaces recipients={row.recipients} playable={row.playableCount} size={28} />
             </View>
-          )}
+          ) : null}
         </View>
       </Tappable>
-    </Card>
+      {behind > 0 ? (
+        <Button
+          size="xl"
+          className="mt-3"
+          loading={reminding}
+          disabled={remindBusy && !reminding}
+          icon={<Icon name="send" size={17} color={colors.background} />}
+          onPress={onRemind}
+        >
+          {t.remindN(behind)}
+        </Button>
+      ) : total > 0 ? (
+        <View className="mt-2 flex-row items-center gap-1.5">
+          <Icon name="check" size={16} strokeWidth={2.25} color={colors.foreground} />
+          <Text variant="callout" className="font-medium">
+            {t.allSeen}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function UploadWarning({ count }: { count: number }) {
+  const colors = useThemeColors();
+  const t = useCopy(COACH_COPY);
+  return (
+    <View className="mt-1 flex-row items-start gap-1.5">
+      <Icon name="warning" size={14} color={colors.warning} style={{ marginTop: 2 }} />
+      <Text variant="footnote" className="shrink text-muted-foreground">
+        {t.notUploaded(count)}
+      </Text>
+    </View>
+  );
+}
+
+/**
+ * One shared playlist as a row on the page: a frame from its first clip,
+ * the name, one meta line (clips · when), who has finished with up to three
+ * of their faces, and a small ink ring of the same at the end. Tapping
+ * opens its recipients.
+ */
+function PlaylistRow({ row, lang, onOpen }: { row: DashboardRow; lang: ReturnType<typeof useLang>; onOpen: () => void }) {
+  const t = useCopy(COACH_COPY);
+  const largeText = useLargeText();
+  const total = row.recipients.length;
+  const when = relativeTimeLang(row.newestSharedAt, lang);
+  const meta = [t.clipsN(row.playableCount), when].filter(Boolean).join(" · ");
+  const finished = total > 0 ? t.finishedOf(row.completedCount, total) : t.noRecipients;
+
+  return (
+    <Tappable
+      scaleTo={pressScale.row}
+      accessibilityRole="button"
+      accessibilityLabel={`${row.playlist.name}. ${meta}. ${finished}`}
+      accessibilityHint={t.showRecipients}
+      onPress={onOpen}
+      className={({ pressed }) => cn("min-h-[76px] flex-row items-center gap-3 px-4 py-3", pressed && "bg-fill-2")}
+    >
+      <ClipFrame url={firstClipUrl(row.playlist.items)} radius={10} style={{ width: FRAME_W, height: FRAME_H }} />
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text variant="body" numberOfLines={largeText ? 2 : 1} className="font-semibold">
+          {row.playlist.name}
+        </Text>
+        <Text variant="footnote" nums numberOfLines={1} className="text-muted-foreground">
+          {meta}
+        </Text>
+        {row.uploadingCount > 0 ? (
+          <UploadWarning count={row.uploadingCount} />
+        ) : (
+          <View className="mt-0.5 flex-row items-center gap-2">
+            <Text variant="footnote" nums numberOfLines={1} className="shrink font-semibold">
+              {finished}
+            </Text>
+            <DoneFaces recipients={row.recipients} playable={row.playableCount} max={3} size={20} />
+          </View>
+        )}
+      </View>
+      <ProgressRing value={total > 0 ? row.completedCount / total : 0} size={24} />
+    </Tappable>
   );
 }

@@ -33,7 +33,7 @@ const REPORT_SECONDS = 0.1;
  * it's exactly there). Nothing follows while `held` is set: a finger is
  * on the scrubber.
  */
-function usePlaybackFollow(player: VideoPlayer, duration: number, held: RefObject<unknown>) {
+export function usePlaybackFollow(player: VideoPlayer, duration: number, held: RefObject<unknown>) {
   const [elapsed, setElapsed] = useState(() => clamp(player.currentTime, 0, duration));
   const progress = useSharedValue(clamp(player.currentTime / duration, 0, 1));
   const follow = useCallback(

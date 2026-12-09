@@ -1,5 +1,7 @@
 # Mobile design audit: the desktop and web feel on the phone (v2)
 
+> **Since 2026-12-09** the mobile app follows the house design in `docs/web-design-system.md` (section 9): a tab bar instead of the sidebar, ink instead of cyan, real frames and faces instead of hash covers, Swedish and English, and the players' own page (Me). What follows is the history of the v2 redesign.
+
 Date: 2026-10-30. Branch: `design/mobile-v2`, cut from `main` (1.6.0, `553cc0e`) with `design/apple-redesign-mobile` (v1) merged in; local, not merged.
 Tested on: the iOS 26 Simulator (iPhone 17) running the EAS development build, and the Pixel 8 emulator (Android 17) running a local debug build, both against production in read-only dev mode (section 5). Screenshots are kept outside the repository (they show real club, player and customer names). The approved mockups are a Design canvas (fake names) linked from `design-audit/mobile-v2/decisions.md`, also outside the repository.
 

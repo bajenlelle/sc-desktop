@@ -15,7 +15,7 @@ export function ProgressRing({ value, size = 28, stroke = 3 }: { value: number; 
           cx={size / 2}
           cy={size / 2}
           r={r}
-          stroke={colors.primary}
+          stroke={colors.foreground}
           strokeWidth={stroke}
           fill="none"
           strokeLinecap="round"

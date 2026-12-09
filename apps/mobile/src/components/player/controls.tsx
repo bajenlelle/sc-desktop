@@ -117,7 +117,7 @@ export function SpeedMenu({ speed, onSpeedChange }: { speed: number; onSpeedChan
           nums
           maxFontSizeMultiplier={1.4}
           className="font-semibold"
-          style={{ color: speed !== 1 ? colors.primary : CONTROL_WHITE }}
+          style={{ color: CONTROL_WHITE, fontWeight: speed !== 1 ? "700" : undefined }}
         >
           {speed}×
         </Text>

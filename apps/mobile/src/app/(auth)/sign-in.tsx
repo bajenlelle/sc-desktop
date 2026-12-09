@@ -4,30 +4,38 @@ import { router } from "expo-router";
 import * as AppleAuthentication from "expo-apple-authentication";
 import { supabase } from "@/lib/supabase";
 import { isNativeAppleAvailable, signInWithAppleNative, signInWithProvider } from "@/lib/oauth";
-import { useAppTheme } from "@/lib/theme-context";
-import {
-  AppleLogo,
-  AuthDivider,
-  AuthError,
-  AuthFootnote,
-  AuthHeading,
-  AuthShell,
-  FieldGroup,
-  GoogleLogo,
-  GroupField,
-} from "@/components/auth/AuthFrame";
+import { useAppTheme, useThemeColors } from "@/lib/theme-context";
+import { useCopy } from "@/lib/i18n";
+import { AUTH_COPY } from "@/lib/i18n/messages/auth";
+import { AppleLogo, AuthDivider, AuthError, FieldGroup, GoogleLogo, GroupField, PasswordField } from "@/components/auth/AuthFrame";
+import { FocusedStep, StepLink, StepSwitch } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
 
+/** Supabase's own messages, in the reader's language where we know them. */
+function signInError(message: string, t: typeof AUTH_COPY.sv): string {
+  if (/invalid login credentials/i.test(message)) return t.wrongPassword;
+  if (/email not confirmed/i.test(message)) return t.notConfirmed;
+  return message;
+}
+
+/**
+ * Signing in, as a focused step: the wordmark, "Välkommen tillbaka." and one
+ * line, the two fields, Apple and Google under them (Apple's outlined style
+ * in light, so the ink button stays the one primary), and Logga in at the
+ * foot, riding on the keyboard.
+ */
 export default function SignIn() {
+  const t = useCopy(AUTH_COPY);
+  const colors = useThemeColors();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<"google" | "apple" | null>(null);
   // Apple's own button on iOS (the HIG requires its styling); Android signs
-  // in with Apple through the browser, behind the web's black button.
+  // in with Apple through the browser, behind an outlined button like the web's.
   const [nativeApple, setNativeApple] = useState(false);
   const { resolvedMode } = useAppTheme();
   const passwordRef = useRef<TextInput>(null);
@@ -48,7 +56,7 @@ export default function SignIn() {
     setSubmitting(true);
     try {
       const { error: err } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (err) setError(err.message);
+      if (err) setError(signInError(err.message, t));
       // Success: the auth listener flips state and (auth)/_layout redirects.
     } finally {
       setSubmitting(false);
@@ -65,9 +73,7 @@ export default function SignIn() {
     } catch {
       // Provider errors ("invalid_client", "Unacceptable audience") tell the
       // player nothing they can act on: name the way back in instead.
-      setError(
-        `Couldn't sign in with ${provider === "apple" ? "Apple" : "Google"}. Try again, or sign in with your email and password.`,
-      );
+      setError(t.providerFailed(provider === "apple" ? "Apple" : "Google"));
     } finally {
       setOauthLoading(null);
     }
@@ -76,13 +82,21 @@ export default function SignIn() {
   const dark = resolvedMode === "dark";
 
   return (
-    <AuthShell>
-      <AuthHeading title="Sign in to Scoutable" />
+    <FocusedStep
+      wordmark
+      title={t.loginTitle}
+      subtitle={t.loginLead}
+      action={
+        <Button size="xl" onPress={handleSignIn} loading={submitting} disabled={!email.trim() || !password}>
+          {t.signIn}
+        </Button>
+      }
+    >
       <View className="gap-3">
         <FieldGroup>
           <GroupField
-            accessibilityLabel="Email"
-            placeholder="Email"
+            accessibilityLabel={t.email}
+            placeholder={t.email}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
@@ -93,13 +107,14 @@ export default function SignIn() {
             submitBehavior="submit"
             onSubmitEditing={() => passwordRef.current?.focus()}
           />
-          <GroupField
+          <PasswordField
             ref={passwordRef}
-            accessibilityLabel="Password"
-            placeholder="Password"
+            accessibilityLabel={t.password}
+            placeholder={t.password}
+            showLabel={t.showPassword}
+            hideLabel={t.hidePassword}
             value={password}
             onChangeText={setPassword}
-            secureTextEntry
             autoComplete="current-password"
             textContentType="password"
             returnKeyType="go"
@@ -107,25 +122,23 @@ export default function SignIn() {
           />
         </FieldGroup>
         <AuthError message={error} />
-        <Button onPress={handleSignIn} loading={submitting} disabled={!email.trim() || !password}>
-          Sign in
-        </Button>
-        <Button variant="link" size="xs" onPress={() => router.push("/forgot-password")}>
-          Forgot your password?
-        </Button>
+        <View className="self-start">
+          <StepLink label={t.forgot} onPress={() => router.push("/forgot-password")} />
+        </View>
       </View>
 
-      <AuthDivider />
+      <AuthDivider label={t.or} />
 
       <View className="gap-2">
         {nativeApple ? (
           <AppleAuthentication.AppleAuthenticationButton
             buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+            // Apple's outlined style in light (allowed by its guidelines), its black one in dark: never ink-on-ink beside the primary.
             buttonStyle={
-              dark ? AppleAuthentication.AppleAuthenticationButtonStyle.WHITE : AppleAuthentication.AppleAuthenticationButtonStyle.BLACK
+              dark ? AppleAuthentication.AppleAuthenticationButtonStyle.BLACK : AppleAuthentication.AppleAuthenticationButtonStyle.WHITE_OUTLINE
             }
-            cornerRadius={6}
-            style={{ height: 44 }}
+            cornerRadius={12}
+            style={{ height: 50 }}
             onPress={() => handleOAuth("apple")}
           />
         ) : (
@@ -134,37 +147,24 @@ export default function SignIn() {
             onPress={() => handleOAuth("apple")}
             disabled={oauthLoading !== null}
             scaleTo={0.98}
-            className="h-11 flex-row items-center justify-center gap-2 rounded-control"
-            style={{ backgroundColor: dark ? "#ffffff" : "#000000" }}
+            className={({ pressed }) => (pressed ? "h-[50px] flex-row items-center justify-center gap-2 rounded-[12px] border border-separator bg-fill-3" : "h-[50px] flex-row items-center justify-center gap-2 rounded-[12px] border border-separator bg-card")}
           >
-            {oauthLoading === "apple" ? (
-              <ActivityIndicator color={dark ? "#000000" : "#ffffff"} />
-            ) : (
-              <AppleLogo color={dark ? "#000000" : "#ffffff"} />
-            )}
-            <Text className="font-semibold" style={{ color: dark ? "#000000" : "#ffffff" }}>
-              Continue with Apple
-            </Text>
+            {oauthLoading === "apple" ? <ActivityIndicator color={colors.foreground} /> : <AppleLogo color={colors.foreground} />}
+            <Text className="font-medium">{t.continueApple}</Text>
           </Tappable>
         )}
         <Button
-          variant="secondary"
+          variant="outline"
+          size="xl"
           onPress={() => handleOAuth("google")}
           loading={oauthLoading === "google"}
           icon={<GoogleLogo />}
         >
-          Continue with Google
+          {t.continueGoogle}
         </Button>
       </View>
 
-      <AuthFootnote>
-        <Text variant="subheadline" className="text-muted-foreground">
-          New to Scoutable?
-        </Text>
-        <Text variant="subheadline" accessibilityRole="link" onPress={() => router.push("/sign-up")} className="font-semibold text-primary">
-          Create an account
-        </Text>
-      </AuthFootnote>
-    </AuthShell>
+      <StepSwitch question={t.newHere} action={t.createOne} onPress={() => router.push("/sign-up")} />
+    </FocusedStep>
   );
 }

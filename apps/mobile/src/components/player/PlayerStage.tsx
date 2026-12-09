@@ -220,7 +220,8 @@ export function PlayerStage({
               </Tappable>
             </View>
           )}
-          <View
+          {fullscreen.active ? (
+            <View
             pointerEvents="box-none"
             style={{
               position: "absolute",
@@ -261,6 +262,36 @@ export function PlayerStage({
             </View>
           </View>
 
+          ) : (
+            // Upright: no panel over the footage, just a shade rising from the foot under one row of controls and a
+            // thin timeline (the play card under the video says which clip it is).
+            <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, paddingTop: 28, paddingLeft: 10, paddingRight: 4, paddingBottom: 2 }}>
+              <Shade from={0} to={0.62} />
+              {scrubber ? <View className="pr-1.5">{scrubber}</View> : null}
+              <ControlRow>
+                <View className="-ml-2.5">
+                  <ControlButton label="Previous clip" icon="previous" onPress={act(transport.onPrev)} disabled={!transport.canPrev} />
+                </View>
+                {!compact && (
+                  <ControlButton label="Replay clip" icon="replay" onPress={act(transport.onReplay)} disabled={!transport.isQueueActive} />
+                )}
+                <PlayPauseButton paused={paused} onPress={act(onTogglePlay)} size="lg" />
+                <ControlButton label="Next clip" icon="next" onPress={act(transport.onNext)} disabled={!transport.canNext} />
+                {!compact && (
+                  <ControlButton label="Stop" icon="stop" iconSize={16} onPress={act(transport.onStop)} disabled={!transport.isQueueActive} />
+                )}
+                {false && readout && !largeText && (
+                  <Text variant="footnote" nums numberOfLines={1} maxFontSizeMultiplier={1.3} className="ml-1.5 shrink" style={{ color: "rgba(255,255,255,0.7)" }}>
+                    {readout}
+                  </Text>
+                )}
+                <View className="ml-auto flex-row items-center">
+                  <SpeedMenu speed={speed} onSpeedChange={(s) => { wake(); onSpeedChange(s); }} />
+                  <FullscreenButton active={fullscreen.active} onToggle={act(fullscreen.toggle)} />
+                </View>
+              </ControlRow>
+            </View>
+          )}
           {fullscreen.active && (
             <View
               pointerEvents="box-none"

@@ -6,26 +6,27 @@
  * deviceBlocked in auth-context, which unmounts this screen.
  */
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ActivityIndicator, Alert } from "react-native";
 import { supabase } from "@/lib/supabase";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import { useThemeColors } from "@/lib/theme-context";
 import { signOutAndCleanup } from "@/lib/notifications";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
+import { FocusedStep, StepTextAction } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
 import { GroupRow, GroupedList } from "@/components/ui/Group";
-import { Icon, type IconName } from "@/components/ui/Icon";
-import { Text } from "@/components/ui/Text";
+import { type IconName } from "@/components/ui/Icon";
 import { listMyDevices, removeDevice, type UserDevice } from "@scoutable/shared/lib/devices-db";
-import { appKindLabel, partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
+import { partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
 
 const APP_ICON: Record<UserDevice["app"], IconName> = { web: "web", desktop: "laptop", mobile: "phone" };
 
 export function DeviceGateScreen() {
   const { retryDeviceGate } = useAuth();
   const colors = useThemeColors();
-  const insets = useSafeAreaInsets();
+  const t = useCopy(SETTINGS_COPY);
   /** Active (slot-holding) devices only; null = still loading. */
   const [devices, setDevices] = useState<UserDevice[] | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -50,22 +51,18 @@ export function DeviceGateScreen() {
       // On an ok verdict auth-context flips deviceBlocked and this unmounts.
       await retryDeviceGate();
     } catch {
-      Alert.alert("Couldn't remove the device", "Try again.");
+      Alert.alert(t.removeFailed, t.tryAgain);
     } finally {
       setRemovingId(null);
     }
   }
 
   function confirmRemove(d: UserDevice) {
-    const name = d.deviceName ?? d.platform ?? "Unknown device";
-    Alert.alert(
-      "Remove this device?",
-      `${name} will lose access the next time it opens Scoutable.`,
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Remove", style: "destructive", onPress: () => void handleRemove(d) },
-      ]
-    );
+    const name = d.deviceName ?? d.platform ?? t.unknownDevice;
+    Alert.alert(t.removeTitle, t.removeBody(name), [
+      { text: t.cancel, style: "cancel" },
+      { text: t.remove, style: "destructive", onPress: () => void handleRemove(d) },
+    ]);
   }
 
   async function handleRetry() {
@@ -84,71 +81,54 @@ export function DeviceGateScreen() {
     void signOutAndCleanup();
   }
 
+  // A focused step: what happened in the title, the devices holding the
+  // slots (each removable, which retries at once), Try again at the foot.
   return (
-    <ScrollView
-      className="flex-1 bg-background"
-      contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingHorizontal: 16, paddingTop: insets.top + 32, paddingBottom: insets.bottom + 32 }}
+    <FocusedStep
+      wordmark
+      title={t.gateTitle}
+      subtitle={devices && devices.length > 0 ? t.gateBody(devices.length) : t.gateBodyNone}
+      action={
+        <Button size="xl" onPress={handleRetry} loading={retrying}>
+          {t.tryAgain}
+        </Button>
+      }
+      secondary={<StepTextAction label={t.signOut} onPress={handleSignOut} />}
     >
-      <View className="w-full items-center self-center" style={{ maxWidth: 440 }}>
-        <View className="mb-3">
-          <Icon name="lock" size={28} color={colors.mutedForeground} />
-        </View>
-        <Text variant="title2" accessibilityRole="header" className="text-center">
-          Device limit reached
-        </Text>
-        <Text variant="subheadline" className="mt-1.5 text-center text-muted-foreground">
-          {devices
-            ? `Your account is using ${devices.length} ${devices.length === 1 ? "device" : "devices"}. Remove one you no longer use to continue on this device.`
-            : "Remove a device you no longer use to continue on this device."}
-        </Text>
-
-        <View className="mt-6 w-full">
-          {devices === null ? (
-            <ActivityIndicator color={colors.mutedForeground} />
-          ) : (
-            devices.length > 0 && (
-              <GroupedList inset={46}>
-                {devices.map((d) => {
-                  const name = d.deviceName ?? d.platform ?? "Unknown device";
-                  return (
-                    <GroupRow
-                      key={d.deviceId}
-                      icon={APP_ICON[d.app] ?? "web"}
-                      label={name}
-                      description={appKindLabel(d.app)}
-                      trailing={
-                        removingId === d.deviceId ? (
-                          <ActivityIndicator color={colors.destructive} />
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            size="xs"
-                            textClassName="text-destructive"
-                            disabled={removingId !== null}
-                            accessibilityLabel={`Remove ${name}`}
-                            onPress={() => confirmRemove(d)}
-                          >
-                            Remove
-                          </Button>
-                        )
-                      }
-                    />
-                  );
-                })}
-              </GroupedList>
-            )
-          )}
-        </View>
-
-        <View className="mt-6 w-full gap-1">
-          <Button variant="secondary" onPress={handleRetry} loading={retrying}>
-            Try again
-          </Button>
-          <Button variant="link" size="sm" textClassName="font-medium text-muted-foreground" onPress={handleSignOut}>
-            Sign out
-          </Button>
-        </View>
-      </View>
-    </ScrollView>
+      {devices === null ? (
+        <ActivityIndicator color={colors.mutedForeground} />
+      ) : devices.length > 0 ? (
+        <GroupedList large inset={50}>
+          {devices.map((d) => {
+            const name = d.deviceName ?? d.platform ?? t.unknownDevice;
+            return (
+              <GroupRow
+                key={d.deviceId}
+                large
+                icon={APP_ICON[d.app] ?? "web"}
+                label={name}
+                description={t.appKind[d.app]}
+                trailing={
+                  removingId === d.deviceId ? (
+                    <ActivityIndicator color={colors.mutedForeground} />
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      textClassName="text-destructive"
+                      disabled={removingId !== null}
+                      accessibilityLabel={t.removeNamed(name)}
+                      onPress={() => confirmRemove(d)}
+                    >
+                      {t.remove}
+                    </Button>
+                  )
+                }
+              />
+            );
+          })}
+        </GroupedList>
+      ) : null}
+    </FocusedStep>
   );
 }

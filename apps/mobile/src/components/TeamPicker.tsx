@@ -1,13 +1,16 @@
-import { useMemo, useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, SectionList, StyleSheet, View } from "react-native";
+import { useMemo, useState, type ReactNode } from "react";
+import { ActivityIndicator, Alert, ScrollView, SectionList, StyleSheet, View } from "react-native";
 import { Redirect, router, useLocalSearchParams } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/lib/auth-context";
 import { useMyTeam, useSpaceSuggestions, useTeamCatalog } from "@/lib/my-team";
 import { trackEvent } from "@/lib/analytics";
 import { useThemeColors } from "@/lib/theme-context";
 import { useLargeText } from "@/lib/a11y";
+import { selectionHaptic } from "@/lib/haptics";
+import { useCopy } from "@/lib/i18n";
+import { ONBOARDING_COPY } from "@/lib/i18n/messages/onboarding";
 import { TeamCrest } from "@/components/TeamCrest";
+import { FocusedStep, StepBar, StepTextAction, StepTitle, type StepBarProps } from "@/components/auth/FocusedStep";
 import { Screen } from "@/components/shell/Screen";
 import { BackButton } from "@/components/shell/BackButton";
 import { SheetBackButton } from "@/components/shell/GlassButton";
@@ -19,38 +22,44 @@ import { Text } from "@/components/ui/Text";
 import { TextField } from "@/components/ui/TextField";
 import { cn } from "@/lib/cn";
 import {
-  TEAM_STEP_SUBTITLE,
-  alsoUseLabel,
+  LEAGUE_DISPLAY_ORDER,
   groupTeams,
   searchTeams,
-  spaceLabel,
   spacesSharingAnswer,
   spacesWithoutChoice,
   teamRoleIn,
   teamSpaces,
-  teamStepTitle,
 } from "@scoutable/shared/lib/league-teams";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 import type { LeagueTeam } from "@scoutable/shared/types/league-team";
 
+const GUTTER = 20;
+
+function leagueRank(leagueId: string): number {
+  const i = (LEAGUE_DISPLAY_ORDER as readonly string[]).indexOf(leagueId);
+  return i === -1 ? LEAGUE_DISPLAY_ORDER.length : i;
+}
+
+type TeamSectionData = { key: string; title: string; showHeader: boolean; club: boolean; data: LeagueTeam[] };
+
 /**
- * "Which team do you coach / play for?": the once-per-space step (mode=step,
- * opened by the tabs layout, route /team) and Settings › Team's Change
- * (mode=change, route /profile/choose-team, a page inside the settings sheet
- * so iOS doesn't stack a second sheet on it; /team?mode=change still works
- * as a link). One answer
- * per space; the boxes at the bottom copy it to the user's other spaces.
- * The teams are grouped lists (your club's teams first, then by league)
- * under the platform's own search field.
+ * "Vilket lag spelar du i?": the once-per-space step (mode=step, opened by
+ * the tabs layout, route /team) and Settings › Team's Change (mode=change,
+ * route /profile/choose-team, a page inside the settings sheet so iOS
+ * doesn't stack a second sheet on it; /team?mode=change still works as a
+ * link). One answer per space; the boxes under the list copy it to the
+ * user's other spaces. The web's TeamPicker: a large search, the leagues as
+ * chips, rows led by the 38 pt crest, the chosen row outlined in ink (no
+ * check, no tint), and the chosen team shown above the action at the foot.
  */
 export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
+  const t = useCopy(ONBOARDING_COPY);
   const params = useLocalSearchParams<{ mode?: string; orgId?: string }>();
   const mode = params.mode === "change" ? "change" : "step";
   const { myOrgs, profile } = useAuth();
   const { choices, save } = useMyTeam();
   const { teams, failed, retry } = useTeamCatalog();
   const colors = useThemeColors();
-  const insets = useSafeAreaInsets();
   const largeText = useLargeText();
 
   const spaces = useMemo(() => sortOrgsClubFirst(teamSpaces(myOrgs)), [myOrgs]);
@@ -77,21 +86,32 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
   });
 
   const [query, setQuery] = useState("");
+  const [league, setLeague] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(setup.initialTeamId);
   const [checked, setChecked] = useState<Set<string>>(() => new Set(setup.checked));
   const [noteMode, setNoteMode] = useState(false);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const sections = useMemo(
-    () =>
-      groupTeams(searchTeams(teams ?? [], query), suggestedIds).map((s) => ({
-        key: s.kind === "club" ? "club" : s.leagueId,
-        title: s.kind === "club" ? "Your club's teams" : s.leagueName,
-        data: s.teams,
-      })),
-    [teams, query, suggestedIds],
-  );
+  const leagues = useMemo(() => {
+    const byId = new Map<string, string>();
+    for (const team of teams ?? []) byId.set(team.leagueId, team.leagueName);
+    return [...byId.entries()]
+      .sort((a, b) => leagueRank(a[0]) - leagueRank(b[0]) || a[1].localeCompare(b[1], "sv"))
+      .map(([id, name]) => ({ id, name }));
+  }, [teams]);
+
+  const sections = useMemo<TeamSectionData[]>(() => {
+    const inLeague = league ? (teams ?? []).filter((x) => x.leagueId === league) : (teams ?? []);
+    return groupTeams(searchTeams(inLeague, query), suggestedIds).map((s) => ({
+      key: s.kind === "club" ? "club" : s.leagueId,
+      title: s.kind === "club" ? t.yourClub : s.leagueName,
+      // The league is in the chip once one is picked; the club's own teams always say so.
+      showHeader: s.kind === "club" || league === null,
+      club: s.kind === "club",
+      data: s.teams,
+    }));
+  }, [teams, query, league, suggestedIds, t]);
 
   function leave() {
     if (router.canGoBack()) router.back();
@@ -100,9 +120,12 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
 
   if (!org) return <Redirect href={inSheet ? "/profile/team" : "/playlists"} />;
 
-  const role = teamRoleIn(org, profile?.declaredRole);
+  const role = teamRoleIn(org, profile?.declaredRole) ?? "none";
   const surface = mode === "step" ? "step" : "profile";
   const canSave = noteMode ? note.trim().length > 0 : selectedId !== null;
+  const selectedTeam = selectedId ? (teams?.find((x) => x.id === selectedId) ?? null) : null;
+  const lead = mode === "step" ? t.teamSubtitleStep[role] : t.teamSubtitleChange;
+  const subtitle = org.isPersonal ? lead : `${t.forSpace(org.orgName)} ${lead}`;
 
   async function handleSave() {
     if (!org || !canSave || saving) return;
@@ -112,9 +135,9 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
       if (noteMode) {
         await save(ids, { unlistedTeam: note.trim() });
         trackEvent("team_unlisted", { surface, spaces: ids.length });
-        Alert.alert("Thanks, we've noted it.");
+        Alert.alert(t.unlistedThanks);
       } else {
-        const team = teams?.find((t) => t.id === selectedId);
+        const team = teams?.find((x) => x.id === selectedId);
         await save(ids, { teamId: selectedId });
         trackEvent("team_selected", {
           surface,
@@ -128,7 +151,7 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
       leave();
     } catch (e) {
       console.error("[team] save failed:", e);
-      Alert.alert("Couldn't save your team", "Try again.");
+      Alert.alert(t.saveFailed, t.saveFailedBody);
     } finally {
       setSaving(false);
     }
@@ -157,132 +180,97 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
     });
   }
 
-  const intro = (
-    <View className="gap-1 px-4 pb-2 pt-2">
-      <Text variant="footnote" className="text-muted-foreground">
-        In <Text variant="footnote">{spaceLabel(org)}</Text>
-      </Text>
-      <Text variant="title2" accessibilityRole="header">
-        {teamStepTitle(role)}
-      </Text>
-      <Text variant="subheadline" className="text-muted-foreground">
-        {mode === "step" ? TEAM_STEP_SUBTITLE : "We'll use it to find your games when you import."}
-      </Text>
+  const titleBlock = (
+    <View style={{ paddingHorizontal: GUTTER }}>
+      <StepTitle title={t.teamTitle[role]} subtitle={subtitle} />
     </View>
   );
 
-  const renderTeam = ({ item, index, section }: { item: LeagueTeam; index: number; section: { data: readonly LeagueTeam[] } }) => {
-    const selected = item.id === selectedId;
-    const first = index === 0;
-    const last = index === section.data.length - 1;
-    return (
-      <View>
-        {index > 0 && <View style={{ height: StyleSheet.hairlineWidth, marginLeft: 60, backgroundColor: colors.separator }} />}
-        <Tappable
-          scaleTo={1}
-          accessibilityRole="radio"
-          accessibilityState={{ checked: selected }}
-          accessibilityLabel={[item.name, item.leagueName, item.clubName !== item.name ? item.clubName : null].filter(Boolean).join(", ")}
-          onPress={() => setSelectedId(item.id)}
-          className={({ pressed }) => cn("min-h-14 flex-row items-center gap-3 px-4 py-2", pressed && "bg-fill-1")}
-        >
-          <TeamCrest team={item} size={32} />
-          <View className="min-w-0 flex-1">
-            <Text numberOfLines={largeText ? 3 : 1}>
-              {item.name}
-              {item.leagueName ? <Text className="text-muted-foreground">{` · ${item.leagueName}`}</Text> : null}
-            </Text>
-            {item.clubName && item.clubName !== item.name ? (
-              <Text variant="subheadline" numberOfLines={1} className="text-muted-foreground">
-                {item.clubName}
-              </Text>
-            ) : null}
-          </View>
-          {selected ? <Icon name="check" size={18} strokeWidth={2.5} color={colors.primary} /> : null}
-        </Tappable>
+  const chip = (key: string, label: string, on: boolean, onPress: () => void) => (
+    <Tappable
+      key={key}
+      scaleTo={0.97}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: on }}
+      onPress={onPress}
+      className={({ pressed }) =>
+        cn("h-8 justify-center rounded-full px-3.5", on ? "bg-foreground" : pressed ? "bg-fill-2" : "bg-fill-1")
+      }
+    >
+      <Text variant="subheadline" className={cn("font-medium", on ? "text-background" : "text-foreground")} numberOfLines={1}>
+        {label}
+      </Text>
+    </Tappable>
+  );
+
+  const listHeader = (
+    <View>
+      {titleBlock}
+      <View style={{ paddingHorizontal: GUTTER }}>
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t.searchPlaceholder}
+          accessibilityLabel={t.searchPlaceholder}
+          className="min-h-11 rounded-[12px]"
+        />
       </View>
+      {leagues.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          accessibilityRole="tablist"
+          accessibilityLabel={t.leaguesLabel}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingHorizontal: GUTTER, gap: 8, paddingTop: 12 }}
+        >
+          {chip("all", t.allLeagues, league === null, () => setLeague(null))}
+          {leagues.map((l) => chip(l.id, l.name, league === l.id, () => setLeague(l.id)))}
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+
+  const renderTeam = ({ item, section }: { item: LeagueTeam; section: TeamSectionData }) => {
+    const selected = item.id === selectedId;
+    // The league is in the section's header (or the chip); here only the club, when it differs.
+    const meta = section.club ? item.leagueName : item.clubName && item.clubName !== item.name ? item.clubName : null;
+    return (
+      <Tappable
+        scaleTo={1}
+        accessibilityRole="radio"
+        accessibilityState={{ checked: selected }}
+        accessibilityLabel={[item.name, item.leagueName, item.clubName !== item.name ? item.clubName : null].filter(Boolean).join(", ")}
+        onPress={() => {
+          if (!selected) selectionHaptic();
+          setSelectedId(item.id);
+        }}
+        className={({ pressed }) => cn("mx-2 min-h-[60px] flex-row items-center gap-3.5 rounded-[12px] px-3 py-2", pressed && !selected && "bg-fill-2")}
+      >
+        <TeamCrest team={item} size={38} />
+        <View className="min-w-0 flex-1">
+          <Text numberOfLines={largeText ? 3 : 1} className="font-semibold" style={{ fontSize: 16 }}>
+            {item.name}
+          </Text>
+          {meta ? (
+            <Text variant="callout" numberOfLines={1} className="text-muted-foreground">
+              {meta}
+            </Text>
+          ) : null}
+        </View>
+        {/* The chosen team is outlined in ink, as Airbnb marks a choice; no tint, no check. */}
+        {selected ? (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 12, borderWidth: 2, borderColor: colors.foreground }]} />
+        ) : null}
+      </Tappable>
     );
   };
 
-  return (
-    <Screen
-      title={mode === "step" ? "Your team" : "Change team"}
-      // The step at launch is answered or skipped, not backed out of.
-      sheet={inSheet}
-      leading={inSheet ? <SheetBackButton /> : mode === "change" ? <BackButton label="Settings" onPress={leave} /> : undefined}
-      scroll={false}
-    >
-    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} className="flex-1">
-      {noteMode ? (
-        <View className="flex-1 gap-4 pt-2">
-          {intro}
-          <View className="px-4">
-          <TextField
-            label="Team and league"
-            value={note}
-            onChangeText={setNote}
-            maxLength={120}
-            autoFocus
-            placeholder="e.g. Sollentuna U16, Division 2"
-            returnKeyType="send"
-            onSubmitEditing={handleSave}
-          />
-          </View>
-          <Text variant="subheadline" className="px-4 text-muted-foreground">
-            We only cover a few leagues so far. Telling us yours helps us decide which to add next.
-          </Text>
-        </View>
-      ) : failed ? (
-        <View className="flex-1 pt-2">
-          {intro}
-          <View className="items-center gap-3 py-10">
-            <Text variant="subheadline" className="text-muted-foreground">
-              Couldn&apos;t load the teams.
-            </Text>
-            <Button variant="secondary" size="sm" onPress={retry}>
-              Try again
-            </Button>
-          </View>
-        </View>
-      ) : teams === null ? (
-        <View className="flex-1 pt-2">
-          {intro}
-          <ActivityIndicator className="py-10" color={colors.mutedForeground} />
-        </View>
-      ) : (
-        <SectionList
-          className="flex-1"
-          contentContainerClassName="pb-6"
-          sections={sections}
-          keyExtractor={(t) => t.id}
-          renderItem={renderTeam}
-          keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
-          stickySectionHeadersEnabled={false}
-          ListHeaderComponent={
-            <View>
-              {intro}
-              <View className="px-4 pb-1 pt-2">
-                <SearchField value={query} onChangeText={setQuery} placeholder="Search teams or clubs" accessibilityLabel="Search teams or clubs" />
-              </View>
-            </View>
-          }
-          renderSectionHeader={({ section }) => (
-            <Text variant="headline" accessibilityRole="header" className="px-4 pb-1.5 pt-6">
-              {section.title}
-            </Text>
-          )}
-          ListEmptyComponent={
-            <Text variant="subheadline" className="px-6 py-8 text-center text-muted-foreground">
-              No teams match “{query.trim()}”. Try the club name, or tell us your team isn&apos;t listed.
-            </Text>
-          }
-        />
-      )}
-
+  const alsoUse =
+    !noteMode && setup.others.length > 0 ? (
       <View
-        className="gap-3 bg-background px-4 pt-3"
-        style={{ paddingBottom: Math.max(insets.bottom, 12), borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator }}
+        className="mt-6"
+        style={{ marginHorizontal: GUTTER, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.separator }}
       >
         {setup.others.map((o) => {
           const on = checked.has(o.orgId);
@@ -293,31 +281,151 @@ export function TeamPicker({ inSheet = false }: { inSheet?: boolean }) {
               accessibilityRole="checkbox"
               accessibilityState={{ checked: on }}
               onPress={() => toggle(o.orgId)}
-              className="min-h-9 flex-row items-center gap-2.5"
+              className="min-h-12 flex-row items-center gap-3 py-2"
+              style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.separator }}
             >
-              <Icon name={on ? "checkboxOn" : "checkboxOff"} size={20} color={on ? colors.primary : colors.mutedForeground} />
-              <Text variant="subheadline" className="flex-1">
-                {alsoUseLabel(o)}
+              <Text className="flex-1" style={{ fontSize: 15 }}>
+                {t.alsoUse(o.isPersonal ? t.personalSpace : o.orgName)}
               </Text>
+              <Icon name={on ? "checkboxOn" : "checkboxOff"} size={22} color={on ? colors.foreground : colors.mutedForeground} />
             </Tappable>
           );
         })}
-        <Button variant="link" size="sm" className="self-start px-0" onPress={() => setNoteMode((v) => !v)}>
-          {noteMode ? "Back to the list" : "My team isn't listed"}
-        </Button>
-        <View className={largeText ? "flex-col-reverse gap-2" : "flex-row gap-3"}>
-          {/* In the settings sheet Back in the bar is the way out (never Back, Cancel and Save together). */}
-          {inSheet ? null : (
-            <Button className={largeText ? undefined : "flex-1"} variant="ghost" onPress={mode === "step" ? handleSkip : leave} disabled={saving}>
-              {mode === "step" ? "Skip for now" : "Cancel"}
-            </Button>
-          )}
-          <Button className={largeText ? undefined : "flex-1"} onPress={handleSave} disabled={!canSave} loading={saving}>
-            {noteMode ? "Send" : mode === "step" ? "Continue" : "Save"}
+      </View>
+    ) : null;
+
+  let content: ReactNode;
+  if (noteMode) {
+    content = (
+      <ScrollView className="flex-1" keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+        {titleBlock}
+        <View className="gap-2" style={{ paddingHorizontal: GUTTER }}>
+          <TextField
+            label={t.unlistedLabel}
+            value={note}
+            onChangeText={setNote}
+            maxLength={120}
+            autoFocus
+            placeholder={t.unlistedPlaceholder}
+            returnKeyType="send"
+            onSubmitEditing={handleSave}
+          />
+          <Text variant="callout" className="text-muted-foreground">
+            {t.unlistedHelp}
+          </Text>
+        </View>
+      </ScrollView>
+    );
+  } else if (failed) {
+    content = (
+      <View className="flex-1">
+        {titleBlock}
+        <View className="items-center gap-3 py-10">
+          <Text variant="callout" className="text-muted-foreground">
+            {t.loadFailed}
+          </Text>
+          <Button variant="secondary" size="sm" onPress={retry}>
+            {t.tryAgain}
           </Button>
         </View>
       </View>
-    </KeyboardAvoidingView>
+    );
+  } else if (teams === null) {
+    content = (
+      <View className="flex-1">
+        {titleBlock}
+        <ActivityIndicator className="py-10" color={colors.mutedForeground} />
+      </View>
+    );
+  } else {
+    content = (
+      <SectionList
+        className="flex-1"
+        contentContainerStyle={{ paddingBottom: 24 }}
+        sections={sections}
+        keyExtractor={(x) => x.id}
+        renderItem={renderTeam}
+        keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
+        stickySectionHeadersEnabled={false}
+        ListHeaderComponent={listHeader}
+        renderSectionHeader={({ section }) =>
+          section.showHeader ? (
+            <Text
+              variant="subheadline"
+              accessibilityRole="header"
+              className="font-semibold text-muted-foreground"
+              style={{ paddingHorizontal: GUTTER, paddingTop: 18, paddingBottom: 6 }}
+            >
+              {section.title}
+            </Text>
+          ) : (
+            <View style={{ height: 10 }} />
+          )
+        }
+        ListEmptyComponent={
+          <Text variant="callout" className="px-6 py-10 text-center text-muted-foreground">
+            {t.noMatch(query.trim())}
+          </Text>
+        }
+        ListFooterComponent={alsoUse}
+      />
+    );
+  }
+
+  const chosen =
+    !noteMode && selectedTeam ? (
+      <View className="flex-row items-center gap-3">
+        <TeamCrest team={selectedTeam} size={32} />
+        <View className="min-w-0 flex-1">
+          <Text numberOfLines={1} className="font-semibold" style={{ fontSize: 15 }}>
+            {selectedTeam.name}
+          </Text>
+          <Text variant="callout" numberOfLines={1} className="text-muted-foreground">
+            {selectedTeam.leagueName}
+          </Text>
+        </View>
+      </View>
+    ) : null;
+
+  const bar: StepBarProps = {
+    above: chosen,
+    // Outside the note the bar's back button (or, on the step, Hoppa över) is the way out: never Back, Cancel and Save together.
+    onBack: noteMode ? () => setNoteMode(false) : undefined,
+    backLabel: t.back,
+    action: (
+      <Button size="xl" onPress={handleSave} disabled={!canSave} loading={saving}>
+        {noteMode ? t.send : mode === "step" ? t.continue : t.save}
+      </Button>
+    ),
+    secondary: noteMode ? undefined : (
+      <>
+        <StepTextAction label={t.notListed} onPress={() => setNoteMode(true)} />
+        {mode === "step" && !inSheet ? <StepTextAction label={t.skip} onPress={handleSkip} disabled={saving} /> : null}
+      </>
+    ),
+  };
+
+  // The step at launch is the whole screen, answered or skipped, not backed out of.
+  if (mode === "step" && !inSheet) {
+    return (
+      <FocusedStep scroll={false} {...bar}>
+        {content}
+      </FocusedStep>
+    );
+  }
+
+  return (
+    <Screen
+      title={mode === "step" ? t.stepBar : t.changeBar}
+      sheet={inSheet}
+      leading={inSheet ? <SheetBackButton /> : <BackButton label={t.settings} onPress={leave} />}
+      scroll={false}
+    >
+      <View className="flex-1">
+        {content}
+        <StepBar {...bar} />
+      </View>
     </Screen>
   );
 }

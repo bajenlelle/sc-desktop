@@ -1,29 +1,31 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { View, useWindowDimensions } from "react-native";
+import Animated, { FadeIn } from "react-native-reanimated";
 import { router } from "expo-router";
-import { behindRecipients, dashboardScopeLabel, type DashboardRow, type RecipientRow } from "@scoutable/shared/lib/shared-by-me";
-import { relativeTime } from "@/lib/format";
+import { behindRecipients, type DashboardRow, type RecipientRow } from "@scoutable/shared/lib/shared-by-me";
 import { useThemeColors } from "@/lib/theme-context";
-import { Avatar } from "@/components/Avatar";
+import { selectionHaptic } from "@/lib/haptics";
+import { pressScale } from "@/lib/motion";
+import { useCopy, useLang } from "@/lib/i18n";
+import { COACH_COPY, agoPhrase } from "@/lib/i18n/messages/coach";
+import { PersonRing, isFinished } from "@/components/coach/Faces";
+import { Button } from "@/components/ui/Button";
 import { Icon } from "@/components/ui/Icon";
 import { TextButton } from "@/components/ui/Row";
 import { Sheet } from "@/components/ui/Sheet";
+import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
-import { WatchBar } from "@/components/ui/WatchBar";
+import { cn } from "@/lib/cn";
 
-/** "1 of 7 finished · 2 watching", or why there is nothing to count. */
-export function progressLine(row: DashboardRow): string {
-  const total = row.recipients.length;
-  if (total === 0) return "Not shared with anyone yet";
-  const watching = Math.max(0, row.startedCount - row.completedCount);
-  return [`${row.completedCount} of ${total} finished`, watching > 0 ? `${watching} watching` : null].filter(Boolean).join(" · ");
-}
+const CELL_MIN = 84;
 
 /**
- * A shared playlist opened from Shared by me: where it went and how far
- * everyone got, then the people still watching first (with Remind), the
- * finished folded into one line until asked for, and at the foot Remind all
- * and Watch as a player. A sheet, so the list behind stays as it was.
+ * A shared playlist opened from Shared by me (the web's recipients panel):
+ * where it went, one ink button to remind everyone behind, then everyone it
+ * reached as faces with their progress round them, the ones behind first.
+ * Tapping someone who isn't done opens a strip under their row with how far
+ * they got, when they were last active and "Påminn Malik". At the foot,
+ * Watch as a player. A sheet, so the list behind stays as it was.
  */
 export function RecipientsSheet({
   row,
@@ -46,113 +48,132 @@ export function RecipientsSheet({
   remindBusy: boolean;
 }) {
   const colors = useThemeColors();
-  const [showFinished, setShowFinished] = useState(false);
+  const t = useCopy(COACH_COPY);
+  const lang = useLang();
+  const { width } = useWindowDimensions();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   useEffect(() => {
-    if (visible) setShowFinished(false);
+    if (visible) setSelectedId(null);
   }, [visible, row?.playlist.id]);
   if (!row) return null;
 
   const total = row.recipients.length;
   const behind = behindRecipients(row);
-  const reach = dashboardScopeLabel(row);
-  const when = relativeTime(row.newestSharedAt ?? undefined);
-  const isDone = (r: RecipientRow) => row.playableCount > 0 && r.watched >= row.playableCount;
-  const finished = row.recipients.filter(isDone);
-  const shown = showFinished ? row.recipients : row.recipients.filter((r) => !isDone(r));
-  const hairline = { height: StyleSheet.hairlineWidth, backgroundColor: colors.separator };
+  const reach = [...row.teamNames, row.directCount > 0 ? t.membersN(row.directCount) : null].filter(Boolean).join(", ") || t.noRecipients;
+  const ago = agoPhrase(row.newestSharedAt, lang);
+  const meta = [reach, ago ? t.sharedAgo(ago) : null, t.clipsN(row.playableCount)].filter(Boolean).join(" · ");
+  // Least progress first, then by name (buildDashboardRows' order, kept explicit).
+  const ordered = [...row.recipients].sort((a, b) => a.watched - b.watched || a.name.localeCompare(b.name, "sv"));
+  const cols = Math.max(4, Math.min(6, Math.floor((width - 32) / CELL_MIN)));
+  const cellW = (width - 32) / cols;
+  const lines: RecipientRow[][] = [];
+  for (let i = 0; i < ordered.length; i += cols) lines.push(ordered.slice(i, i + cols));
+  const ground = colors.popover;
 
   return (
     <Sheet
       visible={visible}
       onClose={onClose}
       title={row.playlist.name}
-      trailing={<TextButton label="Done" size="body" onPress={onClose} />}
+      trailing={<TextButton label={t.done} size="body" onPress={onClose} />}
     >
-      <View className="px-4 pb-3">
-        <Text variant="subheadline" className="text-muted-foreground">
-          {[reach || "No recipients", when ? `shared ${when}` : null].filter(Boolean).join(" · ")}
+      <View className="px-4 pb-4">
+        <Text variant="subheadline" nums className="text-muted-foreground">
+          {meta}
         </Text>
         {total > 0 ? (
-          <View className="mt-3 flex-row items-center gap-3">
-            <WatchBar done={row.completedCount} started={row.startedCount} total={total} className="flex-1" />
-            <Text variant="footnote" nums className="text-muted-foreground">
-              {progressLine(row)}
-            </Text>
-          </View>
+          <Text variant="subheadline" nums className="mt-0.5 font-semibold">
+            {t.finishedOf(row.completedCount, total)}
+          </Text>
+        ) : null}
+        {behind.length > 0 ? (
+          <Button
+            size="xl"
+            className="mt-4"
+            loading={remindingPlaylist}
+            disabled={remindBusy && !remindingPlaylist}
+            icon={<Icon name="send" size={17} color={colors.background} />}
+            onPress={onRemindPlaylist}
+          >
+            {t.remindTitle(behind.length)}
+          </Button>
         ) : null}
       </View>
-      <View style={hairline} />
 
       {total === 0 ? (
-        <Text variant="subheadline" className="px-4 py-3 text-muted-foreground">
-          No recipients yet. Share this playlist with a team or a player.
+        <Text variant="subheadline" className="px-4 pb-3 text-muted-foreground">
+          {t.noRecipientsYet}
         </Text>
       ) : (
-        <View className="pt-1">
-          {shown.map((r, i) => {
-            const done = isDone(r);
-            const active = relativeTime(r.lastActivity ?? undefined);
-            const state = remindState.get(`${row.playlist.id}:${r.userId}`);
+        <View className="px-4 pb-2">
+          {lines.map((line, li) => {
+            const picked = line.find((r) => r.userId === selectedId) ?? null;
             return (
-              <View key={r.userId}>
-                {i > 0 && <View style={[hairline, { marginLeft: 56 }]} />}
-                <View className="min-h-12 flex-row items-center gap-3 px-4 py-1.5">
-                  <Avatar name={r.name} url={r.avatarUrl ?? undefined} size={28} />
-                  <View className="min-w-0 flex-1">
-                    <Text variant="subheadline" numberOfLines={1}>
-                      {r.name}
-                    </Text>
-                    <Text variant="footnote" className="text-muted-foreground">
-                      {active ? `Active ${active}` : "No activity yet"}
-                    </Text>
-                  </View>
-                  <Text variant="subheadline" nums className="text-muted-foreground">
-                    {done ? "Finished" : r.watched > 0 ? `${r.watched} of ${row.playableCount}` : "Not started"}
-                  </Text>
-                  {done ? (
-                    <Icon name="check" size={16} strokeWidth={2} color={colors.mutedForeground} />
-                  ) : state === "sent" ? (
-                    <Text variant="subheadline" className="text-muted-foreground">
-                      Reminded
-                    </Text>
-                  ) : (
-                    <TextButton label="Remind" disabled={state === "sending"} accessibilityLabel={`Remind ${r.name}`} onPress={() => onRemind(r)} />
-                  )}
+              <View key={li}>
+                <View className="flex-row">
+                  {line.map((r) => {
+                    const done = isFinished(r, row.playableCount);
+                    const first = r.name.split(/\s+/)[0] || r.name;
+                    const state = remindState.get(`${row.playlist.id}:${r.userId}`);
+                    const progress = t.watchedOfClips(r.watched, row.playableCount);
+                    const face = (pressed: boolean) => (
+                      <View
+                        className={cn("items-center gap-1 rounded-[12px] py-2", (pressed || selectedId === r.userId) && "bg-fill-2")}
+                        style={{ width: cellW }}
+                      >
+                        <PersonRing r={r} playable={row.playableCount} ground={ground} />
+                        <Text variant="footnote" numberOfLines={1} maxFontSizeMultiplier={1.3} className="mt-0.5 max-w-full px-1 font-medium">
+                          {first}
+                        </Text>
+                        <Text variant="caption" nums numberOfLines={1} maxFontSizeMultiplier={1.3} className="text-muted-foreground">
+                          {state === "sent" ? t.reminded : `${r.watched}/${row.playableCount}`}
+                        </Text>
+                      </View>
+                    );
+                    if (done) {
+                      return (
+                        <View key={r.userId} accessible accessibilityLabel={`${r.name}, ${t.statusDone}`}>
+                          {face(false)}
+                        </View>
+                      );
+                    }
+                    return (
+                      <Tappable
+                        key={r.userId}
+                        scaleTo={pressScale.control}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: selectedId === r.userId }}
+                        accessibilityLabel={`${r.name}, ${progress}`}
+                        onPress={() => {
+                          selectionHaptic();
+                          setSelectedId(selectedId === r.userId ? null : r.userId);
+                        }}
+                        style={{ width: cellW }}
+                      >
+                        {({ pressed }) => face(pressed)}
+                      </Tappable>
+                    );
+                  })}
                 </View>
+                {picked ? (
+                  <PersonStrip
+                    key={picked.userId}
+                    r={picked}
+                    playable={row.playableCount}
+                    state={remindState.get(`${row.playlist.id}:${picked.userId}`)}
+                    onRemind={() => onRemind(picked)}
+                  />
+                ) : null}
               </View>
             );
           })}
-          {finished.length > 0 && !showFinished && (
-            <View className="px-4 pb-1 pt-2" style={{ paddingLeft: 56 }}>
-              <TextButton
-                size="footnote"
-                muted
-                label={
-                  finished.length === total
-                    ? `All ${total} have finished. Show them`
-                    : `${finished.length} ${finished.length === 1 ? "has" : "have"} finished. Show`
-                }
-                onPress={() => setShowFinished(true)}
-              />
-            </View>
-          )}
         </View>
       )}
 
-      <View style={[hairline, { marginTop: 6 }]} />
-      <View className="flex-row items-center justify-between px-4 pt-1">
-        {behind.length > 0 ? (
-          remindingPlaylist ? (
-            <ActivityIndicator size="small" color={colors.mutedForeground} />
-          ) : (
-            <TextButton label={`Remind all ${behind.length}`} disabled={remindBusy} onPress={onRemindPlaylist} />
-          )
-        ) : (
-          <View />
-        )}
+      <View className="flex-row justify-center px-4 pt-3">
         <TextButton
-          label="Watch as a player"
-          accessibilityLabel={`Watch ${row.playlist.name} as a player`}
+          label={t.watchAsPlayer}
+          accessibilityLabel={t.watchAsPlayerA11y(row.playlist.name)}
           onPress={() => {
             onClose();
             router.push(`/playlists/${row.playlist.id}`);
@@ -160,5 +181,54 @@ export function RecipientsSheet({
         />
       </View>
     </Sheet>
+  );
+}
+
+/** Someone behind, picked in the grid: how far they got, when they were last here, and Remind. */
+function PersonStrip({
+  r,
+  playable,
+  state,
+  onRemind,
+}: {
+  r: RecipientRow;
+  playable: number;
+  state: "sending" | "sent" | undefined;
+  onRemind: () => void;
+}) {
+  const colors = useThemeColors();
+  const t = useCopy(COACH_COPY);
+  const lang = useLang();
+  const active = agoPhrase(r.lastActivity, lang);
+  const first = r.name.split(/\s+/)[0] || r.name;
+  return (
+    <Animated.View entering={FadeIn.duration(160)} style={{ marginVertical: 6, padding: 12, borderRadius: 12, backgroundColor: colors.fill1, gap: 10 }}>
+      <View>
+        <Text variant="subheadline" numberOfLines={1} className="font-semibold">
+          {r.name}
+        </Text>
+        <Text variant="footnote" nums className="text-muted-foreground">
+          {[t.watchedOfClips(r.watched, playable), active ? t.lastActive(active) : t.noActivity].join(" · ")}
+        </Text>
+      </View>
+      {state === "sent" ? (
+        <View className="min-h-10 flex-row items-center gap-1.5">
+          <Icon name="check" size={16} strokeWidth={2.25} color={colors.foreground} />
+          <Text variant="subheadline" className="font-medium">
+            {t.reminded}
+          </Text>
+        </View>
+      ) : (
+        <Button
+          size="sm"
+          className="self-start"
+          loading={state === "sending"}
+          icon={<Icon name="send" size={15} color={colors.background} />}
+          onPress={onRemind}
+        >
+          {t.remindPerson(first)}
+        </Button>
+      )}
+    </Animated.View>
   );
 }

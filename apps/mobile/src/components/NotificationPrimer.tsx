@@ -11,6 +11,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Device from "expo-device";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 import {
   getPermissionState,
   registerForPush,
@@ -21,6 +23,7 @@ const DISMISSED_KEY = "scoutable_notification_primer_dismissed";
 
 export function NotificationPrimer() {
   const { activeOrgRole } = useAuth();
+  const t = useCopy(SETTINGS_COPY);
   const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
   const [visible, setVisible] = useState(false);
 
@@ -67,13 +70,11 @@ export function NotificationPrimer() {
     <NoticeRow
       icon="bell"
       actions={[
-        { label: "Turn on", onPress: enable, primary: true },
-        { label: "Not now", onPress: dismiss },
+        { label: t.turnOn, onPress: enable, primary: true },
+        { label: t.notNow, onPress: dismiss },
       ]}
     >
-      {isCoachOrAdmin
-        ? "Get a notification when someone shares a playlist with you."
-        : "Get a notification when your coach shares a playlist."}
+      {isCoachOrAdmin ? t.notifyCoach : t.notifyPlayer}
     </NoticeRow>
   );
 }

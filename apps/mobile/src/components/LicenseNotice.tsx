@@ -9,9 +9,12 @@ import { getLicenseState, graceEndsAt } from "@scoutable/shared/lib/license-stat
 import { useAuth } from "@/lib/auth-context";
 import { formatDate } from "@/lib/format";
 import { NoticeRow } from "@/components/ui/Row";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
 export function LicenseNotice({ className = "" }: { className?: string }) {
   const { myOrgs } = useAuth();
+  const t = useCopy(SETTINGS_COPY);
 
   const affected = myOrgs.filter((o) => {
     if (o.isPersonal) return false;
@@ -33,9 +36,7 @@ export function LicenseNotice({ className = "" }: { className?: string }) {
         // a purchase outside it. Web and desktop still carry the renewal path.
         return (
           <NoticeRow key={o.orgId} icon="error" tone="destructive">
-            {state === "grace" && graceEnd
-              ? `${o.orgName}'s license has expired. New shares pause on ${formatDate(graceEnd, "short")}; existing playlists stay watchable.`
-              : `${o.orgName}'s license has expired. New shares are paused; existing playlists stay watchable.`}
+            {`${t.licenseExpired(o.orgName)} ${state === "grace" && graceEnd ? t.licenseGrace(formatDate(graceEnd, "short")) : t.licenseLocked}`}
           </NoticeRow>
         );
       })}

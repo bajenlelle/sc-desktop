@@ -11,7 +11,8 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { Material, useSolidMaterial } from "@/components/shell/Material";
-import { MenuButton } from "@/components/shell/MenuButton";
+import { AccountButton } from "@/components/shell/AccountButton";
+import { useTabBarSpace } from "@/components/shell/tab-bar-space";
 import { Text } from "@/components/ui/Text";
 import { CONTENT_BOTTOM, ROOT_BAR_ROW_H, TOOLBAR_ROW_H } from "@/lib/layout";
 import { useKeyboardLift } from "@/lib/use-keyboard-lift";
@@ -26,7 +27,7 @@ const SHEET_TOP_AIR = 8;
 export interface ScreenProps {
   title: string;
   /**
-   * A root destination (the sidebar's): the bar opens the sidebar from its
+   * A root destination (a tab): the bar shows the account button at its
    * left end and is a little taller, for the glass buttons.
    */
   menu?: boolean;
@@ -70,7 +71,7 @@ export interface ScreenProps {
 
 /**
  * A screen in the app's own chrome, as Claude's app draws it: a bar under the
- * status bar with a centred small title, the menu button (root screens) or a
+ * status bar with a centred small title, the account button (root screens, it opens Settings) or a
  * back button on the left and glass buttons on the right. The bar is clear
  * at rest and takes the material once content passes under it. The content
  * pads for the bar and the home indicator, so it scrolls under both.
@@ -97,6 +98,9 @@ export function Screen({
   const insets = useSafeAreaInsets();
   const colors = useThemeColors();
   const solid = useSolidMaterial();
+  // Under the tab bar, the foot it covers takes the home indicator's place.
+  const tabSpace = useTabBarSpace();
+  const footInset = tabSpace || insets.bottom;
   const rowHeight = menu || sheet || glassBar ? ROOT_BAR_ROW_H : TOOLBAR_ROW_H;
   const topAir = sheet ? SHEET_TOP_AIR : 0;
   const barHeight = barHidden ? 0 : insets.top + topAir + rowHeight;
@@ -122,7 +126,7 @@ export function Screen({
 
   const floor = grouped ? colors.canvas : colors.background;
   // Content clears the floating bottom slot (or the home indicator) and ends with air.
-  const bottomPad = (bottom ? bottomHeight : insets.bottom) + CONTENT_BOTTOM;
+  const bottomPad = (bottom ? bottomHeight : footInset) + CONTENT_BOTTOM;
 
   const titleBlock = search ? <View className="px-4 pb-2.5 pt-1">{search}</View> : null;
 
@@ -133,7 +137,7 @@ export function Screen({
           onScroll={onScroll}
           scrollEventThrottle={16}
           contentInsetAdjustmentBehavior="never"
-          scrollIndicatorInsets={{ top: barHeight }}
+          scrollIndicatorInsets={{ top: barHeight, bottom: tabSpace }}
           contentContainerStyle={{ paddingTop: barHeight, paddingBottom: bottomPad }}
           keyboardDismissMode="on-drag"
           keyboardShouldPersistTaps="handled"
@@ -165,7 +169,7 @@ export function Screen({
         <Animated.View
           pointerEvents="box-none"
           onLayout={(e) => setBottomHeight(e.nativeEvent.layout.height)}
-          style={[styles.bottom, { paddingBottom: insets.bottom + 8 }, bottomStyle]}
+          style={[styles.bottom, { paddingBottom: footInset + 8 }, bottomStyle]}
         >
           {bottom}
         </Animated.View>
@@ -201,7 +205,7 @@ export function Screen({
         </Animated.View>
         <View pointerEvents="box-none" style={[styles.row, { height: rowHeight, marginTop: insets.top + topAir }]}>
           <View pointerEvents="box-none" style={styles.side}>
-            {leading ?? (menu ? <MenuButton /> : null)}
+            {leading ?? (menu ? <AccountButton /> : null)}
           </View>
           <Animated.View pointerEvents="none" style={[styles.titleSlot, titleStyle]}>
             <Text variant="headline" accessibilityRole="header" numberOfLines={1} maxFontSizeMultiplier={1.3}>

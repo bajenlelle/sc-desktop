@@ -2,27 +2,27 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
 import { useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
-import { reportJumpItems, JUMP_BAR_MIN_SECTIONS } from "@scoutable/shared/lib/scouting-report";
-import { firstUnwatchedClip, inboxReportName, reportGameLabel, reportProgress, sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
-import { rgba } from "@scoutable/shared/lib/theme-derived";
-import { teamTint } from "@scoutable/shared/lib/watch-queue";
+import { JUMP_BAR_MIN_SECTIONS } from "@scoutable/shared/lib/scouting-report";
+import { firstUnwatchedClip, inboxReportName, reportProgress, sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
 import { MEDIA_BASE, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { useReports } from "@/lib/reports-store";
-import { useAppTheme, useThemeColors } from "@/lib/theme-context";
+import { useThemeColors } from "@/lib/theme-context";
+import { useCopy, useLang } from "@/lib/i18n";
+import { REPORTS_COPY } from "@/lib/i18n/messages/reports";
 import { Screen } from "@/components/shell/Screen";
 import { GlassBackButton } from "@/components/shell/GlassButton";
 import { Button } from "@/components/ui/Button";
 import { StatusScreen } from "@/components/ui/EmptyState";
 import { Text } from "@/components/ui/Text";
-import { Icon } from "@/components/ui/Icon";
 import { JumpBar, ReportSectionView } from "@/components/report/ReportSectionView";
-import { WatchHeader, washAlpha } from "@/components/watch/WatchHeader";
+import { ReportHeader } from "@/components/report/ReportHeader";
+import { gameWhen, sectionLabel, useOpponentCrest } from "@/components/report/report-parts";
 
 /**
  * A scouting report, read on the phone: one scroll, as the web page reads.
- * The team and the game first (the watch screen's header: the team's colour,
- * its name big, how much is watched and one Play button that starts where
- * the reader stopped), the coach's summary, then a sticky row of
+ * The team and the game first (ReportHeader: the crest, its name big, how
+ * much is watched and one ink Play button that starts where the reader
+ * stopped), the coach's summary, then a sticky row of
  * section chips (from three sections, as the page's jump bar) over the
  * sections themselves. Opening it tells the coach it was read; each clip
  * watched in the player is ticked here and counted for them, which the foot
@@ -32,12 +32,12 @@ import { WatchHeader, washAlpha } from "@/components/watch/WatchHeader";
 export default function ReportScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { reports, loadReport, pageFor, watchedFor, markOpened } = useReports();
+  const t = useCopy(REPORTS_COPY);
+  const lang = useLang();
   const colors = useThemeColors();
-  const { resolvedMode } = useAppTheme();
   const reduceMotion = useReducedMotion();
   const page = id ? pageFor(id) : null;
   const [failed, setFailed] = useState(false);
-  const listed = reports.find((r) => r.id === id) ?? null;
 
   useEffect(() => {
     if (!id) return;
@@ -54,7 +54,13 @@ export default function ReportScreen() {
   const watched = useMemo(() => (id ? watchedFor(id) : new Set<string>()), [id, watchedFor]);
   const report = valid?.report ?? null;
   const progress = useMemo(() => (report ? reportProgress(report, watched) : { watched: 0, total: 0 }), [report, watched]);
-  const jumpItems = useMemo(() => (report && report.sections.length >= JUMP_BAR_MIN_SECTIONS ? reportJumpItems(report.sections) : []), [report]);
+  const jumpItems = useMemo(
+    () => (report && report.sections.length >= JUMP_BAR_MIN_SECTIONS ? report.sections.map((s) => ({ id: s.id, label: sectionLabel(s, t) })) : []),
+    [report, t],
+  );
+  const listed = reports.find((r) => r.id === id) ?? null;
+  const name = report ? (listed ? inboxReportName(listed) : report.header.opponent || report.header.title) : "";
+  const crest = useOpponentCrest(report ? (report.header.opponent ?? listed?.opponent ?? name) : null);
 
   // Section offsets in the scroll, for the chips: where to jump, and which is in view.
   const scrollRef = useRef<ScrollView>(null);
@@ -119,13 +125,13 @@ export default function ReportScreen() {
       <Screen title="" leading={back} glassBar scroll={false}>
         <StatusScreen
           icon="basketball"
-          title={failed ? "This report didn't load" : "This report isn't available"}
-          body={failed ? "Check your connection and try again." : "Your coach may have stopped sharing it, or it has expired."}
+          title={failed ? t.didntLoad : t.notAvailable}
+          body={failed ? t.checkConnection : t.stoppedSharing}
           actions={
             failed ? (
-              <Button onPress={() => id && loadReport(id, true).then(() => setFailed(false), () => setFailed(true))}>Try again</Button>
+              <Button onPress={() => id && loadReport(id, true).then(() => setFailed(false), () => setFailed(true))}>{t.tryAgain}</Button>
             ) : (
-              <Button onPress={() => router.back()}>Back to reports</Button>
+              <Button onPress={() => router.back()}>{t.backToReports}</Button>
             )
           }
         />
@@ -133,19 +139,17 @@ export default function ReportScreen() {
     );
   }
 
-  const name = listed ? inboxReportName(listed) : report.header.opponent || report.header.title;
   const gameAt = report.header.game?.at ?? listed?.game?.at ?? null;
-  const game = gameAt ? reportGameLabel(gameAt) : null;
+  const game = gameWhen(gameAt, t, lang);
   const sender = listed?.senderName ?? null;
   const players = report.sections.filter((s) => s.player).length;
   const metaLine = [
-    sender ? `From ${sender}` : null,
-    players > 0 ? `${players} player${players === 1 ? "" : "s"}` : null,
-    progress.total > 0 ? `${progress.total} clip${progress.total === 1 ? "" : "s"}` : null,
+    sender ? t.from(sender) : null,
+    players > 0 ? t.players(players) : null,
+    progress.total > 0 ? t.clips(progress.total) : null,
   ]
     .filter(Boolean)
     .join(" · ");
-  const tint = teamTint(name);
   const photoFor = (sectionId: string) => {
     const p = report.sections.find((x) => x.id === sectionId)?.player;
     return p?.photoKey ? playerPhotoUrl(MEDIA_BASE, p.photoKey, "S1") : null;
@@ -159,7 +163,7 @@ export default function ReportScreen() {
   const started = progress.watched > 0 && progress.watched < progress.total;
 
   return (
-    <Screen title={name} leading={back} glassBar titleOpacity={titleOpacity} barWash={rgba(tint, washAlpha(resolvedMode))} scroll={false}>
+    <Screen title={name} leading={back} glassBar titleOpacity={titleOpacity} scroll={false}>
       <ScrollView
         ref={scrollRef}
         className="flex-1"
@@ -168,38 +172,25 @@ export default function ReportScreen() {
         onScroll={onScroll}
         scrollEventThrottle={32}
       >
-        <WatchHeader
-          color={tint}
-          title={name}
+        <ReportHeader
+          name={name}
+          crest={crest}
+          kicker={[t.scoutingReport, game].filter(Boolean).join(" · ")}
           meta={metaLine}
           watched={progress.watched}
           total={progress.total}
+          watchedLabel={t.ofWatched(progress.watched, progress.total)}
+          watchedTail={t.watchedTail(progress.total)}
           action={nextSection ? (started ? "resume" : "play") : null}
+          actionLabel={started ? t.resume : t.play}
           onAction={playNext}
           onTitleLayout={(bottom) => {
             titleBottom.current = bottom;
             syncBarTitle();
           }}
-          top={
-            <View className="flex-row items-center justify-between gap-3">
-              <View className="min-w-0 shrink flex-row items-center gap-1.5">
-                <Icon name="basketball" size={14} color={colors.mutedForeground} />
-                <Text variant="caption" numberOfLines={1} className="uppercase tracking-widest text-muted-foreground">
-                  Scouting report
-                </Text>
-              </View>
-              {game ? (
-                <View className="shrink-0 rounded-full px-2.5 py-1" style={{ backgroundColor: rgba(tint, 0.14) }}>
-                  <Text variant="caption" nums style={{ color: tint }}>
-                    {game}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          }
         >
           {report.header.intro ? <Text className="mt-3">{report.header.intro}</Text> : null}
-        </WatchHeader>
+        </ReportHeader>
 
         {jumpItems.length > 0 ? (
           <View onLayout={(e) => (barHeight.current = e.nativeEvent.layout.height)}>
@@ -214,13 +205,13 @@ export default function ReportScreen() {
               onLayout={(e) => offsets.current.set(s.id, e.nativeEvent.layout.y)}
               style={i > 0 ? { borderTopWidth: 0.5, borderTopColor: colors.separator, marginHorizontal: 0 } : undefined}
             >
-              <ReportSectionView section={s} watched={watched} tint={tint} coach={sender} onPlay={(clipId) => play(s.id, clipId)} />
+              <ReportSectionView section={s} watched={watched} coach={sender} onPlay={(clipId) => play(s.id, clipId)} />
             </View>
           ))}
         </View>
 
         <Text variant="footnote" className="px-8 pt-4 text-center text-muted-foreground">
-          Your coach sees when you open this report and which clips you watch.
+          {t.coachSees}
         </Text>
       </ScrollView>
     </Screen>

@@ -89,3 +89,12 @@ export function displayStyle(weight: 700 | 800 = 800): TextStyle {
   if (!loaded) return { fontWeight: "700" };
   return { fontFamily: weight === 800 ? "BarlowCondensed_800ExtraBold" : "BarlowCondensed_700Bold", fontWeight: weight === 800 ? "800" : "700" };
 }
+
+/**
+ * Screen and sheet titles (the web's `type-title`): Inter bold with the
+ * web's −0.024em tracking at the given size. 28–34 for a screen, 22–26 for a
+ * sheet or a card. The one hero of a screen uses `displayStyle` instead.
+ */
+export function titleStyle(size: number): TextStyle {
+  return { ...(interStyle(700) ?? { fontWeight: "700" }), fontSize: size, lineHeight: Math.round(size * 1.12), letterSpacing: -0.024 * size };
+}

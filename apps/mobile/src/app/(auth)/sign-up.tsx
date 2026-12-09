@@ -1,10 +1,13 @@
-import { useRef, useState } from "react";
-import { View, type TextInput } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { BackHandler, View, type TextInput } from "react-native";
 import { router } from "expo-router";
 import { supabase } from "@/lib/supabase";
-import { AuthError, AuthFootnote, AuthHeading, AuthShell, AuthStatus, FieldGroup, FieldRow, GroupField } from "@/components/auth/AuthFrame";
+import { useCopy } from "@/lib/i18n";
+import { AUTH_COPY } from "@/lib/i18n/messages/auth";
+import { AuthError, AuthStatus, FieldGroup, FieldRow, GroupField, PasswordField } from "@/components/auth/AuthFrame";
+import { ChoiceTiles, RolePicture } from "@/components/auth/ChoiceTiles";
+import { FocusedStep, StepSwitch } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
-import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { Text } from "@/components/ui/Text";
 
 type DeclaredRole = "coach" | "player";
@@ -15,18 +18,21 @@ function backToSignIn() {
   else router.replace("/sign-in");
 }
 
-const ROLE_HINT: Record<DeclaredRole, string> = {
-  coach: "Scout opponents, cut clips and share playlists with your team.",
-  player: "Study your games and build your own highlight tapes.",
-};
-
+/**
+ * Creating an account in two focused steps: "Vem är du?" as two tiles with
+ * a picture of what each gets, then the name, email and password under a
+ * title that says what you get. The password has a show/hide toggle in
+ * place of a second "confirm" field (the web's form). Then "Kolla din
+ * inkorg", with the way back if the address was wrong.
+ */
 export default function SignUp() {
+  const t = useCopy(AUTH_COPY);
+  const [step, setStep] = useState<1 | 2>(1);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  // Mobile is the player app: the choice starts on "I play" (the web has no default).
+  // Mobile is the player app: the choice starts on "Jag spelar" (the web has no default).
   const [role, setRole] = useState<DeclaredRole>("player");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -34,17 +40,22 @@ export default function SignUp() {
   const lastRef = useRef<TextInput>(null);
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
-  const confirmRef = useRef<TextInput>(null);
+
+  // Android's back on the second step goes to the first, as Tillbaka does.
+  useEffect(() => {
+    if (step !== 2 || done) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setStep(1);
+      return true;
+    });
+    return () => sub.remove();
+  }, [step, done]);
 
   async function handleSignUp() {
-    if (!firstName.trim() || !email.trim() || !password || !confirm || submitting) return;
+    if (!firstName.trim() || !email.trim() || !password || submitting) return;
     setError(null);
     if (password.length < 6) {
-      setError("Password must be at least 6 characters.");
-      return;
-    }
-    if (password !== confirm) {
-      setError("Passwords don't match.");
+      setError(t.passwordShort);
       return;
     }
     setSubmitting(true);
@@ -68,50 +79,90 @@ export default function SignUp() {
 
   if (done) {
     return (
-      <AuthShell>
-        <AuthStatus title="Check your inbox">
-            We sent a confirmation link to <Text variant="subheadline" className="font-semibold text-foreground">{email.trim()}</Text>. Open it to
-            activate your account.
+      <FocusedStep
+        wordmark
+        action={
+          <Button size="xl" onPress={backToSignIn}>
+            {t.signIn}
+          </Button>
+        }
+      >
+        <AuthStatus title={t.inboxTitle}>
+          {t.inboxBefore}
+          <Text className="font-semibold text-foreground">{email.trim()}</Text>
+          {t.inboxAfter}
         </AuthStatus>
-        <AuthFootnote>
-          <Text variant="subheadline" className="text-muted-foreground">
-            Already confirmed?
-          </Text>
-          <Text variant="subheadline" accessibilityRole="link" onPress={backToSignIn} className="font-semibold text-primary">
-            Sign in
-          </Text>
-        </AuthFootnote>
-      </AuthShell>
+        <StepSwitch
+          question={t.wrongEmail}
+          action={t.startOver}
+          onPress={() => {
+            setDone(false);
+            setStep(2);
+          }}
+        />
+      </FocusedStep>
     );
   }
 
-  const mismatch = confirm !== "" && confirm !== password;
+  if (step === 1) {
+    return (
+      <FocusedStep
+        key="role"
+        step={1}
+        steps={2}
+        progressLabel={t.step(1, 2)}
+        title={t.roleTitle}
+        action={
+          <Button size="xl" onPress={() => setStep(2)}>
+            {t.continue}
+          </Button>
+        }
+      >
+        <ChoiceTiles<DeclaredRole>
+          label={t.roleTitle}
+          value={role}
+          onChange={setRole}
+          options={[
+            {
+              value: "player",
+              title: t.rolePlayer,
+              hint: t.rolePlayerHint,
+              picture: <RolePicture role="player" pts={t.picturePts} clips={t.pictureClips} />,
+            },
+            {
+              value: "coach",
+              title: t.roleCoach,
+              hint: t.roleCoachHint,
+              picture: <RolePicture role="coach" pts={t.picturePts} clips={t.pictureClips} />,
+            },
+          ]}
+        />
+        <StepSwitch question={t.haveAccount} action={t.signIn} onPress={backToSignIn} />
+      </FocusedStep>
+    );
+  }
 
   return (
-    <AuthShell>
-      <AuthHeading title="Create your account" />
+    <FocusedStep
+      key="details"
+      step={2}
+      steps={2}
+      progressLabel={t.step(2, 2)}
+      title={t.signupTitle[role]}
+      onBack={() => setStep(1)}
+      backLabel={t.back}
+      action={
+        <Button size="xl" onPress={handleSignUp} loading={submitting} disabled={!firstName.trim() || !email.trim() || !password}>
+          {t.createAccount}
+        </Button>
+      }
+    >
       <View className="gap-3">
-        <View className="gap-1.5">
-          <SegmentedControl<DeclaredRole>
-            fullWidth
-            size="md"
-            accessibilityLabel="I'm a"
-            value={role}
-            onValueChange={setRole}
-            segments={[
-              { value: "coach", label: "I coach" },
-              { value: "player", label: "I play" },
-            ]}
-          />
-          <Text variant="subheadline" className="px-1 text-center text-muted-foreground">
-            {ROLE_HINT[role]}
-          </Text>
-        </View>
         <FieldGroup>
           <FieldRow>
             <GroupField
-              accessibilityLabel="First name"
-              placeholder="First name"
+              accessibilityLabel={t.firstName}
+              placeholder={t.firstName}
               value={firstName}
               onChangeText={setFirstName}
               autoComplete="given-name"
@@ -122,8 +173,8 @@ export default function SignUp() {
             />
             <GroupField
               ref={lastRef}
-              accessibilityLabel="Last name"
-              placeholder="Last name"
+              accessibilityLabel={t.lastName}
+              placeholder={t.lastName}
               value={lastName}
               onChangeText={setLastName}
               autoComplete="family-name"
@@ -135,8 +186,8 @@ export default function SignUp() {
           </FieldRow>
           <GroupField
             ref={emailRef}
-            accessibilityLabel="Email"
-            placeholder="Email"
+            accessibilityLabel={t.email}
+            placeholder={t.email}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
@@ -147,46 +198,22 @@ export default function SignUp() {
             submitBehavior="submit"
             onSubmitEditing={() => passwordRef.current?.focus()}
           />
-          <GroupField
+          <PasswordField
             ref={passwordRef}
-            accessibilityLabel="Password"
-            placeholder="Password (at least 6 characters)"
+            accessibilityLabel={t.passwordNew}
+            placeholder={t.passwordNew}
+            showLabel={t.showPassword}
+            hideLabel={t.hidePassword}
             value={password}
             onChangeText={setPassword}
-            secureTextEntry
             autoComplete="new-password"
             textContentType="newPassword"
-            returnKeyType="next"
-            submitBehavior="submit"
-            onSubmitEditing={() => confirmRef.current?.focus()}
-          />
-          <GroupField
-            ref={confirmRef}
-            accessibilityLabel="Confirm password"
-            placeholder="Confirm password"
-            value={confirm}
-            onChangeText={setConfirm}
-            secureTextEntry
-            autoComplete="new-password"
-            textContentType="newPassword"
-            invalid={mismatch}
             returnKeyType="go"
             onSubmitEditing={handleSignUp}
           />
         </FieldGroup>
         <AuthError message={error} />
-        <Button onPress={handleSignUp} loading={submitting} disabled={!firstName.trim() || !email.trim() || !password || !confirm}>
-          Create account
-        </Button>
       </View>
-      <AuthFootnote>
-        <Text variant="subheadline" className="text-muted-foreground">
-          Already have an account?
-        </Text>
-        <Text variant="subheadline" accessibilityRole="link" onPress={backToSignIn} className="font-semibold text-primary">
-          Sign in
-        </Text>
-      </AuthFootnote>
-    </AuthShell>
+    </FocusedStep>
   );
 }

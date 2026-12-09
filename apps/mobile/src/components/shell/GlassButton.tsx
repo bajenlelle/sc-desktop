@@ -61,7 +61,7 @@ export function GlassButton({
       {badge ? (
         <View
           accessible={false}
-          style={[styles.badge, { backgroundColor: colors.primary, borderColor: colors.background }]}
+          style={[styles.badge, { backgroundColor: colors.foreground, borderColor: colors.background }]}
         />
       ) : null}
     </Tappable>

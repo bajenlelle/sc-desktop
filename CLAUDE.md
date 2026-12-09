@@ -134,8 +134,8 @@ playlists, and share them with teams; players watch on web/mobile.
   English through `useCopy` (`docs/web-design-system.md`, section 7).
 - **UI design**: before designing, building or reviewing any UI (layout,
   colour, motion, menus, toolbars, lists), invoke the `apple-design` skill
-  (`.claude/skills/apple-design`) and follow it. On the web, also follow
-  `docs/web-design-system.md` (a picture on every row, one hero, ink for
+  (`.claude/skills/apple-design`) and follow it. On the web and in the mobile app, also follow
+  `docs/web-design-system.md` (section 9 for the phone) (a picture on every row, one hero, ink for
   actions and selection, cyan only for the brand).
 - Never commit `.env*` files or secrets; DSNs are the only allowed
   hardcoded identifier.

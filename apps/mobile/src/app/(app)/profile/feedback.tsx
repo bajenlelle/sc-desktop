@@ -12,6 +12,8 @@ import { Screen } from "@/components/shell/Screen";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 import { TextField } from "@/components/ui/TextField";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
 /**
  * Send feedback, a page of the settings sheet (the web's
@@ -21,6 +23,7 @@ import { TextField } from "@/components/ui/TextField";
 export default function FeedbackPage() {
   const { from } = useLocalSearchParams<{ from?: string }>();
   const { activeOrgId } = useAuth();
+  const t = useCopy(SETTINGS_COPY);
   const [description, setDescription] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -40,34 +43,31 @@ export default function FeedbackPage() {
     if (result.ok) {
       successHaptic();
       router.back();
-      Alert.alert("Thanks!", "Your report is in. We'll take a look.");
+      Alert.alert(t.feedbackThanksTitle, t.feedbackThanks);
     } else {
       Alert.alert(
-        "Couldn't send the report",
-        result.error === "too_many_reports"
-          ? "You've sent a few reports recently. Please wait a bit before sending another."
-          : "Please try again in a moment.",
+        t.feedbackFailedTitle,
+        result.error === "too_many_reports" ? t.feedbackTooMany : t.feedbackFailed,
       );
     }
   }
 
   return (
-    <Screen title="Send feedback" sheet leading={<SheetBackButton />} contentClassName="gap-4 px-4 pt-2">
+    <Screen title={t.sendFeedback} sheet leading={<SheetBackButton />} contentClassName="gap-4 px-4 pt-2">
       <Text variant="subheadline" className="text-muted-foreground">
-        Found a bug, got an idea, or something confusing? Tell us. Your app version and current screen are attached
-        automatically.
+        {t.feedbackBody}
       </Text>
       <TextField
         value={description}
         onChangeText={setDescription}
         multiline
         maxLength={4000}
-        placeholder="e.g. The video keeps buffering on the second clip…"
-        accessibilityLabel="What happened"
+        placeholder={t.feedbackPlaceholder}
+        accessibilityLabel={t.feedbackLabel}
         autoFocus
       />
-      <Button onPress={handleSubmit} loading={submitting} disabled={!description.trim()}>
-        {submitting ? "Sending…" : "Send feedback"}
+      <Button size="xl" onPress={handleSubmit} loading={submitting} disabled={!description.trim()}>
+        {submitting ? t.sending : t.sendFeedback}
       </Button>
     </Screen>
   );

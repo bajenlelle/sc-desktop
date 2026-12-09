@@ -6,7 +6,7 @@ import { useThemeColors } from "@/lib/theme-context";
 import { cn } from "@/lib/cn";
 
 type Variant = "default" | "destructive" | "outline" | "secondary" | "ghost" | "link";
-type Size = "default" | "sm" | "xs" | "lg" | "icon" | "icon-sm" | "icon-xs";
+type Size = "default" | "sm" | "xs" | "lg" | "xl" | "icon" | "icon-sm" | "icon-xs";
 
 /** Touch sizes from the web (apps/web/src/components/ui/button.tsx, pointer: coarse). */
 const SIZE: Record<Size, { box: string; text: "body" | "footnote" }> = {
@@ -15,6 +15,8 @@ const SIZE: Record<Size, { box: string; text: "body" | "footnote" }> = {
   sm: { box: "min-h-10 px-4 py-1.5 gap-1.5", text: "body" },
   xs: { box: "min-h-9 px-3 py-1 gap-1", text: "footnote" },
   lg: { box: "min-h-12 px-6 py-2 gap-2", text: "body" },
+  // The one action of a flow (the web's xl): full width, 50 pt, 12 pt corners.
+  xl: { box: "min-h-[50px] w-full rounded-[12px] px-6 py-2 gap-2", text: "body" },
   icon: { box: "h-11 w-11", text: "body" },
   "icon-sm": { box: "h-10 w-10", text: "body" },
   "icon-xs": { box: "h-9 w-9", text: "footnote" },
@@ -23,7 +25,7 @@ const SIZE: Record<Size, { box: string; text: "body" | "footnote" }> = {
 function variantBox(variant: Variant, pressed: boolean): string {
   switch (variant) {
     case "default":
-      return pressed ? "bg-primary/80" : "bg-primary";
+      return pressed ? "bg-foreground/85" : "bg-foreground";
     case "destructive":
       return pressed ? "bg-destructive/80" : "bg-destructive";
     case "outline":
@@ -38,7 +40,7 @@ function variantBox(variant: Variant, pressed: boolean): string {
 }
 
 const TEXT_COLOR: Record<Variant, string> = {
-  default: "text-primary-foreground",
+  default: "text-background",
   destructive: "text-white",
   outline: "text-foreground",
   secondary: "text-foreground",
@@ -58,7 +60,7 @@ export interface ButtonProps extends Omit<TappableProps, "children" | "className
 }
 
 /**
- * The web's Button at touch sizes: 44 pt by default, radius 6 (the app's
+ * The web's Button at touch sizes: ink (foreground on background) by default, 44 pt, radius 6 (the app's
  * control radius), a semibold label on filled buttons and a medium one on the
  * quiet ones. `link` is a text button. Disabled buttons fade to half but
  * still receive taps, so an accessibility hint can say why.
@@ -77,7 +79,7 @@ export function Button({
   const colors = useThemeColors();
   const s = SIZE[size];
   const off = disabled || loading;
-  const spinnerColor = variant === "default" ? colors.primaryForeground : variant === "destructive" ? "white" : colors.mutedForeground;
+  const spinnerColor = variant === "default" ? colors.background : variant === "destructive" ? "white" : colors.mutedForeground;
   return (
     <Tappable
       accessibilityRole="button"

@@ -6,10 +6,11 @@
  * confetti: the goal is the coach's playlist, and the card says it's done.
  * Under Reduce Motion it fades in without the spring.
  */
+import { copyOf } from "@/lib/i18n";
+import { WATCH_COPY } from "@/lib/i18n/messages/watch";
 import { useEffect } from "react";
 import { View } from "react-native";
 import Animated, { FadeIn, ReduceMotion, useAnimatedStyle, useSharedValue, withSpring } from "react-native-reanimated";
-import { rgba } from "@scoutable/shared/lib/theme-derived";
 import { displayStyle } from "@/lib/fonts";
 import { springs, timing } from "@/lib/motion";
 import { useThemeColors } from "@/lib/theme-context";
@@ -34,7 +35,7 @@ export function FinishedCard({ total, color }: { total: number; color: string })
       accessibilityLabel={`All ${total} watched. You've seen every clip in this playlist.`}
       style={{ marginHorizontal: 16, marginTop: 4, marginBottom: 8, borderRadius: 16, overflow: "hidden", backgroundColor: colors.card }}
     >
-      <View style={{ backgroundColor: rgba(color, 0.28), paddingVertical: 18, paddingHorizontal: 16, alignItems: "center", gap: 8 }}>
+      <View style={{ backgroundColor: colors.fill1, paddingVertical: 18, paddingHorizontal: 16, alignItems: "center", gap: 8 }}>
         <Animated.View
           style={[
             {
@@ -42,20 +43,20 @@ export function FinishedCard({ total, color }: { total: number; color: string })
               height: RING,
               borderRadius: RING / 2,
               borderWidth: 4,
-              borderColor: colors.primary,
+              borderColor: colors.foreground,
               alignItems: "center",
               justifyContent: "center",
             },
             ringStyle,
           ]}
         >
-          <Icon name="check" size={28} color={colors.primary} />
+          <Icon name="check" size={28} color={colors.foreground} />
         </Animated.View>
         <Text maxFontSizeMultiplier={1.3} style={[displayStyle(800), { fontSize: 28, lineHeight: 30, textTransform: "uppercase", color: colors.foreground }]}>
-          All {total} watched
+          {copyOf(WATCH_COPY).allWatched(total)}
         </Text>
         <Text variant="subheadline" className="text-center text-muted-foreground">
-          You&apos;ve seen every clip in this playlist.
+          {copyOf(WATCH_COPY).allWatchedBody}
         </Text>
       </View>
     </Animated.View>

@@ -10,38 +10,9 @@ import { pressable } from "@/lib/pressable";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { trackEvent } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
-import { ASK_COACH_URL, type PlayerCopy, type Shooting } from "@/lib/player-copy";
-import { gameRebounds, type GameLine } from "@scoutable/shared/lib/stat-lines";
+import { ASK_COACH_URL, type PlayerCopy } from "@/lib/player-copy";
+import { gameShooting as shooting, gameSmallLine as smallLine, pointsRecord } from "@scoutable/shared/lib/game-log-lines";
 import type { PlayerGame } from "@scoutable/shared/lib/player-games";
-
-function shooting(line: GameLine): Shooting {
-  const split = (made: number | null, att: number | null) => (made !== null && att !== null && att > 0 ? `${made}/${att}` : null);
-  return {
-    min: line.min !== null && line.min > 0 ? Math.round(line.min / 60) : null,
-    fg: split(line.fgm, line.fga),
-    three: split(line.tpm, line.tpa),
-    ft: split(line.ftm, line.fta),
-  };
-}
-
-/** The row's small line: everything but the points, which stand on their own at the right. */
-function smallLine(game: PlayerGame, t: PlayerCopy): string {
-  if (game.status === "dnp") return t.didNotPlay;
-  if (game.status === "unknown" || !game.line) return t.unknownLine;
-  const l = game.line;
-  const parts: [Parameters<PlayerCopy["stat"]>[0], number | null][] = [
-    ["reb", gameRebounds(l)],
-    ["ast", l.ast],
-    ["stl", l.stl],
-    ["blk", l.blk],
-  ];
-  // Three at most, so the line never runs into an ellipsis on a phone.
-  return parts
-    .filter(([, v]) => v !== null && v > 0)
-    .slice(0, 3)
-    .map(([s, v]) => `${v} ${t.stat(s, v!)}`)
-    .join(" · ");
-}
 
 /** Share the ask with the coach: the share sheet, else the clipboard, else the text to copy by hand. */
 export function useAskCoach(t: PlayerCopy) {
@@ -158,7 +129,7 @@ export function GameLog({
   dateFormat: Intl.DateTimeFormat;
 }) {
   const reduced = useReducedMotionSafe();
-  const best = Math.max(0, ...games.map((g) => (g.status === "played" && g.line ? g.line.pts : 0)));
+  const best = pointsRecord(games);
   return (
     <ul className="-mx-4 border-t border-separator">
       {games.map((g) => {

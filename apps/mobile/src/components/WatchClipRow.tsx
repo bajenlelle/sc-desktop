@@ -1,13 +1,16 @@
 /**
- * The watch screen's list rows, built like a music app's track list: a
- * square tile in front, then who made the play and one quiet line saying
- * what it was and when ("3PT made · Q2 05:12"). The tile carries the play's
- * code in its colour family (eventHue: "3PT", "TO", "REB"), the only colour
- * in the row, so a long list scans at a glance. A watched clip gets a check
- * on its tile and a quieter name; the playing one swaps its code for moving
- * bars and sits on the one neutral pill that springs from row to row
+ * The watch screen's list rows: a face in front (the league portrait of the
+ * player in the play, ringed in the signed-in player's colour when it's
+ * theirs), the play in bold in the reader's language ("Trea i"), and one
+ * quiet line with who and when ("Pedro Lelo Hök · P2 05:12"). A watched clip
+ * dims with a check on the face; the playing one shows moving bars over the
+ * face and sits on the one neutral pill that springs from row to row
  * (ActivePill). Text and stats cards get the same row with a glyph tile.
  */
+import { PlayFace } from "@/components/media/PlayFace";
+import { useCopy, useLang } from "@/lib/i18n";
+import { WATCH_COPY } from "@/lib/i18n/messages/watch";
+import { eventLabelIn } from "@scoutable/shared/lib/event-labels";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import Animated, {
@@ -113,7 +116,7 @@ export function PlayTile({
       }}
     >
       {playing ? (
-        <PlayingBars color={colors.primary} />
+        <PlayingBars color={colors.foreground} />
       ) : code ? (
         <Text
           accessible={false}
@@ -206,6 +209,8 @@ export function WatchClipRow({
   drawings = 0,
   watched,
   active,
+  photoUrl,
+  ring,
   onPlay,
   onLayout,
 }: {
@@ -219,40 +224,58 @@ export function WatchClipRow({
   drawings?: number;
   watched: boolean;
   active: boolean;
+  /** The league portrait of the player in the play. */
+  photoUrl?: string | null;
+  /** The signed-in player's colour when the play is theirs. */
+  ring?: string | null;
   onPlay: () => void;
   onLayout?: (e: LayoutChangeEvent) => void;
 }) {
   const colors = useThemeColors();
+  const lang = useLang();
+  const w = useCopy(WATCH_COPY);
   const player = event.player ? playerName(event) : "";
-  // A play without a player (a shot clock violation) is named by the event.
-  const title = player || eventLabel(event);
+  const label = eventLabelIn(event, lang);
+  const when = `${w.period(event.period)} ${formatGameClock(event.gameClockTime)}`;
+  const meta = [player || null, when, game, team ? shortTeamName(team) : null].filter(Boolean).join(" · ");
   return (
     <Tappable
       scaleTo={1}
       accessibilityRole="button"
       accessibilityState={{ selected: active }}
-      accessibilityLabel={[
-        eventLabel(event),
-        player,
-        clipMeta(event, false, team, game),
-        note ? `note from your coach: ${note}` : null,
-        active ? "playing" : watched ? "watched" : null,
-      ]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={[label, meta, note ? w.noteFrom(note) : null, active ? w.playing : watched ? w.watched : null].filter(Boolean).join(", ")}
       onPress={onPlay}
       onLayout={onLayout}
       className={rowClass(active)}
     >
-      <RowBody
-        tile={<PlayTile code={eventShortLabel(event)} color={colors.eventDot[eventHue(event)]} watched={watched} playing={active} />}
-        title={title}
-        meta={clipMeta(event, !!player, team, game)}
-        note={!!note}
-        drawings={drawings}
-        active={active}
-        watched={watched}
-      />
+      <View style={watched && !active ? { opacity: 0.55 } : undefined}>
+        <PlayFace name={player || label} photoUrl={photoUrl} size={40} ring={ring} />
+        {active ? (
+          <View style={{ position: "absolute", left: 0, top: 0, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" }}>
+            <PlayingBars color="#fff" />
+          </View>
+        ) : watched ? (
+          <View style={{ position: "absolute", right: -3, bottom: -3, width: 17, height: 17, borderRadius: 9, backgroundColor: colors.background, alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: 13, height: 13, borderRadius: 7, backgroundColor: colors.mutedForeground, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="check" size={9} strokeWidth={3} color={colors.background} />
+            </View>
+          </View>
+        ) : null}
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text numberOfLines={1} className={cn("font-semibold", watched && !active && "text-muted-foreground")} style={{ fontSize: 16, lineHeight: 21 }}>
+          {label}
+        </Text>
+        <Text variant="footnote" nums numberOfLines={1} className="mt-0.5 text-muted-foreground">
+          {meta}
+        </Text>
+      </View>
+      {note || drawings > 0 ? (
+        <View className="shrink-0 flex-row items-center gap-2">
+          {note ? <Icon name="note" size={15} color={colors.mutedForeground} /> : null}
+          {drawings > 0 ? <Icon name="draw" size={15} color={colors.mutedForeground} /> : null}
+        </View>
+      ) : null}
     </Tappable>
   );
 }

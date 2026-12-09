@@ -1,8 +1,9 @@
+import { useMemo, useRef, useState } from "react";
 import { Alert, View } from "react-native";
 import { router } from "expo-router";
 import Constants from "expo-constants";
 import { getTheme } from "@scoutable/shared/lib/themes";
-import { groupChoicesForProfile, teamSpaces, teamSummaryLabel } from "@scoutable/shared/lib/league-teams";
+import { groupChoicesForProfile, teamSpaces } from "@scoutable/shared/lib/league-teams";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 import { partitionDevicesByActivity } from "@scoutable/shared/lib/device-boot";
 import { useAuth } from "@/lib/auth-context";
@@ -18,10 +19,14 @@ import { AccountCard } from "@/components/settings/AccountCard";
 import { LicenseNotice } from "@/components/LicenseNotice";
 import { GroupHeader, GroupRow, GroupedList } from "@/components/ui/Group";
 import { Text } from "@/components/ui/Text";
+import { PopoverMenu } from "@/components/ui/PopoverMenu";
+import { useCopy } from "@/lib/i18n";
+import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
 /**
  * Settings, the sheet's first page, as Claude's and iOS's own: who you are
- * at the top (the card opens Profile), then short groups whose rows show
+ * at the top (the card opens Profile; a player's league portrait when there
+ * is one), then short groups whose rows show
  * their current value and open a page of their own (Team, Devices, Theme,
  * Send feedback), the appearance tiles in place, and Sign out last, apart
  * and asking first. Left out on purpose (App Store 3.1.3(c), and no new
@@ -29,14 +34,30 @@ import { Text } from "@/components/ui/Text";
  * anything that links out to the web.
  */
 export default function SettingsScreen() {
-  const { user, myOrgs, activeOrg, isPlayerOnly } = useAuth();
+  const { user, myOrgs, activeOrg, activeOrgId, isPlayerOnly, setActiveOrg, reloadProfile } = useAuth();
+  const t = useCopy(SETTINGS_COPY);
+  const [clubsOpen, setClubsOpen] = useState(false);
+  const clubAnchor = useRef<View>(null);
+  // Clubs only: a personal space is never selectable (see resolveActiveOrg). Moved here from the sidebar.
+  const clubOptions = useMemo(() => myOrgs.filter((o) => !o.isPersonal).map((o) => ({ value: o.orgId, label: o.orgName })), [myOrgs]);
+  const showClub = !isPlayerOnly && clubOptions.length > 1 && !!activeOrg;
   const { choices, loaded } = useMyTeam();
   const { clubTeams } = usePlaylists();
   const { devices } = useMyDevices();
   const { activeThemeId } = useAppTheme();
 
   const spaces = sortOrgsClubFirst(teamSpaces(myOrgs));
-  const teamValue = teamSummaryLabel(loaded && spaces.length > 0 ? groupChoicesForProfile(spaces, choices) : []);
+  const teamRows = loaded && spaces.length > 0 ? groupChoicesForProfile(spaces, choices) : [];
+  // The Team row's value: the one team in use, "2 lag" once the answers differ, "Inte valt" when none has one.
+  const answered = teamRows.filter((r) => r.key !== "none");
+  const teamValue =
+    teamRows.length === 0
+      ? null
+      : answered.length === 0
+        ? t.notSet
+        : answered.length === 1
+          ? (answered[0].team?.name ?? answered[0].unlistedTeam ?? t.notSet)
+          : t.nTeams(answered.length);
   const hasClubs = isPlayerOnly ? clubTeams.length > 0 : !!activeOrg && !activeOrg.isPersonal;
   // Both rows hold their place while their data loads, so nothing below
   // them jumps when it arrives; each goes only once it's known to be empty.
@@ -45,14 +66,14 @@ export default function SettingsScreen() {
   const activeDevices = devices && devices.length > 0 ? partitionDevicesByActivity(devices).active.length : null;
 
   function confirmSignOut() {
-    Alert.alert("Sign out?", user?.email ? `You're signed in as ${user.email}.` : undefined, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Sign out", style: "destructive", onPress: () => void signOutAndCleanup() },
+    Alert.alert(t.signOutTitle, user?.email ? t.signedInAs(user.email) : undefined, [
+      { text: t.cancel, style: "cancel" },
+      { text: t.signOut, style: "destructive", onPress: () => void signOutAndCleanup() },
     ]);
   }
 
   return (
-    <Screen title="Settings" sheet leading={<CloseButton />} grouped contentClassName="gap-6 px-4 pt-2">
+    <Screen title={t.title} sheet leading={<CloseButton />} grouped contentClassName="gap-6 px-4 pt-2">
       <View className="gap-3">
         <AccountCard />
         <View className="-mx-4">
@@ -60,15 +81,28 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      {showTeam || showDevices ? (
+      {showTeam || showDevices || showClub ? (
         <View>
-          <GroupHeader title="Account" />
+          <GroupHeader title={t.account} />
           <GroupedList large inset={50}>
+            {showClub && activeOrg ? (
+              <View ref={clubAnchor} collapsable={false}>
+                <GroupRow
+                  large
+                  icon="club"
+                  label={t.club}
+                  trailing={activeOrg.orgName}
+                  accessibilityLabel={t.clubSwitch(activeOrg.orgName)}
+                  chevron
+                  onPress={() => setClubsOpen(true)}
+                />
+              </View>
+            ) : null}
             {showTeam ? (
               <GroupRow
                 large
                 icon="team"
-                label="Team"
+                label={t.team}
                 trailing={teamValue ?? undefined}
                 chevron
                 onPress={() => router.push("/profile/team")}
@@ -78,9 +112,9 @@ export default function SettingsScreen() {
               <GroupRow
                 large
                 icon="devices"
-                label="Devices"
+                label={t.devices}
                 trailing={activeDevices != null ? String(activeDevices) : undefined}
-                accessibilityLabel={activeDevices != null ? `Devices, ${activeDevices} active` : "Devices"}
+                accessibilityLabel={activeDevices != null ? t.devicesActive(activeDevices) : t.devices}
                 chevron
                 onPress={() => router.push("/profile/devices")}
               />
@@ -90,13 +124,13 @@ export default function SettingsScreen() {
       ) : null}
 
       <View>
-        <GroupHeader title="Appearance" />
+        <GroupHeader title={t.appearance} />
         <GroupedList large>
           <AppearanceTiles />
           <GroupRow
             large
             icon="palette"
-            label="Theme"
+            label={t.theme}
             trailing={getTheme(activeThemeId)?.label ?? ""}
             chevron
             onPress={() => router.push("/profile/theme")}
@@ -105,12 +139,12 @@ export default function SettingsScreen() {
       </View>
 
       <View>
-        <GroupHeader title="Help" />
+        <GroupHeader title={t.help} />
         <GroupedList large inset={50}>
           <GroupRow
             large
             icon="feedback"
-            label="Send feedback"
+            label={t.sendFeedback}
             chevron
             onPress={() => router.push({ pathname: "/profile/feedback", params: { from: "/profile" } })}
           />
@@ -121,9 +155,9 @@ export default function SettingsScreen() {
         <GroupRow
           large
           icon="signOut"
-          label="Sign out"
+          label={t.signOut}
           destructive
-          accessibilityLabel={`Sign out of ${user?.email ?? "Scoutable"}`}
+          accessibilityLabel={t.signOutOf(user?.email ?? "Scoutable")}
           onPress={confirmSignOut}
         />
       </GroupedList>
@@ -131,6 +165,29 @@ export default function SettingsScreen() {
       <Text variant="footnote" nums className="text-center text-muted-foreground">
         Scoutable {Constants.expoConfig?.version ?? ""}
       </Text>
+
+      <PopoverMenu
+        visible={clubsOpen}
+        onClose={() => setClubsOpen(false)}
+        anchorRef={clubAnchor}
+        accessibilityLabel={t.club}
+        groups={[
+          {
+            key: "clubs",
+            items: clubOptions.map((o) => ({
+              key: o.value,
+              label: o.label,
+              icon: "club" as const,
+              checked: o.value === activeOrgId,
+              onSelect: () => {
+                if (o.value === activeOrgId) return;
+                setActiveOrg(o.value);
+                void reloadProfile();
+              },
+            })),
+          },
+        ]}
+      />
     </Screen>
   );
 }

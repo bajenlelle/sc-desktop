@@ -2,7 +2,10 @@ import { useState } from "react";
 import { View } from "react-native";
 import { router } from "expo-router";
 import { supabase } from "@/lib/supabase";
-import { AuthError, AuthFootnote, AuthHeading, AuthShell, AuthStatus, FieldGroup, GroupField } from "@/components/auth/AuthFrame";
+import { useCopy } from "@/lib/i18n";
+import { AUTH_COPY } from "@/lib/i18n/messages/auth";
+import { AuthError, AuthStatus, FieldGroup, GroupField } from "@/components/auth/AuthFrame";
+import { FocusedStep } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
 
@@ -11,7 +14,9 @@ function backToSignIn() {
   else router.replace("/sign-in");
 }
 
+/** A new password, as a focused step: the email, and Skicka länk at the foot beside Tillbaka. */
 export default function ForgotPassword() {
+  const t = useCopy(AUTH_COPY);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -33,28 +38,41 @@ export default function ForgotPassword() {
 
   if (sent) {
     return (
-      <AuthShell>
-        <AuthStatus title="Check your inbox">
-            If an account exists for <Text variant="subheadline" className="font-semibold text-foreground">{email.trim()}</Text>, a reset link is
-            on its way. Open it to set a new password, then sign in here.
+      <FocusedStep
+        wordmark
+        action={
+          <Button size="xl" onPress={backToSignIn}>
+            {t.backToSignIn}
+          </Button>
+        }
+      >
+        <AuthStatus title={t.inboxTitle}>
+          {t.resetBefore}
+          <Text className="font-semibold text-foreground">{email.trim()}</Text>
+          {t.resetAfter}
         </AuthStatus>
-        <AuthFootnote>
-          <Text variant="subheadline" accessibilityRole="link" onPress={backToSignIn} className="font-semibold text-primary">
-            Back to sign in
-          </Text>
-        </AuthFootnote>
-      </AuthShell>
+      </FocusedStep>
     );
   }
 
   return (
-    <AuthShell>
-      <AuthHeading title="Reset your password" description="We'll email you a link to set a new one." />
+    <FocusedStep
+      wordmark
+      title={t.resetTitle}
+      subtitle={t.resetLead}
+      onBack={backToSignIn}
+      backLabel={t.back}
+      action={
+        <Button size="xl" onPress={handleReset} loading={submitting} disabled={!email.trim()}>
+          {t.sendLink}
+        </Button>
+      }
+    >
       <View className="gap-3">
         <FieldGroup>
           <GroupField
-            accessibilityLabel="Email"
-            placeholder="Email"
+            accessibilityLabel={t.email}
+            placeholder={t.email}
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
@@ -66,15 +84,7 @@ export default function ForgotPassword() {
           />
         </FieldGroup>
         <AuthError message={error} />
-        <Button onPress={handleReset} loading={submitting} disabled={!email.trim()}>
-          Send reset link
-        </Button>
       </View>
-      <AuthFootnote>
-        <Text variant="subheadline" accessibilityRole="link" onPress={backToSignIn} className="font-semibold text-primary">
-          Back to sign in
-        </Text>
-      </AuthFootnote>
-    </AuthShell>
+    </FocusedStep>
   );
 }

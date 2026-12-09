@@ -17,8 +17,8 @@ export function WatchBar({ done, started, total, className }: { done: number; st
       className={className}
       style={{ height: 4, borderRadius: 2, overflow: "hidden", backgroundColor: colors.fill3 }}
     >
-      <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: pct(started), backgroundColor: colors.primary, opacity: 0.35 }} />
-      <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: pct(done), backgroundColor: colors.primary }} />
+      <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: pct(started), backgroundColor: colors.foreground, opacity: 0.3 }} />
+      <View style={{ position: "absolute", left: 0, top: 0, bottom: 0, width: pct(done), backgroundColor: colors.foreground }} />
     </View>
   );
 }

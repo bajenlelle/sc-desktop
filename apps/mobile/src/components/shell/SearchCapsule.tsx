@@ -1,3 +1,4 @@
+import { copyOf, type Copy } from "@/lib/i18n";
 import { useRef } from "react";
 import { StyleSheet, TextInput, View } from "react-native";
 import { BlurView } from "expo-blur";
@@ -15,11 +16,16 @@ export const SEARCH_CAPSULE_H = 52;
  * Android. The screen lifts it above the keyboard while typing (Screen's
  * `bottom` slot). A clear button shows once there is text.
  */
+const SEARCH_COPY: Copy<{ placeholder: string; label: string; clear: string }> = {
+  sv: { placeholder: "Sök", label: "Sök spellistor", clear: "Rensa sökningen" },
+  en: { placeholder: "Search", label: "Search playlists", clear: "Clear search" },
+};
+
 export function SearchCapsule({
   value,
   onChangeText,
-  placeholder = "Search",
-  accessibilityLabel = "Search playlists",
+  placeholder,
+  accessibilityLabel,
   onFocusChange,
 }: {
   value: string;
@@ -29,6 +35,9 @@ export function SearchCapsule({
   /** Typing or not, so the screen can tuck the action pill away. */
   onFocusChange?: (focused: boolean) => void;
 }) {
+  const c = copyOf(SEARCH_COPY);
+  placeholder ??= c.placeholder;
+  accessibilityLabel ??= c.label;
   const colors = useThemeColors();
   const { resolvedMode } = useAppTheme();
   const solid = useSolidMaterial();
@@ -73,7 +82,7 @@ export function SearchCapsule({
       {value.length > 0 ? (
         <Tappable
           accessibilityRole="button"
-          accessibilityLabel="Clear search"
+          accessibilityLabel={c.clear}
           hitSlop={6}
           onPress={() => onChangeText("")}
           className="h-full items-center justify-center pl-2 pr-4"

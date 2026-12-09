@@ -1,129 +1,155 @@
 /**
- * A scouting report in a list: a card on the Scouting reports page, and the
- * same card on top of My playlists. Both say the same things: the team it
- * scouts, on a cover in that team's colour; when the game is, while it's
- * still to come; who sent it and how far the reader has watched; and a dot
- * while it's unread. The feed's card is there only until the game is played
- * and the report read (featuredReport).
+ * A scouting report in a list: a row on the Reports page, and a larger card
+ * on top of the playlists feed. Both have the same picture: the scouted
+ * team's crest on a neutral tile, and the faces of the players the coach
+ * picked. The team's name in the title face, one meta line (who sent it and
+ * how far the reader has watched, or when the game is), and an ink bar for
+ * progress. A dot while it is unread. The feed's card shows only until the
+ * game is played and the report read (featuredReport).
  */
 import { View } from "react-native";
-import { inboxProgress, inboxReportName, reportGameLabel, type InboxReport } from "@scoutable/shared/lib/scouting-report-inbox";
-import { teamTint } from "@scoutable/shared/lib/watch-queue";
-import { relativeTime } from "@/lib/format";
+import { inboxProgress, inboxReportName, type InboxReport } from "@scoutable/shared/lib/scouting-report-inbox";
+import { useCopy, useLang, type Lang } from "@/lib/i18n";
+import { REPORTS_COPY, type ReportsCopy } from "@/lib/i18n/messages/reports";
+import { shortDate } from "@/lib/format-lang";
+import { titleStyle } from "@/lib/fonts";
 import { pressScale } from "@/lib/motion";
 import { useLargeText } from "@/lib/a11y";
 import { useThemeColors } from "@/lib/theme-context";
-import { CoverArt } from "@/components/feed/CoverArt";
-import { ProgressRing } from "@/components/watch/ProgressRing";
-import { Icon } from "@/components/ui/Icon";
+import { cn } from "@/lib/cn";
+import { TeamCrest } from "@/components/TeamCrest";
 import { Dot } from "@/components/ui/Row";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
+import { CrestTile, FaceStack, upcomingGameWhen, useOpponentCrest, useReportFaces } from "./report-parts";
 
-function clipsLabel(n: number): string {
-  return `${n} clip${n === 1 ? "" : "s"}`;
-}
-
-/** "Coach L · 6 of 16 watched", "New · Coach L · 16 clips", "Coach L · 16 clips · 2d ago". */
-export function reportMeta(r: InboxReport): string {
-  const who = r.senderName ?? "Your coach";
+/**
+ * One line per row: "Coach L · 5 av 16 sedda", "Coach L · I morgon 15:00",
+ * "Coach L · 16 klipp" (unread), "Coach L · 23 nov".
+ */
+export function reportMeta(r: InboxReport, t: ReportsCopy, lang: Lang, now: number = Date.now()): string {
+  const who = r.senderName ?? t.yourCoach;
   const { watched, total } = inboxProgress(r);
-  if (watched > 0 && watched < total) return `${who} · ${watched} of ${total} watched`;
-  if (watched > 0 && watched >= total) return `${who} · All ${total} watched`;
-  return [!r.openedAt ? "New" : null, who, total > 0 ? clipsLabel(total) : null, r.openedAt ? relativeTime(r.sentAt) : null]
-    .filter(Boolean)
-    .join(" · ");
+  const game = upcomingGameWhen(r.game?.at, t, lang, now);
+  if (game) return `${who} · ${game}`;
+  if (watched > 0 && watched < total) return `${who} · ${t.ofWatched(watched, total)}`;
+  if (watched > 0 && watched >= total) return `${who} · ${t.allWatched(total)}`;
+  if (!r.openedAt && total > 0) return `${who} · ${t.clips(total)}`;
+  return `${who} · ${shortDate(r.sentAt, lang)}`;
 }
 
-/** "Game · Tomorrow, 15:00" while the game is still to come; nothing after it. */
-function upcomingGame(r: InboxReport, now = Date.now()): string | null {
-  if (!r.game) return null;
-  const t = Date.parse(r.game.at);
-  if (Number.isNaN(t) || t < now - 3 * 60 * 60 * 1000) return null;
-  return reportGameLabel(r.game.at, now);
+/** A thin ink bar for how much is watched; nothing before the first clip. */
+function ProgressBar({ watched, total }: { watched: number; total: number }) {
+  const colors = useThemeColors();
+  if (total <= 0 || watched <= 0) return null;
+  const v = Math.min(1, watched / total);
+  return (
+    <View accessible={false} style={{ height: 3, borderRadius: 1.5, backgroundColor: colors.fill3, overflow: "hidden" }}>
+      <View style={{ width: `${Math.max(4, v * 100)}%`, height: 3, borderRadius: 1.5, backgroundColor: colors.foreground }} />
+    </View>
+  );
+}
+
+function a11yLabel(r: InboxReport, t: ReportsCopy, meta: string): string {
+  return [t.reportA11y(inboxReportName(r)), !r.openedAt ? t.newA11y : null, meta].filter(Boolean).join(". ");
+}
+
+/** A report on the Reports page: crest tile, name, one meta line, faces at the right. Rows only fill when pressed. */
+export function ReportRow({ report, onOpen }: { report: InboxReport; onOpen: () => void }) {
+  const t = useCopy(REPORTS_COPY);
+  const lang = useLang();
+  const colors = useThemeColors();
+  const large = useLargeText();
+  const name = inboxReportName(report);
+  const crest = useOpponentCrest(report.opponent ?? name);
+  const faces = useReportFaces(report.id);
+  const meta = reportMeta(report, t, lang);
+  const { watched, total } = inboxProgress(report);
+  const isNew = !report.openedAt;
+  return (
+    <Tappable
+      scaleTo={pressScale.row}
+      accessibilityRole="button"
+      accessibilityLabel={a11yLabel(report, t, meta)}
+      onPress={onOpen}
+      className={({ pressed }) => cn("min-h-[84px] flex-row items-center gap-3.5 border-b border-separator px-4 py-3", pressed && "bg-fill-2")}
+    >
+      <CrestTile name={name} crest={crest} size={60} />
+      <View className="min-w-0 flex-1 gap-1">
+        <View className="flex-row items-center gap-2">
+          <Text numberOfLines={large ? 3 : 1} className="min-w-0 shrink" style={titleStyle(17)}>
+            {name}
+          </Text>
+          {isNew ? <Dot color={colors.foreground} /> : null}
+        </View>
+        <Text variant="subheadline" nums numberOfLines={large ? 3 : 1} className="text-muted-foreground">
+          {meta}
+        </Text>
+        {watched > 0 && watched < total ? (
+          <View className="mt-1" style={{ maxWidth: 160 }}>
+            <ProgressBar watched={watched} total={total} />
+          </View>
+        ) : null}
+      </View>
+      {large ? null : <FaceStack faces={faces} size={30} />}
+    </Tappable>
+  );
 }
 
 /**
- * A report as a card, in its team's colour (teamTint, the colour the report
- * itself wears): the team in the watch screen's condensed type on the
- * cover, the game's time while it's still to come, then the ring and who
- * sent it. On the Scouting reports page, and (featured) on top of My
- * playlists, where it says "Scouting report" above the team.
+ * The card on top of the playlists feed: the report for what's next, on a
+ * neutral surface (no shadow). The crest large, "Scoutingrapport" and the
+ * game's time as plain small text, the team in the title face, the faces of
+ * the players it is about, and the ink bar once the reader has started.
  */
-function ReportCard({ report, onOpen, featured }: { report: InboxReport; onOpen: () => void; featured?: boolean }) {
+export function FeaturedReportCard({ report, onOpen }: { report: InboxReport; onOpen: () => void }) {
+  const t = useCopy(REPORTS_COPY);
+  const lang = useLang();
   const colors = useThemeColors();
   const large = useLargeText();
-  const game = upcomingGame(report);
   const name = inboxReportName(report);
-  const meta = featured
-    ? [
-        report.senderName ?? "Your coach",
-        report.players > 0 ? `${report.players} player${report.players === 1 ? "" : "s"}` : null,
-        report.clips > 0 ? clipsLabel(report.clips) : null,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : reportMeta(report);
+  const crest = useOpponentCrest(report.opponent ?? name);
+  const faces = useReportFaces(report.id);
+  const game = upcomingGameWhen(report.game?.at, t, lang);
   const { watched, total } = inboxProgress(report);
+  const who = report.senderName ?? t.yourCoach;
+  const meta = [
+    who,
+    watched > 0 ? t.ofWatched(watched, total) : report.players > 0 ? t.players(report.players) : null,
+    watched > 0 ? null : report.clips > 0 ? t.clips(report.clips) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const isNew = !report.openedAt;
   return (
     <Tappable
       scaleTo={pressScale.control}
       accessibilityRole="button"
-      accessibilityLabel={[`Scouting report: ${name}`, game ? `game ${game}` : null, isNew ? "new" : null, meta].filter(Boolean).join(". ")}
+      accessibilityLabel={[t.reportA11y(name), game ? t.gameA11y(game) : null, isNew ? t.newA11y : null, meta].filter(Boolean).join(". ")}
       onPress={onOpen}
-      className="mx-4 mb-3 overflow-hidden rounded-[16px] bg-card"
+      className={({ pressed }) => cn("mx-4 mb-3 gap-3 rounded-[16px] p-4", pressed ? "bg-fill-2" : "bg-fill-1")}
     >
-      <View>
-        <CoverArt tint={teamTint(name)} label={name} labelSize={featured ? 32 : 30} radius={0} style={{ height: featured ? 120 : 104 }} />
-        <View style={{ position: "absolute", left: 12, top: 10, right: 12, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          {featured ? (
-            <View style={chip}>
-              <Icon name="basketball" size={12} color="#fff" />
-              <Text variant="caption" maxFontSizeMultiplier={1.3} style={{ color: "#fff" }}>
-                Scouting report
-              </Text>
-            </View>
-          ) : null}
-          {game ? (
-            <View style={chip}>
-              <Text variant="caption" nums maxFontSizeMultiplier={1.3} style={{ color: "#fff" }}>
-                {game}
-              </Text>
-            </View>
-          ) : null}
+      <View className="flex-row items-center gap-3.5">
+        <TeamCrest team={{ name, logoUrl: crest }} size={56} />
+        <View className="min-w-0 flex-1">
+          <Text variant="footnote" nums numberOfLines={1} className="text-muted-foreground">
+            {[t.scoutingReport, game].filter(Boolean).join(" · ")}
+          </Text>
+          <View className="flex-row items-center gap-2">
+            <Text numberOfLines={large ? 3 : 2} className="min-w-0 shrink" style={titleStyle(22)}>
+              {name}
+            </Text>
+            {isNew ? <Dot color={colors.foreground} /> : null}
+          </View>
         </View>
       </View>
-      <View className="flex-row items-center gap-3 px-3.5 py-3">
-        {total > 0 && watched >= total ? (
-          <Icon name="checkCircle" size={22} color={colors.mutedForeground} />
-        ) : (
-          <ProgressRing value={total > 0 ? watched / total : 0} size={22} />
-        )}
+      <View className="flex-row items-center gap-3">
         <Text variant="subheadline" nums numberOfLines={large ? 3 : 1} className="min-w-0 flex-1 text-muted-foreground">
-          {featured && watched > 0 ? `${meta} · ${watched} of ${total} watched` : meta}
+          {meta}
         </Text>
-        {isNew ? <Dot color={colors.primary} /> : null}
+        <FaceStack faces={faces} size={30} />
       </View>
+      {watched > 0 && watched < total ? <ProgressBar watched={watched} total={total} /> : null}
     </Tappable>
   );
-}
-
-const chip = {
-  flexDirection: "row" as const,
-  alignItems: "center" as const,
-  gap: 4,
-  paddingHorizontal: 8,
-  paddingVertical: 3,
-  borderRadius: 999,
-  backgroundColor: "rgba(0,0,0,0.32)",
-};
-
-export function ReportRow({ report, onOpen }: { report: InboxReport; onOpen: () => void }) {
-  return <ReportCard report={report} onOpen={onOpen} />;
-}
-
-/** The card on top of My playlists: the report for what's next. */
-export function FeaturedReportCard({ report, onOpen }: { report: InboxReport; onOpen: () => void }) {
-  return <ReportCard report={report} onOpen={onOpen} featured />;
 }

@@ -30,7 +30,20 @@ import { PlayerStage } from "@/components/player/PlayerStage";
 import { useStageFullscreen } from "@/components/player/use-stage-fullscreen";
 import { CardStage } from "@/components/player/CardStage";
 import { ActivePill, WatchClipRow, WatchGroupHeader, WatchTextCardRow, useActivePill } from "@/components/WatchClipRow";
-import { WatchCover } from "@/components/watch/WatchCover";
+import { StoryBar, type StorySegment } from "@/components/watch/StoryBar";
+import { PlayCard } from "@/components/watch/PlayCard";
+import { NextPlaylistCard } from "@/components/watch/NextPlaylistCard";
+import { ClipFrame } from "@/components/media/ClipFrame";
+import { Icon } from "@/components/ui/Icon";
+import { Tappable } from "@/components/ui/Tappable";
+import { fetchPlayerPhotos, MEDIA_BASE, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
+import { personKey } from "@scoutable/shared/lib/events";
+import { myPart } from "@scoutable/shared/lib/watch-story";
+import { computeHero } from "@scoutable/shared/lib/playlist-feed";
+import { useCopy, useLang } from "@/lib/i18n";
+import { WATCH_COPY } from "@/lib/i18n/messages/watch";
+import { relativeTimeLang } from "@/lib/format-lang";
+import { usePlaylistOpener } from "@/lib/use-playlist-opener";
 import { FinishedCard } from "@/components/watch/FinishedCard";
 import { HighlightNudge } from "@/components/watch/HighlightNudge";
 import { canShowNudge, clipsOfPlayer, NUDGE_MIN_CLIPS, nudgeDismissed, nudgeShown } from "@scoutable/shared/lib/highlight-nudge";
@@ -39,7 +52,6 @@ import { useMyLeaguePlayer } from "@/lib/use-my-league-player";
 import { trackEvent } from "@/lib/analytics";
 import { successHaptic } from "@/lib/haptics";
 import { WatchHeader, type HeaderAction } from "@/components/watch/WatchHeader";
-import { relativeTime } from "@/lib/format";
 import { Button } from "@/components/ui/Button";
 import { StatusScreen } from "@/components/ui/EmptyState";
 import { Text } from "@/components/ui/Text";
@@ -47,7 +59,6 @@ import { Text } from "@/components/ui/Text";
 /** After a hand scroll, how long the list leaves the playing row where it is. */
 const FOLLOW_PAUSE_MS = 6000;
 
-const clipsLabel = (n: number) => `${n} clip${n === 1 ? "" : "s"}`;
 
 /**
  * Watching a shared playlist (the web's watch-view.tsx at phone width): the
@@ -64,8 +75,11 @@ export default function WatchScreen() {
   const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
   const { allPlaylists, feedItems, loading, loadedOrgId, matchLookup, clipViews, recordWatched, refresh } = usePlaylists();
   const colors = useThemeColors();
+  const w = useCopy(WATCH_COPY);
+  const lang = useLang();
   const reduceMotion = useReducedMotion();
   const fullscreen = useStageFullscreen();
+  const { resumePlaylist } = usePlaylistOpener();
   const [scrubbing, setScrubbing] = useState(false);
 
   const playlist = useMemo(() => allPlaylists.find((p) => p.id === id) ?? null, [allPlaylists, id]);
@@ -141,6 +155,37 @@ export default function WatchScreen() {
     () => (me.player ? clipsOfPlayer(items.flatMap((i) => (i.kind === "clip" ? [i.event] : [])), me.player.personId) : 0),
     [items, me.player],
   );
+  // Every face in the list: the league portraits of the players in its plays, read once per playlist.
+  const personIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const i of items) if (i.kind === "clip") {
+      const k = personKey(i.event);
+      if (k) ids.add(k);
+    }
+    return [...ids].sort();
+  }, [items]);
+  const [photoKeys, setPhotoKeys] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (personIds.length === 0) return;
+    let live = true;
+    fetchPlayerPhotos(supabase, personIds)
+      .then((m) => {
+        if (live) setPhotoKeys(m);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [personIds.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const photoOf = useCallback(
+    (e: PlayByPlayEvent) => {
+      const k = personKey(e);
+      return k ? playerPhotoUrl(MEDIA_BASE, photoKeys.get(k) ?? null, "S1") : null;
+    },
+    [photoKeys],
+  );
+  const myId = me.player?.personId ?? null;
+  const mineColour = myId ? me.tint : null;
   const [nudge, setNudge] = useState<"hidden" | "shown" | "gone">("hidden");
   useEffect(() => {
     if (!finished || nudge !== "hidden" || !isPlayerOnly || !nudgeMemory.loaded || myClips < NUDGE_MIN_CLIPS) return;
@@ -169,6 +214,26 @@ export default function WatchScreen() {
   const activeClip = queue.activeItem?.kind === "clip" ? queue.activeItem : null;
   const activeCard = queue.activeItem?.kind === "text" ? queue.activeItem.card : null;
 
+  const segments = useMemo<StorySegment[]>(
+    () =>
+      playlist
+        ? items.map((i) => ({
+            key: i.key,
+            watched: i.kind === "clip" && clipViews.has(clipViewKey(playlist.id, i.matchId, i.event.eventId)),
+            mine: i.kind === "clip" && myPart(i.event, myId) === "actor",
+          }))
+        : [],
+    [items, clipViews, playlist, myId],
+  );
+  // The play card shows the playing clip, or before playback the one Play would start.
+  const cardItem = queue.activeItem ?? items.find((i) => i.key === startKey) ?? items[0] ?? null;
+  const cardIndex = cardItem ? items.findIndex((i) => i.key === cardItem.key) : -1;
+  // What to watch after this one: the feed's next pick, never this playlist.
+  const nextPlaylist = useMemo(() => {
+    const hero = computeHero(feedItems.filter((f) => f.id !== id));
+    return hero && hero.kind !== "done" ? hero.playlist : null;
+  }, [feedItems, id]);
+  const [nextGone, setNextGone] = useState(false);
   const { playFrom } = queue;
   const playOrResume = useCallback(() => {
     if (items.length > 0) playFrom(startKey ?? items[0].key);
@@ -245,7 +310,7 @@ export default function WatchScreen() {
 
   if (!playlist && (loading || resolving || switching)) {
     return (
-      <Screen title="" leading={<GlassBackButton label="playlists" />} glassBar scroll={false}>
+      <Screen title="" leading={<GlassBackButton label={w.back} />} glassBar scroll={false}>
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator color={colors.mutedForeground} />
         </View>
@@ -255,32 +320,32 @@ export default function WatchScreen() {
 
   if (!playlist) {
     return (
-      <Screen title="" leading={<GlassBackButton label="playlists" />} glassBar scroll={false}>
+      <Screen title="" leading={<GlassBackButton label={w.back} />} glassBar scroll={false}>
         <StatusScreen
           icon="playlists"
-          title="This playlist isn't available"
-          body="It may have been removed, or shared with a different team."
-          actions={<Button onPress={() => router.back()}>Back to playlists</Button>}
+          title={w.unavailableTitle}
+          body={w.unavailableBody}
+          actions={<Button onPress={() => router.back()}>{w.backToPlaylists}</Button>}
         />
       </Screen>
     );
   }
 
   const idleLabel =
-    items.length > 0 && !queue.isQueueActive ? (progress.watched > 0 && progress.watched < progress.total ? "Resume" : "Play") : null;
+    items.length > 0 && !queue.isQueueActive ? (progress.watched > 0 && progress.watched < progress.total ? w.resume : w.play) : null;
   const queuePaused = activeCard ? queue.cardPaused : queue.paused && !queue.holding;
   const headerAction: HeaderAction | null =
-    items.length === 0 ? null : !queue.isQueueActive ? (idleLabel === "Resume" ? "resume" : "play") : queuePaused ? "play" : "pause";
-  const shared = relativeTime(feedItem?.sharedAt ?? playlist.sharedAt);
+    items.length === 0 ? null : !queue.isQueueActive ? (idleLabel === w.resume ? "resume" : "play") : queuePaused ? "play" : "pause";
+  const shared = relativeTimeLang(feedItem?.sharedAt ?? playlist.sharedAt, lang);
   const cardCount = items.length - items.filter((i) => i.kind === "clip").length;
-  const meta = [clipsLabel(progress.total), cardCount > 0 ? `${cardCount} card${cardCount === 1 ? "" : "s"}` : null, shared ? `shared ${shared}` : null]
+  const meta = [w.clips(progress.total), cardCount > 0 ? w.cards(cardCount) : null, shared ? w.shared(shared) : null]
     .filter(Boolean)
     .join(" · ");
 
   return (
     <Screen
       title={playlist.name}
-      leading={<GlassBackButton label="playlists" />}
+      leading={<GlassBackButton label={w.back} />}
       glassBar
       titleOpacity={titleOpacity}
       scroll={false}
@@ -333,13 +398,29 @@ export default function WatchScreen() {
           }}
           drawings={activeClip?.drawings}
           slows={activeClip?.slowMotion}
-          cover={<WatchCover color={teamColor} playLabel={idleLabel ?? "Play"} onPlay={items.length > 0 ? playOrResume : undefined} />}
+          cover={<IdleCover url={cardItem?.kind === "clip" ? cardItem.r2Url : null} label={idleLabel ?? w.play} onPlay={items.length > 0 ? playOrResume : undefined} />}
         >
           {activeCard && <CardStage key={queue.activeKey} card={activeCard} fullscreen={fullscreen.active} />}
           {queue.shownDrawing && !activeCard && <DrawingLayer key={queue.shownDrawing.id} shapes={queue.shownDrawing.shapes} step={drawingStep(queue.shownDrawing)} />}
           {activeClip?.note && !activeCard && <ClipCaption key={activeClip.key} text={activeClip.note} />}
         </PlayerStage>
+        <StoryBar segments={segments} activeKey={queue.activeKey} player={queue.player} duration={activeClip ? queue.duration : null} mineColour={mineColour} />
       </View>
+
+      {!fullscreen.active && cardItem?.kind === "clip" ? (
+        <PlayCard
+          event={cardItem.event}
+          photoUrl={photoOf(cardItem.event)}
+          part={myPart(cardItem.event, myId)}
+          colour={mineColour}
+          position={cardIndex + 1}
+          total={items.length}
+          canPrev={queue.isQueueActive ? queue.canPrev : false}
+          canNext={queue.isQueueActive ? queue.canNext : cardIndex < items.length - 1}
+          onPrev={queue.prev}
+          onNext={queue.isQueueActive ? queue.next : () => playFrom(items[Math.min(items.length - 1, cardIndex + 1)].key)}
+        />
+      ) : null}
 
       <ScrollView
         ref={scrollRef}
@@ -365,7 +446,7 @@ export default function WatchScreen() {
         }}
       >
         <WatchHeader
-          color={teamColor}
+          color={null}
           sharerName={feedItem?.sharerName}
           sharerAvatarUrl={feedItem?.sharerAvatarUrl}
           source={feedItem?.teamNames?.join(", ")}
@@ -383,7 +464,7 @@ export default function WatchScreen() {
 
         {items.length === 0 ? (
           <Text variant="subheadline" className="px-6 py-8 text-center text-muted-foreground">
-            {isCoachOrAdmin ? "No clips to watch yet." : "No clips to watch yet. Your coach may still be uploading."}
+            {isCoachOrAdmin ? w.noClipsCoach : w.noClipsPlayer}
           </Text>
         ) : (
           <View
@@ -392,6 +473,17 @@ export default function WatchScreen() {
             }}
           >
             {finished ? <FinishedCard total={progress.total} color={teamColor} /> : null}
+            {finished && nextPlaylist && !nextGone ? (
+              <NextPlaylistCard
+                playlist={nextPlaylist}
+                autoplay={!isCoachOrAdmin}
+                onPlay={() => {
+                  setNextGone(true);
+                  resumePlaylist(nextPlaylist.id);
+                }}
+                onStay={() => setNextGone(true)}
+              />
+            ) : null}
             {nudge === "shown" ? (
               <HighlightNudge
                 clips={myClips}
@@ -430,6 +522,8 @@ export default function WatchScreen() {
                     drawings={item.drawings?.length ?? 0}
                     watched={clipViews.has(clipViewKey(playlist.id, item.matchId, item.event.eventId))}
                     active={queue.activeKey === item.key}
+                    photoUrl={photoOf(item.event)}
+                    ring={myPart(item.event, myId) === "actor" ? mineColour : null}
                     onPlay={() => playFrom(item.key)}
                     onLayout={onRowLayout(item.key)}
                   />
@@ -440,5 +534,23 @@ export default function WatchScreen() {
         )}
       </ScrollView>
     </Screen>
+  );
+}
+
+/** Before playback: a real frame from the clip Play starts at, darkened, with an ink play disc and the word. */
+function IdleCover({ url, label, onPlay }: { url: string | null; label: string; onPlay?: () => void }) {
+  return (
+    <Tappable scaleTo={1} accessibilityRole="button" accessibilityLabel={label} onPress={onPlay} style={StyleSheet.absoluteFill} disabled={!onPlay}>
+      <ClipFrame url={url} radius={0} style={StyleSheet.absoluteFill} fallback={<View />}>
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0,0,0,0.35)", alignItems: "center", justifyContent: "center", gap: 8 }]}>
+          <View style={{ width: 64, height: 64, borderRadius: 32, backgroundColor: "#fff", alignItems: "center", justifyContent: "center", paddingLeft: 4 }}>
+            <Icon name="play" size={28} color="#111" />
+          </View>
+          <Text variant="subheadline" className="font-semibold" style={{ color: "#fff" }}>
+            {label}
+          </Text>
+        </View>
+      </ClipFrame>
+    </Tappable>
   );
 }
