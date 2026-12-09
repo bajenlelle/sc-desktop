@@ -87,20 +87,25 @@ function loadCatalog(): Promise<CatalogPlayer[]> {
   return catalog;
 }
 
-/** "Who are you?" skipped, kept per account so the tab opens on Not listed until they look again or claim. */
+/**
+ * "Who are you?" skipped, kept per account so the tab opens on Not listed until they look again or claim.
+ * null until it is read, so the roster doesn't flash before Not listed.
+ */
 const skipKey = (userId: string) => `scoutable.claimSkipped.${userId}`;
 
 function useClaimSkip(userId: string | undefined) {
-  const [skipped, setSkipped] = useState(false);
+  const [skipped, setSkipped] = useState<boolean | null>(null);
   useEffect(() => {
-    setSkipped(false);
+    setSkipped(null);
     if (!userId) return;
     let live = true;
     AsyncStorage.getItem(skipKey(userId))
       .then((v) => {
-        if (live && v === "1") setSkipped(true);
+        if (live) setSkipped(v === "1");
       })
-      .catch(() => {});
+      .catch(() => {
+        if (live) setSkipped(false);
+      });
     return () => {
       live = false;
     };
@@ -184,7 +189,7 @@ export default function MeScreen() {
   );
 
   function body() {
-    if (phase.kind === "loading") {
+    if (phase.kind === "loading" || (phase.kind === "claim" && skipped === null)) {
       return (
         <Screen title={m.title} menu scroll={false}>
           <View className="flex-1 items-center justify-center">
