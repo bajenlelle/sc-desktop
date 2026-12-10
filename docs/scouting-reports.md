@@ -774,13 +774,15 @@ items; Seen by's wording and order. Wrappers in `scouting-report-inbox-db.ts`.
 - The sidebar's **Scouting reports** (players always; staff once one has
   reached them) with the unread count, which the app badge adds to the new
   playlists. `(tabs)/reports` lists Upcoming and Earlier with the playlists'
-  status ring.
+  status ring; each row's faces (`FaceStack`) carry the player's number on a
+  small ink tab.
 - **My playlists** shows `featuredReport` as a card above the feed while no
   search or filter is on.
 - **The reader** (`reports/[id]`): the team as a large title, sender, game and
   clips watched, the intro, a sticky chip row once there are three sections
-  (`reportJumpItems`), then each section: a player's photo, number and name,
-  their numbers as tiles in a fixed grid (four across, three at large text),
+  (`reportJumpItems`), then each section: a player's photo, then the shirt
+  number as a large condensed figure (no badge on the photo; players know
+  opponents by number on court), then name and team, their numbers as tiles in a fixed grid (four across, three at large text),
   the note, the blocks (keys numbered and large, How they play as rows, games
   as a list), and the clips as a rail of posters with Play all. Its foot says
   the coach sees what was opened and watched. No links out (App Store
