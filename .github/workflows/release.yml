@@ -84,6 +84,8 @@ jobs:
           # -f: an HTTP error fails here instead of as "Unrecognized archive format".
           curl -fsSL --retry 3 "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.gz" | tar -xz
           cd "ffmpeg-${FFMPEG_VERSION}"
+          # No --enable-hardcoded-tables: 8.0.1's table generator doesn't compile with it (vlc.c calls av_mallocz
+          # without its header). It only precomputes tables; the filters and the output are the same.
           ./configure \
             --prefix="$PWD/out" \
             --bindir="$PWD/out" \
@@ -102,7 +104,6 @@ jobs:
             --disable-ffprobe \
             --disable-libxcb \
             --disable-xlib \
-            --enable-hardcoded-tables \
             --enable-libx264 \
             --pkg-config-flags="--static" \
             --extra-cflags="-I${X264_OUT}/include" \
