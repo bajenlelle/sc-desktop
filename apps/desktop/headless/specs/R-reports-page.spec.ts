@@ -54,6 +54,8 @@ test("the next game leads the page; its report starts there, and a player's numb
   await page.locator("[data-jersey-field]").fill("#98");
   await page.locator("[data-jersey-field]").press("Enter");
   await expect(page.locator("[data-jersey]").first()).toHaveAttribute("data-jersey", "98");
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(600); // the portraits load lazily
   await shot(page, "report-player-number-set");
   await expect
     .poll(async () => {
@@ -71,6 +73,15 @@ test("the next game leads the page; its report starts there, and a player's numb
   await expect(row.locator('[data-face][data-number="98"]')).toBeVisible();
   await page.waitForTimeout(400);
   await shot(page, "reports-page-draft");
+  // The same in the dark, and in a narrow window (the faces fold away from the rows first).
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(300);
+  await shot(page, "reports-page-draft-dark");
+  await page.setViewportSize({ width: 900, height: 800 });
+  await page.waitForTimeout(300);
+  await shot(page, "reports-page-narrow-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // Continue opens the report again.
   await card.click();

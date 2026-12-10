@@ -286,20 +286,6 @@ export function ReportsPage() {
         title="Reports"
         subtitle={counts.all > 0 ? `${counts.all} ${counts.all === 1 ? "report" : "reports"}` : undefined}
         actions={counts.all > 0 || hero ? <NewReportPopover /> : undefined}
-        principal={
-          counts.all > 0 ? (
-            <SegmentedControl
-              aria-label="Show"
-              value={filter}
-              onValueChange={setFilter}
-              options={[
-                { value: "all", label: <>All <span className="opacity-60 nums">{counts.all}</span></> },
-                { value: "shared", label: <>Shared <span className="opacity-60 nums">{counts.shared}</span></> },
-                { value: "drafts", label: <>Drafts <span className="opacity-60 nums">{counts.drafts}</span></> },
-              ]}
-            />
-          ) : undefined
-        }
         search={
           counts.all > 0 ? (
             <SearchField
@@ -347,6 +333,18 @@ export function ReportsPage() {
           />
         ) : (
           <div className="@container/reports space-y-8">
+            {counts.all > 0 && (
+              <SegmentedControl
+                aria-label="Show"
+                value={filter}
+                onValueChange={setFilter}
+                options={[
+                  { value: "all", label: <>All <span className="opacity-60 nums">{counts.all}</span></> },
+                  { value: "shared", label: <>Shared <span className="opacity-60 nums">{counts.shared}</span></> },
+                  { value: "drafts", label: <>Drafts <span className="opacity-60 nums">{counts.drafts}</span></> },
+                ]}
+              />
+            )}
             {hero && (
               <NextGameCard
                 key={`${hero.game.id}:${hero.item?.playlistId ?? "none"}`}
