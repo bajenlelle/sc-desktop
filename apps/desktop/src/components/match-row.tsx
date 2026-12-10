@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { StoredMatch } from "@/types/match";
 import { resultFor, teamSide, videoKind, type GameIssue } from "@scoutable/shared/lib/library-summary";
 import { cn } from "@/lib/utils";
+import { Crest } from "@/components/crest";
 
 /** The day of the game inside its month group: "Sat 6". */
 function dayOf(date: string): string {
@@ -14,36 +15,18 @@ function dayOf(date: string): string {
 }
 
 /**
- * The columns every row shares, so a list of games reads down as well as across (Linear, Hudl). Each cell has
- * its own width; the list is a container, and below a width League goes, then Clips, then the status's words.
+ * The columns every row shares, so the scores line up down the page as on a fixture list. The list is a
+ * container (`@container/games`): below a width League goes, then the status's words.
  */
-export const GAME_COLUMNS = {
-  date: "w-14 shrink-0",
-  league: "w-36 shrink-0 @max-[52rem]/games:hidden",
-  result: "w-20 shrink-0",
-  clips: "w-12 shrink-0 text-right @max-[40rem]/games:hidden",
+const COL = {
+  date: "w-12 shrink-0",
+  score: "w-[4.75rem] shrink-0 text-center",
+  league: "w-32 shrink-0 @max-[56rem]/games:hidden",
+  mark: "w-4 shrink-0 text-center",
   video: "w-5 shrink-0",
-  status: "w-36 shrink-0 @max-[40rem]/games:w-5",
+  status: "w-36 shrink-0 @max-[44rem]/games:w-5",
+  actions: "w-[4.75rem] shrink-0",
 } as const;
-
-/** The column titles over the rows, in the same cells. */
-export function GameColumnHeads({ showLeague }: { showLeague: boolean }) {
-  const head = "text-caption font-medium text-muted-foreground";
-  return (
-    <div aria-hidden className={cn("flex items-center gap-3 px-4 pb-1.5", head)}>
-      <span className={GAME_COLUMNS.date}>Date</span>
-      {/* The colour bar's width, then the game. */}
-      <span className="min-w-0 flex-1 pl-[15px]">Game</span>
-      {showLeague && <span className={GAME_COLUMNS.league}>League</span>}
-      <span className={GAME_COLUMNS.result}>Result</span>
-      <span className={GAME_COLUMNS.clips}>Clips</span>
-      <span className={GAME_COLUMNS.video} />
-      <span className={GAME_COLUMNS.status} />
-      {/* The hover actions and the chevron. */}
-      <span className="w-[4.75rem] shrink-0" />
-    </div>
-  );
-}
 
 const ISSUE_TONE: Record<GameIssue["severity"], string> = {
   error: "text-destructive",
@@ -54,7 +37,7 @@ const ISSUE_TONE: Record<GameIssue["severity"], string> = {
 /** The worst thing wrong with the game, in words, and everything in its tooltip. Nothing when all is well. */
 function StatusCell({ issues, fresh }: { issues: readonly GameIssue[]; fresh?: boolean }) {
   const worst = issues[0];
-  if (!worst) return <span className={GAME_COLUMNS.status} />;
+  if (!worst) return <span className={COL.status} />;
   const Icon = worst.kind === "missing" || worst.kind === "unreadable" || worst.kind === "no_video" ? VideoOff : worst.severity === "warning" ? TriangleAlert : null;
   return (
     <Tooltip>
@@ -62,10 +45,10 @@ function StatusCell({ issues, fresh }: { issues: readonly GameIssue[]; fresh?: b
         <span
           key={worst.kind}
           data-status={worst.kind}
-          className={cn(GAME_COLUMNS.status, "flex min-w-0 items-center gap-1.5 text-callout", ISSUE_TONE[worst.severity], fresh && "reading-in")}
+          className={cn(COL.status, "flex min-w-0 items-center gap-1.5 text-callout", ISSUE_TONE[worst.severity], fresh && "reading-in")}
         >
-          {Icon ? <Icon className="size-3.5 shrink-0" /> : <span className="size-3.5 shrink-0 @min-[40rem]/games:hidden" />}
-          <span className="truncate @max-[40rem]/games:sr-only">
+          {Icon ? <Icon className="size-3.5 shrink-0" /> : <span className="size-3.5 shrink-0 @min-[44rem]/games:hidden" />}
+          <span className="truncate @max-[44rem]/games:sr-only">
             {worst.label}
             {issues.length > 1 && <span className="text-muted-foreground"> +{issues.length - 1}</span>}
           </span>
@@ -85,8 +68,9 @@ function StatusCell({ issues, fresh }: { issues: readonly GameIssue[]; fresh?: b
 }
 
 /**
- * One game in the Games list, one line in shared columns: the day, the game with its team colours, its league,
- * the result from the space's team's side, how many clips, a cloud where the video plays from the cloud, and
+ * One game in the Games list, as a line of a fixture list: the day, the home team's name and crest, the score
+ * in the middle (the winner's figure in ink), the away team's crest and name; then the league (when the list
+ * holds more than one), W or L when the space's team played, a cloud where the video plays from the cloud, and
  * only when something is wrong or left to do, what (the worst first; lib/library-summary.ts). Fills on hover,
  * presses on pointer-down, focusable from the keyboard; archive and delete appear on hover.
  */
@@ -95,6 +79,7 @@ export function MatchRow({
   issues,
   teamName,
   leagueName,
+  crestOf,
   onDelete,
   onArchive,
   openInTab,
@@ -107,6 +92,8 @@ export function MatchRow({
   teamName: string | null;
   /** The league's name; undefined hides the column (one league in the list). */
   leagueName?: string | null;
+  /** A team's crest by its name in this game's league (lib/team-crests.ts). */
+  crestOf: (teamName: string, leagueId?: string | null) => string | null;
   onDelete?: () => void;
   /** Library only: archive, or bring back an archived game. */
   onArchive?: (archived: boolean) => void;
@@ -117,7 +104,12 @@ export function MatchRow({
 }) {
   const side = teamSide(match, teamName);
   const result = resultFor(match.finalScore, side);
+  const score = match.finalScore ?? null;
   const cloud = videoKind(match) === "cloud";
+  const plays = match.eventCount ?? match.events.length;
+  const homeWon = score ? score.home > score.away : false;
+  const awayWon = score ? score.away > score.home : false;
+  const crest = (name: string) => <Crest key={crestOf(name, match.leagueId) ?? "none"} url={crestOf(name, match.leagueId)} />;
   return (
     <Link
       to={`/matches/${match.id}`}
@@ -126,47 +118,60 @@ export function MatchRow({
       data-game-row={match.id}
       data-game-date={match.date}
       data-home-team={match.homeTeam.name}
-      className="group flex min-h-11 items-center gap-3 px-4 py-2 outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
+      title={`${match.title} · ${plays} plays`}
+      className="group flex min-h-12 items-center gap-3 rounded-lg px-3 py-2 outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection"
     >
-      <span className={cn(GAME_COLUMNS.date, "text-subheadline nums text-muted-foreground")}>{dayOf(match.date)}</span>
+      <span data-game-title className="sr-only">{match.title}</span>
+      <span data-clips className="sr-only">{plays} plays</span>
+      <span className={cn(COL.date, "text-subheadline nums text-muted-foreground")}>{dayOf(match.date)}</span>
 
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        {/* Team colours */}
-        <div className="flex h-7 w-[3px] shrink-0 flex-col gap-px overflow-hidden rounded-full">
-          <div className="flex-1" style={{ backgroundColor: match.homeTeam.color }} />
-          <div className="flex-1" style={{ backgroundColor: match.awayTeam.color }} />
-        </div>
-        <span data-game-title className={cn("truncate text-sm text-foreground", side ? "font-semibold" : "font-medium")} title={`${match.homeTeam.name} – ${match.awayTeam.name}`}>
-          {match.title}
-        </span>
+      {/* Home: name toward the score, then the crest. */}
+      <span className="flex min-w-0 flex-1 items-center justify-end gap-2">
+        <span className={cn("truncate text-sm", side === "home" ? "font-semibold text-foreground" : "text-foreground/90")}>{match.homeTeam.name}</span>
+        {crest(match.homeTeam.name)}
+      </span>
+
+      <span
+        key={score ? `${score.home}-${score.away}` : "none"}
+        data-score
+        className={cn(COL.score, "text-[0.9375rem] font-semibold nums", fresh && score && "reading-in")}
+      >
+        {score ? (
+          <>
+            <span className={homeWon ? "text-foreground" : "text-muted-foreground"}>{score.home}</span>
+            <span className="px-1 text-muted-foreground/60">–</span>
+            <span className={awayWon ? "text-foreground" : "text-muted-foreground"}>{score.away}</span>
+          </>
+        ) : (
+          <span className="text-callout font-normal text-muted-foreground">vs</span>
+        )}
+      </span>
+
+      {/* Away: the crest, then the name, then the game's own marks. */}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        {crest(match.awayTeam.name)}
+        <span className={cn("truncate text-sm", side === "away" ? "font-semibold text-foreground" : "text-foreground/90")}>{match.awayTeam.name}</span>
         {match.isDemo && (
-          <span className="shrink-0 rounded-full bg-primary/10 px-1.5 py-px text-caption text-primary">Sample game</span>
+          <span className="shrink-0 rounded-full bg-fill-2 px-1.5 py-px text-caption text-muted-foreground">Sample game</span>
         )}
         {openInTab && <span className="shrink-0 rounded-full bg-fill-2 px-1.5 py-px text-caption text-muted-foreground">Open</span>}
-      </div>
+      </span>
 
       {leagueName !== undefined && (
-        <span className={cn(GAME_COLUMNS.league, "truncate text-subheadline text-muted-foreground")} title={leagueName ?? undefined}>
+        <span className={cn(COL.league, "truncate text-subheadline text-muted-foreground")} title={leagueName ?? undefined}>
           {leagueName ?? ""}
         </span>
       )}
 
-      <span key={result?.text ?? "none"} className={cn(GAME_COLUMNS.result, "text-subheadline nums", fresh && result && "reading-in")}>
-        {result ? (
-          <>
-            {result.outcome && (
-              <span className={cn("mr-1 font-semibold", result.outcome === "W" ? "text-foreground" : "text-muted-foreground")}>{result.outcome}</span>
-            )}
-            <span className={result.outcome === "W" ? "text-foreground" : "text-muted-foreground"}>{result.text}</span>
-          </>
-        ) : (
-          <span className="text-muted-foreground/60">—</span>
-        )}
+      <span
+        data-result={result?.outcome ?? undefined}
+        aria-label={result?.outcome === "W" ? "Won" : result?.outcome === "L" ? "Lost" : undefined}
+        className={cn(COL.mark, "text-subheadline font-semibold", result?.outcome === "W" ? "text-foreground" : "text-muted-foreground")}
+      >
+        {result?.outcome ?? ""}
       </span>
 
-      <span data-clips className={cn(GAME_COLUMNS.clips, "text-subheadline nums text-muted-foreground")}>{match.eventCount ?? match.events.length}</span>
-
-      <span className={cn(GAME_COLUMNS.video, "flex items-center justify-center")}>
+      <span className={cn(COL.video, "flex items-center justify-center")}>
         {cloud && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -179,7 +184,7 @@ export function MatchRow({
 
       <StatusCell issues={issues} fresh={fresh} />
 
-      <div className="flex w-[4.75rem] shrink-0 items-center justify-end">
+      <div className={cn(COL.actions, "flex items-center justify-end")}>
         {/* Archive — hover-reveal, stops navigation */}
         {onArchive && (
           <div onClick={(e) => { e.preventDefault(); e.stopPropagation(); }}>

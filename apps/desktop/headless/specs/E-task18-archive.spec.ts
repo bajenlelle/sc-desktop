@@ -93,7 +93,7 @@ async function lastGame(page: Page): Promise<Game> {
   const iso = (await row.getAttribute("data-game-date")) ?? "";
   const date = new Date(iso).toLocaleDateString("en-SE", { day: "numeric", month: "short", year: "numeric" });
   const homeTeam = (await row.getAttribute("data-home-team")) ?? "";
-  const clips = Number((await row.locator("[data-clips]").innerText()).trim());
+  const clips = Number.parseInt((await row.locator("[data-clips]").textContent()) ?? "", 10);
   return { id, title, homeTeam, date, clips };
 }
 
