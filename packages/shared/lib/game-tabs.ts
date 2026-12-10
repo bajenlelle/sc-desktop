@@ -167,6 +167,15 @@ export function stepGameTab(state: GameTabs, activeId: string, step: 1 | -1): st
 }
 
 /**
+ * Whether a game belongs to another space than `orgId`, the space whose tabs
+ * are meant: such a game is never one of them. Unknown on either side (a game
+ * not read yet, an old game without a space) is not another space.
+ */
+export function gameInOtherSpace(gameOrgId: string | null | undefined, orgId: string | null | undefined): boolean {
+  return gameOrgId != null && orgId != null && gameOrgId !== orgId;
+}
+
+/**
  * Brings the tabs up to date with a fresh read of their games: a game that
  * didn't come back is gone (deleted, or no longer visible), one that now
  * belongs to another space has moved there, and the rest take their current
@@ -191,8 +200,7 @@ export function reconcileGameTabs(
       continue;
     }
     const f = byId.get(tab.id);
-    const elsewhere = f && f.orgId != null && orgId != null && f.orgId !== orgId;
-    if (!f || elsewhere) {
+    if (!f || gameInOtherSpace(f.orgId, orgId)) {
       changed = true;
       continue;
     }

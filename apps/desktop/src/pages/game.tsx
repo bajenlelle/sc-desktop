@@ -188,15 +188,17 @@ export function GamePage() {
   const scopeAtMount = useRef(scope);
   const title = loaded?.match.title ?? "";
   const date = loaded?.match.date || null;
+  const gameOrgId = loaded?.match.orgId ?? null;
   // The name the next page's back button gives this game.
   usePageTitle(title);
   useLayoutEffect(() => {
     scopeAtMount.current ??= scope;
     // A full list closes its oldest game quietly; Reopen Closed Tab (⇧⌘T) brings it back.
-    rememberGameTab(scopeAtMount.current, { id: matchId, title, date });
+    // A game of another space (its page reached again after a switch) gets no tab here.
+    rememberGameTab(scopeAtMount.current, { id: matchId, title, date }, gameOrgId);
     // The title is what changes; the date comes with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId, title, scope]);
+  }, [matchId, title, scope, gameOrgId]);
 
   // Opened straight on Details, the page never reads the game itself: a light
   // read names the tab when it has no title yet.
@@ -211,7 +213,7 @@ export function GamePage() {
     let cancelled = false;
     void listMatchesByIds([matchId])
       .then(([match]) => {
-        if (!cancelled && match) rememberGameTab(scopeAtMount.current, { id: matchId, title: match.title, date: match.date || null });
+        if (!cancelled && match) rememberGameTab(scopeAtMount.current, { id: matchId, title: match.title, date: match.date || null }, match.orgId);
       })
       .catch(() => {
         /* a failed read leaves the tab unnamed until the game is read another way */

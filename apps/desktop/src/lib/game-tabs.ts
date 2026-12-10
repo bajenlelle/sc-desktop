@@ -29,6 +29,7 @@ import {
   closeGameTab,
   closeOtherGameTabs as closeOtherTabs,
   GAME_TABS_MAX,
+  gameInOtherSpace,
   NO_GAME_TABS,
   orderGameTabs,
   parseGameTabs,
@@ -60,6 +61,11 @@ const LOADED_GAME_MS = 10 * 60_000;
 /** One set of tabs per user and space; null while either is unknown. */
 export function gameTabsScope(userId: string | null | undefined, orgId: string | null | undefined): string | null {
   return userId && orgId ? `${userId}:${orgId}` : null;
+}
+
+/** The space of a scope (gameTabsScope); null for none. */
+function scopeOrg(scope: string | null): string | null {
+  return scope ? scope.slice(scope.indexOf(":") + 1) || null : null;
 }
 
 const states = new Map<string, GameTabs>();
@@ -104,7 +110,7 @@ export function openGameTabBehind(scope: string | null, id: string, title: strin
   rememberGameTab(scope, { id, title, date: null });
   listMatchesByIds([id])
     .then(([m]) => {
-      if (m && read(scope).tabs.some((t) => t.id === id)) rememberGameTab(scope, { id, title: m.title, date: m.date || null });
+      if (m && read(scope).tabs.some((t) => t.id === id)) rememberGameTab(scope, { id, title: m.title, date: m.date || null }, m.orgId);
     })
     .catch(() => {
       /* the row keeps the link's name */
@@ -115,7 +121,7 @@ export function openGameTabBehind(scope: string | null, id: string, title: strin
 function checkRestored(scope: string) {
   const ids = read(scope).tabs.map((t) => t.id);
   if (ids.length === 0) return;
-  const orgId = scope.slice(scope.indexOf(":") + 1) || null;
+  const orgId = scopeOrg(scope);
   listMatchesByIds(ids)
     .then((matches) => {
       const found = matches.map((m) => ({ id: m.id, title: m.title, date: m.date || null, orgId: m.orgId }));
@@ -195,7 +201,7 @@ function onMatchesChanged() {
       const found = matches.map((m) => ({ id: m.id, title: m.title, date: m.date || null, orgId: m.orgId }));
       // Only the games asked about: one opened while the read was out stays.
       for (const [scope] of open) {
-        const orgId = scope.slice(scope.indexOf(":") + 1) || null;
+        const orgId = scopeOrg(scope);
         write(scope, reconcileGameTabs(read(scope), found, orgId, ids));
       }
     })
@@ -229,9 +235,18 @@ export function useGameTabs(scope: string | null): GameTabs {
  * Shows a game in the scope's tabs: its own tab, now the most recent. Returns
  * the tab that made room for it, when the bar was full: that one was closed
  * without being asked, so the page says so.
+ *
+ * With the game's space once it is read (`gameOrgId`): a game of another space
+ * is never among this one's open games, however its page came to be on screen
+ * here (Back, a reload or a link after a space switch), so a tab it was given
+ * before its space was known closes, and is not one to reopen.
  */
-export function rememberGameTab(scope: string | null, tab: GameTab): GameTab | null {
+export function rememberGameTab(scope: string | null, tab: GameTab, gameOrgId?: string | null): GameTab | null {
   if (!scope) return null;
+  if (gameInOtherSpace(gameOrgId, scopeOrg(scope))) {
+    write(scope, closeGameTab(read(scope), tab.id).state);
+    return null;
+  }
   return writeNoting(scope, showGameTab(read(scope), tab))[0]?.tab ?? null;
 }
 
