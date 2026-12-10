@@ -260,8 +260,9 @@ sidebar, after Open games (`apps/desktop/src/components/shell/open-teams.tsx`).
 - Kept per user and space across launches (localStorage
   `scoutable_team_tabs:<user>:<space>`, `apps/desktop/src/lib/team-tabs.ts`)
   and forgotten on sign-out. A team is open in the space its page was opened
-  in: a space switch with its page on screen leaves it there, not among the
-  new space's. Ids are `<competition>:<team>`
+  in: a space switch with its page on screen goes to the new space's Teams
+  (`apps/desktop/src/lib/space-switch.ts`) and leaves the team among the first
+  space's open teams. Ids are `<competition>:<team>`
   (`packages/shared/lib/team-tabs.ts`).
 - No + and no keys of their own: Teams is the row above, and ⌘T, ⌘W, ⌃Tab and
   Reopen Closed Tab stay the games'.

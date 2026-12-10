@@ -16,6 +16,17 @@ const PLAIN_PATHS: readonly string[] = [PLAYLISTS, "/reports", MY_PLAYLISTS, MAT
 const GAME_PATH = /^\/matches\/[^/]+$/;
 const TEAM_PATH = /^\/teams\/(?!find\/)[^/]+\/[^/]+$/;
 
+/**
+ * Where a space switch takes the page on screen, when it is a game's or a team's: the
+ * space's Games or Teams (the game, and the team opened there, are the space left's).
+ * Null for any other page, which stays and shows the new space's own.
+ */
+export function pageAfterSpaceSwitch(pathname: string): string | null {
+  if (GAME_PATH.test(pathname)) return MATCHES;
+  if (TEAM_PATH.test(pathname)) return "/teams";
+  return null;
+}
+
 /** The path when it is a page worth reopening on the next start, else null. */
 export function rememberablePath(pathname: string): string | null {
   if (PLAIN_PATHS.includes(pathname) || GAME_PATH.test(pathname) || TEAM_PATH.test(pathname)) return pathname;

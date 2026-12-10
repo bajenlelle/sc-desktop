@@ -128,9 +128,10 @@ stretch where a game turned.
   isn't offered as it was. Where each game was in its video comes back too
   (`scoutable_game_positions`, the thirty games left last). Signing out forgets
   that user's open games. A game of another space is never among a space's
-  open games: its page on screen through a switch keeps its tab in its own
-  space, and its page reached again in the other space (Back, a reload, a
-  link) drops the tab once the game is read. On any `matches-changed` the store empties its
+  open games: a switch on its page goes to the new space's Games
+  (`apps/desktop/src/lib/space-switch.ts`) and its tab stays in its own space,
+  and its page reached anyway in the other space (Back, a reload, a link)
+  drops the tab once the game is read. On any `matches-changed` the store empties its
   loaded-game cache and reads the open games again: renamed games take their
   new title, deleted ones and games moved to another space close (an empty
   read is taken as a failed one). Reversed 2026-11-20: they used to last the

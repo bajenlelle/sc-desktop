@@ -37,8 +37,9 @@ export function rememberLastPage(scope: string | null, path: string): void {
  * Notes each page worth reopening as the coach reaches it (mounted once, in
  * RootLayout). Once per page reached and once per space switch, as soon as the
  * user and space are known: the page the coach is on after a switch is the new
- * space's last page. A game of the space left is safe to note there, because
- * the start page opens a game only while it is among that space's open games.
+ * space's last page. A game's or a team's page doesn't stay through a switch
+ * (lib/space-switch.ts takes it to Games or Teams), and should one be noted the
+ * start page opens a game only while it is among that space's open games.
  */
 export function useRememberLastPage(): void {
   const { pathname } = useLocation();

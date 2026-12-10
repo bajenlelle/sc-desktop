@@ -1,8 +1,9 @@
 /**
  * Open games and open teams belong to the space they were opened in (lib/game-tabs.ts,
  * lib/team-tabs.ts): a space switch shows only the new space's, switching back brings the
- * first space's back, and a team or game whose page is still on screen through a switch is
- * never planted among the new space's (pages/team.tsx, pages/game.tsx). The account has one
+ * first space's back, a switch on a game's or a team's page goes to the new space's Games or
+ * Teams (lib/space-switch.ts), and a game or team is never planted among the new space's
+ * (pages/team.tsx, pages/game.tsx), not even a game whose page is reached there. The account has one
  * space, so a second is added in the browser (addSecondSpace): nothing of it is written to
  * staging. Teams are the made-up league's (headless/team-league.ts); writes nothing else.
  */
@@ -19,7 +20,7 @@ const spaceButton = (page: Page) => page.locator("aside button").filter({ has: p
 const keptInOtherSpace = (page: Page, prefix: string) =>
   page.evaluate(([p, club]) => Object.keys(localStorage).filter((k) => k.startsWith(p) && k.endsWith(`:${club}`)), [prefix, OTHER_SPACE.id] as const);
 
-test("a space switch on a team's page leaves the team in its own space", async ({ page }) => {
+test("a space switch on a team's page goes to Teams and leaves the team in its own space", async ({ page }) => {
   const answered = await addSecondSpace(page);
   await mockLeague(page, madeUpLeague());
   await page.goto("/teams");
@@ -31,7 +32,8 @@ test("a space switch on a team's page leaves the team in its own space", async (
 
   await switchSpace(page, OTHER_SPACE.name);
   await expect(spaceButton(page), "the other space is the open one").toContainText(OTHER_SPACE.name);
-  await expect(page.getByRole("heading", { level: 1, name: "Alfa" }), "a switch leaves the page where it is").toBeVisible();
+  await expect(page, "the team's page gives way to Teams").toHaveURL(/\/teams$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Teams", { timeout: 30_000 });
   await page.waitForTimeout(500);
   await expect(openTeams(page), "the other space has no open teams").toHaveCount(0);
   expect(await keptInOtherSpace(page, "scoutable_team_tabs:"), "nothing kept for the other space").toEqual([]);
@@ -41,7 +43,7 @@ test("a space switch on a team's page leaves the team in its own space", async (
   expect(answered.filter((w) => !w.includes("/rpc/seed_demo_match")), "nothing else the club was written").toEqual([]);
 });
 
-test("a game of another space never becomes one of its open games", async ({ page }) => {
+test("a space switch on a game's page goes to Games, and a game of another space never becomes one of its open games", async ({ page }) => {
   const answered = await addSecondSpace(page);
   const game = await openLibraryGame(page, 0);
   const ownSpace = (await spaceButton(page).innerText()).trim().split("\n")[0];
@@ -49,12 +51,14 @@ test("a game of another space never becomes one of its open games", async ({ pag
 
   await switchSpace(page, OTHER_SPACE.name);
   await expect(spaceButton(page), "the other space is the open one").toContainText(OTHER_SPACE.name);
+  await expect(page, "the game's page gives way to Games").toHaveURL(/\/matches$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Games", { timeout: 30_000 });
   await page.waitForTimeout(500);
   await expect(openGames(page), "the other space has no open games").toHaveCount(0);
 
-  // The game's page reached again in the other space (a reload; Back or a link do the same): its page mounts there.
+  // The game's page reached anyway in the other space (a link, Back past the switch): its page mounts there.
   await waitForQuiet(page);
-  await page.reload();
+  await page.goto(`/matches/${game.id}`);
   await expect(page.getByRole("radiogroup", { name: "View" }), "the game's page is up").toBeVisible({ timeout: 30_000 });
   await expect(spaceButton(page)).toContainText(OTHER_SPACE.name, { timeout: 30_000 });
   await expect(page.locator("header").getByText(game.title).first(), "the game has been read").toBeVisible({ timeout: 30_000 });
