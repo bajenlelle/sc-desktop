@@ -263,3 +263,50 @@ export function planTrim(tipoffS: number | null, keyframesS: number[], leadS = P
   const round = (n: number) => Math.round(n * 1000) / 1000;
   return { trimStartS: round(cut), syncVideoTime: round(tipoffS - cut) };
 }
+
+/** A copy already in the cloud, as `list_ready_cloud_copies` gives it to a share run. */
+export interface CloudReadyCopy {
+  baskettv_slug: string;
+  r2_key: string | null;
+  genius_match_id: number | string | null;
+  game_start_at: string | null;
+  duration_s: number | null;
+  tipoff_video_s: number | null;
+  cuts: number[] | null;
+}
+
+/** One copy a share run writes for a coach: the copy's own sync (null = goes in to be synced by hand). */
+export interface CloudShare {
+  slug: string;
+  key: string;
+  geniusMatchId: number;
+  syncSeconds: number | null;
+  durationS: number | null;
+  cuts: number[] | null;
+}
+
+/**
+ * What a share run (scripts/cloud-games --share) writes for a newly added coach: every ready copy, or the named
+ * ones, oldest first, with the sync the job gave it. Nothing is downloaded or uploaded, so the shared copy and the
+ * other coaches' games stay exactly as they are. `missing` = named games with no ready copy.
+ */
+export function planCloudShare(copies: CloudReadyCopy[], only?: string[]): { shares: CloudShare[]; missing: string[] } {
+  const shares: CloudShare[] = [];
+  const byStart = [...copies].sort((a, b) => (a.game_start_at ?? "").localeCompare(b.game_start_at ?? ""));
+  for (const c of byStart) {
+    const geniusMatchId = Number(c.genius_match_id);
+    if (!c.r2_key || !Number.isInteger(geniusMatchId) || geniusMatchId <= 0) continue;
+    if (only?.length && !only.includes(c.baskettv_slug)) continue;
+    const tip = c.tipoff_video_s;
+    shares.push({
+      slug: c.baskettv_slug,
+      key: c.r2_key,
+      geniusMatchId,
+      syncSeconds: tip != null && Number.isFinite(tip) && tip >= 0 ? tip : null,
+      durationS: c.duration_s != null && c.duration_s > 0 ? c.duration_s : null,
+      cuts: c.cuts ?? null,
+    });
+  }
+  const found = new Set(shares.map((s) => s.slug));
+  return { shares, missing: (only ?? []).filter((s) => !found.has(s)) };
+}
