@@ -47,7 +47,7 @@ export interface ReadingsDetail {
 }
 
 /** What a summary says, without when it was worked out: two that say the same need no save. */
-const says = (s: LibrarySummary | null | undefined) => (s ? JSON.stringify([s.key, s.durationS, s.issues]) : "");
+const says = (s: LibrarySummary | null | undefined) => (s ? JSON.stringify([s.key, s.durationS, s.cutsKey ?? null, s.issues]) : "");
 const sameScore = (a: FinalScore | null | undefined, b: FinalScore | null | undefined) => (a?.home ?? null) === (b?.home ?? null) && (a?.away ?? null) === (b?.away ?? null);
 
 /**

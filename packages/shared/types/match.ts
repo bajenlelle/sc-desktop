@@ -353,6 +353,8 @@ export interface LibrarySummary {
   checkedAt: string;
   /** The video's length, when it could be read. */
   durationS: number | null;
+  /** cutsKey of the recording's cuts it was worked out with; null when they weren't known. A summary from before has none. */
+  cutsKey?: string | null;
   issues: {
     /** Plays the sync puts past the end of the video (0 without a length). */
     pastEnd: number;

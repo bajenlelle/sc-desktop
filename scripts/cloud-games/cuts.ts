@@ -7,6 +7,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { CUT_THRESHOLD } from "@scoutable/shared/lib/video-cut-scans-db";
+import { DROPOUT_THUMB, withoutDropouts, type CutThumb } from "@scoutable/shared/lib/video-jumps";
 
 const run = promisify(execFile);
 const FFMPEG = process.env.FFMPEG ?? "ffmpeg";
@@ -54,6 +55,33 @@ export async function scanCuts(path: string, durationS: number, concurrency = 4)
   return sorted.filter((t, i) => i === 0 || t - sorted[i - 1] > 0.5);
 }
 
+/**
+ * Small grey thumbnails over the stretch the times span, five a second (the times dropoutProbeTimes asks for,
+ * near enough): one ffmpeg run per lone cut.
+ */
+async function thumbsOver(path: string, times: number[]): Promise<CutThumb[]> {
+  if (times.length === 0) return [];
+  const start = times[0];
+  const span = times[times.length - 1] - start + 0.2;
+  const { width, height } = DROPOUT_THUMB;
+  const r = await run(
+    FFMPEG,
+    ["-hide_banner", "-nostats", "-v", "error", "-ss", start.toFixed(3), "-i", path, "-t", span.toFixed(3), "-an", "-sn",
+      "-vf", `fps=5,scale=${width}:${height},format=gray`, "-f", "rawvideo", "-"],
+    { encoding: "buffer", maxBuffer: 16 * 1024 * 1024 },
+  );
+  const frame = width * height;
+  const out = r.stdout as unknown as Buffer;
+  const thumbs: CutThumb[] = [];
+  for (let i = 0; (i + 1) * frame <= out.length; i++) thumbs.push({ t: start + i * 0.2, px: out.subarray(i * frame, (i + 1) * frame) });
+  return thumbs;
+}
+
+/** The cuts without the lone ones that are dropouts (lib/video-jumps.ts isDropout): what is recorded and shared. */
+export function checkedCuts(path: string, cuts: readonly number[]): Promise<number[]> {
+  return withoutDropouts(cuts, (times) => thumbsOver(path, times));
+}
+
 // Run alone: prints the cuts of a file.
 async function cli(file: string) {
   const { stderr } = await run(FFMPEG, ["-hide_banner", "-i", file]).catch((e) => e as { stderr: string });
@@ -61,8 +89,9 @@ async function cli(file: string) {
   if (!m) throw new Error("no duration");
   const duration = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
   const t = Date.now();
-  const cuts = await scanCuts(file, duration);
-  console.log(JSON.stringify({ duration, seconds: Math.round((Date.now() - t) / 1000), cuts }));
+  const found = await scanCuts(file, duration);
+  const cuts = await checkedCuts(file, found);
+  console.log(JSON.stringify({ duration, seconds: Math.round((Date.now() - t) / 1000), cuts, dropouts: found.filter((c) => !cuts.includes(c)) }));
 }
 if (process.argv[1]?.endsWith("cuts.ts") && process.argv[2]) {
   cli(process.argv[2]).catch((e) => {
