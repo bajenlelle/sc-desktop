@@ -510,8 +510,9 @@ async function main(): Promise<number> {
         }
         log(`tip-off: ${result.outcome}${tipoffS != null ? ` at ${tipoffS} s (confidence ${out.confidence})` : ""}`);
       }
-      // A game goes into libraries only synced: without a tip-off it is tried again, or given one by hand (--tipoff).
-      if (tipoffS == null) throw new Error("no_tipoff");
+      // Without a tip-off (a broadcast that starts after it) the game still goes in, whole and not synced: the coach
+      // sets the tip-off or a basket in Details (docs/cloud-games.md). --tipoff gives one by hand instead.
+      if (tipoffS == null) log("no tip-off found: in the libraries to sync by hand");
 
       const trim = planTrim(tipoffS, tipoffS != null ? await keyframesNear(input, tipoffS - 180) : []);
       out.trimStartS = trim.trimStartS;
