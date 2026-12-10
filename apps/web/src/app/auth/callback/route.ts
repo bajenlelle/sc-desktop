@@ -5,13 +5,16 @@ import { safeNext } from "@scoutable/shared/lib/safe-next";
 import { DEFAULT_NEXT } from "@/lib/with-next";
 import { pendingInvitePath } from "@/lib/pending-invite";
 import { SIGNUP_LANG_COOKIE, parseSignupLang } from "@/lib/signup-lang";
-import { signupConfirmedCookie } from "@/lib/signup-confirmed";
+import { isNewAccount, parseOauthProvider } from "@scoutable/shared/lib/new-account";
+import { oauthArrivalCookie, signupConfirmedCookie } from "@/lib/signup-confirmed";
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
   const next = safeNext(searchParams.get("next"));
   const flow = searchParams.get("flow");
+  // Set by the Apple and Google buttons: which provider this round trip went through.
+  const provider = parseOauthProvider(searchParams.get("via"));
 
   if (code) {
     const cookieStore = await cookies();
@@ -48,6 +51,7 @@ export async function GET(request: NextRequest) {
       const res = NextResponse.redirect(`${origin}${next ?? pendingInvitePath(data.user) ?? DEFAULT_NEXT}`);
       res.cookies.delete(SIGNUP_LANG_COOKIE);
       if (flow === "signup") res.cookies.set(signupConfirmedCookie("signup"));
+      if (provider) res.cookies.set(oauthArrivalCookie(provider, isNewAccount(data.user?.created_at)));
       return res;
     }
   }

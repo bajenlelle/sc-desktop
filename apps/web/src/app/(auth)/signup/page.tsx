@@ -143,7 +143,7 @@ function SignupContent() {
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
+        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}&via=${provider}`,
       },
     });
     if (error) throw new Error(error.message);

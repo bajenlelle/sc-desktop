@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { AuthError } from "@/components/auth/auth-frame";
 import { useCopy } from "@/lib/i18n";
@@ -25,37 +26,96 @@ function AppleLogo() {
   );
 }
 
+/** The redirect usually leaves the page well before this; if it hasn't, give the buttons back. */
+const STALLED_MS = 12_000;
+
+type Provider = "apple" | "google";
+
 /**
  * Apple and Google. The page passes its own sign-in (the OAuth redirect and
  * its analytics); a failure shows inline. The Apple button follows Apple's
  * own style (black in light, white in dark).
+ *
+ * The provider's page takes a few seconds to open, longest in Instagram's
+ * in-app browser. The tapped button shows a spinner from the tap on and stays
+ * in its normal colours (it is working, not unavailable); the other one is
+ * disabled so a second tap can't start a second round trip.
  */
 export function SocialSignIn({
   onProvider,
 }: {
-  onProvider: (provider: "apple" | "google") => Promise<void>;
+  onProvider: (provider: Provider) => Promise<void>;
 }) {
   const t = useCopy(AUTH_COPY);
   const [error, setError] = React.useState<string | null>(null);
-  const go = (provider: "apple" | "google") => async () => {
+  const [pending, setPending] = React.useState<Provider | null>(null);
+  const stalledRef = React.useRef<number | null>(null);
+  // Taps faster than a render would all see `pending` as null.
+  const pendingRef = React.useRef<Provider | null>(null);
+  const settle = React.useCallback((next: Provider | null) => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
+
+  const clearStalled = React.useCallback(() => {
+    if (stalledRef.current !== null) window.clearTimeout(stalledRef.current);
+    stalledRef.current = null;
+  }, []);
+
+  React.useEffect(() => {
+    // Back from the provider's page: the browser may restore this page as it
+    // was left, spinner and all.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      clearStalled();
+      settle(null);
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      clearStalled();
+    };
+  }, [clearStalled, settle]);
+
+  const go = (provider: Provider) => async () => {
+    if (pendingRef.current) return;
     setError(null);
+    settle(provider);
+    clearStalled();
+    stalledRef.current = window.setTimeout(() => settle(null), STALLED_MS);
     try {
       await onProvider(provider);
     } catch (e) {
+      clearStalled();
+      settle(null);
       setError(e instanceof Error ? e.message : t.errors.provider(provider === "apple" ? "Apple" : "Google"));
     }
   };
+
+  const button = (provider: Provider, logo: React.ReactNode, label: string) => {
+    const busy = pending === provider;
+    return (
+      <Button
+        variant="outline"
+        type="button"
+        size="xl"
+        // Waiting on the other provider: dimmed in its own colours, not the grey "unavailable" fill.
+        className="shadow-none disabled:bg-card disabled:text-foreground disabled:opacity-40 disabled:hover:bg-card"
+        onClick={go(provider)}
+        disabled={pending !== null && !busy}
+        aria-busy={busy || undefined}
+      >
+        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : logo}
+        {label}
+      </Button>
+    );
+  };
+
   return (
     <div className="grid gap-2">
       {/* Apple's outlined style (allowed by its guidelines): the ink button above stays the one primary. */}
-      <Button variant="outline" type="button" size="xl" className="shadow-none" onClick={go("apple")}>
-        <AppleLogo />
-        {t.continueApple}
-      </Button>
-      <Button variant="outline" type="button" size="xl" className="shadow-none" onClick={go("google")}>
-        <GoogleLogo />
-        {t.continueGoogle}
-      </Button>
+      {button("apple", <AppleLogo />, t.continueApple)}
+      {button("google", <GoogleLogo />, t.continueGoogle)}
       <AuthError message={error} />
     </div>
   );

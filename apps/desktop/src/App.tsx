@@ -5,6 +5,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { RotateCw, TriangleAlert } from "lucide-react";
 import { Sentry } from "@/lib/sentry";
 import { initAnalytics, trackEvent } from "@/lib/analytics";
+import { isNewAccount } from "@scoutable/shared/lib/new-account";
 import { ThemeProvider } from "@/components/theme-provider";
 import { AuthProvider } from "@/lib/auth-context";
 import { MyTeamProvider } from "@/lib/my-team";
@@ -126,8 +127,13 @@ function DeepLinkHandler() {
       if (!access_token || !refresh_token) return;
 
       const supabase = createClient();
-      supabase.auth.setSession({ access_token, refresh_token }).then(({ error }) => {
+      supabase.auth.setSession({ access_token, refresh_token }).then(({ data, error }) => {
         if (error) return;
+        // An Apple or Google sign-in that made the account: no signup form fired `signed_up`.
+        // (Email links arrive with type=signup, after the form already did.)
+        if (type !== "signup" && type !== "recovery" && isNewAccount(data.user?.created_at)) {
+          trackEvent("signed_up", { surface: "desktop", provider: data.user?.app_metadata?.provider ?? "unknown" });
+        }
         if (type === "recovery") {
           navigate("/auth/reset-password");
         } else {
