@@ -7,11 +7,13 @@ import {
   groupReportList,
   mergeReportList,
   reportGameFacts,
+  reportListName,
   reportStatusLabel,
   type ReportDraftRow,
   type ReportListItem,
   type ReportRow,
 } from "../scouting-report-list";
+import { teamReportName } from "../team-report";
 
 const NOW = new Date("2026-11-10T12:00:00Z");
 
@@ -342,5 +344,23 @@ describe("gameCountdown", () => {
     expect(gameCountdown(new Date(2026, 10, 11, 9, 0).toISOString(), now)).toBe("Tomorrow");
     expect(gameCountdown(new Date(2026, 10, 14, 15, 0).toISOString(), now)).toBe("In 4 days");
     expect(gameCountdown(new Date(2026, 10, 9, 15, 0).toISOString(), now)).toBeNull();
+  });
+});
+
+describe("reportListName", () => {
+  const AIK = { competitionId: 1, teamId: 7, name: "AIK" };
+  const game = { id: "g", at: "2026-11-28T15:00:00Z", home: false };
+  const auto = teamReportName("AIK", game);
+
+  it("shows the team alone for a report still named the way it was made", () => {
+    expect(reportListName({ title: auto, team: AIK, game })).toBe("AIK");
+    expect(reportListName({ title: "AIK", team: AIK, game: null })).toBe("AIK");
+  });
+
+  it("shows any other name whole: a copy, a rename, a report whose game changed", () => {
+    expect(reportListName({ title: `${auto} copy`, team: AIK, game: null })).toBe(`${auto} copy`);
+    expect(reportListName({ title: "AIK · press break", team: AIK, game })).toBe("AIK · press break");
+    expect(reportListName({ title: auto, team: AIK, game: null })).toBe(auto);
+    expect(reportListName({ title: "Press defence", team: null, game: null })).toBe("Press defence");
   });
 });

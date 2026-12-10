@@ -181,4 +181,13 @@ test("a report on the same team starts from the last one, and any report can be 
   expect(dup.game).toBeNull();
   expect(dup.title).toBe(`${title} copy`);
   expect(dup.sections[0]?.number).toBe("77");
+
+  // In the list the copy reads by its whole name, the report for the game by its team, and the first one
+  // (its game gone) by its whole name: no two rows on one team read alike.
+  await openReports(page);
+  await expect(page.locator(`[data-report-row="${second}"] [data-report-title]`)).toHaveText(`${title} copy`, { timeout: 30_000 });
+  await expect(page.locator(`[data-report-row="${copy}"] [data-report-title]`)).not.toHaveText(`${title} copy`);
+  await expect(card).toHaveAttribute("data-report-state", "draft", { timeout: 30_000 });
+  await page.waitForTimeout(600); // the card's entrance, for the shot
+  await shot(page, "reports-list-with-copy");
 });

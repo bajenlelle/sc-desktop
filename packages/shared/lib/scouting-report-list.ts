@@ -8,6 +8,7 @@ import { foldForSearch } from "./league-teams";
 import { formatCardDate } from "./stats-card";
 import { cleanShirtNumber, type ReportGame, type ReportTeam } from "./report-draft";
 import type { GeniusFixture } from "./genius";
+import { teamReportName } from "./team-report";
 
 /** A published report as the list reads it (`scouting_reports`, owner only). */
 export interface ReportRow {
@@ -298,4 +299,17 @@ export function gameCountdown(at: string, now: Date): string | null {
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
   return `In ${days} days`;
+}
+
+/**
+ * The name a Reports row shows. A report still named the way it was made ("AIK", or "AIK · Sat 28 Nov"
+ * for its own game) shows the team alone, as the day has its own column; any other name (a rename, a
+ * copy's "… copy", a report whose game changed) shows whole, so two reports on one team never read alike.
+ */
+export function reportListName(item: Pick<ReportListItem, "title" | "team" | "game">): string {
+  const team = item.team?.name;
+  if (!team) return item.title;
+  const title = item.title.trim();
+  if (title === team.trim() || title === teamReportName(team, item.game)) return team;
+  return item.title;
 }

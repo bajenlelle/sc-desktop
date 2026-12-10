@@ -55,6 +55,7 @@ import {
   filterReportList,
   gamePlayed,
   groupReportList,
+  reportListName,
   type ReportGameFacts,
   type ReportListFilter,
   type ReportListGroupKey,
@@ -68,12 +69,6 @@ const foldedKey = (userId: string | undefined, orgId: string | null | undefined)
 const parseFolded = (raw: unknown): ReportListGroupKey[] =>
   Array.isArray(raw) ? raw.filter((k): k is ReportListGroupKey => k === "coming" || k === "played" || k === "none") : [];
 
-/** The name a row shows: the team for a report named after it ("AIK · Sat 28 Nov" → "AIK", the day has its column), else its title. */
-function rowName(item: ReportListItem): string {
-  const team = item.team?.name;
-  if (team && (item.title === team || item.title.startsWith(`${team} · `))) return team;
-  return item.title;
-}
 
 type RowAction = "open" | "rename" | "duplicate" | "copy" | "browser" | "stop" | "share_again" | "show_clips" | "delete";
 
@@ -194,7 +189,7 @@ export function ReportsPage() {
     if (next === undefined) return null;
     const soonest = items.filter((i) => i.game && !gamePlayed(i.game, now)).sort((a, b) => Date.parse(a.game!.at) - Date.parse(b.game!.at))[0];
     if (!soonest?.game) return null;
-    return { eyebrow: "Coming up", teamName: soonest.team?.name ?? rowName(soonest), game: soonest.game, item: soonest, last: undefined, competitionId: soonest.team?.competitionId, teamId: soonest.team?.teamId };
+    return { eyebrow: "Coming up", teamName: soonest.team?.name ?? reportListName(soonest), game: soonest.game, item: soonest, last: undefined, competitionId: soonest.team?.competitionId, teamId: soonest.team?.teamId };
   }, [filter, searching, state.kind, next, items, now]);
 
   if (!profileLoading && !canAccess) return null;
@@ -517,7 +512,7 @@ function ReportRow({
   onAction: (a: RowAction) => void;
 }) {
   const actions = rowActions(item);
-  const name = rowName(item);
+  const name = reportListName(item);
   // Rename… opens the name field once the menu has let go of the keyboard (a menu keeps focus inside it while
   // open), and the menu doesn't hand the keyboard back to its trigger.
   const toField = useRef(false);
