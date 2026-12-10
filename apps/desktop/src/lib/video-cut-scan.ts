@@ -194,6 +194,29 @@ async function lookUpCloud(path: string) {
   }
 }
 
+/** A recording's cuts if this run has found them already; null otherwise. Reads nothing. */
+export function knownCuts(path: string | null | undefined): number[] | null {
+  const state = path ? states.get(path) : undefined;
+  return state?.kind === "done" ? state.cuts : null;
+}
+
+/**
+ * A recording's length and its cuts as far as they are known, without searching it: the Games page's check
+ * (lib/use-library-check.ts). What this run, this computer or the shared scans (video_cut_scans) already
+ * have; cuts null when nobody has searched the recording yet. A cloud game's copy is read through its signed
+ * URL (a few frames). Throws when the recording can't be read.
+ */
+export async function lookUpVideo(path: string): Promise<{ durationS: number | null; cuts: number[] | null }> {
+  const { fingerprint: fp, probe } = await computeVideoFingerprint(isCloudVideo(path) ? await resolveVideoInput(path) : path);
+  const durationS = probe.durationMs > 0 ? probe.durationMs / 1000 : null;
+  const known = states.get(path);
+  if (known?.kind === "done") return { durationS, cuts: known.cuts };
+  const saved = readJson<Progress>(progressKey(fp.key));
+  if (saved && saved.doneTo >= saved.duration) return { durationS, cuts: saved.cuts };
+  const found = await findVideoCutScan(createClient(), fp);
+  return { durationS, cuts: found ? found.cuts : null };
+}
+
 /** Starts finding a recording's cuts, unless it is known or on its way. A file on this computer is searched; a cloud game's copy is looked up. */
 export function scanVideoCuts(path: string | null | undefined) {
   if (!path) return;

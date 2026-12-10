@@ -11,6 +11,7 @@ import { isSuggestionPending, offeredSeconds, TipoffSuggestionStrip } from "@/co
 import { FirstBasketPanel, FirstBasketSwitch, useFirstBasket } from "@/components/first-basket";
 import { firstScoreAfterS } from "@scoutable/shared/lib/sync-anchor";
 import { scanVideoCuts } from "@/lib/video-cut-scan";
+import { librarySummary } from "@scoutable/shared/lib/library-summary";
 import { ImportGuideBubble } from "@/components/import/import-guide";
 import { usePublishImportGuide } from "@/lib/import-guide-store";
 import { AutoHeight } from "@/components/ui/auto-height";
@@ -21,7 +22,7 @@ import { useTipoffSuggestion } from "@/lib/use-tipoff-suggestion";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import { importGame, findMatchBySourceGame, findImportedSourceGames } from "@/lib/matches-db";
+import { importGame, findMatchBySourceGame, findImportedSourceGames, saveLibrarySummary } from "@/lib/matches-db";
 import { importedMatch } from "@scoutable/shared/lib/genius-import";
 import { afterSyncChange } from "@/lib/sync-change";
 import { createClient } from "@/lib/supabase/client";
@@ -863,6 +864,11 @@ export function UploadZone({
       })
       // The recording's jumps are looked for in the background; nothing waits on it (lib/video-cut-scan.ts).
       if (videoPath) scanVideoCuts(videoPath);
+      // What the Games page shows before the game is opened (lib/library-summary.ts); the jumps once the search is in.
+      void saveLibrarySummary(
+        matchId,
+        librarySummary({ matchId, events: storedMatch.events, videoUrl: videoPath, sync: syncPoint, durationS: videoDuration, cuts: null }),
+      );
       if (syncPoint) {
         // The confirmed offset becomes this recording's shared hint; never blocks the import.
         tipoffSuggestion.recordResolved(syncPoint.syncVideoTime);

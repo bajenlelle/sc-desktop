@@ -42,6 +42,7 @@ import { togglePlayerMuted } from "@/lib/player-sound";
 import { getGameTimelineTipSeen, setGameTimelineTipSeen } from "@/lib/prefs";
 import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
 import { useVideoCuts } from "@/lib/video-cut-scan";
+import { useKeepLibrarySummary } from "@/lib/use-library-check";
 import { useClipLabels } from "@/lib/use-clip-labels";
 import { useFilterPresets } from "@/lib/use-filter-presets";
 import { useGameMarks } from "@/lib/use-game-marks";
@@ -315,7 +316,9 @@ export function GameWatchView({
     [playback, video, refollow],
   );
   // The recording's hard cuts, found in the background and shared by its fingerprint (lib/video-cut-scan.ts).
-  const { cuts } = useVideoCuts(footage && match.syncPoint && match.videoUrl ? match.videoUrl : null);
+  const { cuts, scanning: scanningCuts } = useVideoCuts(footage && match.syncPoint && match.videoUrl ? match.videoUrl : null);
+  // What the Games page shows about the game before it opens (lib/library-summary.ts), kept as the view sees it.
+  useKeepLibrarySummary({ match, marks, duration, footage, cuts, scanning: scanningCuts });
   const sync = useGameSync({ match, timeline, flow, video, duration, footage, seek: syncSeek, onSyncChange, cuts });
 
   // ---- The selection: plays picked to add together, as the editor's list picks clips (list-selection.ts) ----

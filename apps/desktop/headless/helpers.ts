@@ -248,7 +248,7 @@ export async function openFirstGame(page: Page, options: { shotLibraryAs?: strin
   const first = page.locator('a[href^="/matches/"]').first();
   await expect(first, "the test account has a game").toBeVisible();
   // The row's first text is the game's title (components/match-row.tsx).
-  const title = (await first.locator("span").first().innerText()).trim();
+  const title = (await first.locator("[data-game-title]").innerText()).trim();
   if (options.shotLibraryAs) await shot(page, options.shotLibraryAs);
   await first.click();
   await expect(page.getByRole("radiogroup", { name: "View" })).toBeVisible({ timeout: 30_000 });
@@ -555,7 +555,7 @@ export async function openLibraryGame(page: Page, index: number): Promise<{ id: 
   const row = page.locator('a[href^="/matches/"]').nth(index);
   await expect(row, `the test account has a game at Games row ${index}`).toBeVisible({ timeout: 30_000 });
   const id = (await row.getAttribute("href"))!.replace("/matches/", "");
-  const title = (await row.locator("span").first().innerText()).trim();
+  const title = (await row.locator("[data-game-title]").innerText()).trim();
   await row.click();
   await expect(page.getByRole("radiogroup", { name: "View" })).toBeVisible({ timeout: 30_000 });
   return { id, title };

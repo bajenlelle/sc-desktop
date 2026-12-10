@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { GroupedList, GroupHeader } from "@/components/ui/group";
 import { EmptyState } from "@/components/empty-state";
-import { MatchRow } from "@/components/match-row";
+import { GameColumnHeads, MatchRow } from "@/components/match-row";
+import { GamesFilterBar, type CountedValue } from "@/components/games-filter-bar";
 import { RelinkVideosDialog } from "@/components/relink-videos-dialog";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
@@ -16,6 +17,22 @@ import { probeMatches, type VideoFileStatus } from "@/lib/video-probe";
 import { useAuth } from "@/lib/auth-context";
 import { Sentry } from "@/lib/sentry";
 import type { StoredMatch } from "@/types/match";
+import {
+  byGameDate,
+  filterIsOn,
+  filterLibrary,
+  gameIssues,
+  groupByMonth,
+  needsAttention,
+  parseLibraryFilter,
+  videoKind,
+  EMPTY_FILTER,
+  type GameIssue,
+  type LibraryFilter,
+} from "@scoutable/shared/lib/library-summary";
+import { useSpaceTeam } from "@/lib/use-my-team-ids";
+import { PROFIXIO_IMPORT, useLeagues } from "@/lib/use-leagues";
+import { useLibraryCheck } from "@/lib/use-library-check";
 
 function filterBySearch(list: StoredMatch[], search: string): StoredMatch[] {
   if (!search.trim()) return list;
@@ -26,6 +43,49 @@ function filterBySearch(list: StoredMatch[], search: string): StoredMatch[] {
       m.homeTeam.name.toLowerCase().includes(q) ||
       m.awayTeam.name.toLowerCase().includes(q)
   );
+}
+
+/** "December 2026"; "No date" for games without one. */
+function monthLabel(key: string): string {
+  if (!key) return "No date";
+  return new Date(`${key}-01T12:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
+/** "2026-27" as the importer shows a season: "2026/27". */
+const seasonLabel = (id: string) => id.replace(/^(\d{4})-(\d{2})$/, "$1/$2");
+
+/** The Games page's filters, kept per person and space on this computer. */
+const filterKey = (userId: string | undefined, orgId: string | null | undefined) => `scoutable_games_filter:${userId ?? ""}:${orgId ?? ""}`;
+
+function useStoredFilter(key: string): [LibraryFilter, (next: LibraryFilter) => void] {
+  const read = () => {
+    try {
+      return parseLibraryFilter(JSON.parse(localStorage.getItem(key) ?? "null"));
+    } catch {
+      return EMPTY_FILTER;
+    }
+  };
+  const [state, setState] = useState<{ key: string; filter: LibraryFilter }>(() => ({ key, filter: read() }));
+  const filter = state.key === key ? state.filter : read();
+  const set = (next: LibraryFilter) => {
+    setState({ key, filter: next });
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // Without storage the filter holds for this visit.
+    }
+  };
+  return [filter, set];
+}
+
+/** The values a field of the library has, with their counts, most games first. */
+function counted(matches: readonly StoredMatch[], valueOf: (m: StoredMatch) => string | null, labelOf: (v: string) => string): CountedValue[] {
+  const counts = new Map<string, number>();
+  for (const m of matches) {
+    const v = valueOf(m);
+    if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+  }
+  return [...counts].map(([value, count]) => ({ value, label: labelOf(value), count })).sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 }
 
 export function MatchesPage() {
@@ -41,6 +101,11 @@ export function MatchesPage() {
   // Not remembered across visits: archived is the exception.
   const [showArchived, setShowArchived] = useState(false);
   const [videoStatus, setVideoStatus] = useState<Map<string, VideoFileStatus>>(new Map());
+  // Every local file has been looked for once: the background check waits for it, so a missing file isn't read.
+  const [probed, setProbed] = useState(false);
+  const teamName = useSpaceTeam()?.name ?? null;
+  const leagues = useLeagues({ withProfixio: PROFIXIO_IMPORT });
+  const [filter, setFilter] = useStoredFilter(filterKey(user?.id, activeOrgId));
 
   // Machine-switch detection: matches sync via the DB, but video files live
   // on the machine that imported them. Probe each local path (1-byte local
@@ -52,7 +117,10 @@ export function MatchesPage() {
     if (matches.length === 0) return;
     let cancelled = false;
     probeMatches(matches).then((map) => {
-      if (!cancelled) setVideoStatus(map);
+      if (!cancelled) {
+        setVideoStatus(map);
+        setProbed(true);
+      }
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the games' ids and videos are fully represented by probeKey
@@ -79,8 +147,36 @@ export function MatchesPage() {
     if (activeOrgId && !canAccess) navigate("/my-playlists", { replace: true });
   }, [activeOrgId, canAccess, profileLoading, navigate]);
 
-  const filteredActive = useMemo(() => filterBySearch(active, search), [active, search]);
-  const filteredArchived = useMemo(() => filterBySearch(archived, search), [archived, search]);
+  // Games whose summary is missing or out of date are worked out in the background (lib/use-library-check.ts).
+  useLibraryCheck(active, videoStatus, probed, (matchId, summary) =>
+    setMatches((ms) => ms.map((m) => (m.id === matchId ? { ...m, librarySummary: summary } : m))),
+  );
+
+  // What is wrong or left to do in each game, worst first.
+  const issues = useMemo(() => {
+    const map = new Map<string, GameIssue[]>();
+    for (const m of matches) map.set(m.id, gameIssues(m, videoStatus.get(m.id)));
+    return map;
+  }, [matches, videoStatus]);
+  const attentionOf = (m: StoredMatch) => needsAttention(issues.get(m.id) ?? []);
+  const attentionCount = active.filter(attentionOf).length;
+
+  const leagueName = (id: string) => leagues.find((l) => l.id === id)?.name ?? id.replace(/-/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const leagueValues = useMemo(() => counted(active, (m) => m.leagueId ?? null, leagueName), [active, leagues]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seasonValues = useMemo(() => counted(active, (m) => m.seasonId ?? null, seasonLabel).sort((a, b) => (a.value < b.value ? 1 : -1)), [active]);
+  const videoValues = useMemo(
+    () => counted(active, (m) => videoKind(m), (v) => (v === "cloud" ? "Cloud" : "On this computer")),
+    [active],
+  );
+  // The League column only where the list holds more than one league.
+  const showLeague = leagueValues.length > 1;
+
+  const narrow = (list: StoredMatch[]) =>
+    filterBySearch(byGameDate(filterLibrary(list, filter, { teamName, attention: attentionOf })), search);
+  const filteredActive = narrow(active);
+  const filteredArchived = narrow(archived);
+  const groups = groupByMonth(filteredActive);
+  const filtering = filterIsOn(filter);
 
   useEffect(() => {
     if (!canAccess) return;
@@ -127,13 +223,15 @@ export function MatchesPage() {
     }
   }
 
-  const searching = search.trim() !== "";
+  const searching = search.trim() !== "" || filtering;
   const archivedRowsShown = showArchived || searching;
   const renderRow = (match: StoredMatch) => (
     <MatchRow
       key={match.id}
       match={match}
-      videoStatus={videoStatus.get(match.id)}
+      issues={issues.get(match.id) ?? []}
+      teamName={teamName}
+      leagueName={showLeague ? (match.leagueId ? leagueName(match.leagueId) : null) : undefined}
       openInTab={openInTabs.has(match.id)}
       onArchive={(a) => void setArchived(match, a)}
       onDelete={() => setMatches((ms) => ms.filter((m) => m.id !== match.id))}
@@ -153,7 +251,13 @@ export function MatchesPage() {
     <Page>
       <Toolbar
         title="Games"
-        subtitle={!loading && matches.length > 0 ? `${active.length} games` : undefined}
+        subtitle={
+          !loading && matches.length > 0
+            ? filtering
+              ? `${filteredActive.length} of ${active.length} games`
+              : `${active.length} games`
+            : undefined
+        }
         search={
           !loading && matches.length > 0 ? (
             <SearchField
@@ -202,15 +306,47 @@ export function MatchesPage() {
             body="Import a game and every play becomes a clip, synced to the official play-by-play."
             action={importButton}
           />
-        ) : searching && filteredActive.length === 0 && filteredArchived.length === 0 ? (
-          <EmptyState
-            title="No games match your search"
-            body="Try a different title or team name."
-          />
         ) : (
-          <div className="space-y-8">
+          <div className="@container/games space-y-6">
+            <GamesFilterBar
+              filter={filter}
+              onChange={setFilter}
+              teamName={teamName}
+              leagues={leagueValues}
+              seasons={seasonValues}
+              videos={videoValues}
+              attentionCount={attentionCount}
+            />
+            {searching && filteredActive.length === 0 && filteredArchived.length === 0 ? (
+              <EmptyState
+                title={filtering ? "No games match these filters" : "No games match your search"}
+                body={filtering ? "Clear a filter to see more games." : "Try a different title or team name."}
+                action={
+                  filtering ? (
+                    <Button size="sm" variant="secondary" onClick={() => setFilter(EMPTY_FILTER)}>
+                      Clear filters
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+            <>
             {filteredActive.length > 0 ? (
-              <GroupedList>{filteredActive.map(renderRow)}</GroupedList>
+              <div className="space-y-6">
+                <GameColumnHeads showLeague={showLeague} />
+                {groups.map((g, i) => (
+                  <section key={g.key || "none"} aria-label={monthLabel(g.key)} className={i === 0 ? "-mt-4" : undefined}>
+                    <GroupHeader
+                      title={
+                        <>
+                          {monthLabel(g.key)} <span className="ml-1.5 font-normal text-muted-foreground nums">{g.games.length}</span>
+                        </>
+                      }
+                    />
+                    <GroupedList>{g.games.map(renderRow)}</GroupedList>
+                  </section>
+                ))}
+              </div>
             ) : (
               !searching && (
                 <EmptyState
@@ -244,6 +380,8 @@ export function MatchesPage() {
                 />
                 {archivedRowsShown && <GroupedList>{filteredArchived.map(renderRow)}</GroupedList>}
               </section>
+            )}
+            </>
             )}
           </div>
         )}

@@ -88,11 +88,13 @@ async function lastGame(page: Page): Promise<Game> {
   await expect(rows.first(), "the test account has games").toBeVisible();
   const row = rows.last();
   const id = (await row.getAttribute("href"))!.replace("/matches/", "");
-  const title = (await row.locator("span").first().innerText()).trim();
-  // "Home – Away · date · N clips" (components/match-row.tsx).
-  const line = (await row.locator("div.truncate.text-subheadline").innerText()).trim();
-  const [teams, date, clips] = line.split(" · ");
-  return { id, title, homeTeam: teams.split(" – ")[0].trim(), date: date.trim(), clips: Number(clips.split(" ")[0]) };
+  const title = (await row.locator("[data-game-title]").innerText()).trim();
+  // The row's own data (components/match-row.tsx); the date as the Game picker prints it (formatDate).
+  const iso = (await row.getAttribute("data-game-date")) ?? "";
+  const date = new Date(iso).toLocaleDateString("en-SE", { day: "numeric", month: "short", year: "numeric" });
+  const homeTeam = (await row.getAttribute("data-home-team")) ?? "";
+  const clips = Number((await row.locator("[data-clips]").innerText()).trim());
+  return { id, title, homeTeam, date, clips };
 }
 
 /** Archives or brings back the game with its row's hover button, and waits for the server to agree. */
