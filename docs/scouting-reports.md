@@ -468,6 +468,30 @@ playlist's Report view.
   reports; `opponent`: league, typed; `players`, `keys`, `game`), and
   `playlist_created` with `surface: "report"`.
 
+## Duplicating a report (`duplicateReport` in `apps/desktop/src/lib/team-report.ts`)
+
+Added 2026-12-10: a coach meets the same team again (a series, the playoffs) and wants last time's
+report with some updates, not a blank one.
+
+- **Where**: Duplicate in the Reports row menu (⋯ and right-click), Duplicate report in the report
+  page's ⋯, and on the Reports page's next-game card: with no report for that game yet but one on the
+  same team (another game, or none), the card says "No report yet · last time: Sat 6 Dec · 3 players"
+  and its action is **Start from last report**, with **Start fresh** beside it
+  (`data-report-state="none_with_last"`).
+- **What the copy is**: a new report that owns its clips (`kind = 'report'`, also for a legacy source),
+  with a copy of every clip (trim, note, drawings; not the hosted files) and of the draft
+  (`duplicateReportDraft`: sections, notes, the coach's numbers, keys and own sections, hidden state,
+  placements and order, team). Clip keys are `matchId:eventId`, so every clip lands where it was. Not
+  the sharing: the copy is a draft.
+- **Game and name**: a report on a league team prepares for the next game against the space's team,
+  unless that is the source's own game (`duplicateGame`), and is named for it ("AIK · Sat 20 Dec");
+  anything else is "<name> copy" (`duplicateReportName`).
+- **Season cards** are made again from today's line of the same competition (`refreshSeasonCards`,
+  keeping the card's columns, heading, details and note); a game card stays as it was. How they play and
+  Their games are drawn live anyway.
+- The team's Plays collect into the copy from then on. Analytics: `scouting_report_duplicated`
+  (`from`: list, report, next_game; clips, players, game). Headless: `R-reports-page.spec.ts`.
+
 ## Player photos (`packages/shared/lib/player-photos.ts`, `supabase/migrations/20261119100000_genius_players.sql`)
 
 A player's section shows their roster photo, then the shirt number as a large condensed figure before the name (players know an opponent on court by number); without a photo the number leads alone. Since 2026-12-10 on the desktop, the web page and the phones; the badge on the photo is gone. The number is the coach's for this report where they set one (see "The draft", shirt numbers). The player picker shows a small photo on each row.
@@ -524,7 +548,7 @@ document; Linear keeps one line per item in shared columns).
 - All / Shared / Drafts sit on the page above the card (Shared includes ended
   ones), the search in the toolbar matches title and playlist name.
 - A row opens the report page (`/reports/:playlistId`, Back to Reports). Its menu (⋯ on hover and
-  right-click) renames it, copies the link, opens it in the browser (`#app`, not
+  right-click) renames it, duplicates it (see "Duplicating a report"), copies the link, opens it in the browser (`#app`, not
   counted), shows the clips, or stops sharing (confirmed). An expired or
   stopped report offers Share again, which opens the report page with `share: true`, so the
   share sheet opens once the report is read (`autoOpenShare`): an expired one keeps its

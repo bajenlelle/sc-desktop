@@ -133,6 +133,7 @@ export type AnalyticsEvent =
   | "scouting_report_clip_moved" // to (player | team | out | in: put back), clips, via (drag | keys | menu | add_clips: the Add clips sheet), reorder (stayed in its section)
   | "scouting_report_clip_deleted" // clips, via (tile | panel | keys: ⌘⌫ in the Sections panel), undone (the toast's Undo)
   | "scouting_report_add_clips_opened" // from (toolbar | player | team | section), docked (the plays beside the report, else the sheet): the report's own Add clips
+  | "scouting_report_duplicated" // from (list, report, next_game), clips, players, game: a copy of a report for meeting the team again
   | "scouting_report_saved_as_playlist" // clips: the report page's Save as playlist (a copy, in reading order)
   | "scouting_report_deleted" // own_clips (the report owned its clips: they went with it), was_live
   | "scouting_report_clips_added" // clips, to (sorted | player | team | section): added from the report's Add clips sheet

@@ -47,6 +47,8 @@ export type NextGameCardProps = {
   theirCrest: string | null;
   /** The report for this game; absent: none yet. */
   item?: ReportListItem;
+  /** With none yet: the coach's latest report on this team (another game), to start from. */
+  last?: ReportListItem;
   /** How many a report sent to phones reaches and how many opened it. */
   reach?: { reached: number; opened: number };
   photos: ReadonlyMap<string, string>;
@@ -55,6 +57,8 @@ export type NextGameCardProps = {
   onOpen: () => void;
   onStart: () => void;
   onShareAgain: () => void;
+  /** Start from last report: a copy of `last` for this game. */
+  onStartFromLast: () => void;
 };
 
 /**
@@ -75,7 +79,22 @@ export function NextGameCard(props: NextGameCardProps) {
   let state: React.ReactNode;
   let action: string;
   let run: () => void;
-  if (!item) {
+  // The quiet second way, beside the action: only when a new report can start from the last one.
+  let other: { label: string; run: () => void } | null = null;
+  if (!item && props.last) {
+    const last = props.last;
+    const when = last.game ? reportGameDay(last.game.at) : relativeTime(last.changedAt, now.getTime());
+    state = (
+      <span className="text-muted-foreground nums">
+        <span className="font-medium text-foreground">No report yet</span>
+        {` · last time: ${when}`}
+        {last.players > 0 ? ` · ${last.players === 1 ? "1 player" : `${last.players} players`}` : ""}
+      </span>
+    );
+    action = "Start from last report";
+    run = props.onStartFromLast;
+    other = { label: "Start fresh", run: props.onStart };
+  } else if (!item) {
     state = <span className="text-muted-foreground">No report yet</span>;
     action = "Start report";
     run = props.onStart;
@@ -122,14 +141,18 @@ export function NextGameCard(props: NextGameCardProps) {
 
   return (
     <motion.div initial={reduced ? { opacity: 0 } : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={reduced ? { duration: 0.15 } : springs.standard}>
-      <button
-        type="button"
+      {/* The whole card acts (its action); the real buttons inside carry the keyboard. */}
+      <div
         data-next-game={game.id}
-        data-report-state={item ? item.status : "none"}
-        disabled={props.busy}
-        onClick={run}
-        aria-label={`${action}: ${props.teamName}, ${reportGameDay(game.at)}`}
-        className="group grid w-full grid-cols-[11rem_minmax(0,1fr)] items-center gap-6 rounded-2xl p-3 text-left ring-1 ring-separator outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 active:scale-[0.995] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-70 @max-[36rem]/reports:grid-cols-1"
+        data-report-state={item ? item.status : props.last ? "none_with_last" : "none"}
+        onClick={(e) => {
+          if (props.busy || (e.target as HTMLElement).closest("button")) return;
+          run();
+        }}
+        className={cn(
+          "group grid w-full grid-cols-[11rem_minmax(0,1fr)] items-center gap-6 rounded-2xl p-3 text-left ring-1 ring-separator transition-[background-color,transform] duration-100 hover:bg-fill-1 has-[[data-primary]:active]:scale-[0.995] has-[[data-primary]:active]:bg-fill-2 has-[[data-primary]:focus-visible]:ring-2 has-[[data-primary]:focus-visible]:ring-selection @max-[36rem]/reports:grid-cols-1",
+          props.busy && "opacity-70",
+        )}
       >
         <span aria-hidden className="flex aspect-[4/3] items-center justify-center gap-3 rounded-[14px] bg-fill-1 ring-1 ring-separator @max-[36rem]/reports:aspect-[3/1]">
           <Crest url={props.ownCrest} size={44} />
@@ -140,16 +163,32 @@ export function NextGameCard(props: NextGameCardProps) {
         <span className="flex min-w-0 flex-col gap-3 pr-2">
           <span className="text-subheadline font-medium text-muted-foreground nums">{eyebrow}</span>
           <span className="truncate text-[1.375rem] leading-tight font-semibold tracking-[-0.016em] text-foreground">{props.teamName}</span>
-          {item && item.faces.length > 0 && <ReportFaces faces={item.faces} total={item.players} photos={props.photos} size={36} spread />}
+          {(item ?? props.last) && (item ?? props.last)!.faces.length > 0 && (
+            <ReportFaces faces={(item ?? props.last)!.faces} total={(item ?? props.last)!.players} photos={props.photos} size={36} spread />
+          )}
           <span className="flex items-end justify-between gap-3 text-callout">
             <span className="min-w-0">{state}</span>
-            <span className={cn(buttonVariants({ size: "sm" }), "shrink-0")}>
-              {props.busy && <Loader2 className="animate-spin" />}
-              {action}
+            <span className="flex shrink-0 items-center gap-2">
+              {other && (
+                <button type="button" disabled={props.busy} onClick={other.run} className={buttonVariants({ size: "sm", variant: "ghost" })}>
+                  {other.label}
+                </button>
+              )}
+              <button
+                type="button"
+                data-primary
+                disabled={props.busy}
+                onClick={run}
+                aria-label={`${action}: ${props.teamName}, ${reportGameDay(game.at)}`}
+                className={cn(buttonVariants({ size: "sm" }), "shrink-0 outline-none")}
+              >
+                {props.busy && <Loader2 className="animate-spin" />}
+                {action}
+              </button>
             </span>
           </span>
         </span>
-      </button>
+      </div>
     </motion.div>
   );
 }

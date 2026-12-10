@@ -18,14 +18,27 @@ import { makeSeasonCard, seasonOfCompetition } from "@scoutable/shared/lib/stats
 import { teamSeasons } from "@scoutable/shared/lib/team-games";
 import { teamKeys } from "@scoutable/shared/lib/team-keys";
 import { teamPlayers, whoDoesWhat } from "@scoutable/shared/lib/team-players";
-import { buildTeamReportDraft, gameShirtNumbers, latestPlayedGame, pickReportPlayers, reportPlayerOf, teamReportKeys, teamReportName, withGameNumbers } from "@scoutable/shared/lib/team-report";
+import {
+  buildTeamReportDraft,
+  duplicateGame,
+  duplicateReportDraft,
+  duplicateReportName,
+  gameShirtNumbers,
+  latestPlayedGame,
+  pickReportPlayers,
+  refreshSeasonCards,
+  reportPlayerOf,
+  teamReportKeys,
+  teamReportName,
+  withGameNumbers,
+} from "@scoutable/shared/lib/team-report";
 import { getGeniusMatch } from "@scoutable/shared/lib/genius-client";
 import { meeting, nextGame, teamGameRows, teamGroupLabel, teamNames } from "@scoutable/shared/lib/team-schedule";
 import type { League } from "@scoutable/shared/types/league";
 import { trackEvent } from "@/lib/analytics";
 import { loadFixtures, loadSeason } from "@/lib/league-data";
 import { announcePlaylistsChanged } from "@/lib/playlist-events";
-import { appendClips, createPlaylist, deletePlaylist, updatePlaylist } from "@/lib/playlists-db";
+import { appendClips, createPlaylist, deletePlaylist, getPlaylist, updatePlaylist } from "@/lib/playlists-db";
 import { isClipItem, type Playlist, type PlaylistClipItem } from "@/types/match";
 import { setCollectTarget } from "@/lib/prefs";
 import { deleteReportDraft, getReportDraft, saveReportDraft } from "@/lib/report-drafts-db";
@@ -262,6 +275,54 @@ export async function createReportFromPlaylist(source: Pick<Playlist, "name" | "
   trackEvent("scouting_report_started", { from: "playlist", opponent: "none", players: 0, keys: 0, game: false });
   announcePlaylistsChanged();
   return report.id;
+}
+
+export type ReportDuplicateFrom = "list" | "report" | "next_game";
+
+/**
+ * Duplicate (Reports' row menu, the report page's ⋯, the next game's Start from last report): a new
+ * report that owns a copy of the source's clips (trim, notes, drawings; not the hosted files) and a copy
+ * of its draft (duplicateReportDraft), for the next game against the space's team when the source is on
+ * a league team and that game isn't its own, its players' season cards made again from today's line.
+ * Not its sharing: the copy is a draft. Reads the source first (both reads throw, so a copy is never
+ * made from half a report); a failed write takes the new report back. Resolves with its id.
+ */
+export async function duplicateReport(
+  sourceId: string,
+  ctx: { orgId: string | null; spaceTeamId: string | null; leagues: League[]; from: ReportDuplicateFrom },
+): Promise<string> {
+  const [source, stored] = await Promise.all([getPlaylist(sourceId), getReportDraft(sourceId)]);
+  if (!source) throw new Error("report_not_found");
+  const draft = stored?.draft ?? emptyDraft();
+  const team = draft.team ?? null;
+  const next = team ? await nextGameAgainstUs(team.competitionId, team.teamId, ctx.spaceTeamId, ctx.leagues).catch(() => null) : null;
+  const game = duplicateGame(draft.game ?? null, next);
+  const name = duplicateReportName({ title: draft.title ?? source.name, team }, game);
+
+  let copy = duplicateReportDraft(draft, { game, title: name });
+  const season = team ? seasonOfCompetition(team.competitionId, ctx.leagues) : null;
+  if (season) {
+    const lines = await loadSeasonPlayers(season.competitionId).catch(() => null);
+    if (lines) copy = refreshSeasonCards(copy, lines, season);
+  }
+
+  const clips = source.items.filter(isClipItem).map((c): PlaylistClipItem => {
+    const { r2Url: _shipped, groupId: _group, ...rest } = c;
+    return rest;
+  });
+  const playlist = await createPlaylist(name, undefined, ctx.orgId ?? undefined, { kind: "report" });
+  try {
+    if (clips.length > 0) await appendClips({ id: playlist.id, items: [] }, clips);
+    await saveReportDraft(playlist.id, copy);
+  } catch (e) {
+    await deletePlaylist(playlist.id).catch(() => {});
+    throw e;
+  }
+  trackEvent("playlist_created", { playlist_id: playlist.id, in_folder: false, surface: "report" });
+  trackEvent("scouting_report_duplicated", { from: ctx.from, clips: clips.length, players: copy.sections.length, game: !!game });
+  if (team) setCollectTarget(teamCollectKey(team.competitionId, team.teamId), playlist.id);
+  announcePlaylistsChanged();
+  return playlist.id;
 }
 
 /**

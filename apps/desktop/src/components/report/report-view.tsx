@@ -23,6 +23,7 @@ import type { BackFallback } from "@/lib/nav-history";
 import { ScoutingReportDialog, type ScoutingReportRun } from "@/components/editor/scouting-report-dialog";
 import { PlaylistViewSwitch } from "@/components/editor/playlist-view-switch";
 import { trackEvent } from "@/lib/analytics";
+import { useReportStarter } from "@/lib/use-team-report";
 import { useKeyScope, useHotkeys } from "@/lib/key-scope";
 import { useReducedMotionSafe } from "@/lib/motion";
 import { IS_MACOS } from "@/lib/platform";
@@ -202,6 +203,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const { draft, isNew, status, apply, applyWithUndo, stepHistory, removeSectionWithUndo, reload } = useReportDraft({ playlistId: playlist.id, items });
+  const starter = useReportStarter();
 
   // The playlist's games and the clips whose game has stats, for the roster and the numbers.
   const clipGames = useMemo(() => {
@@ -1096,6 +1098,9 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onSelect={() => void starter.duplicate(playlist.id, "report")} disabled={!draft || starter.busy}>
+                  Duplicate report
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={saveAsPlaylist} disabled={!draft}>
                   Save as playlist
                 </DropdownMenuItem>
