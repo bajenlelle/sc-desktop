@@ -4,8 +4,9 @@
  * libraries, synced, as if they had imported it with the video on disk.
  *
  *   npm run cloud-games -- [--max 4] [--games slug,slug] [--only-user <uuid>] [--tipoff <s>] [--dry-run]
+ *   npm run cloud-games -- --share --only-user <uuid> [--games slug,slug]   (a coach added later)
  *
- * Flags fall back to the env vars MAX_GAMES, GAMES, ONLY_USER, TIPOFF, DRY_RUN.
+ * Flags fall back to the env vars MAX_GAMES, GAMES, ONLY_USER, TIPOFF, DRY_RUN, SHARE.
  * `--tipoff` is the tip-off in the replay, in seconds, for the one game named
  * in `--games` when the detection can't read that broadcast. Required
  * env: SUPABASE_URL, SUPABASE_ANON_KEY, TIPOFF_BOT_EMAIL, TIPOFF_BOT_PASSWORD,
@@ -32,9 +33,11 @@ import {
   cloudGameKey,
   matchBaskettvToGenius,
   parseCloudGamesConfig,
+  planCloudShare,
   planTrim,
   selectCloudGames,
   cloudVideoUrl,
+  type CloudReadyCopy,
   type CloudBaskettvGame,
   type CloudGameRun,
   type CloudGamesConfig,
@@ -81,6 +84,8 @@ const dryRun = has("dry-run") || env("DRY_RUN") === "true";
 const tipoffOverride = flag("tipoff") ?? env("TIPOFF");
 /** Search the named games' copies again and record their cuts (after a change to how cuts are judged), nothing else. */
 const recheckCuts = has("recheck-cuts") || env("RECHECK_CUTS") === "true";
+/** Write the copies already in the cloud for one newly added coach (--only-user), nothing downloaded or uploaded. */
+const share = has("share") || env("SHARE") === "true";
 const workDir = env("WORK_DIR") ?? join(process.cwd(), ".cloud-games-work");
 
 function required(name: string): string {
@@ -404,6 +409,101 @@ async function backfillCuts(supabase: SupabaseClient, secret: string): Promise<v
   }
 }
 
+type GeniusGameData = Awaited<ReturnType<typeof loadGeniusGame>>;
+
+/** The match as a desktop import builds it, its video the cloud copy and its sync the copy's tip-off (null = unsynced). */
+function cloudMatch(config: CloudGamesConfig, geniusMatchId: number, data: GeniusGameData, key: string, syncSeconds: number | null) {
+  return importedMatch({
+    id: "placeholder",
+    sourceGameId: String(geniusMatchId),
+    title: `${data.homeName} vs ${data.awayName}`,
+    date: data.date,
+    homeTeam: { name: data.homeName, color: "" },
+    awayTeam: { name: data.awayName, color: "" },
+    homeRoster: data.homeRoster,
+    awayRoster: data.awayRoster,
+    videoUrl: cloudVideoUrl(key),
+    events: data.events,
+    leagueId: config.leagueId,
+    seasonId: config.seasonId,
+    stageId: config.stageId,
+    syncSeconds,
+    tipoffRealWorldTime: data.tipoffRealWorldTime,
+    periodMarks: data.periodMarks,
+    // A broadcast runs straight through the breaks.
+    breaksCut: false,
+    breaksCutChoice: false,
+    periodSyncs: {},
+    existing: null,
+  });
+}
+
+/** What the `cloud-games` function's ingest takes: the match's columns and plays, plus what the Games page shows before the game is opened (lib/library-summary.ts). */
+function ingestBody(
+  slug: string,
+  key: string,
+  geniusMatchId: number,
+  match: ReturnType<typeof cloudMatch>,
+  durationS: number | null,
+  cuts: number[] | null,
+  onlyUserId: string | undefined,
+): Record<string, unknown> {
+  const { id: _id, user_id: _uid, video_url: _video, ...matchColumns } = matchRowData(match, "placeholder");
+  const events = eventRowData(match).map(({ match_id: _m, ...e }) => e);
+  const summary =
+    durationS != null
+      ? librarySummary({ matchId: "placeholder", events: match.events, videoUrl: match.videoUrl, sync: match.syncPoint, durationS, cuts })
+      : undefined;
+  return { baskettvSlug: slug, key, geniusMatchId, match: matchColumns, events, librarySummary: summary, finalScore: finalScore(match.events), onlyUserId };
+}
+
+/**
+ * A share run (--share with --only-user): the copies already in the cloud written into one newly added coach's
+ * library, as the job wrote them for the others. Nothing is downloaded or uploaded, so the shared copy and the other
+ * coaches' games stay as they are. --games narrows it to those games.
+ */
+async function shareCopies(supabase: SupabaseClient, secret: string, config: CloudGamesConfig, userId: string, slugs: string[]): Promise<number> {
+  const { data, error } = await supabase.rpc("list_ready_cloud_copies", { p_slugs: slugs.length ? slugs : null });
+  if (error) {
+    console.error(`list_ready_cloud_copies failed: ${error.message}`);
+    return 1;
+  }
+  const { shares, missing } = planCloudShare((data ?? []) as CloudReadyCopy[], slugs);
+  for (const s of missing) console.log(`[${s}] no ready copy, skipped`);
+  console.log(`share: ${shares.length} cop${shares.length === 1 ? "y" : "ies"} for coach ${userId.slice(0, 8)}${dryRun ? " DRY RUN" : ""}`);
+  if (shares.length === 0) return missing.length ? 1 : 0;
+  const fx = await getGeniusFixtures(supabase, config.competitionId);
+  if (!fx.ok) {
+    console.error(`genius fixtures failed: ${fx.error}`);
+    return 1;
+  }
+  const byId = new Map(fx.data.fixtures.map((f) => [f.matchId, f]));
+  let failed = 0;
+  for (const s of shares) {
+    const log = (msg: string) => console.log(`[${s.slug}] ${msg}`);
+    try {
+      const fixture = byId.get(s.geniusMatchId);
+      if (!fixture) throw new Error("no_genius_fixture");
+      const game = await loadGeniusGame(supabase, config.competitionId, fixtureToScheduleGame(fixture));
+      if (game.pbpStatus !== "ok" || game.events.length === 0) throw new Error("no_plays");
+      const match = cloudMatch(config, s.geniusMatchId, game, s.key, s.syncSeconds);
+      if (dryRun) {
+        log(`dry run: would write ${match.events.length} plays, ${s.syncSeconds != null ? "synced" : "not synced"}`);
+        continue;
+      }
+      const rows = await ingest(supabase, secret, ingestBody(s.slug, s.key, s.geniusMatchId, match, s.durationS, s.cuts, userId));
+      if (rows.length === 0) throw new Error("not_a_recipient");
+      for (const r of rows) log(`coach ${String(r.userId).slice(0, 8)}: ${r.error ?? r.skipped ?? (r.created ? "added" : r.keptSync ? "updated, their sync kept" : "updated")}`);
+      if (rows.some((r) => r.error || r.skipped)) failed++;
+    } catch (e) {
+      failed++;
+      log(`not shared (${safeError(e)})`);
+    }
+  }
+  console.log(`share: ${shares.length - failed} written, ${failed} failed`);
+  return failed || missing.length ? 1 : 0;
+}
+
 async function main(): Promise<number> {
   const supabaseUrl = required("SUPABASE_URL");
   const anonKey = required("SUPABASE_ANON_KEY");
@@ -448,6 +548,14 @@ async function main(): Promise<number> {
     console.log("switched off (app_config cloud_games_pilot.enabled)");
     summary([], dryRun, config.channel);
     return 0;
+  }
+
+  if (share) {
+    if (!onlyUser) {
+      console.error("--share writes the copies for one coach: give --only-user");
+      return 1;
+    }
+    return shareCopies(supabase, cloudSecret, config, onlyUser, only);
   }
 
   if (recheckCuts) {
@@ -569,8 +677,7 @@ async function main(): Promise<number> {
       log(`copy from ${trim.trimStartS} s: ${(out.bytes / 1e9).toFixed(2)} GB, ${copy.durationS.toFixed(0)} s`);
 
       // The match as a desktop import builds it.
-      const sched = fixtureToScheduleGame(fixture);
-      const data = await loadGeniusGame(supabase, config.competitionId, sched);
+      const data = await loadGeniusGame(supabase, config.competitionId, fixtureToScheduleGame(fixture));
       if (data.pbpStatus !== "ok" || data.events.length === 0) {
         out.status = "waiting";
         out.error = "no_plays_yet";
@@ -578,35 +685,12 @@ async function main(): Promise<number> {
       }
       const key = cloudGameKey(projectRef, config.channel, game.slug);
       out.key = key;
-      const match = importedMatch({
-        id: "placeholder",
-        sourceGameId: String(fixture.matchId),
-        title: `${data.homeName} vs ${data.awayName}`,
-        date: data.date,
-        homeTeam: { name: data.homeName, color: "" },
-        awayTeam: { name: data.awayName, color: "" },
-        homeRoster: data.homeRoster,
-        awayRoster: data.awayRoster,
-        videoUrl: cloudVideoUrl(key),
-        events: data.events,
-        leagueId: config.leagueId,
-        seasonId: config.seasonId,
-        stageId: config.stageId,
-        syncSeconds: trim.syncVideoTime,
-        tipoffRealWorldTime: data.tipoffRealWorldTime,
-        periodMarks: data.periodMarks,
-        // A broadcast runs straight through the breaks.
-        breaksCut: false,
-        breaksCutChoice: false,
-        periodSyncs: {},
-        existing: null,
-      });
-      const { id: _id, user_id: _uid, video_url: _video, ...matchColumns } = matchRowData(match, "placeholder");
-      const events = eventRowData(match).map(({ match_id: _m, ...e }) => e);
+      const match = cloudMatch(config, fixture.matchId, data, key, trim.syncVideoTime);
+      const eventCount = match.events.length;
 
       if (dryRun) {
         out.status = "ready";
-        log(`dry run: would upload ${key} and write ${events.length} plays for ${onlyUser ? 1 : config.recipients.length} coach(es)`);
+        log(`dry run: would upload ${key} and write ${eventCount} plays for ${onlyUser ? 1 : config.recipients.length} coach(es)`);
       } else {
         await upload(supabase, cloudSecret, output, key, log);
         // The copy's jumps, shared before the game goes in (a failure leaves them unknown: the desktop looks later).
@@ -620,25 +704,7 @@ async function main(): Promise<number> {
         } catch (e) {
           log(`cut search not shared (${safeError(e)})`);
         }
-        // What the Games page shows before the game is opened (lib/library-summary.ts).
-        const summary = librarySummary({
-          matchId: "placeholder",
-          events: match.events,
-          videoUrl: match.videoUrl,
-          sync: match.syncPoint,
-          durationS: copy.durationS,
-          cuts,
-        });
-        const rows = await ingest(supabase, cloudSecret, {
-          baskettvSlug: game.slug,
-          key,
-          geniusMatchId: fixture.matchId,
-          match: matchColumns,
-          events,
-          librarySummary: summary,
-          finalScore: finalScore(match.events),
-          onlyUserId: onlyUser,
-        });
+        const rows = await ingest(supabase, cloudSecret, ingestBody(game.slug, key, fixture.matchId, match, copy.durationS, cuts, onlyUser));
         for (const r of rows) log(`coach ${String(r.userId).slice(0, 8)}: ${r.error ?? r.skipped ?? (r.created ? "added" : r.keptSync ? "updated, their sync kept" : "updated")}`);
         out.rows = rows.filter((r) => !r.error && !r.skipped).length;
         if (rows.some((r) => r.error)) throw new Error(`ingest: ${rows.filter((r) => r.error).map((r) => r.error).join(", ")}`);

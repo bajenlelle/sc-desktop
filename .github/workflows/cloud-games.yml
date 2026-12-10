@@ -33,6 +33,10 @@ on:
         description: "Download, detect and copy, but upload and write nothing"
         type: boolean
         default: false
+      share:
+        description: "Write the copies already in the cloud for the coach in only_user (one added later): nothing downloaded or uploaded"
+        type: boolean
+        default: false
       recheck_cuts:
         description: "Only search the copies of the games in `games` again for their cuts and record them"
         type: boolean
@@ -81,4 +85,5 @@ jobs:
           TIPOFF: ${{ inputs.tipoff }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
           RECHECK_CUTS: ${{ inputs.recheck_cuts == true && 'true' || 'false' }}
+          SHARE: ${{ inputs.share == true && 'true' || 'false' }}
         run: npm run cloud-games

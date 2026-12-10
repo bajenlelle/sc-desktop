@@ -67,8 +67,15 @@ federation can feel what a Solidsport partnership would be like.
 ```
 
 A recipient must be a coach or admin of the space; anyone else is skipped.
-Adding a coach later: add them, then rerun the games (`games` input) for
-them alone (`only_user`).
+Adding a coach later: add them to `recipients`, then run the workflow with
+`share` and their user id in `only_user` (`npm run cloud-games -- --share
+--only-user <uuid>`). A share run writes every copy already in the cloud
+(`list_ready_cloud_copies`; `games` narrows it) into their library, built as the
+job built it for the others, with the copy's tip-off as its sync, or unsynced
+where the job found none. It downloads and uploads nothing, so the shared copy
+and the other coaches' games stay as they are. Don't rerun the games with
+`games` + `only_user` for this: that copies each replay again and replaces the
+shared object.
 
 ## Running it
 
@@ -76,7 +83,8 @@ them alone (`only_user`).
   (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TIPOFF_BOT_*`, `BASKETTV_*`); the
   function's `CLOUD_GAMES_SECRET` (same value) and `R2_VIDEOS_*`.
 - By hand: Actions → cloud-games → Run workflow (`max_games`, `games`,
-  `only_user`, `tipoff`, `dry_run`, `recheck_cuts`: search the copies of the
+  `only_user`, `tipoff`, `dry_run`, `share`: a coach added later, see above,
+  `recheck_cuts`: search the copies of the
   games in `games` again for their cuts and record them, nothing else). A game whose tip-off isn't found (a
   broadcast that starts after it) still goes into the libraries, the whole
   replay and not synced: its row says Not synced and it opens on Details, where

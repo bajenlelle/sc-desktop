@@ -9,8 +9,10 @@ import {
   matchBaskettvToGenius,
   normalizeTeamName,
   parseCloudGamesConfig,
+  planCloudShare,
   planTrim,
   selectCloudGames,
+  type CloudReadyCopy,
   type CloudBaskettvGame,
   type CloudFixture,
 } from "../cloud-games";
@@ -225,5 +227,45 @@ describe("matchRowData / eventRowData", () => {
 
   it("writes one row per play", () => {
     expect(eventRowData(match)).toEqual([expect.objectContaining({ match_id: "m1", event_id: 3, sub_type: null, qualifiers: null })]);
+  });
+});
+
+describe("planCloudShare", () => {
+  const copy = (slug: string, at: string, over: Partial<CloudReadyCopy> = {}): CloudReadyCopy => ({
+    baskettv_slug: slug,
+    r2_key: `ref/cloud-games/basketettan-herr/${slug}.mp4`,
+    genius_match_id: 2903951,
+    game_start_at: at,
+    duration_s: 6600,
+    tipoff_video_s: 180,
+    cuts: [551.8],
+    ...over,
+  });
+
+  it("takes every ready copy, oldest first, with the job's sync", () => {
+    const { shares, missing } = planCloudShare([copy("b", "2026-12-05T17:00:00Z"), copy("a", "2026-11-21T17:00:00Z")]);
+    expect(shares.map((s) => s.slug)).toEqual(["a", "b"]);
+    expect(shares[0]).toEqual({ slug: "a", key: "ref/cloud-games/basketettan-herr/a.mp4", geniusMatchId: 2903951, syncSeconds: 180, durationS: 6600, cuts: [551.8] });
+    expect(missing).toEqual([]);
+  });
+
+  it("leaves a copy without a tip-off unsynced, for the coach to sync", () => {
+    const { shares } = planCloudShare([copy("a", "2026-11-21T17:00:00Z", { tipoff_video_s: null, cuts: null, duration_s: null })]);
+    expect(shares[0]).toMatchObject({ syncSeconds: null, cuts: null, durationS: null });
+  });
+
+  it("takes only the named games and says which have no copy", () => {
+    const { shares, missing } = planCloudShare([copy("a", "2026-11-21T17:00:00Z"), copy("b", "2026-12-05T17:00:00Z")], ["b", "zz"]);
+    expect(shares.map((s) => s.slug)).toEqual(["b"]);
+    expect(missing).toEqual(["zz"]);
+  });
+
+  it("skips a copy with no key or no Genius game, and reads a bigint id given as text", () => {
+    const { shares } = planCloudShare([
+      copy("a", "2026-11-21T17:00:00Z", { r2_key: null }),
+      copy("b", "2026-11-22T17:00:00Z", { genius_match_id: null }),
+      copy("c", "2026-11-23T17:00:00Z", { genius_match_id: "2903959" }),
+    ]);
+    expect(shares.map((s) => [s.slug, s.geniusMatchId])).toEqual([["c", 2903959]]);
   });
 });
