@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, View, type TextInput } from "react-native";
 import { router } from "expo-router";
 import * as AppleAuthentication from "expo-apple-authentication";
+import { isNewAccount } from "@scoutable/shared/lib/new-account";
 import { supabase } from "@/lib/supabase";
+import { trackEvent } from "@/lib/analytics";
 import { isNativeAppleAvailable, signInWithAppleNative, signInWithProvider } from "@/lib/oauth";
 import { useAppTheme, useThemeColors } from "@/lib/theme-context";
 import { useCopy } from "@/lib/i18n";
@@ -67,8 +69,13 @@ export default function SignIn() {
     setError(null);
     setOauthLoading(provider);
     try {
-      if (provider === "apple" && nativeApple) await signInWithAppleNative();
-      else await signInWithProvider(provider);
+      const signedIn =
+        provider === "apple" && nativeApple ? await signInWithAppleNative() : await signInWithProvider(provider);
+      // Apple and Google make the account on the first sign-in, with no signup form to fire `signed_up`.
+      if (signedIn) {
+        const { data } = await supabase.auth.getUser();
+        if (isNewAccount(data.user?.created_at)) trackEvent("signed_up", { surface: "mobile", provider });
+      }
       // Success: the auth listener flips state and (auth)/_layout redirects.
     } catch {
       // Provider errors ("invalid_client", "Unacceptable audience") tell the

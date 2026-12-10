@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getMyProfile, getMyOrgs } from "@/lib/profile-db";
 import { touchThisDevice } from "@/lib/device-registry";
 import { isLeaving } from "@/lib/sign-out";
-import { takeSignupConfirmed } from "@/lib/signup-confirmed";
+import { takeOauthArrival, takeSignupConfirmed } from "@/lib/signup-confirmed";
 import type { UserProfile, OrgMembership, OrgPlanTier } from "@scoutable/shared/types/org";
 import { sortOrgsClubFirst, isPlayerOnly as derivePlayerOnly } from "@scoutable/shared/lib/orgs";
 import { keepIfSame } from "@scoutable/shared/lib/keep-if-same";
@@ -258,6 +258,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           enablePersistentTracking();
           identifyUser(session.user.id, { email: session.user.email });
           trackEvent("signup_confirmed", { via: confirmedVia });
+        }
+        // Back from Apple or Google: the same cookie-borne session. The
+        // landing's ?ph_did= is still in this tab's sessionStorage, so the
+        // new account is stitched to the visit that brought it.
+        const arrival = takeOauthArrival();
+        if (arrival) {
+          enablePersistentTracking();
+          identifyUser(session.user.id, { email: session.user.email });
+          const attribution = getStashedAttribution();
+          if (attribution.ph_did) aliasUser(attribution.ph_did);
+          if (arrival.isNew) {
+            trackEvent("signed_up", { provider: arrival.provider, surface: "web", ...attribution });
+            // The provider has already verified the address.
+            trackEvent("signup_confirmed", { via: arrival.provider });
+          } else {
+            trackEvent("signed_in", { provider: arrival.provider });
+          }
         }
         // Fire-and-forget: the gate flips on asynchronously; profile loading
         // never waits on registry plumbing.
