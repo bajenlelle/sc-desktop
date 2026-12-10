@@ -463,6 +463,10 @@ function ingestBody(
  * coaches' games stay as they are. --games narrows it to those games.
  */
 async function shareCopies(supabase: SupabaseClient, secret: string, config: CloudGamesConfig, userId: string, slugs: string[]): Promise<number> {
+  if (!config.recipients.some((r) => r.userId.toLowerCase() === userId.toLowerCase())) {
+    console.error("--share: that coach isn't in the config's recipients yet (app_config cloud_games_pilot)");
+    return 1;
+  }
   const { data, error } = await supabase.rpc("list_ready_cloud_copies", { p_slugs: slugs.length ? slugs : null });
   if (error) {
     console.error(`list_ready_cloud_copies failed: ${error.message}`);
@@ -500,7 +504,7 @@ async function shareCopies(supabase: SupabaseClient, secret: string, config: Clo
       log(`not shared (${safeError(e)})`);
     }
   }
-  console.log(`share: ${shares.length - failed} written, ${failed} failed`);
+  console.log(`share: ${shares.length - failed} ${dryRun ? "would be written" : "written"}, ${failed} failed`);
   return failed || missing.length ? 1 : 0;
 }
 
