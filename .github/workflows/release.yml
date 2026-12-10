@@ -43,7 +43,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: apps/desktop/src-tauri/binaries/ffmpeg-aarch64-apple-darwin
-          key: ffmpeg-arm64-static-7.1.1-x264-2
+          key: ffmpeg-arm64-static-8.0.1-x264-1
 
       - name: Build arm64 FFmpeg (static)
         if: matrix.platform == 'macos-15' && steps.cache-ffmpeg-arm64.outputs.cache-hit != 'true'
@@ -78,7 +78,9 @@ jobs:
 
           pkg-config --modversion x264
 
-          FFMPEG_VERSION=7.1.1
+          # 8.0.1, the version the app is developed and tested on: 7.1.1 drops a drawing's held frame (see the
+          # hold check below), so exports showed a pause with no drawing.
+          FFMPEG_VERSION=8.0.1
           # -f: an HTTP error fails here instead of as "Unrecognized archive format".
           curl -fsSL --retry 3 "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.gz" | tar -xz
           cd "ffmpeg-${FFMPEG_VERSION}"
@@ -150,6 +152,7 @@ jobs:
           # filters and a song's decoders in every build that ships; the local dev ffmpeg is a different build.
           # The Windows step below checks the same list.
           echo null > graph_check.txt
+          HOLD_GRAPH='[0:v]fps=25,split=2[s0][s1];[s0]trim=end=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1[p0];[s1]trim=start=1,setpts=PTS-STARTPTS[p1];[1:a]asplit=2[a0][a1];[a0]atrim=end=1,asetpts=PTS-STARTPTS,apad=pad_dur=1[q0];[a1]atrim=start=1,asetpts=PTS-STARTPTS[q1];[p0][q0][p1][q1]concat=n=2:v=1:a=1[v][a]'
           for bin in src-tauri/binaries/ffmpeg-aarch64-apple-darwin src-tauri/binaries/ffmpeg-x86_64-apple-darwin; do
             FILTERS=$("$bin" -hide_banner -filters 2>/dev/null || true)
             for f in amix afade apad anullsrc volume alimiter atempo atrim aresample aformat adelay asetrate perspective tpad overlay minterpolate; do
@@ -165,6 +168,11 @@ jobs:
             # Cloud games are cut and exported straight from a signed https URL (lib/cloud-video.ts).
             "$bin" -hide_banner -protocols 2>/dev/null | grep -Eq '^ +https$' \
               || { echo "ERROR: $bin can't read https"; exit 1; }
+            # A drawing holds its frame (pieces_graph_with: fps, split, trim, tpad, then concat with the padded sound).
+            # 7.1.1 made no held frames, so exports paused with no drawing: 2 s with a 1 s hold must be 75 frames.
+            HELD=$("$bin" -v error -f lavfi -i testsrc2=s=64x36:r=25:d=2 -f lavfi -i sine=d=2 -filter_complex "$HOLD_GRAPH" \
+              -map '[v]' -map '[a]' -fps_mode passthrough -f framecrc - | grep -c '^0,')
+            [ "$HELD" -ge 74 ] || { echo "ERROR: $bin drops a drawing's held frame ($HELD of 75 frames)"; exit 1; }
           done
           rm graph_check.txt
 
@@ -191,6 +199,10 @@ jobs:
           & $bin -v error -f lavfi -i nullsrc=s=16x16:d=0.1 -/vf graph_check.txt -f null -
           if ($LASTEXITCODE -ne 0) { Write-Error "ffmpeg.exe can't read a filter from a file (-/vf)"; exit 1 }
           Remove-Item graph_check.txt
+          # A drawing holds its frame: 2 s with a 1 s hold must be 75 frames (the macOS step's hold check).
+          $holdGraph = '[0:v]fps=25,split=2[s0][s1];[s0]trim=end=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1[p0];[s1]trim=start=1,setpts=PTS-STARTPTS[p1];[1:a]asplit=2[a0][a1];[a0]atrim=end=1,asetpts=PTS-STARTPTS,apad=pad_dur=1[q0];[a1]atrim=start=1,asetpts=PTS-STARTPTS[q1];[p0][q0][p1][q1]concat=n=2:v=1:a=1[v][a]'
+          $held = (& $bin -v error -f lavfi -i testsrc2=s=64x36:r=25:d=2 -f lavfi -i sine=d=2 -filter_complex $holdGraph -map '[v]' -map '[a]' -fps_mode passthrough -f framecrc - | Select-String -Pattern '^0,').Count
+          if ($held -lt 74) { Write-Error "ffmpeg.exe drops a drawing's held frame ($held of 75 frames)"; exit 1 }
           # Cloud games are cut and exported straight from a signed https URL (lib/cloud-video.ts).
           $protocols = & $bin -hide_banner -protocols 2>$null | Out-String
           if ($protocols -notmatch "(?m)^ +https\s*$") { Write-Error "ffmpeg.exe can't read https"; exit 1 }
