@@ -595,3 +595,13 @@ html[data-window-inactive="true"] {
 @container player-dock (max-width: 519.98px) {
   .player-dock .dock-wide-only { display: none; }
 }
+
+/* A row's result and status that arrive after the Games page drew it (pages/matches.tsx): faded in, never moved. */
+@keyframes reading-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.reading-in { animation: reading-in 150ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .reading-in { animation: none; }
+}

@@ -12,9 +12,9 @@ import {
   librarySummary,
   needsAttention,
   needsCheck,
+  parseFinalScore,
   parseLibraryFilter,
   parseLibrarySummary,
-  RECHECK_CUTS_AFTER_MS,
   resultFor,
   summaryKey,
   teamSide,
@@ -74,7 +74,6 @@ describe("librarySummary", () => {
   it("finds nothing wrong in a video that holds every play", () => {
     const s = summarize();
     expect(s.issues).toEqual({ pastEnd: 0, overlaps: false, jumps: 0 });
-    expect(s.score).toEqual({ home: 20, away: 9 });
     expect(s.durationS).toBe(2000);
     expect(isCurrentSummary(s, game())).toBe(true);
   });
@@ -104,7 +103,14 @@ describe("librarySummary", () => {
 });
 
 describe("finalScore", () => {
-  it("is each side's highest running score, or null without one", () => {
+  it("is each side's highest running score, read back from the table as it was kept", () => {
+    expect(finalScore(events)).toEqual({ home: 20, away: 9 });
+    expect(parseFinalScore({ home: 20, away: 9 })).toEqual({ home: 20, away: 9 });
+    expect(parseFinalScore({ home: "20" })).toBeNull();
+    expect(parseFinalScore(null)).toBeNull();
+  });
+
+  it("is null without a score", () => {
     expect(finalScore([{ scoreHome: 2, scoreAway: 0 }, { scoreHome: 2, scoreAway: 3 }, { scoreHome: null, scoreAway: null }])).toEqual({ home: 2, away: 3 });
     expect(finalScore([{ scoreHome: null, scoreAway: null }])).toBeNull();
   });
@@ -120,18 +126,12 @@ describe("parseLibrarySummary", () => {
 });
 
 describe("needsCheck", () => {
-  const now = Date.parse("2026-12-10T12:00:00Z");
-  it("checks a game without a summary, or one its sync has moved on from", () => {
-    expect(needsCheck(game(), now)).toBe(true);
-    expect(needsCheck(game({ librarySummary: summarize() }), now)).toBe(false);
-    expect(needsCheck(game({ librarySummary: summarize(), syncPoint: { ...sync, syncVideoTime: 70 } }), now)).toBe(true);
-    expect(needsCheck(game({ isDemo: true }), now)).toBe(false);
-  });
-
-  it("looks for a recording's cuts again after a day", () => {
-    const s = summarize({ cuts: null });
-    expect(needsCheck(game({ librarySummary: s }), now + 1000)).toBe(false);
-    expect(needsCheck(game({ librarySummary: s }), now + RECHECK_CUTS_AFTER_MS + 1000)).toBe(true);
+  it("checks a game without a summary, or one its sync has moved on from, and nothing on a timer", () => {
+    expect(needsCheck(game())).toBe(true);
+    expect(needsCheck(game({ librarySummary: summarize() }))).toBe(false);
+    expect(needsCheck(game({ librarySummary: summarize({ cuts: null }) }))).toBe(false);
+    expect(needsCheck(game({ librarySummary: summarize(), syncPoint: { ...sync, syncVideoTime: 70 } }))).toBe(true);
+    expect(needsCheck(game({ isDemo: true }))).toBe(false);
   });
 });
 

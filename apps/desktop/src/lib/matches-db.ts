@@ -28,8 +28,8 @@ export const findMatchBySourceGame = (sourceGameId: string, orgId?: string) =>
 export const findImportedSourceGames = (sourceGameIds: string[], orgId?: string) =>
   db.findImportedSourceGames(c(), sourceGameIds, orgId);
 export const getMatch = (id: string) => db.getMatch(c(), id);
-// What the Games page knows about a game (lib/library-summary.ts): only that column, never the game itself.
-export const saveLibrarySummary = (matchId: string, summary: Parameters<typeof db.saveLibrarySummary>[2]) => db.saveLibrarySummary(c(), matchId, summary);
+// What the Games page reads about a game (lib/library-summary-keep.ts): only those columns, never the game itself.
+export const saveGameReadings = (matchId: string, patch: Parameters<typeof db.saveGameReadings>[2]) => db.saveGameReadings(c(), matchId, patch);
 // A game's timeouts and period bounds, read from the league feed the first time
 // the game is opened. Not announced: nothing but the open game view draws them.
 export const fillGameMarks = (match: Parameters<typeof gmf.fillGameMarks>[1], competitionId: number | null) =>
@@ -43,6 +43,8 @@ export const listEventsForMatchesChecked = (matchIds: string[], opts?: { require
 export const updateSyncPoint = async (matchId: string, syncPoint: SyncPoint | null, opts?: { moved?: boolean }) => {
   const result = await db.updateSyncPoint(c(), matchId, syncPoint, opts);
   window.dispatchEvent(new CustomEvent("matches-changed"));
+  // The Games page's readings follow the new sync now, not on its next visit (lazy: the module reads this one).
+  void import("@/lib/library-summary-keep").then((m) => m.keepGameReadingsById(matchId));
   return result;
 };
 // Announced so open pages (Library badges, playlists probe) refresh after a relink.

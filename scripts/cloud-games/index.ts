@@ -55,7 +55,7 @@ import {
 import { saveVideoSyncHint } from "@scoutable/shared/lib/video-sync-hints-db";
 import { CUT_THRESHOLD, saveVideoCutScan } from "@scoutable/shared/lib/video-cut-scans-db";
 import { scanCuts } from "./cuts.ts";
-import { librarySummary } from "@scoutable/shared/lib/library-summary";
+import { finalScore, librarySummary } from "@scoutable/shared/lib/library-summary";
 import { BaskettvError, downloadUrl, login, watch } from "../nightly-tipoff/baskettv-client.ts";
 import { grabGray9x8, grabJpeg, grabRange, jpegSize, probe, type Probe } from "../nightly-tipoff/ffmpeg.ts";
 
@@ -330,8 +330,43 @@ interface Outcome {
   tipoffS?: number | null;
   confidence?: number | null;
   rows?: number;
+  /** The copy's hard cuts, kept once for every coach (cloud_game_videos.cuts). */
+  cuts?: number[];
   error?: string;
   wallS: number;
+}
+
+/** Copies made before the job kept their cuts, searched over a signed URL, this many a run. */
+const BACKFILL_PER_RUN = 2;
+
+/**
+ * The cuts of copies already in the libraries that nobody has searched (cloud_game_videos.cuts null), read over
+ * a presigned GET of the copy: what the desktop's jump warnings and the Games page read (docs/cloud-games.md).
+ */
+async function backfillCuts(supabase: SupabaseClient, secret: string): Promise<void> {
+  const { data, error } = await supabase.rpc("list_cloud_videos_without_cuts", { p_limit: BACKFILL_PER_RUN });
+  if (error) {
+    console.error(`list_cloud_videos_without_cuts failed: ${error.message}`);
+    return;
+  }
+  for (const v of (data ?? []) as { baskettv_slug: string; r2_key: string; duration_s: number | null }[]) {
+    const log = (msg: string) => console.log(`[${v.baskettv_slug}] ${msg}`);
+    if (!v.duration_s) {
+      log("cuts: no length on record, skipped");
+      continue;
+    }
+    try {
+      const t = Date.now();
+      const { url } = await callFunction<{ url: string }>(supabase, secret, { action: "read_url", key: v.r2_key });
+      mask(url);
+      const cuts = await scanCuts(url, v.duration_s);
+      const { error: recordError } = await supabase.rpc("record_cloud_video_cuts", { p_slug: v.baskettv_slug, p_cuts: cuts });
+      if (recordError) throw new Error(recordError.message);
+      log(`cuts: ${cuts.length} kept for an earlier copy (${Math.round((Date.now() - t) / 1000)} s)`);
+    } catch (e) {
+      log(`cuts not kept (${safeError(e)})`);
+    }
+  }
 }
 
 async function main(): Promise<number> {
@@ -403,6 +438,7 @@ async function main(): Promise<number> {
   const todo = selectCloudGames(games, { group: config.group, seasonStartTs, nowTs, runs, max: maxGames, only: only.length ? only : undefined });
   console.log(`${games.length} games listed, ${todo.length} to fetch (${[...runs.values()].filter((r) => r.status === "ready").length} ready)`);
   if (todo.length === 0) {
+    if (!dryRun) await backfillCuts(supabase, cloudSecret);
     summary([], dryRun, config.channel);
     return 0;
   }
@@ -534,6 +570,7 @@ async function main(): Promise<number> {
         try {
           const t = Date.now();
           cuts = await scanCuts(output, copy.durationS);
+          out.cuts = cuts;
           await saveVideoCutScan(supabase, await fingerprint(output, copy), cuts, CUT_THRESHOLD);
           log(`cuts: ${cuts.length} shared (${Math.round((Date.now() - t) / 1000)} s)`);
         } catch (e) {
@@ -555,6 +592,7 @@ async function main(): Promise<number> {
           match: matchColumns,
           events,
           librarySummary: summary,
+          finalScore: finalScore(match.events),
           onlyUserId: onlyUser,
         });
         for (const r of rows) log(`coach ${String(r.userId).slice(0, 8)}: ${r.error ?? r.skipped ?? (r.created ? "added" : r.keptSync ? "updated, their sync kept" : "updated")}`);
@@ -591,9 +629,14 @@ async function main(): Promise<number> {
         p_error: out.error ?? null,
       });
       if (error) console.error(`[${game.slug}] record_cloud_game_video failed: ${error.message}`);
+      else if (out.status === "ready" && out.cuts) {
+        const { error: cutsError } = await supabase.rpc("record_cloud_video_cuts", { p_slug: game.slug, p_cuts: out.cuts });
+        if (cutsError) console.error(`[${game.slug}] record_cloud_video_cuts failed: ${cutsError.message}`);
+      }
     }
     outcomes.push(out);
   }
+  if (!dryRun) await backfillCuts(supabase, cloudSecret);
   summary(outcomes, dryRun, config.channel);
   return outcomes.some((o) => o.status === "failed") ? 1 : 0;
 }

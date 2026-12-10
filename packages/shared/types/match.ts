@@ -339,14 +339,18 @@ export interface Playlist {
   sharedBy?: string;
 }
 
+/** A game's final score by its plays (lib/library-summary.ts finalScore). */
+export interface FinalScore {
+  home: number;
+  away: number;
+}
+
 /** What the Games page knows about a game without opening it (lib/library-summary.ts; matches.library_summary). */
 export interface LibrarySummary {
   v: 1;
   /** summaryKey of the video and sync it was worked out for. */
   key: string;
   checkedAt: string;
-  /** The final score by the plays; null when the plays carry none. */
-  score: { home: number; away: number } | null;
   /** The video's length, when it could be read. */
   durationS: number | null;
   issues: {
@@ -392,6 +396,8 @@ export interface StoredMatch {
   archivedAt?: string;
   /** The Games page's check of the game (lib/library-summary.ts); absent until something worked it out. */
   librarySummary?: LibrarySummary | null;
+  /** The final score by the plays (matches.final_score), the same for every coach with the game; absent when unknown. */
+  finalScore?: FinalScore | null;
 }
 
 // --- Match -------------------------------------------------------------------

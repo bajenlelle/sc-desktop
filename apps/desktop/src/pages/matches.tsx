@@ -33,6 +33,7 @@ import {
 import { useSpaceTeam } from "@/lib/use-my-team-ids";
 import { PROFIXIO_IMPORT, useLeagues } from "@/lib/use-leagues";
 import { useLibraryCheck } from "@/lib/use-library-check";
+import { READINGS_EVENT, type ReadingsDetail } from "@/lib/library-summary-keep";
 
 function filterBySearch(list: StoredMatch[], search: string): StoredMatch[] {
   if (!search.trim()) return list;
@@ -148,9 +149,19 @@ export function MatchesPage() {
   }, [activeOrgId, canAccess, profileLoading, navigate]);
 
   // Games whose summary is missing or out of date are worked out in the background (lib/use-library-check.ts).
-  useLibraryCheck(active, videoStatus, probed, (matchId, summary) =>
-    setMatches((ms) => ms.map((m) => (m.id === matchId ? { ...m, librarySummary: summary } : m))),
-  );
+  useLibraryCheck(active, videoStatus, probed);
+  // A game whose readings were kept while the page is open (the check above, a sync saved elsewhere): its row
+  // follows, and what arrived fades in (lib/library-summary-keep.ts).
+  const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const onReadings = (e: Event) => {
+      const { matchId, librarySummary, finalScore } = (e as CustomEvent<ReadingsDetail>).detail;
+      setMatches((ms) => ms.map((m) => (m.id === matchId ? { ...m, librarySummary, finalScore } : m)));
+      setFresh((s) => new Set(s).add(matchId));
+    };
+    window.addEventListener(READINGS_EVENT, onReadings);
+    return () => window.removeEventListener(READINGS_EVENT, onReadings);
+  }, []);
 
   // What is wrong or left to do in each game, worst first.
   const issues = useMemo(() => {
@@ -233,6 +244,7 @@ export function MatchesPage() {
       teamName={teamName}
       leagueName={showLeague ? (match.leagueId ? leagueName(match.leagueId) : null) : undefined}
       openInTab={openInTabs.has(match.id)}
+      fresh={fresh.has(match.id)}
       onArchive={(a) => void setArchived(match, a)}
       onDelete={() => setMatches((ms) => ms.filter((m) => m.id !== match.id))}
     />

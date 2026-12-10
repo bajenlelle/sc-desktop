@@ -25,6 +25,7 @@ import { isLocalPath, resolveVideoInput } from "@/lib/stream";
 import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { createClient } from "@/lib/supabase/client";
 import { computeVideoFingerprint } from "@/lib/video-fingerprint";
+import { cloudVideoFacts } from "@/lib/cloud-video-facts";
 import { findCuts } from "@/lib/video-frames";
 
 /** How much video one ffmpeg run reads (find_cuts' own limit): a quit loses at most this much work. */
@@ -33,6 +34,8 @@ const CHUNK_S = 900;
 const PENDING_KEY = "scoutable_cut_scans_pending";
 /** One recording's search, by its fingerprint: how far it has read, the cuts so far, and whether it is shared yet. */
 const progressKey = (fpKey: string) => `scoutable_cut_scan:${fpKey}`;
+/** The recording at a path, by its fingerprint, so its search is found again without reading frames. */
+const pathKey = (path: string) => `scoutable_cut_scan_path:${path}`;
 
 interface Progress {
   doneTo: number;
@@ -48,9 +51,19 @@ const listeners = new Set<() => void>();
 const queue: string[] = [];
 let running = false;
 
+/** Told when a recording's cuts are in (lib/library-summary-keep.ts keeps its games' readings then). */
+const cutListeners = new Set<(path: string, cuts: number[]) => void>();
+
+export function onCutsFound(listener: (path: string, cuts: number[]) => void): () => void {
+  cutListeners.add(listener);
+  return () => cutListeners.delete(listener);
+}
+
 function set(path: string, state: State) {
+  const was = states.get(path);
   states.set(path, state);
   for (const l of listeners) l();
+  if (state.kind === "done" && was?.kind !== "done") for (const l of cutListeners) l(path, state.cuts);
 }
 
 function readJson<T>(key: string): T | null {
@@ -102,6 +115,7 @@ async function scan(path: string) {
   setPending(path, true);
   const { fingerprint: fp, probe } = await computeVideoFingerprint(path);
   const duration = probe.durationMs / 1000;
+  writeJson(pathKey(path), fp.key);
   const saved = readJson<Progress>(progressKey(fp.key));
 
   // Finished here before: use it, and share it if that didn't go through.
@@ -180,6 +194,9 @@ function headlessCuts(): ((path: string) => Promise<number[] | null>) | null {
  */
 async function lookUpCloud(path: string) {
   set(path, { kind: "scanning" });
+  // What the job recorded for the copy, for every coach who has it: one small read, no frames.
+  const facts = await cloudVideoFacts(path);
+  if (facts?.cuts) return set(path, { kind: "done", cuts: facts.cuts });
   try {
     const { fingerprint: fp } = await computeVideoFingerprint(await resolveVideoInput(path));
     const found = await findVideoCutScan(createClient(), fp);
@@ -194,27 +211,16 @@ async function lookUpCloud(path: string) {
   }
 }
 
-/** A recording's cuts if this run has found them already; null otherwise. Reads nothing. */
-export function knownCuts(path: string | null | undefined): number[] | null {
-  const state = path ? states.get(path) : undefined;
-  return state?.kind === "done" ? state.cuts : null;
-}
-
 /**
- * A recording's length and its cuts as far as they are known, without searching it: the Games page's check
- * (lib/use-library-check.ts). What this run, this computer or the shared scans (video_cut_scans) already
- * have; cuts null when nobody has searched the recording yet. A cloud game's copy is read through its signed
- * URL (a few frames). Throws when the recording can't be read.
+ * A file's cuts as this computer knows them, without reading the file: this run's search, or a finished one
+ * kept here (found by the path's fingerprint index). Null when the file hasn't been searched here.
  */
-export async function lookUpVideo(path: string): Promise<{ durationS: number | null; cuts: number[] | null }> {
-  const { fingerprint: fp, probe } = await computeVideoFingerprint(isCloudVideo(path) ? await resolveVideoInput(path) : path);
-  const durationS = probe.durationMs > 0 ? probe.durationMs / 1000 : null;
-  const known = states.get(path);
-  if (known?.kind === "done") return { durationS, cuts: known.cuts };
-  const saved = readJson<Progress>(progressKey(fp.key));
-  if (saved && saved.doneTo >= saved.duration) return { durationS, cuts: saved.cuts };
-  const found = await findVideoCutScan(createClient(), fp);
-  return { durationS, cuts: found ? found.cuts : null };
+export function localCuts(path: string): number[] | null {
+  const state = states.get(path);
+  if (state?.kind === "done") return state.cuts;
+  const fpKey = readJson<string>(pathKey(path));
+  const saved = fpKey ? readJson<Progress>(progressKey(fpKey)) : null;
+  return saved && saved.doneTo >= saved.duration ? saved.cuts : null;
 }
 
 /** Starts finding a recording's cuts, unless it is known or on its way. A file on this computer is searched; a cloud game's copy is looked up. */

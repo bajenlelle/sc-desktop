@@ -52,7 +52,7 @@ const ISSUE_TONE: Record<GameIssue["severity"], string> = {
 };
 
 /** The worst thing wrong with the game, in words, and everything in its tooltip. Nothing when all is well. */
-function StatusCell({ issues }: { issues: readonly GameIssue[] }) {
+function StatusCell({ issues, fresh }: { issues: readonly GameIssue[]; fresh?: boolean }) {
   const worst = issues[0];
   if (!worst) return <span className={GAME_COLUMNS.status} />;
   const Icon = worst.kind === "missing" || worst.kind === "unreadable" || worst.kind === "no_video" ? VideoOff : worst.severity === "warning" ? TriangleAlert : null;
@@ -60,8 +60,9 @@ function StatusCell({ issues }: { issues: readonly GameIssue[] }) {
     <Tooltip>
       <TooltipTrigger asChild>
         <span
+          key={worst.kind}
           data-status={worst.kind}
-          className={cn(GAME_COLUMNS.status, "flex min-w-0 items-center gap-1.5 text-callout", ISSUE_TONE[worst.severity])}
+          className={cn(GAME_COLUMNS.status, "flex min-w-0 items-center gap-1.5 text-callout", ISSUE_TONE[worst.severity], fresh && "reading-in")}
         >
           {Icon ? <Icon className="size-3.5 shrink-0" /> : <span className="size-3.5 shrink-0 @min-[40rem]/games:hidden" />}
           <span className="truncate @max-[40rem]/games:sr-only">
@@ -97,6 +98,7 @@ export function MatchRow({
   onDelete,
   onArchive,
   openInTab,
+  fresh,
 }: {
   match: StoredMatch;
   /** What is wrong or left to do, worst first (gameIssues). */
@@ -110,9 +112,11 @@ export function MatchRow({
   onArchive?: (archived: boolean) => void;
   /** The game is open on this computer (the sidebar's Open games): marked Open, and it comes back as it was left. */
   openInTab?: boolean;
+  /** Its readings arrived after the page drew it: they fade in. */
+  fresh?: boolean;
 }) {
   const side = teamSide(match, teamName);
-  const result = resultFor(match.librarySummary?.score ?? null, side);
+  const result = resultFor(match.finalScore, side);
   const cloud = videoKind(match) === "cloud";
   return (
     <Link
@@ -147,7 +151,7 @@ export function MatchRow({
         </span>
       )}
 
-      <span className={cn(GAME_COLUMNS.result, "text-subheadline nums")}>
+      <span key={result?.text ?? "none"} className={cn(GAME_COLUMNS.result, "text-subheadline nums", fresh && result && "reading-in")}>
         {result ? (
           <>
             {result.outcome && (
@@ -173,7 +177,7 @@ export function MatchRow({
         )}
       </span>
 
-      <StatusCell issues={issues} />
+      <StatusCell issues={issues} fresh={fresh} />
 
       <div className="flex w-[4.75rem] shrink-0 items-center justify-end">
         {/* Archive — hover-reveal, stops navigation */}

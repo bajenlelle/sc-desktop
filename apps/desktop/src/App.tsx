@@ -40,6 +40,7 @@ import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { createClient } from "@/lib/supabase/client";
 import { UpdateChecker } from "@/components/UpdateChecker";
 import { resumePendingScans } from "@/lib/video-cut-scan";
+import { watchCutSearches } from "@/lib/library-summary-keep";
 import { useAuth } from "@/lib/auth-context";
 import { reportPendingUpdate } from "@/lib/updates";
 import { MenuHandler } from "@/components/menu-handler";
@@ -189,7 +190,10 @@ function AuthLayout() {
 function CutScanResumer() {
   const { user } = useAuth();
   useEffect(() => {
-    if (user) resumePendingScans();
+    if (user) {
+      resumePendingScans();
+      watchCutSearches();
+    }
   }, [user]);
   return null;
 }

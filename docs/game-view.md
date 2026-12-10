@@ -758,20 +758,33 @@ The library of the coach's games in the space, read before any is opened.
   Video (cloud or on this computer), each only where the library has more than
   one value. Kept per person and space on this computer
   (`scoutable_games_filter:<user>:<space>`).
-- **The summary** (`packages/shared/lib/library-summary.ts`,
-  `matches.library_summary`, migration 20261211100000): the list loads no
-  plays and no video length, so the score and the readings are kept with the
-  game, for one video and one sync (`key`). Written by the import (jumps
-  unknown until the search is in), the cloud-games job, the game view
-  (`useKeepLibrarySummary`, once the length and the cuts are known, when it
-  differs), and the Games page's own background check
-  (`lib/use-library-check.ts`): games without a summary, with one for another
-  video or sync (a sync changed in Details or on another computer), or whose
-  cuts weren't known (again after a day, or at once when this run's search
-  has finished), two at a time, newest first. The check reads the plays, the
-  recording's length and its cuts as far as they are known (`lookUpVideo`:
-  never a search of its own) and skips games whose file is missing. Released
-  desktops never write the column (`saveMatch` names its columns).
+- **What is kept, where** (each saved once, read with the rows, so the page
+  draws it all on its first frame):
+  - the **final score**, `matches.final_score` (migration 20261211110000,
+    which filled it in for every game imported before), the same for every
+    coach with the game: written with the game (import, cloud ingest);
+  - a **cloud copy's length and cuts**, once per video for every coach who
+    has it (`cloud_game_videos.duration_s`, `.cuts`; RPC `cloud_video_facts`,
+    the caller's own cloud games only; `lib/cloud-video-facts.ts`). A local
+    file's come from the webview's metadata and a search finished on this
+    computer (`localCuts`, found by a path-to-fingerprint index). Nothing
+    reads a video's frames for them;
+  - the **readings** (`packages/shared/lib/library-summary.ts`,
+    `matches.library_summary`, migration 20261211100000): jumps left,
+    quarters overlapping, plays past the end, per coach, since each has a
+    sync of their own, for one video and one sync (`key`).
+- **When the readings are kept** (`lib/library-summary-keep.ts`,
+  `keepGameReadings`, which saves only what differs): when a sync is saved
+  (`updateSyncPoint`: Details, the game view's fixes, a playlist's fix), at an
+  import, when a file's cut search finishes (`watchCutSearches`), from the game
+  view (`useKeepLibrarySummary`), and by the cloud-games job for every coach
+  whose sync is still the job's own. The Games page's own check
+  (`lib/use-library-check.ts`) is a fallback for games no desktop has kept or
+  whose sync a desktop without this code changed (`needsCheck`), and for cloud
+  games kept before their copy's cuts were on record: once per game, four
+  games' plays to a query, a cloud copy's facts in one call. What arrives while
+  the page is open fades in (`reading-in`, none under reduced motion).
+  Released desktops never write these columns.
 
 ## Collecting (`use-collect.ts`, `collect-control.tsx`)
 
