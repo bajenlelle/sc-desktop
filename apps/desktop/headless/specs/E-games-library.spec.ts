@@ -21,12 +21,11 @@ const TIP = "2026-12-06T17:00:00.000Z";
 const sync = { syncVideoTime: 300, syncRealWorldTime: TIP };
 const CLOUD = "cloud:edalihizooqdxeekaklf/cloud-games/basketettan-herr/aaaa1111.mp4";
 
-function summary(videoUrl: string, s: typeof sync | null, issues: { pastEnd?: number; overlaps?: boolean; jumps?: number | null }, score: [number, number] | null) {
+function summary(videoUrl: string, s: typeof sync | null, issues: { pastEnd?: number; overlaps?: boolean; jumps?: number | null }) {
   return {
     v: 1,
     key: summaryKey(videoUrl, s),
     checkedAt: new Date().toISOString(),
-    score: score ? { home: score[0], away: score[1] } : null,
     durationS: 7200,
     issues: { pastEnd: 0, overlaps: false, jumps: 0, ...issues },
   };
@@ -83,7 +82,8 @@ async function stubLibrary(page: Page) {
       sync_point: sync,
       league_id: "basketettan-herr",
       season_id: "2026-27",
-      library_summary: summary(CLOUD, sync, { jumps: 2 }, [78, 65]),
+      library_summary: summary(CLOUD, sync, { jumps: 2 }),
+      final_score: { home: 78, away: 65 },
     }),
     row(orgId, IDS.scout, {
       title: "Fryshuset vs Lidingö",
@@ -94,7 +94,8 @@ async function stubLibrary(page: Page) {
       sync_point: sync,
       league_id: "superettan-herr",
       season_id: "2026-27",
-      library_summary: summary(FIXTURE_VIDEO, sync, {}, [70, 61]),
+      library_summary: summary(FIXTURE_VIDEO, sync, {}),
+      final_score: { home: 70, away: 61 },
     }),
     row(orgId, IDS.unsynced, {
       title: "Jämtland vs Blackeberg",
@@ -105,7 +106,9 @@ async function stubLibrary(page: Page) {
       sync_point: null,
       league_id: "basketettan-herr",
       season_id: "2026-27",
-      library_summary: summary(FIXTURE_VIDEO, null, {}, [77, 81]),
+      // Never checked: its result is there at once all the same (matches.final_score).
+      library_summary: null,
+      final_score: { home: 77, away: 81 },
     }),
     row(orgId, IDS.missing, {
       title: "Aros vs Blackeberg",
@@ -116,7 +119,8 @@ async function stubLibrary(page: Page) {
       sync_point: sync,
       league_id: "basketettan-herr",
       season_id: "2026-27",
-      library_summary: summary(missingPath, sync, { pastEnd: 14 }, [81, 77]),
+      library_summary: summary(missingPath, sync, { pastEnd: 14 }),
+      final_score: { home: 81, away: 77 },
     }),
   ];
   const json = (body: unknown) => ({
@@ -192,12 +196,29 @@ test("Games: months, columns, what is wrong, and the filters @smoke", async ({ p
   await expect(cloud).toContainText("Basketettan");
   await shot(page, "games-library");
 
-  // Needs attention: the jumps and the lost file.
+  // Readings kept elsewhere while the page is open (a sync saved in Details) reach the row, faded in.
+  await page.evaluate(
+    ({ id, key }) =>
+      window.dispatchEvent(
+        new CustomEvent("game-readings", {
+          detail: {
+            matchId: id,
+            librarySummary: { v: 1, key, checkedAt: new Date().toISOString(), durationS: 7200, issues: { pastEnd: 0, overlaps: true, jumps: 0 } },
+            finalScore: { home: 70, away: 61 },
+          },
+        }),
+      ),
+    { id: IDS.scout, key: summaryKey(FIXTURE_VIDEO, sync) },
+  );
+  await expect(scout.locator('[data-status="overlap"]')).toHaveText("Quarters overlap");
+  await expect(scout.locator('[data-status="overlap"]')).toHaveClass(/reading-in/);
+
+  // Needs attention: the jumps, the overlap and the lost file.
   const attention = page.locator('[data-filter="attention"]');
-  await expect(attention).toHaveText(/Needs attention\s*2/);
+  await expect(attention).toHaveText(/Needs attention\s*3/);
   await attention.click();
-  expect(await shownIds(page)).toEqual([IDS.cloud, IDS.missing]);
-  await expect(subtitle(page)).toHaveText("2 of 4 games");
+  expect(await shownIds(page)).toEqual([IDS.cloud, IDS.scout, IDS.missing]);
+  await expect(subtitle(page)).toHaveText("3 of 4 games");
   await attention.click();
 
   // Whose games.

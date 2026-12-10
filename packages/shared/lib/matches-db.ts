@@ -10,8 +10,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { currentUserId } from "./current-user";
 import { applyOrgScope, clearLegacyShippedClipsForMatch, type OrgScopeOpts } from "./playlists-db";
 import { reportDbError } from "./report";
-import type { LibrarySummary, PlaylistFolder, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
-import { parseLibrarySummary } from "./library-summary";
+import type { FinalScore, LibrarySummary, PlaylistFolder, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
+import { parseFinalScore, parseLibrarySummary } from "./library-summary";
 import { normalizeSyncPoint } from "./period-sync";
 import { normalizeGameMarks } from "./game-marks";
 import { placeLatePlays } from "./late-plays";
@@ -44,6 +44,7 @@ interface MatchRow {
   archived_at?: string | null;
   /** Absent on a database the library summary migration hasn't reached. */
   library_summary?: unknown;
+  final_score?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -130,6 +131,7 @@ function rowToStoredMatch(row: MatchRow, events: EventRow[]): StoredMatch {
     gameMarks: row.game_marks ? normalizeGameMarks(row.game_marks) : undefined,
     archivedAt: row.archived_at ?? undefined,
     librarySummary: parseLibrarySummary(row.library_summary),
+    finalScore: parseFinalScore(row.final_score),
     events: rowsToEvents(events),
   };
 }
@@ -651,13 +653,25 @@ export async function setMatchArchived(
 }
 
 /**
- * Keeps what the Games page knows about a game (lib/library-summary.ts). Only
- * that column: a save never touches the game itself. A database the
- * migration hasn't reached (42703) is left alone.
+ * Keeps what the Games page reads about a game (lib/library-summary.ts): its
+ * readings for its video and sync, and its final score. Only those columns:
+ * a save never touches the game itself, and a database the migrations
+ * haven't reached (42703, or PostgREST's PGRST204) is left alone, so an
+ * import never fails on them.
  */
-export async function saveLibrarySummary(supabase: SupabaseClient, matchId: string, summary: LibrarySummary): Promise<void> {
-  const { error } = await supabase.from("matches").update({ library_summary: summary }).eq("id", matchId);
-  if (error && error.code !== "42703") reportDbError("saveLibrarySummary", error);
+export async function saveGameReadings(
+  supabase: SupabaseClient,
+  matchId: string,
+  patch: { librarySummary?: LibrarySummary; finalScore?: FinalScore | null },
+): Promise<boolean> {
+  const row: Record<string, unknown> = {};
+  if (patch.librarySummary !== undefined) row.library_summary = patch.librarySummary;
+  if (patch.finalScore !== undefined) row.final_score = patch.finalScore;
+  if (Object.keys(row).length === 0) return true;
+  const { error } = await supabase.from("matches").update(row).eq("id", matchId);
+  if (!error) return true;
+  if (error.code !== "42703" && error.code !== "PGRST204") reportDbError("saveGameReadings", error);
+  return false;
 }
 
 // ---------------------------------------------------------------------------

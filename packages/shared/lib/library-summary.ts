@@ -1,11 +1,12 @@
 /**
  * What the desktop's Games page says about a game before it is opened
- * (docs/game-view.md, "Games"): its final score, and what may be wrong with
+ * (docs/game-view.md, "The Games page"): its final score (finalScore,
+ * matches.final_score, the same for every coach), and what may be wrong with
  * its video against its stats (jumps, quarters that overlap, plays past the
  * end of the video). Those are worked out from every play, the video's length
  * and its cuts, which the list never loads, so they are kept with the game in
- * `matches.library_summary`, written where they are known: the import, the
- * cloud-games job, the game view, and the Games page's own background check.
+ * `matches.library_summary`, written where they change (the desktop's
+ * lib/library-summary-keep.ts, the cloud-games job).
  *
  * A summary is for one video and one sync (`key`): one the sync has moved on
  * from since (Details, another computer, an older desktop) is not current,
@@ -15,9 +16,9 @@
  * from the space's team's side. Pure, no imports beyond shared logic.
  */
 import type { GameMarks } from "../types/game-marks";
-import type { LibrarySummary, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
+import type { FinalScore, LibrarySummary, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
 
-export type { LibrarySummary };
+export type { FinalScore, LibrarySummary };
 import { isCloudVideo, sameTeam } from "./cloud-games";
 import { buildGameTimeline } from "./game-timeline";
 import { normalizeSyncPoint } from "./period-sync";
@@ -52,7 +53,7 @@ export function summaryKey(videoUrl: string | null | undefined, sync: SyncPoint 
 }
 
 /** The final score by the plays: each side's highest running score. */
-export function finalScore(events: readonly Pick<PlayByPlayEvent, "scoreHome" | "scoreAway">[]): LibrarySummary["score"] {
+export function finalScore(events: readonly Pick<PlayByPlayEvent, "scoreHome" | "scoreAway">[]): FinalScore | null {
   let home = -1;
   let away = -1;
   for (const e of events) {
@@ -93,7 +94,6 @@ export function librarySummary(input: {
     v: 1,
     key: summaryKey(input.videoUrl, sync),
     checkedAt: (input.now ?? new Date()).toISOString(),
-    score: finalScore(input.events),
     durationS,
     issues: {
       pastEnd: synced ? timeline.pastEnd : 0,
@@ -109,12 +109,10 @@ export function parseLibrarySummary(raw: unknown): LibrarySummary | null {
   const s = raw as Partial<LibrarySummary>;
   if (s.v !== 1 || typeof s.key !== "string" || typeof s.checkedAt !== "string" || !s.issues || typeof s.issues !== "object") return null;
   const i = s.issues;
-  const score = s.score && typeof s.score.home === "number" && typeof s.score.away === "number" ? { home: s.score.home, away: s.score.away } : null;
   return {
     v: 1,
     key: s.key,
     checkedAt: s.checkedAt,
-    score,
     durationS: typeof s.durationS === "number" ? s.durationS : null,
     issues: {
       pastEnd: typeof i.pastEnd === "number" ? i.pastEnd : 0,
@@ -124,20 +122,26 @@ export function parseLibrarySummary(raw: unknown): LibrarySummary | null {
   };
 }
 
+/** A final score read back from the table, or null when it is anything else. */
+export function parseFinalScore(raw: unknown): FinalScore | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  return typeof r.home === "number" && typeof r.away === "number" ? { home: r.home, away: r.away } : null;
+}
+
 /** The summary still describes the game's video and sync. */
 export function isCurrentSummary(summary: LibrarySummary | null | undefined, match: Pick<StoredMatch, "videoUrl" | "syncPoint">): summary is LibrarySummary {
   return !!summary && summary.key === summaryKey(match.videoUrl, match.syncPoint);
 }
 
-/** How long a summary whose cuts weren't known waits before the Games page looks for them again. */
-export const RECHECK_CUTS_AFTER_MS = 24 * 3600 * 1000;
-
-/** The Games page's background check should work this game out (again). */
-export function needsCheck(match: Pick<StoredMatch, "videoUrl" | "syncPoint" | "isDemo" | "librarySummary">, now = Date.now()): boolean {
+/**
+ * The Games page's fallback check should work this game out: it has never been checked, or the summary is for
+ * another video or sync (a desktop without this code changed it). A summary whose cuts weren't known waits for
+ * them to turn up (the cut search keeps it then), never for a timer.
+ */
+export function needsCheck(match: Pick<StoredMatch, "videoUrl" | "syncPoint" | "isDemo" | "librarySummary">): boolean {
   if (match.isDemo) return false;
-  const s = match.librarySummary;
-  if (!isCurrentSummary(s, match)) return true;
-  return s.issues.jumps === null && !!match.syncPoint && !!match.videoUrl && now - Date.parse(s.checkedAt) > RECHECK_CUTS_AFTER_MS;
+  return !isCurrentSummary(match.librarySummary, match);
 }
 
 // ---- What the row says --------------------------------------------------------
@@ -214,7 +218,7 @@ export function teamSide(match: Pick<StoredMatch, "homeTeam" | "awayTeam">, team
 
 /** "W 78–65" from the team's side, "78–65" (home first) for others' games; null without a score. */
 export function resultFor(
-  score: LibrarySummary["score"],
+  score: FinalScore | null | undefined,
   side: "home" | "away" | null,
 ): { text: string; outcome: "W" | "L" | null } | null {
   if (!score) return null;
