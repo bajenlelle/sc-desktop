@@ -332,6 +332,30 @@ export interface Playlist {
   sharedBy?: string;
 }
 
+/** A game's final score by its plays (lib/library-summary.ts finalScore). */
+export interface FinalScore {
+  home: number;
+  away: number;
+}
+
+/** What the Games page knows about a game without opening it (lib/library-summary.ts; matches.library_summary). */
+export interface LibrarySummary {
+  v: 1;
+  /** summaryKey of the video and sync it was worked out for. */
+  key: string;
+  checkedAt: string;
+  /** The video's length, when it could be read. */
+  durationS: number | null;
+  issues: {
+    /** Plays the sync puts past the end of the video (0 without a length). */
+    pastEnd: number;
+    /** Two quarters' plays overlap in the video and the fixes aren't all checked. */
+    overlaps: boolean;
+    /** Jumps in the recording not answered yet; null while its cuts aren't known. */
+    jumps: number | null;
+  };
+}
+
 export interface StoredMatch {
   id: string;
   title: string;
@@ -363,6 +387,10 @@ export interface StoredMatch {
   gameMarks?: GameMarks;
   /** When the owner archived the game (hidden from the desktop's Library, Home and Add clips); absent = in the library. Every playback surface keeps archived games. */
   archivedAt?: string;
+  /** The Games page's check of the game (lib/library-summary.ts); absent until something worked it out. */
+  librarySummary?: LibrarySummary | null;
+  /** The final score by the plays (matches.final_score), the same for every coach with the game; absent when unknown. */
+  finalScore?: FinalScore | null;
 }
 
 // --- Match -------------------------------------------------------------------

@@ -1,13 +1,20 @@
 // Scoutable — cloud games (the Basketettan pilot). Two actions:
 //
 //   ingest   (the batch bot, from scripts/cloud-games, with x-cloud-games-secret)
-//            { baskettvSlug, key, geniusMatchId, match, events, onlyUserId? }
+//            { baskettvSlug, key, geniusMatchId, match, events, librarySummary?, finalScore?, onlyUserId? }
 //            → one `matches` row per coach in app_config.cloud_games_pilot's
 //              recipients, with its plays, video_url = `cloud:<key>`. Matches
 //              are owner-only (RLS), so every coach gets a row of their own;
 //              the id is cloudMatchId(user, game), so a rerun updates in place.
 //              A game without a sync is refused (no_sync); a coach's own
-//              sync, once set, is kept.
+//              sync, once set, is kept. A new row also gets the job's
+//              library_summary (packages/shared/lib/library-summary.ts: what
+//              the Games page shows before the game is opened), and so does a
+//              row whose sync is still the job's own; a coach's own sync gets
+//              its readings from their desktop. Every row gets final_score.
+//   read_url (the bot, with the secret) { key } → { url }: a presigned GET of
+//            one copy, so the job can search a copy it made before it kept
+//            cuts (docs/cloud-games.md).
 //   upload_start / upload_parts / upload_complete / upload_abort (the bot, with the secret):
 //            a multipart upload of a copy into the private bucket through
 //            presigned part URLs, so the job never holds bucket credentials.
@@ -197,12 +204,30 @@ async function isBot(admin: SupabaseClient, email: string | undefined): Promise<
   return !!bot && (email ?? "").toLowerCase() === bot;
 }
 
+/** Order-independent JSON: a stored jsonb comes back with its keys in Postgres's order. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
 async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Promise<Response> {
   const key = body.key;
   const geniusMatchId = Number(body.geniusMatchId);
   const match = body.match as Record<string, unknown> | undefined;
   const events = body.events as Array<Record<string, unknown>> | undefined;
   const onlyUserId = typeof body.onlyUserId === "string" && body.onlyUserId ? body.onlyUserId.toLowerCase() : null;
+  // Shape only; the desktop reads it with parseLibrarySummary and ignores anything else.
+  const summary = body.librarySummary as Record<string, unknown> | undefined;
+  const librarySummary = summary && typeof summary === "object" && summary.v === 1 && JSON.stringify(summary).length < 2000 ? summary : null;
+  const score = body.finalScore as Record<string, unknown> | undefined;
+  const finalScore =
+    score && Number.isInteger(score.home) && Number.isInteger(score.away) ? { home: score.home as number, away: score.away as number } : null;
   if (!ownKey(key)) return err(400, "invalid_key");
   if (!Number.isInteger(geniusMatchId) || geniusMatchId <= 0) return err(400, "invalid_game");
   if (!match || typeof match !== "object" || typeof match.title !== "string") return err(400, "invalid_match");
@@ -253,7 +278,11 @@ async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Pro
     };
     // A coach who has synced the game keeps their sync.
     const keptSync = !!existing?.sync_point;
+    // The job's readings hold for a row whose sync is the job's own: a new one, or one nobody has changed.
+    const jobsSync = !existing?.sync_point || canonical(existing.sync_point) === canonical(match.sync_point);
     if (keptSync || row.sync_point == null) delete row.sync_point;
+    if (jobsSync && librarySummary) row.library_summary = librarySummary;
+    if (finalScore) row.final_score = finalScore;
     const { error: matchError } = await admin.from("matches").upsert(row, { onConflict: "id" });
     if (matchError) {
       console.error("[cloud-games] match upsert failed:", matchError.message);
@@ -319,10 +348,15 @@ Deno.serve(async (req) => {
 
   try {
     if (body.action === "play_url") return await playUrls(admin, userData.user.id, body);
-    if (body.action === "ingest" || (typeof body.action === "string" && body.action.startsWith("upload_"))) {
+    if (body.action === "ingest" || body.action === "read_url" || (typeof body.action === "string" && body.action.startsWith("upload_"))) {
       const secret = req.headers.get("x-cloud-games-secret") ?? "";
       if (!CLOUD_GAMES_SECRET || !safeEqual(secret, CLOUD_GAMES_SECRET)) return err(403, "forbidden");
       if (!(await isBot(admin, userData.user.email))) return err(403, "forbidden");
+      if (body.action === "read_url") {
+        if (!ownKey(body.key)) return err(400, "invalid_key");
+        if ((await objectSize(body.key)) == null) return err(404, "video_missing");
+        return ok({ url: await presignGet(body.key) });
+      }
       return body.action === "ingest" ? await ingest(admin, body) : await upload(body);
     }
     return err(400, "unknown_action");
