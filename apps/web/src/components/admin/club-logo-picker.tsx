@@ -58,6 +58,7 @@ export function ClubLogoPicker({
   picked,
   disabled,
   align = "end",
+  bare = false,
 }: {
   name: string;
   value: LogoChoice;
@@ -66,6 +67,8 @@ export function ClubLogoPicker({
   picked?: PickedTeam[];
   disabled?: boolean;
   align?: "start" | "end";
+  /** Just the button, where the row already shows the badge. */
+  bare?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -100,9 +103,14 @@ export function ClubLogoPicker({
           type="button"
           disabled={disabled}
           aria-label={current ? "Change logo" : "Choose logo"}
-          className="-my-1 flex items-center gap-2.5 rounded-md py-1 pr-1.5 pl-1 text-sm text-foreground outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 active:scale-[0.98] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-50 data-[state=open]:bg-fill-2"
+          className={cn(
+            "flex items-center text-sm text-foreground outline-none transition-[background-color,transform] duration-100 focus-visible:ring-2 focus-visible:ring-selection disabled:opacity-50",
+            bare
+              ? "h-8 rounded-md bg-fill-2 px-3 font-medium hover:bg-fill-3 active:bg-fill-4 pointer-coarse:h-10 pointer-coarse:px-4"
+              : "-my-1 gap-2.5 rounded-md py-1 pr-1.5 pl-1 hover:bg-fill-1 active:scale-[0.98] active:bg-fill-2 data-[state=open]:bg-fill-2",
+          )}
         >
-          <SpaceAvatar name={name.trim() || "?"} personal={false} logoUrl={current} className="size-9 rounded-lg text-xs" />
+          {!bare && <SpaceAvatar name={name.trim() || "?"} personal={false} logoUrl={current} className="size-9 rounded-lg text-xs" />}
           <span>{current ? "Change…" : "Choose…"}</span>
         </button>
       </PopoverTrigger>
@@ -124,7 +132,7 @@ export function ClubLogoPicker({
             const selected = current === c.url;
             return (
               <button
-                key={c.url}
+                key={c.key}
                 type="button"
                 role="option"
                 aria-selected={selected}

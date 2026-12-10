@@ -69,6 +69,12 @@ describe("clubCrestCandidates", () => {
     expect(r.candidates[0]).toMatchObject({ source: "members", picks: 3, label: "Fryshuset Basketklubb" });
   });
 
+  it("one member's pick alone is a suggestion, not a choice", () => {
+    const picked = [{ name: "Fryshuset Basket", clubName: "Fryshuset Basketklubb", leagueName: "SBL Herr", logoUrl: "fryshuset.png", picks: 1 }];
+    expect(clubCrestCandidates("Norrvik Basket", { picked, catalog: cat }).confident).toBeNull();
+    expect(clubCrestCandidates("Fryshuset Basketklubb", { picked, catalog: cat }).confident).toBe("fryshuset.png");
+  });
+
   it("members who disagree leave it to the admin", () => {
     const picked = [
       { name: "A", clubName: null, leagueName: "L", logoUrl: "a.png", picks: 2 },
@@ -93,6 +99,19 @@ describe("clubCrestCandidates", () => {
   it("two crests for one exact name are offered, never chosen", () => {
     const twins = [...cat, { name: "Fryshuset", clubName: null, leagueName: "U19", logoUrl: "fryshuset-u19.png" }];
     expect(clubCrestCandidates("Fryshuset", { catalog: twins }).confident).toBeNull();
+  });
+
+  it("one club's teams are one crest, whatever URLs the league gives them", () => {
+    const club = [
+      { name: "Södertälje Kings", clubName: "Södertälje Basketbollklubb", leagueName: "SBL Herr", logoUrl: "k1.png" },
+      { name: "Södertälje BBK", clubName: "Södertälje Basketbollklubb", leagueName: "SBL Dam", logoUrl: "k2.png" },
+      { name: "Södertälje BBK", clubName: "Södertälje Basketbollklubb", leagueName: "Basketettan Dam", logoUrl: "k3.png" },
+    ];
+    const r = clubCrestCandidates("Södertälje BBK", { catalog: club });
+    expect(r.confident).toBe("k2.png");
+    expect(r.candidates).toHaveLength(1);
+    expect(r.candidates[0]!.leagues).toEqual(["SBL Dam", "Basketettan Dam", "SBL Herr"]);
+    expect(searchClubCrests("södertälje", club)).toHaveLength(1);
   });
 
   it("nothing for a name that matches nothing", () => {

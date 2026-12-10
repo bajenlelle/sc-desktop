@@ -17,6 +17,8 @@ interface Suggestion {
   org: OrgWithCount;
   picked: PickedTeam[];
   best: CrestCandidate;
+  /** How many crests fit. */
+  count: number;
   /** The crest to use with one click; null when the hints disagree. */
   confident: string | null;
 }
@@ -58,7 +60,7 @@ export function SuggestedLogos({ orgs, onSaved }: { orgs: OrgWithCount[]; onSave
         const picked = picks.get(org.id) ?? [];
         const { candidates, confident } = clubCrestCandidates(org.name, { picked, catalog });
         const best = candidates.find((c) => c.url === confident) ?? candidates[0];
-        return best ? [{ org, picked, best, confident }] : [];
+        return best ? [{ org, picked, best, count: candidates.length, confident }] : [];
       });
   }, [orgs, picks, catalog]);
 
@@ -94,13 +96,13 @@ export function SuggestedLogos({ orgs, onSaved }: { orgs: OrgWithCount[]; onSave
       <GroupedList>
         {suggestions.map((s) => (
           <div key={s.org.id} className="flex min-h-14 items-center gap-3 px-4 py-2">
-            <SpaceAvatar name={s.org.name} personal={false} className="size-9 rounded-lg text-xs" />
-            <ArrowRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <SpaceAvatar name={s.org.name} personal={false} className="size-9 rounded-lg text-xs max-sm:hidden" />
+            <ArrowRight className="size-3.5 shrink-0 text-muted-foreground max-sm:hidden" aria-hidden />
             <SpaceAvatar name={s.best.label} personal={false} logoUrl={s.best.url} className="size-9 rounded-lg" />
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm text-foreground">{s.org.name}</span>
               <span className="truncate text-callout text-muted-foreground">
-                {s.confident ? sourceLine(s.best) : "Several crests fit"}
+                {s.count > 1 ? `${s.count} crests fit` : sourceLine(s.best)}
               </span>
             </div>
             {saving.has(s.org.id) ? (
@@ -114,6 +116,7 @@ export function SuggestedLogos({ orgs, onSaved }: { orgs: OrgWithCount[]; onSave
                 name={s.org.name}
                 value={null}
                 picked={s.picked}
+                bare
                 onChange={(choice) => {
                   if (!choice) return;
                   setSaving(new Set([s.org.id]));
