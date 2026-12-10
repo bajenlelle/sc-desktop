@@ -131,7 +131,13 @@ async function stubLibrary(page: Page) {
   });
   await page.route("**/rest/v1/matches?*", async (route) => {
     const url = decodeURIComponent(route.request().url());
-    if (route.request().method() !== "GET" || !url.includes("play_by_play_events(count)")) return route.fallback();
+    if (route.request().method() !== "GET") return route.fallback();
+    // The background check's read of a game's plays: none, answered here so leaving the page cuts nothing off.
+    if (url.includes("play_by_play_events(*)")) {
+      const ids = /id=in\.\(([^)]*)\)/.exec(url)?.[1].split(",") ?? [];
+      return route.fulfill(json(ids.map((id) => ({ id, play_by_play_events: [] }))));
+    }
+    if (!url.includes("play_by_play_events(count)")) return route.fallback();
     await route.fulfill(json(rows));
   });
   await page.route("**/rest/v1/space_team_choices?*", async (route) => {
@@ -177,7 +183,7 @@ async function stubLibrary(page: Page) {
   });
   // Whatever an earlier run left on, off: the default view first.
   await page.evaluate(() => {
-    for (const k of Object.keys(localStorage)) if (k.startsWith("scoutable_games_filter:")) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (/^scoutable_games_(filter|folded):/.test(k)) localStorage.removeItem(k);
   });
   await page.reload();
   await expect(gameRow(page, IDS.cloud)).toBeVisible({ timeout: 30_000 });
@@ -196,6 +202,27 @@ test("Games: months, columns, what is wrong, and the filters @smoke", async ({ p
   expect(await shownIds(page)).toEqual([IDS.cloud, IDS.scout, IDS.unsynced, IDS.missing]);
   await expect(page.getByRole("heading", { level: 2, name: /^December 2026\s*1$/ })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: /^November 2026\s*2$/ })).toBeVisible();
+
+  // A month folds away and back, and stays folded when the page is opened again; Option-click folds or opens every month.
+  const november = page.getByRole("button", { name: /^November 2026\s*2$/ });
+  await november.click();
+  await expect(november).toHaveAttribute("aria-expanded", "false");
+  expect(await shownIds(page)).toEqual([IDS.cloud, IDS.scout]);
+  // Away and back inside the app (a reload would cut off the background check's reads).
+  await page.getByRole("link", { name: "Import game", exact: true }).first().click();
+  await expect(page).toHaveURL(/\/upload/);
+  await page.goBack();
+  await expect(gameRow(page, IDS.cloud)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^November 2026\s*2$/ })).toHaveAttribute("aria-expanded", "false");
+  expect(await shownIds(page)).toEqual([IDS.cloud, IDS.scout]);
+  // A typed search opens every month, so what it finds is never folded away.
+  await page.getByRole("searchbox", { name: "Search games" }).fill("Aros");
+  await expect(gameRow(page, IDS.missing)).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search games" }).fill("");
+  await page.getByRole("button", { name: /^December 2026\s*1$/ }).click({ modifiers: ["Alt"] });
+  expect(await shownIds(page)).toEqual([IDS.cloud]);
+  await page.getByRole("button", { name: /^December 2026\s*1$/ }).click({ modifiers: ["Alt"] });
+  expect(await shownIds(page)).toEqual([IDS.cloud, IDS.scout, IDS.unsynced, IDS.missing]);
 
   // The newest game is the latest game card: a cloud, the score, Won from Blackeberg's side, and its jumps.
   const cloud = gameRow(page, IDS.cloud);

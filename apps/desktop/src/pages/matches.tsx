@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Film, Plus } from "lucide-react";
+import { ChevronRight, Film, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
@@ -19,6 +19,7 @@ import { listMatchesLight, setMatchArchived } from "@/lib/matches-db";
 import { probeMatches, type VideoFileStatus } from "@/lib/video-probe";
 import { useAuth } from "@/lib/auth-context";
 import { Sentry } from "@/lib/sentry";
+import { cn } from "@/lib/utils";
 import type { StoredMatch } from "@/types/match";
 import {
   byGameDate,
@@ -55,12 +56,42 @@ function monthLabel(key: string): string {
   return new Date(`${key}-01T12:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 }
 
-/** A month's heading over its games: plain text on the page, the count muted (the web's game log, not a card). */
-function MonthLabel({ id, label, count }: { id: string; label: string; count: number }) {
+/**
+ * A month's heading over its games: plain text on the page, the count muted (the web's game log, not a card).
+ * A click folds the month away and back; Option-click folds or opens every month, as Finder's disclosure does.
+ */
+function MonthLabel({
+  id,
+  label,
+  count,
+  open,
+  onToggle,
+}: {
+  id: string;
+  label: string;
+  count: number;
+  open: boolean;
+  onToggle: (all: boolean) => void;
+}) {
   return (
-    <h2 id={id} className="flex items-baseline gap-2 pb-1.5 text-callout font-semibold text-foreground">
-      {label}
-      <span className="font-normal text-muted-foreground nums">{count}</span>
+    <h2 id={id} className="pb-1.5 text-callout font-semibold text-foreground">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={`${id}-games`}
+        onClick={(e) => onToggle(e.altKey)}
+        className="group/month -mx-1 flex items-baseline gap-2 rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-selection"
+      >
+        {label}
+        <span className="font-normal text-muted-foreground nums">{count}</span>
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            "size-3.5 self-center text-muted-foreground/60 transition-transform duration-150 ease-out group-hover/month:text-muted-foreground motion-reduce:transition-none",
+            open && "rotate-90",
+          )}
+        />
+      </button>
     </h2>
   );
 }
@@ -68,28 +99,32 @@ function MonthLabel({ id, label, count }: { id: string; label: string; count: nu
 /** "2026-27" as the importer shows a season: "2026/27". */
 const seasonLabel = (id: string) => id.replace(/^(\d{4})-(\d{2})$/, "$1/$2");
 
-/** The Games page's filters, kept per person and space on this computer. */
+/** The Games page's filters and folded months, kept per person and space on this computer. */
 const filterKey = (userId: string | undefined, orgId: string | null | undefined) => `scoutable_games_filter:${userId ?? ""}:${orgId ?? ""}`;
+const foldedKey = (userId: string | undefined, orgId: string | null | undefined) => `scoutable_games_folded:${userId ?? ""}:${orgId ?? ""}`;
 
-function useStoredFilter(key: string): [LibraryFilter, (next: LibraryFilter) => void] {
+/** The folded months as stored: month keys ("2026-11", "" for no date), anything else dropped. */
+const parseFolded = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : []);
+
+function useStored<T>(key: string, parse: (raw: unknown) => T): [T, (next: T) => void] {
   const read = () => {
     try {
-      return parseLibraryFilter(JSON.parse(localStorage.getItem(key) ?? "null"));
+      return parse(JSON.parse(localStorage.getItem(key) ?? "null"));
     } catch {
-      return EMPTY_FILTER;
+      return parse(null);
     }
   };
-  const [state, setState] = useState<{ key: string; filter: LibraryFilter }>(() => ({ key, filter: read() }));
-  const filter = state.key === key ? state.filter : read();
-  const set = (next: LibraryFilter) => {
-    setState({ key, filter: next });
+  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: read() }));
+  const value = state.key === key ? state.value : read();
+  const set = (next: T) => {
+    setState({ key, value: next });
     try {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {
-      // Without storage the filter holds for this visit.
+      // Without storage the choice holds for this visit.
     }
   };
-  return [filter, set];
+  return [value, set];
 }
 
 /** The values a field of the library has, with their counts, most games first. */
@@ -119,7 +154,8 @@ export function MatchesPage() {
   const [probed, setProbed] = useState(false);
   const teamName = useSpaceTeam()?.name ?? null;
   const leagues = useLeagues({ withProfixio: PROFIXIO_IMPORT });
-  const [filter, setFilter] = useStoredFilter(filterKey(user?.id, activeOrgId));
+  const [filter, setFilter] = useStored(filterKey(user?.id, activeOrgId), parseLibraryFilter);
+  const [folded, setFolded] = useStored(foldedKey(user?.id, activeOrgId), parseFolded);
 
   // Machine-switch detection: matches sync via the DB, but video files live
   // on the machine that imported them. Probe each local path (1-byte local
@@ -253,6 +289,13 @@ export function MatchesPage() {
   }
 
   const searching = search.trim() !== "" || filtering;
+  // A typed search opens every month, so a game it finds is never folded away.
+  const monthOpen = (key: string) => search.trim() !== "" || !folded.includes(key);
+  const toggleMonth = (key: string, all: boolean) => {
+    const open = monthOpen(key);
+    if (all) setFolded(open ? groups.map((g) => g.key) : []);
+    else setFolded(open ? [...folded, key] : folded.filter((k) => k !== key));
+  };
   const archivedRowsShown = showArchived || searching;
   const renderRow = (match: StoredMatch) => (
     <MatchRow
@@ -376,12 +419,26 @@ export function MatchesPage() {
                     openInTab={openInTabs.has(latest.id)}
                   />
                 )}
-                {groups.map((g) => (
-                  <section key={g.key || "none"} aria-labelledby={`month-${g.key || "none"}`}>
-                    <MonthLabel id={`month-${g.key || "none"}`} label={monthLabel(g.key)} count={g.games.length} />
-                    <div className="-mx-3">{g.games.map(renderRow)}</div>
-                  </section>
-                ))}
+                {groups.map((g) => {
+                  const id = `month-${g.key || "none"}`;
+                  const open = monthOpen(g.key);
+                  return (
+                    <section key={g.key || "none"} aria-labelledby={id} data-month={g.key}>
+                      <MonthLabel
+                        id={id}
+                        label={monthLabel(g.key)}
+                        count={g.games.length}
+                        open={open}
+                        onToggle={(all) => toggleMonth(g.key, all)}
+                      />
+                      {open && (
+                        <div id={`${id}-games`} className="-mx-3">
+                          {g.games.map(renderRow)}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
               </div>            ) : (
               !searching && (
                 <EmptyState
