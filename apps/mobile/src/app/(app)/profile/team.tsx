@@ -5,6 +5,7 @@ import { Screen } from "@/components/shell/Screen";
 import { TeamSection } from "@/components/TeamSection";
 import { ROLE_LABEL } from "@/components/settings/AccountCard";
 import { GroupRow } from "@/components/ui/Group";
+import { ClubBadge } from "@/components/ClubBadge";
 import { useCopy } from "@/lib/i18n";
 import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
 
@@ -16,7 +17,7 @@ import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
  * several).
  */
 export default function TeamPage() {
-  const { activeOrg, activeOrgRole, isPlayerOnly } = useAuth();
+  const { activeOrg, activeOrgRole, isPlayerOnly, myOrgs } = useAuth();
   const { teamMap, clubTeams } = usePlaylists();
   const t = useCopy(SETTINGS_COPY);
   const teamNames = [...teamMap.values()].map((t) => t.name);
@@ -29,7 +30,7 @@ export default function TeamPage() {
           ? clubTeams.map((c) => (
               <GroupRow
                 key={c.orgId}
-                icon="club"
+                leading={<ClubBadge name={c.orgName} logoUrl={myOrgs.find((o) => o.orgId === c.orgId)?.logoUrl} size={38} />}
                 label={c.orgName}
                 description={c.teamNames.length > 0 ? c.teamNames.join(" · ") : undefined}
               />
@@ -38,7 +39,7 @@ export default function TeamPage() {
             ? [
                 <GroupRow
                   key="club"
-                  icon="club"
+                  leading={<ClubBadge name={activeOrg.orgName} logoUrl={activeOrg.logoUrl} size={38} />}
                   label={activeOrg.orgName}
                   description={teamNames.length > 0 ? teamNames.join(" · ") : undefined}
                   trailing={role ?? undefined}

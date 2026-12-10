@@ -89,7 +89,7 @@ function OrgRow({
     : [plural(org.memberCount, "member"), plural(org.teamCount, "team"), `created ${formatDate(org.createdAt)}`];
   return (
     <div className="relative flex min-h-12 items-center gap-3 px-4 py-2 transition-colors duration-100 hover:bg-fill-1 has-[a:active]:bg-fill-2">
-      <SpaceAvatar name={org.name} personal={org.isPersonal} />
+      <SpaceAvatar name={org.name} personal={org.isPersonal} logoUrl={org.logoUrl} />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
         <div className="flex min-w-0 flex-1 flex-col">
           <Link

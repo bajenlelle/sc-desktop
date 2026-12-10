@@ -18,6 +18,8 @@ export interface InvitePreview {
   /** The person asking already belongs to the club (and the invite's team). */
   alreadyMember?: boolean;
   orgName?: string;
+  /** The club's crest (organizations.logo_url); null = none set. */
+  orgLogoUrl?: string | null;
   teamName?: string | null;
   role?: UserRole;
   /** The address an emailed invite was sent to; admin and coach invites only work for it. */
@@ -166,6 +168,8 @@ export interface OrgMembership {
   isPersonal: boolean;
   /** License expiry — drives grace/locked banners; null = never expires. */
   expiresAt?: string | null;
+  /** The club's crest, set by a platform admin; null = show initials. */
+  logoUrl?: string | null;
 }
 
 /** @deprecated Use OrgMembership */

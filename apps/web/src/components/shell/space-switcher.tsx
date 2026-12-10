@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Building2, Check, ChevronDown, ChevronsUpDown, Settings, User } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronsUpDown, Settings, User } from "lucide-react";
 import { toast } from "sonner";
 import type { OrgMembership } from "@scoutable/shared/types/org";
 import { orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
@@ -83,7 +83,7 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
       {header && (
         <>
           <div className="flex items-center gap-2.5 px-2 py-1.5">
-            <SpaceAvatar name={org.orgName} personal={org.isPersonal} />
+            <SpaceAvatar name={org.orgName} personal={org.isPersonal} logoUrl={org.logoUrl} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-foreground">{orgLabel(org, nav.personal)}</p>
               <p className={cn("truncate text-subheadline nums", line.atCap || line.warn ? "text-warning" : "text-muted-foreground")}>
@@ -97,10 +97,13 @@ function SpaceMenuContent({ org, header }: { org: OrgMembership; header?: boolea
       {canSwitch && <DropdownMenuLabel>{nav.spaces}</DropdownMenuLabel>}
       {canSwitch &&
         sortedOrgs.map((o) => {
-          const Icon = o.isPersonal ? User : Building2;
           return (
             <DropdownMenuItem key={o.orgId} onSelect={() => setActiveOrg(o.orgId)}>
-              <Icon className="text-muted-foreground" />
+              {o.isPersonal ? (
+                <User className="text-muted-foreground" />
+              ) : (
+                <SpaceAvatar name={o.orgName} personal={false} logoUrl={o.logoUrl} className="-my-0.5 size-5 rounded-[5px] text-[8px]" />
+              )}
               <span className="flex-1 truncate">{orgLabel(o, nav.personal)}</span>
               <PlanBadge tier={o.planTier} size="xs" />
               {o.orgId === org.orgId ? <Check className="size-3.5" /> : <span aria-hidden className="size-3.5" />}
@@ -146,7 +149,7 @@ export function SpaceSwitcher({ org }: { org: OrgMembership }) {
           type="button"
           className="mx-2 flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 active:scale-[0.99] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection data-[state=open]:bg-fill-2"
         >
-          <SpaceAvatar name={org.orgName} personal={org.isPersonal} />
+          <SpaceAvatar name={org.orgName} personal={org.isPersonal} logoUrl={org.logoUrl} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold text-foreground">{orgLabel(org, nav.personal)}</span>
             <span
@@ -186,7 +189,7 @@ export function CompactSpaceSwitcher() {
           aria-label={`Space: ${orgLabel(activeOrg, nav.personal)}`}
           className="-ml-1 flex h-11 items-center gap-1 rounded-lg px-1 outline-none transition-transform duration-100 active:scale-95 focus-visible:ring-2 focus-visible:ring-selection"
         >
-          <SpaceAvatar name={activeOrg.orgName} personal={activeOrg.isPersonal} className="size-8 rounded-lg text-xs" />
+          <SpaceAvatar name={activeOrg.orgName} personal={activeOrg.isPersonal} logoUrl={activeOrg.logoUrl} className="size-8 rounded-lg text-xs" />
           <ChevronDown className="size-3.5 text-muted-foreground" />
         </button>
       </DropdownMenuTrigger>

@@ -17,6 +17,7 @@ import { setStoredActiveOrg } from "@/components/auth-context";
 import type { InvitePreview } from "@scoutable/shared/types/org";
 import { GET_THE_APP_PATH } from "@scoutable/shared/lib/store-links";
 import { toast } from "sonner";
+import { SpaceAvatar } from "@/components/space-avatar";
 
 async function signOutAndRedirect(redirectTo: string) {
   const supabase = createClient();
@@ -30,8 +31,8 @@ async function signOutAndRedirect(redirectTo: string) {
  * looked the code up, for the link preview as much as for this; here the
  * signed-in user joins, or is sent to sign in or sign up first.
  */
-/** The club as the picture: its initials large on a dark tile, its name beside it, the team under it. */
-function ClubBadge({ name, team }: { name: string; team?: string | null }) {
+/** The club as the picture: its crest (else its initials large on a dark tile), its name beside it, the team under it. */
+function ClubBadge({ name, team, logoUrl }: { name: string; team?: string | null; logoUrl?: string | null }) {
   const initials = name
     .split(/\s+/)
     .filter(Boolean)
@@ -40,9 +41,13 @@ function ClubBadge({ name, team }: { name: string; team?: string | null }) {
     .join("");
   return (
     <div className="mb-7 flex items-center gap-4">
+      {logoUrl ? (
+        <SpaceAvatar name={name} personal={false} logoUrl={logoUrl} className="size-16 rounded-[18px]" />
+      ) : (
       <span className="flex size-16 shrink-0 items-center justify-center rounded-[18px] bg-foreground font-[family-name:var(--font-display)] text-[26px] font-black text-background [font-stretch:75%]">
         {initials}
       </span>
+      )}
       <span className="min-w-0">
         <span className="type-title block truncate text-[26px] text-foreground">
           {name}
@@ -170,7 +175,7 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
     const copy = t.invalid[preview.reason ?? "not_found"];
     return (
       <AuthShell>
-        {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} />}
+        {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} logoUrl={preview.orgLogoUrl} />}
         <AuthHeading title={copy.title} description={copy.body} />
         <Button asChild size="xl">
           <Link href="/">{t.goHome}</Link>
@@ -214,7 +219,7 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
 
     return (
       <AuthShell>
-        {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} />}
+        {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} logoUrl={preview.orgLogoUrl} />}
         <AuthHeading
           title={preview.alreadyMember ? t.alreadyTitle : isNewAccount ? t.welcomeTitle : t.inTitle}
           description={
@@ -249,7 +254,7 @@ export default function JoinView({ code, preview }: { code: string; preview: Inv
   return (
     <AuthShell>
       <p className="mb-3 text-subheadline font-semibold text-muted-foreground">{t.invited}</p>
-      {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} />}
+      {preview.orgName && <ClubBadge name={preview.orgName} team={preview.teamName} logoUrl={preview.orgLogoUrl} />}
       <AuthHeading title={t.joinAs(preview.role)} description={userId === null ? t.signInHint : undefined} />
       {userId === null && (
         <div className="grid gap-1">
