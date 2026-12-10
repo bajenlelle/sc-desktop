@@ -32,6 +32,10 @@
 /* A stat: the value over its label, figures aligned. */
 .report-stat dd { font-variant-numeric: tabular-nums; }
 
+/* A player's shirt number, before the name: big enough to spot across a gym.
+   In rem, so it grows with the reader's text size. */
+.report-number { font-size: 2rem; }
+
 /* Anchors land below the sticky jump bar. */
 .report-section { scroll-margin-top: 4.5rem; }
 
@@ -81,6 +85,8 @@
      Wordmark's outer <g> (components/logo.tsx) being the only classed group. */
   .report .report-footer svg g[class] { fill: #2e2e2e; }
   .report-section h2 { break-after: avoid; }
+  /* In step with the 18pt name; a darker grey than other muted text, so it reads on paper. */
+  .report-number { font-size: 26pt; color: #444; }
   .report-intro { break-inside: avoid; break-after: avoid; }
   .report-clip { break-inside: avoid; }
   .report-keys, .report-section table { break-inside: avoid; }

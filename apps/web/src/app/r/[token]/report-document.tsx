@@ -209,37 +209,35 @@ function Section({ section, report, mediaBase, bare, t }: { section: ReportSecti
       <p className="report-print-only text-footnote text-muted-foreground">{label}</p>
       <div className="report-intro flex flex-col gap-4">
         <div className="flex items-center gap-3">
-          {photo ? (
-            <span aria-hidden className="relative shrink-0" style={{ width: PHOTO_PX, height: PHOTO_PX }}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- a fixed-size photo from our media host */}
-              <img
-                src={photo.src}
-                srcSet={photo.srcSet}
-                alt=""
-                width={PHOTO_PX}
-                height={PHOTO_PX}
-                loading="lazy"
-                decoding="async"
-                className="size-full rounded-full bg-fill-1 object-cover object-top ring-1 ring-foreground/10"
-              />
-              {p?.number && (
-                <span className="absolute -bottom-0.5 -right-1 grid h-5 min-w-5 place-items-center rounded-full bg-background px-1 text-caption font-semibold text-foreground ring-1 ring-foreground/30 nums">
-                  {p.number}
-                </span>
-              )}
-            </span>
-          ) : (
-            p?.number && (
-              <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full text-callout font-semibold text-foreground ring-1 ring-foreground/30 nums">
+          {photo && (
+            // eslint-disable-next-line @next/next/no-img-element -- a fixed-size photo from our media host
+            <img
+              aria-hidden
+              src={photo.src}
+              srcSet={photo.srcSet}
+              alt=""
+              width={PHOTO_PX}
+              height={PHOTO_PX}
+              loading="lazy"
+              decoding="async"
+              className="shrink-0 rounded-full bg-fill-1 object-cover object-top ring-1 ring-foreground/10"
+              style={{ width: PHOTO_PX, height: PHOTO_PX }}
+            />
+          )}
+          {/* The shirt number leads the name, large: it's how players know an opponent on court.
+              The heading's label already says it, so screen readers skip the figure. */}
+          <div className="flex min-w-0 items-baseline gap-2.5">
+            {p?.number && (
+              <span aria-hidden className="report-number type-hero shrink-0 text-muted-foreground">
                 {p.number}
               </span>
-            )
-          )}
-          <div className="min-w-0">
-            <h2 id={`${section.id}-h`} aria-label={p?.number ? t.playerNumber(p.name, p.number) : undefined} className="text-title-2 text-foreground">
-              {p ? p.name : sectionTitle(section, t)}
-            </h2>
-            {p?.teamName && <p className="text-subheadline text-muted-foreground">{p.teamName}</p>}
+            )}
+            <div className="min-w-0">
+              <h2 id={`${section.id}-h`} aria-label={p?.number ? t.playerNumber(p.name, p.number) : undefined} className="text-title-2 text-foreground">
+                {p ? p.name : sectionTitle(section, t)}
+              </h2>
+              {p?.teamName && <p className="text-subheadline text-muted-foreground">{p.teamName}</p>}
+            </div>
           </div>
           {/* Print only: a QR that opens this player's clips. */}
           {p && <PrintQr anchor={section.id} />}
