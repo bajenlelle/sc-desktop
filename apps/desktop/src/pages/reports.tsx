@@ -75,7 +75,7 @@ function rowName(item: ReportListItem): string {
   return item.title;
 }
 
-type RowAction = "open" | "rename" | "copy" | "browser" | "stop" | "share_again" | "show_clips" | "delete";
+type RowAction = "open" | "rename" | "duplicate" | "copy" | "browser" | "stop" | "share_again" | "show_clips" | "delete";
 
 /**
  * A row's menu, the same in the ⋯ button and on right-click: what can be done depends on where the report
@@ -86,18 +86,19 @@ function rowActions(item: ReportListItem): (RowAction | "-")[] {
   const clips: (RowAction | "-")[] = item.ownClips ? [] : ["-", "show_clips"];
   switch (item.status) {
     case "live":
-      return ["open", "rename", "copy", "browser", ...clips, "-", "stop", "delete"];
+      return ["open", "rename", "duplicate", "copy", "browser", ...clips, "-", "stop", "delete"];
     case "expired":
     case "stopped":
-      return ["open", "rename", "share_again", ...clips, "-", "delete"];
+      return ["open", "rename", "duplicate", "share_again", ...clips, "-", "delete"];
     case "draft":
-      return ["open", "rename", ...clips, "-", "delete"];
+      return ["open", "rename", "duplicate", ...clips, "-", "delete"];
   }
 }
 
 const ACTION_LABEL: Record<RowAction, string> = {
   open: "Open report",
   rename: "Rename…",
+  duplicate: "Duplicate",
   copy: "Copy link",
   browser: "Open in browser",
   stop: "Stop sharing…",
@@ -182,12 +183,18 @@ export function ReportsPage() {
     if (filter !== "all" || searching || state.kind !== "ready") return null;
     if (next) {
       const item = items.find((i) => i.game?.id === next.game.id && (!i.team || i.team.teamId === next.teamId));
-      return { eyebrow: "Next game", teamName: next.name, game: next.game, item, competitionId: next.competitionId, teamId: next.teamId };
+      // Without a report for it yet, the coach's latest one on this team can be where the new one starts.
+      const last = item
+        ? undefined
+        : items
+            .filter((i) => i.team?.competitionId === next.competitionId && i.team.teamId === next.teamId && i.game?.id !== next.game.id)
+            .sort((a, b) => Date.parse(b.changedAt) - Date.parse(a.changedAt))[0];
+      return { eyebrow: "Next game", teamName: next.name, game: next.game, item, last, competitionId: next.competitionId, teamId: next.teamId };
     }
     if (next === undefined) return null;
     const soonest = items.filter((i) => i.game && !gamePlayed(i.game, now)).sort((a, b) => Date.parse(a.game!.at) - Date.parse(b.game!.at))[0];
     if (!soonest?.game) return null;
-    return { eyebrow: "Coming up", teamName: soonest.team?.name ?? rowName(soonest), game: soonest.game, item: soonest, competitionId: soonest.team?.competitionId, teamId: soonest.team?.teamId };
+    return { eyebrow: "Coming up", teamName: soonest.team?.name ?? rowName(soonest), game: soonest.game, item: soonest, last: undefined, competitionId: soonest.team?.competitionId, teamId: soonest.team?.teamId };
   }, [filter, searching, state.kind, next, items, now]);
 
   if (!profileLoading && !canAccess) return null;
@@ -219,6 +226,9 @@ export function ReportsPage() {
         break;
       case "rename":
         setRenaming(item.playlistId);
+        break;
+      case "duplicate":
+        void starter.duplicate(item.playlistId, "list");
         break;
     }
   }
@@ -354,6 +364,8 @@ export function ReportsPage() {
                 ownCrest={spaceTeam?.logoUrl ?? null}
                 theirCrest={(hero.item && games.get(hero.item.playlistId)?.crest) || crestOf(hero.teamName)}
                 item={hero.item}
+                last={hero.last}
+                onStartFromLast={() => hero.last && void starter.duplicate(hero.last.playlistId, "next_game")}
                 reach={hero.item?.reportId ? reach.get(hero.item.reportId) : undefined}
                 photos={photos}
                 now={now}

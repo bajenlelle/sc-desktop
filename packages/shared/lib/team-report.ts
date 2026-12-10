@@ -15,6 +15,8 @@ import {
   KEYS_BLOCK,
   PLAYERS_BLOCK,
   PROFILE_BLOCK,
+  REPORT_TITLE_MAX,
+  sectionPlayer,
   setOpponent,
   setStats,
   TEAM_SECTION,
@@ -25,7 +27,9 @@ import {
 } from "./report-draft";
 import type { GeniusFixture, GeniusPlayer } from "./genius";
 import type { ReportDraftRow } from "./scouting-report-list";
-import type { StatsCardPlayer, StatsCardSpec } from "./stats-card";
+import type { StatsCardPlayer, StatsCardSeason, StatsCardSpec } from "./stats-card";
+import type { HostedSeasonPlayer } from "./hosted-stats";
+import { makeSeasonCard } from "./stats-card-data";
 import { keySentence, type TeamKey, type TeamKeys } from "./team-keys";
 import type { TeamPlayerRow, WhoDoesWhat } from "./team-players";
 
@@ -170,4 +174,78 @@ export function findTeamReport(
     if (!best || r.updatedAt > best.updatedAt) best = r;
   }
   return best?.playlistId ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Duplicating a report (meeting the same team again)
+// ---------------------------------------------------------------------------
+
+/**
+ * A copy of a report's draft for its next use: everything as it was (sections with players, notes and
+ * the coach's numbers, keys and the coach's own sections, what is hidden, where each clip sits and in
+ * what order, the team) with the new game and title. Clip keys are `matchId:eventId`, so the copied
+ * clips land where they were.
+ */
+export function duplicateReportDraft(draft: ReportDraft, next: { game: ReportGame | null; title: string | null }): ReportDraft {
+  const copy = structuredClone(draft);
+  return { ...copy, game: next.game, title: next.title };
+}
+
+/**
+ * A copy's name: a report on a league team for a game is named for that game ("AIK · Sat 20 Dec", as a
+ * new team report); anything else is the source's name with " copy", as the Finder names a duplicate.
+ */
+export function duplicateReportName(source: { title: string; team: Pick<ReportTeam, "name"> | null }, game: ReportGame | null): string {
+  if (source.team && game) return teamReportName(source.team.name, game);
+  const base = source.title.trim() || "Untitled report";
+  const suffix = " copy";
+  return base.length + suffix.length <= REPORT_TITLE_MAX ? `${base}${suffix}` : `${base.slice(0, REPORT_TITLE_MAX - suffix.length).trimEnd()}${suffix}`;
+}
+
+/**
+ * The game a copy prepares for: the next game against the space's team, unless that is the source's own
+ * game (the source is the report for it) or there is none.
+ */
+export function duplicateGame(sourceGame: ReportGame | null, nextGame: ReportGame | null): ReportGame | null {
+  if (!nextGame || nextGame.id === sourceGame?.id) return null;
+  return nextGame;
+}
+
+/**
+ * The coach's latest report on a team for another game than `exceptGameId` (or for none): what a new
+ * report for that game can start from. Null when there is none in the space.
+ */
+export function lastTeamReport(
+  rows: readonly ReportDraftRow[],
+  inSpace: ReadonlySet<string>,
+  team: Pick<ReportTeam, "competitionId" | "teamId">,
+  exceptGameId: string | null,
+): ReportDraftRow | null {
+  let best: ReportDraftRow | null = null;
+  for (const r of rows) {
+    if (!inSpace.has(r.playlistId) || !r.team) continue;
+    if (r.team.competitionId !== team.competitionId || r.team.teamId !== team.teamId) continue;
+    if (exceptGameId !== null && r.game?.id === exceptGameId) continue;
+    if (!best || r.updatedAt > best.updatedAt) best = r;
+  }
+  return best;
+}
+
+/**
+ * The draft with each player's season card made again from today's line of the same competition (the
+ * card's columns, heading, details and note kept); a game card, a card of another competition, or a
+ * player today's page doesn't list stays as it was.
+ */
+export function refreshSeasonCards(draft: ReportDraft, lines: ReadonlyMap<string, HostedSeasonPlayer>, season: StatsCardSeason): ReportDraft {
+  let changed = false;
+  const sections = draft.sections.map((s) => {
+    const card = s.stats;
+    if (!card || card.scope !== "season" || card.season.competitionId !== season.competitionId) return s;
+    const line = lines.get(s.player.id);
+    if (!line) return s;
+    changed = true;
+    const stats = makeSeasonCard(season, sectionPlayer(s), line, { columns: card.columns, heading: card.heading, details: card.details, note: card.note ?? null });
+    return { ...s, stats };
+  });
+  return changed ? { ...draft, sections } : draft;
 }

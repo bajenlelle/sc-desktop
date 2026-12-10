@@ -8,6 +8,14 @@ import type { Page } from "@playwright/test";
 import { expect, recordAnalytics, selectRows, shot, test, withAppModule } from "../helpers";
 
 let made: string | null = null;
+/** More reports a test made, deleted after it. */
+const alsoMade: string[] = [];
+const idOf = (url: string) => url.split("/").pop()!;
+type Draft = { title: string | null; game: { id: string } | null; sections: { number?: string | null; player: { number: string | null } }[] };
+async function draftOf(page: Page, id: string): Promise<Draft> {
+  const [row] = await selectRows<{ content: Draft }>(page, "scouting_report_drafts", "content", { playlist_id: id });
+  return row.content;
+}
 
 async function openReports(page: Page) {
   await page.goto("/reports");
@@ -15,6 +23,9 @@ async function openReports(page: Page) {
 }
 
 test.afterEach(async ({ page }) => {
+  for (const id of alsoMade.splice(0)) {
+    await withAppModule(page, "/src/lib/team-report.ts", `await mod.deleteReport({ playlistId: arg, ownClips: true, liveReportId: null });`, id);
+  }
   if (!made) return;
   const id = made;
   made = null;
@@ -88,21 +99,86 @@ test("the next game leads the page; its report starts there, and a player's numb
   await expect(page).toHaveURL(new RegExp(`/reports/${made}$`), { timeout: 30_000 });
 });
 
-test("a group folds away and back, and a search opens it", { tag: "@alone:team-report" }, async ({ page }) => {
+test("a group folds away and back, and stays folded on this computer", { tag: "@alone:team-report" }, async ({ page }) => {
   await openReports(page);
   const groups = page.locator("[data-report-group]");
   await expect(groups.first().or(page.getByText("No reports yet")).or(page.locator("[data-next-game]"))).toBeVisible({ timeout: 30_000 });
   test.skip((await groups.count()) === 0, "the account has no reports");
-  const first = groups.first();
-  const heading = first.getByRole("button").first();
-  const rows = first.locator("[data-report-row]");
-  await expect(rows.first()).toBeVisible();
+  // By its key: other workers' reports come and go, so "the first group" can change under the test.
+  const key = (await groups.first().getAttribute("data-report-group"))!;
+  const group = page.locator(`[data-report-group="${key}"]`);
+  const heading = group.getByRole("button").first();
+  await expect(group.locator("[data-report-row]").first()).toBeVisible();
   await heading.click();
   await expect(heading).toHaveAttribute("aria-expanded", "false");
-  await expect(rows).toHaveCount(0);
+  await expect(group.locator("[data-report-row]")).toHaveCount(0);
   // Kept on this computer.
   await page.reload();
-  await expect(page.locator("[data-report-group]").first().getByRole("button").first()).toHaveAttribute("aria-expanded", "false", { timeout: 30_000 });
-  await page.locator("[data-report-group]").first().getByRole("button").first().click();
-  await expect(page.locator("[data-report-group]").first().locator("[data-report-row]").first()).toBeVisible();
+  await expect(group.getByRole("button").first()).toHaveAttribute("aria-expanded", "false", { timeout: 30_000 });
+  await group.getByRole("button").first().click();
+  await expect(group.getByRole("button").first()).toHaveAttribute("aria-expanded", "true");
+  await expect(group.locator("[data-report-row]").first()).toBeVisible();
+});
+
+test("a report on the same team starts from the last one, and any report can be duplicated", { tag: "@alone:team-report" }, async ({ page }) => {
+  const tracked = await recordAnalytics(page);
+  await openReports(page);
+  const card = page.locator("[data-next-game]");
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  test.skip((await card.getAttribute("data-report-state")) !== "none", "the account already has a report on its next opponent");
+  const nextGameId = (await card.getAttribute("data-next-game"))!;
+
+  // A report for the next game, with a number of the coach's; then it becomes an earlier meeting (no game).
+  await card.click();
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+  const first = idOf(page.url());
+  alsoMade.push(first);
+  await page.locator("[data-jersey]").first().click();
+  await page.locator("[data-jersey-field]").fill("77");
+  await page.locator("[data-jersey-field]").press("Enter");
+  await expect.poll(async () => (await draftOf(page, first)).sections[0]?.number, { timeout: 15_000 }).toBe("77");
+  await withAppModule(page, "/src/lib/report-drafts-db.ts", `
+    const stored = await mod.getReportDraft(arg);
+    await mod.saveReportDraft(arg, { ...stored.draft, game: null });
+  `, first);
+
+  // The card offers to start from it.
+  await openReports(page);
+  await expect(card).toHaveAttribute("data-report-state", "none_with_last", { timeout: 30_000 });
+  await expect(card).toContainText("Start from last report");
+  await expect(card.getByRole("button", { name: "Start fresh" })).toBeVisible();
+  await expect(card.locator('[data-face][data-number="77"]')).toBeVisible();
+  await page.waitForTimeout(400);
+  await shot(page, "reports-card-start-from-last");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(300);
+  await shot(page, "reports-card-start-from-last-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+
+  await card.click();
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+  const copy = idOf(page.url());
+  expect(copy).not.toBe(first);
+  alsoMade.push(copy);
+  const copied = await draftOf(page, copy);
+  expect(copied.game?.id).toBe(nextGameId);
+  expect(copied.sections[0]?.number).toBe("77");
+  expect(copied.sections.length).toBe((await draftOf(page, first)).sections.length);
+  await expect(page.locator("[data-jersey]").first()).toHaveAttribute("data-jersey", "77", { timeout: 30_000 });
+  await expect.poll(async () => (await tracked()).find((e) => e.event === "scouting_report_duplicated")?.properties).toMatchObject({ from: "next_game", game: true });
+
+  // Duplicate from a row: the copy of the report for the next game has no game and is named "… copy".
+  await openReports(page);
+  await expect(card).toHaveAttribute("data-report-state", "draft", { timeout: 30_000 });
+  const title = (await page.locator(`[data-report-row="${copy}"] [data-report-title]`).getAttribute("title")) ?? (await page.locator(`[data-report-row="${copy}"] [data-report-title]`).innerText());
+  await page.locator(`[data-report-row="${copy}"]`).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Duplicate" }).click();
+  await expect(page).toHaveURL(/\/reports\/[0-9a-f-]{36}$/, { timeout: 30_000 });
+  const second = idOf(page.url());
+  expect([first, copy]).not.toContain(second);
+  alsoMade.push(second);
+  const dup = await draftOf(page, second);
+  expect(dup.game).toBeNull();
+  expect(dup.title).toBe(`${title} copy`);
+  expect(dup.sections[0]?.number).toBe("77");
 });

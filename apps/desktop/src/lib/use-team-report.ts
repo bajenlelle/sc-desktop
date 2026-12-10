@@ -8,7 +8,7 @@ import { useAuth } from "@/lib/auth-context";
 import { PLAYLISTS_CHANGED } from "@/lib/playlist-events";
 import { listPlaylistNames } from "@/lib/playlists-db";
 import { listReportDrafts } from "@/lib/report-drafts-db";
-import { createBlankReport, createNamedReport, createTeamReport, nextGameAgainstUs, resolveLeagueTeam, type ReportStartFrom } from "@/lib/team-report";
+import { createBlankReport, createNamedReport, createTeamReport, duplicateReport, nextGameAgainstUs, resolveLeagueTeam, type ReportDuplicateFrom, type ReportStartFrom } from "@/lib/team-report";
 import { useLeagues } from "@/lib/use-leagues";
 import { useSpaceTeam } from "@/lib/use-my-team-ids";
 import { reportPath, type ReportPageState } from "@/pages/report";
@@ -118,6 +118,8 @@ export function useReportStarter(): {
   forLeagueTeam: (leagueTeamId: string) => Promise<boolean>;
   forName: (name: string) => Promise<boolean>;
   blank: () => Promise<boolean>;
+  /** A copy of a report (lib/team-report.ts, duplicateReport), opened once made. */
+  duplicate: (playlistId: string, from: ReportDuplicateFrom) => Promise<boolean>;
 } {
   const navigate = useNavigate();
   const { activeOrgId } = useAuth();
@@ -172,9 +174,13 @@ export function useReportStarter(): {
   );
 
   const forName = useCallback((name: string) => run(() => createNamedReport(name, { orgId: activeOrgId })), [run, activeOrgId]);
+  const duplicate = useCallback(
+    (playlistId: string, from: ReportDuplicateFrom) => run(() => duplicateReport(playlistId, { orgId: activeOrgId, spaceTeamId, leagues, from })),
+    [run, activeOrgId, spaceTeamId, leagues],
+  );
 
   // A blank report opens on its Title field, to be named first.
   const blank = useCallback(() => run(() => createBlankReport({ orgId: activeOrgId }), { focusTitle: true }), [run, activeOrgId]);
 
-  return { busy, forTeam, forLeagueTeam, forName, blank };
+  return { busy, forTeam, forLeagueTeam, forName, blank, duplicate };
 }

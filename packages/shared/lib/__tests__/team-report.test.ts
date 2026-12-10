@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { parseReportDraft } from "../report-draft";
+import { addSections, emptyDraft, parseReportDraft, setNote, setSectionNumber, setStats, type ReportDraft } from "../report-draft";
 import type { ReportDraftRow } from "../scouting-report-list";
 import type { StatsCardSpec } from "../stats-card";
 import type { SeasonLine } from "../stat-lines";
 import type { TeamKey, TeamKeys } from "../team-keys";
 import type { TeamPlayerRow, WhoDoesWhat } from "../team-players";
 import {
+  duplicateGame,
+  duplicateReportDraft,
+  duplicateReportName,
   gameShirtNumbers,
+  lastTeamReport,
+  refreshSeasonCards,
   latestPlayedGame,
   withGameNumbers,
   buildTeamReportDraft,
@@ -239,5 +244,76 @@ describe("shirt numbers from the team's latest game", () => {
     const player = (id: string, number: string | null) => ({ player: { id, name: id, number, teamId: null, teamName: "AIK" }, stats: null });
     const out = withGameNumbers([player("11", null), player("12", "5"), player("15", null)], numbers);
     expect(out.map((p) => p.player.number)).toEqual(["23", "5", null]);
+  });
+});
+
+describe("duplicating a report", () => {
+  const AIK = { competitionId: 41001, teamId: 7, name: "AIK" };
+  const old = { id: "100", at: "2026-12-06T15:00:00Z", home: true };
+  const next = { id: "200", at: "2026-12-20T15:00:00Z", home: false };
+  const alva = { id: "1", name: "Alva Berg", number: "7", teamId: null, teamName: "AIK" };
+  const season = { competitionId: 41001, leagueId: "superettan-herr", seasonId: "2026-27", label: "Superettan Herr 2026/27" };
+  const seasonCard = (ppg: number): StatsCardSpec => ({
+    type: "stats", v: 1, source: "genius_hosted", scope: "season", player: alva, season, line: line({ ppg }),
+    columns: ["pts", "reb", "stl"], heading: "Scorer", details: null, note: "Left hand", asOf: "2026-12-01T00:00:00Z",
+  }) as StatsCardSpec;
+
+  function source(): ReportDraft {
+    let d: ReportDraft = { ...emptyDraft(), team: AIK, game: old, title: "AIK · Sat 6 Dec" };
+    d = addSections(d, [alva], () => "s1");
+    d = setNote(d, "s1", "Drives left.");
+    d = setSectionNumber(d, "s1", "23");
+    d = setStats(d, "s1", seasonCard(10));
+    return { ...d, placements: { "m1:4": "s1" }, order: ["m1:4", "m1:2"] };
+  }
+
+  it("copies everything but the game and the title", () => {
+    const src = source();
+    const copy = duplicateReportDraft(src, { game: next, title: "AIK · Sun 20 Dec" });
+    expect(copy).toEqual({ ...src, game: next, title: "AIK · Sun 20 Dec" });
+    // A copy, not the same objects: an edit to one leaves the other.
+    expect(copy.sections[0]).not.toBe(src.sections[0]);
+    expect(copy.placements).not.toBe(src.placements);
+  });
+
+  it("names a team report for its game, anything else with “copy”", () => {
+    expect(duplicateReportName({ title: "AIK · Sat 6 Dec", team: AIK }, next)).toBe(teamReportName("AIK", next));
+    expect(duplicateReportName({ title: "Press defence", team: null }, null)).toBe("Press defence copy");
+    expect(duplicateReportName({ title: "AIK · Sat 6 Dec", team: AIK }, null)).toBe("AIK · Sat 6 Dec copy");
+    expect(duplicateReportName({ title: "x".repeat(200), team: null }, null).endsWith(" copy")).toBe(true);
+  });
+
+  it("prepares for the next game unless that is the source's own", () => {
+    expect(duplicateGame(old, next)).toEqual(next);
+    expect(duplicateGame(next, next)).toBeNull();
+    expect(duplicateGame(old, null)).toBeNull();
+    expect(duplicateGame(null, next)).toEqual(next);
+  });
+
+  it("finds the latest report on the team for another game", () => {
+    const row = (playlistId: string, updatedAt: string, over: Partial<ReportDraftRow> = {}): ReportDraftRow => ({ playlistId, updatedAt, title: null, players: 1, team: AIK, game: old, ...over });
+    const rows = [
+      row("older", "2026-11-01T00:00:00Z"),
+      row("newer", "2026-12-07T00:00:00Z", { game: null }),
+      row("for-next", "2026-12-09T00:00:00Z", { game: next }),
+      row("other-team", "2026-12-10T00:00:00Z", { team: { ...AIK, teamId: 8 } }),
+      row("elsewhere", "2026-12-10T00:00:00Z"),
+    ];
+    const inSpace = new Set(["older", "newer", "for-next", "other-team"]);
+    expect(lastTeamReport(rows, inSpace, AIK, next.id)?.playlistId).toBe("newer");
+    expect(lastTeamReport(rows, inSpace, { competitionId: 1, teamId: 1 }, next.id)).toBeNull();
+  });
+
+  it("makes season cards again from today's line, keeping the coach's choices and number", () => {
+    const lines = new Map([["1", { personId: "1", name: "Alva Berg", line: line({ ppg: 14, rpg: 5, spg: 1.5 }), stints: 1 }]]);
+    const out = refreshSeasonCards(source(), lines, season);
+    const card = out.sections[0].stats!;
+    expect(card.scope).toBe("season");
+    expect(card.scope === "season" && card.line.ppg).toBe(14);
+    expect(card).toMatchObject({ columns: ["pts", "reb", "stl"], heading: "Scorer", note: "Left hand" });
+    expect(card.player.number).toBe("23");
+    // Another competition, or no line today: as it was.
+    expect(refreshSeasonCards(source(), lines, { ...season, competitionId: 1 })).toEqual(source());
+    expect(refreshSeasonCards(source(), new Map(), season)).toEqual(source());
   });
 });
