@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  draftFaces,
   filterReportList,
+  gamePlayed,
+  groupReportList,
   mergeReportList,
   reportStatusLabel,
   type ReportDraftRow,
@@ -46,6 +49,9 @@ describe("mergeReportList", () => {
       players: 0,
       changedAt: "2026-11-01T10:00:00Z",
       ownClips: false,
+      team: null,
+      game: null,
+      faces: [],
     });
   });
 
@@ -209,6 +215,9 @@ describe("reportStatusLabel", () => {
     players: 0,
     changedAt: "2026-11-01T10:00:00Z",
     ownClips: false,
+    team: null,
+    game: null,
+    faces: [],
   };
 
   it("says when a shared report expires, or that a kept one never does", () => {
@@ -223,5 +232,76 @@ describe("reportStatusLabel", () => {
 
   it("calls a draft a draft", () => {
     expect(reportStatusLabel({ ...base, status: "draft", reportId: null, expiresAt: null })).toBe("Draft");
+  });
+});
+
+describe("draftFaces", () => {
+  it("reads the sections' players with the coach's number where there is one", () => {
+    const sections = [
+      { id: "s1", player: { id: "1", name: "Alva Berg", number: "7" } },
+      { id: "s2", player: { id: "2", name: "Ola Nilsson", number: "12" }, number: "4" },
+      { id: "s3", player: { id: "3", name: "Ines Ek", number: "9" }, number: null },
+      { id: "s4", player: { name: "No id" } },
+      "junk",
+    ];
+    expect(draftFaces(sections)).toEqual([
+      { id: "1", name: "Alva Berg", number: "7" },
+      { id: "2", name: "Ola Nilsson", number: "4" },
+      { id: "3", name: "Ines Ek", number: null },
+    ]);
+    expect(draftFaces(null)).toEqual([]);
+    expect(draftFaces(sections, 1)).toHaveLength(1);
+  });
+
+  it("carries the draft's team, game and faces into the list item", () => {
+    const game = { id: "g1", at: "2026-11-14T15:00:00Z", home: false };
+    const team = { competitionId: 1, teamId: 2, name: "AIK" };
+    const faces = [{ id: "1", name: "Alva Berg", number: "7" }];
+    const [item] = mergeReportList([], [draft({ playlistId: "pl-aik", team, game, faces })], playlists, NOW);
+    expect(item).toMatchObject({ team, game, faces });
+  });
+});
+
+describe("groupReportList", () => {
+  const item = (id: string, at: string | null, changedAt = "2026-11-01T10:00:00Z"): ReportListItem => ({
+    playlistId: id,
+    playlistName: id,
+    reportId: null,
+    title: id,
+    status: "draft",
+    expiresAt: null,
+    endedAt: null,
+    opens: 0,
+    players: 0,
+    changedAt,
+    ownClips: true,
+    team: null,
+    game: at ? { id: `g-${id}`, at, home: true } : null,
+    faces: [],
+  });
+
+  it("puts coming games soonest first, played ones latest first, then reports with no game", () => {
+    const groups = groupReportList(
+      [
+        item("none", null),
+        item("late", "2026-11-21T15:00:00Z"),
+        item("old", "2026-10-30T15:00:00Z"),
+        item("soon", "2026-11-14T15:00:00Z"),
+        item("recent", "2026-11-07T15:00:00Z"),
+      ],
+      NOW,
+    );
+    expect(groups.map((g) => [g.key, g.items.map((i) => i.playlistId)])).toEqual([
+      ["coming", ["soon", "late"]],
+      ["played", ["recent", "old"]],
+      ["none", ["none"]],
+    ]);
+  });
+
+  it("keeps today's game coming up until three hours after it starts, and leaves empty groups out", () => {
+    expect(gamePlayed({ at: "2026-11-10T10:00:00Z" }, NOW)).toBe(false);
+    expect(gamePlayed({ at: "2026-11-10T09:00:00Z" }, NOW)).toBe(true);
+    expect(groupReportList([item("today", "2026-11-10T11:00:00Z")], NOW).map((g) => g.key)).toEqual(["coming"]);
+    expect(groupReportList([], NOW)).toEqual([]);
   });
 });

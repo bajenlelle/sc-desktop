@@ -6,7 +6,7 @@
  */
 import { foldForSearch } from "./league-teams";
 import { formatCardDate } from "./stats-card";
-import type { ReportGame, ReportTeam } from "./report-draft";
+import { cleanShirtNumber, type ReportGame, type ReportTeam } from "./report-draft";
 
 /** A published report as the list reads it (`scouting_reports`, owner only). */
 export interface ReportRow {
@@ -32,6 +32,38 @@ export interface ReportDraftRow {
   team?: ReportTeam | null;
   /** The game it prepares for. */
   game?: ReportGame | null;
+  /** The players it is about, in report order, with the number the report gives each (at most REPORT_LIST_FACES). */
+  faces?: ReportListFace[];
+}
+
+/** A player a report is about, as the list shows them: a face (by id) with their shirt number. */
+export interface ReportListFace {
+  id: string;
+  name: string;
+  number: string | null;
+}
+
+/** How many faces a list item keeps. */
+export const REPORT_LIST_FACES = 5;
+
+/**
+ * The players of a stored draft's `sections` (read raw, as the list reads only that part of the
+ * content), with the coach's number where there is one. Anything unreadable is skipped.
+ */
+export function draftFaces(sections: unknown, max = REPORT_LIST_FACES): ReportListFace[] {
+  if (!Array.isArray(sections)) return [];
+  const out: ReportListFace[] = [];
+  for (const s of sections) {
+    if (out.length >= max) break;
+    if (typeof s !== "object" || s === null) continue;
+    const { player, number } = s as { player?: unknown; number?: unknown };
+    if (typeof player !== "object" || player === null) continue;
+    const p = player as { id?: unknown; name?: unknown; number?: unknown };
+    if (typeof p.id !== "string" || typeof p.name !== "string") continue;
+    const own = number === null ? null : typeof number === "string" ? cleanShirtNumber(number) : undefined;
+    out.push({ id: p.id, name: p.name, number: own !== undefined ? own : typeof p.number === "string" ? p.number : null });
+  }
+  return out;
 }
 
 export type ReportListStatus = "live" | "expired" | "stopped" | "draft";
@@ -56,6 +88,12 @@ export interface ReportListItem {
    * as a playlist); false for a report made on a playlist the coach keeps.
    */
   ownClips: boolean;
+  /** The league team it was started for; null for a report on no team (or one read without it). */
+  team: ReportTeam | null;
+  /** The game it prepares for; null without one. */
+  game: ReportGame | null;
+  /** The players it is about, with their numbers in this report. */
+  faces: ReportListFace[];
 }
 
 /** A playlist as the list reads it: its name, and for a report's own clips their kind and when they were made. */
@@ -124,6 +162,9 @@ export function mergeReportList(
         players: d?.players ?? 0,
         changedAt,
         ownClips,
+        team: d?.team ?? null,
+        game: d?.game ?? null,
+        faces: d?.faces ?? [],
       });
     } else {
       items.push({
@@ -138,6 +179,9 @@ export function mergeReportList(
         players: d?.players ?? 0,
         changedAt,
         ownClips,
+        team: d?.team ?? null,
+        game: d?.game ?? null,
+        faces: d?.faces ?? [],
       });
     }
   }
@@ -173,4 +217,43 @@ export function reportStatusLabel(item: ReportListItem): string {
     case "draft":
       return "Draft";
   }
+}
+
+export type ReportListGroupKey = "coming" | "played" | "none";
+
+export interface ReportListGroup {
+  key: ReportListGroupKey;
+  items: ReportListItem[];
+}
+
+/** A played game stays "coming up" until three hours after its start: the report is still the one for today. */
+const GAME_LENGTH_MS = 3 * 60 * 60 * 1000;
+
+/** The game has been played (three hours after its start). */
+export function gamePlayed(game: Pick<ReportGame, "at">, now: Date): boolean {
+  return time(game.at) + GAME_LENGTH_MS <= now.getTime();
+}
+
+/**
+ * The list by the game each report prepares for: Coming up (soonest first),
+ * Played (latest first), then the reports with no game (latest change
+ * first, as the list comes). Empty groups are left out.
+ */
+export function groupReportList(items: readonly ReportListItem[], now: Date): ReportListGroup[] {
+  const coming: ReportListItem[] = [];
+  const played: ReportListItem[] = [];
+  const none: ReportListItem[] = [];
+  for (const i of items) {
+    if (!i.game) none.push(i);
+    else if (gamePlayed(i.game, now)) played.push(i);
+    else coming.push(i);
+  }
+  coming.sort((a, b) => time(a.game!.at) - time(b.game!.at));
+  played.sort((a, b) => time(b.game!.at) - time(a.game!.at));
+  const groups: ReportListGroup[] = [
+    { key: "coming", items: coming },
+    { key: "played", items: played },
+    { key: "none", items: none },
+  ];
+  return groups.filter((g) => g.items.length > 0);
 }

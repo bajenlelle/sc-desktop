@@ -962,7 +962,7 @@ export function ReportDocument(props: ReportDocumentProps) {
   const blocks = blocksOf(draft);
   const targets: { id: Placement; label: string }[] = blocks.flatMap((b) =>
         b.kind === "players"
-          ? draft.sections.map((s) => ({ id: s.id, label: sectionLabel(s.player) }))
+          ? draft.sections.map((s) => ({ id: s.id, label: sectionLabel(sectionPlayer(s)) }))
           : holdsClips(b.kind)
             ? [{ id: b.id, label: reportSectionTitle(b.kind as Exclude<ReportBlockKind, "players">, b.title) }]
             : [],

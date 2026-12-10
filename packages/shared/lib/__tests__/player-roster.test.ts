@@ -87,6 +87,20 @@ describe("playerRoster", () => {
     expect(benny[0]).toMatchObject({ clips: 0, matchId: "m1" });
   });
 
+  it("gives each player the number they wore in their newest game, whichever has most of their clips", () => {
+    const old = { ...match("old", [ev(1, ALVA), ev(2, ALVA), ev(3, BENNY)]), date: "2026-10-01" } as StoredMatch;
+    const newer = { ...match("new", [ev(1, { ...ALVA, pno: 23 }), ev(2, { ...BENNY, pno: 30 })]), date: "2026-11-01" } as StoredMatch;
+    const byKey = new Map<string, PlayByPlayEvent>([
+      ["old:1", old.events[0]],
+      ["old:2", old.events[1]],
+      ["old:3", old.events[2]],
+      ["new:1", newer.events[0]],
+    ]);
+    const roster = playerRoster({ items: [clip("old", 1), clip("old", 2), clip("new", 1), clip("old", 3)], eventByKey: byKey, matches: new Map([["old", old], ["new", newer]]) });
+    expect(roster.find((p) => p.name === "Alva Berg")).toMatchObject({ number: "23", matchId: "old" });
+    expect(roster.find((p) => p.name === "Benny Holm")).toMatchObject({ number: "30" });
+  });
+
   it("leaves out games the playlist has no clips from", () => {
     const roster = playerRoster({ items: [clip("m1", 1)], eventByKey, matches });
     expect(names(roster)).not.toContain("Nils Far");

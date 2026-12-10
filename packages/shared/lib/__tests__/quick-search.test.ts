@@ -47,6 +47,9 @@ const report = (playlistId: string, title: string, more: Partial<ReportListItem>
   players: 0,
   changedAt: "2026-10-05T10:00:00Z",
   ownClips: false,
+  team: null,
+  game: null,
+  faces: [],
   ...more,
 });
 

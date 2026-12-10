@@ -62,6 +62,7 @@ import {
   setNote,
   setOpponent,
   setSectionPlayer,
+  shirtNumber,
   setStats,
   setTitle,
   type DraftSection,
@@ -279,7 +280,10 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
           const s = d.sections.find((x) => x.id === sectionId);
           // The section changed player while the numbers were read: they aren't its numbers.
           if (!s || s.player.id !== person.playerId) return d;
-          return setStats(setSectionPlayer(d, sectionId, r.player), sectionId, r.stats);
+          // The box score's player, with the number the section has (from the player's newest game): the
+          // stats may come from an older game, when they wore another number.
+          const player = s.player.number ? { ...r.player, number: s.player.number } : r.player;
+          return setStats(setSectionPlayer(d, sectionId, player), sectionId, r.stats);
         });
         mark(setStatsFailed, sectionId, !r.stats && r.failed);
       } catch {
@@ -417,7 +421,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
         if (b.kind !== "players") m.set(b.id, { label: reportSectionTitle(b.kind, b.title), number: null, statsLoading: false, block: b });
       }
     }
-    for (const s of draft?.sections ?? []) m.set(s.id, { label: s.player.name, number: s.player.number, statsLoading: statsLoading.has(s.id) });
+    for (const s of draft?.sections ?? []) m.set(s.id, { label: s.player.name, number: shirtNumber(s), statsLoading: statsLoading.has(s.id) });
     m.set(LEFT_OUT, { label: "Not in report", number: null, statsLoading: false });
     return m;
   }, [draft, statsLoading]);
