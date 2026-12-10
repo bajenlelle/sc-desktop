@@ -38,6 +38,7 @@ import { COACH_COPY, localeOf } from "@/lib/i18n/messages/coach";
 import { pressable } from "@/lib/pressable";
 import { getMoveToClubPreview, moveToClub } from "@/lib/space-move-db";
 import { cn } from "@/lib/utils";
+import { SpaceAvatar } from "@/components/space-avatar";
 
 /** A checkbox that can show "some of these" (a partly ticked folder). */
 function TriCheckbox({
@@ -68,8 +69,9 @@ function TriCheckbox({
   );
 }
 
-/** A club as spaces are drawn: a square tile with its initial (teams are round). */
-function ClubTile({ name }: { name: string }) {
+/** A club as spaces are drawn: a square tile with its crest, else its initial (teams are round). */
+function ClubTile({ name, logoUrl }: { name: string; logoUrl?: string | null }) {
+  if (logoUrl) return <SpaceAvatar name={name} personal={false} logoUrl={logoUrl} className="size-9 rounded-[9px]" />;
   return (
     <span className="flex size-9 shrink-0 items-center justify-center rounded-[9px] bg-[#161b24] font-[family-name:var(--font-display)] text-[18px] font-bold text-white [font-stretch:80%] dark:bg-[#f1f5f9] dark:text-[#161b24]">
       {name.trim().charAt(0).toUpperCase() || "?"}
@@ -322,7 +324,7 @@ export default function MoveToClubPage() {
                       c.locked && "opacity-60",
                     )}
                   >
-                    <ClubTile name={c.orgName} />
+                    <ClubTile name={c.orgName} logoUrl={c.logoUrl} />
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[15px] font-semibold text-foreground">{c.orgName}</span>
                       {c.locked && <span className="text-callout text-muted-foreground">{t.licenseExpired}</span>}

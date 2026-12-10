@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useState, type ReactNode, type RefObject } from "react";
 import { BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, View, useWindowDimensions } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, { Extrapolation, interpolate, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
@@ -18,6 +18,8 @@ export interface PopoverItem {
   key: string;
   label: string;
   icon?: IconName;
+  /** A picture in place of the icon (a club's crest). */
+  leading?: ReactNode;
   /** The current choice in its group: a check in front. */
   checked?: boolean;
   /** A muted figure at the end (how many a filter leaves). */
@@ -223,7 +225,9 @@ function PopoverPanel({
                       <View style={styles.check}>
                         {item.checked ? <Icon name="check" size={16} strokeWidth={2.5} color={colors.foreground} /> : null}
                       </View>
-                      {item.icon ? (
+                      {item.leading ? (
+                        item.leading
+                      ) : item.icon ? (
                         <Icon name={item.icon} size={18} color={item.destructive ? colors.destructive : colors.foreground} />
                       ) : null}
                       {/* The panel takes its rows' width (up to its max), so a label only wraps when it must. */}

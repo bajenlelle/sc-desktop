@@ -22,6 +22,7 @@ import { Text } from "@/components/ui/Text";
 import { PopoverMenu } from "@/components/ui/PopoverMenu";
 import { useCopy } from "@/lib/i18n";
 import { SETTINGS_COPY } from "@/lib/i18n/messages/settings";
+import { ClubBadge } from "@/components/ClubBadge";
 
 /**
  * Settings, the sheet's first page, as Claude's and iOS's own: who you are
@@ -39,7 +40,7 @@ export default function SettingsScreen() {
   const [clubsOpen, setClubsOpen] = useState(false);
   const clubAnchor = useRef<View>(null);
   // Clubs only: a personal space is never selectable (see resolveActiveOrg). Moved here from the sidebar.
-  const clubOptions = useMemo(() => myOrgs.filter((o) => !o.isPersonal).map((o) => ({ value: o.orgId, label: o.orgName })), [myOrgs]);
+  const clubOptions = useMemo(() => myOrgs.filter((o) => !o.isPersonal).map((o) => ({ value: o.orgId, label: o.orgName, logoUrl: o.logoUrl ?? null })), [myOrgs]);
   const showClub = !isPlayerOnly && clubOptions.length > 1 && !!activeOrg;
   const { choices, loaded } = useMyTeam();
   const { clubTeams } = usePlaylists();
@@ -89,7 +90,7 @@ export default function SettingsScreen() {
               <View ref={clubAnchor} collapsable={false}>
                 <GroupRow
                   large
-                  icon="club"
+                  leading={<ClubBadge name={activeOrg.orgName} logoUrl={activeOrg.logoUrl} size={24} />}
                   label={t.club}
                   trailing={activeOrg.orgName}
                   accessibilityLabel={t.clubSwitch(activeOrg.orgName)}
@@ -177,7 +178,7 @@ export default function SettingsScreen() {
             items: clubOptions.map((o) => ({
               key: o.value,
               label: o.label,
-              icon: "club" as const,
+              leading: <ClubBadge name={o.label} logoUrl={o.logoUrl} size={20} />,
               checked: o.value === activeOrgId,
               onSelect: () => {
                 if (o.value === activeOrgId) return;

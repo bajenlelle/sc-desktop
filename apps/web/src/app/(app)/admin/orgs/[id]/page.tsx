@@ -23,6 +23,10 @@ import { LicenseBadge } from "@/components/license-badge";
 import { PersonAvatar } from "@/components/person-avatar";
 import { useAdminGate } from "@/components/admin/admin-sections";
 import { PlanTierMenu } from "@/components/admin/plan-tier-menu";
+import { ClubLogoPicker, saveLogoChoice, type LogoChoice } from "@/components/admin/club-logo-picker";
+import { createClient } from "@/lib/supabase/client";
+import { getOrgCrestPicks } from "@scoutable/shared/lib/org-logo";
+import type { PickedTeam } from "@scoutable/shared/lib/club-crest";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { BackButton } from "@/components/shell/back-button";
@@ -115,6 +119,9 @@ export default function OrgDetailPage() {
   const [editNotes, setEditNotes] = useState("");
   const [savingContact, setSavingContact] = useState(false);
 
+  const [picked, setPicked] = useState<PickedTeam[]>([]);
+  const [savingLogo, setSavingLogo] = useState(false);
+
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [generatingInvite, setGeneratingInvite] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -142,6 +149,10 @@ export default function OrgDetailPage() {
       setOrg(orgData);
       setMembers(membersData);
       setEvents(eventsData);
+      // Suggestions only: the page works without them.
+      getOrgCrestPicks(createClient())
+        .then((rows) => setPicked(rows.filter((r) => r.orgId === orgId)))
+        .catch(() => setPicked([]));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -340,6 +351,20 @@ export default function OrgDetailPage() {
     );
   }
 
+  async function handleLogoChange(choice: LogoChoice) {
+    if (!org) return;
+    setSavingLogo(true);
+    try {
+      const logoUrl = await saveLogoChoice(org.id, choice);
+      setOrg({ ...org, logoUrl });
+      toast.success(logoUrl ? "Logo saved" : "Logo removed");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setSavingLogo(false);
+    }
+  }
+
   const coachCount = members.filter((m) => m.role !== "player").length;
   const playerCount = members.filter((m) => m.role === "player").length;
   const licenseState = getLicenseState(org.expiresAt);
@@ -395,6 +420,26 @@ export default function OrgDetailPage() {
       <PageContent className="space-y-7">
         {tab === "overview" && (
           <>
+            <section>
+              <GroupedList>
+                <GroupRow
+                  label="Logo"
+                  trailing={
+                    savingLogo ? (
+                      <Loader2 className="size-4 animate-spin text-muted-foreground" />
+                    ) : (
+                      <ClubLogoPicker
+                        name={org.name}
+                        value={org.logoUrl ? { kind: "url", url: org.logoUrl } : null}
+                        picked={picked}
+                        onChange={(choice) => void handleLogoChange(choice)}
+                      />
+                    )
+                  }
+                />
+              </GroupedList>
+            </section>
+
             <section>
               <GroupHeader
                 title="License"

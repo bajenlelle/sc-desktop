@@ -158,7 +158,7 @@ export async function updateMyFullName(supabase: SupabaseClient, userId: string,
 export async function getMyOrgs(supabase: SupabaseClient): Promise<OrgMembership[]> {
   const { data } = await supabase.rpc("get_my_orgs");
   return (data ?? []).map(
-    (r: { org_id: string; org_name: string; role: string; is_nt_org: boolean; plan_tier: string; is_personal: boolean; expires_at?: string | null }) => ({
+    (r: { org_id: string; org_name: string; role: string; is_nt_org: boolean; plan_tier: string; is_personal: boolean; expires_at?: string | null; logo_url?: string | null }) => ({
       orgId: r.org_id,
       orgName: r.org_name,
       role: r.role as OrgMembership["role"],
@@ -166,6 +166,7 @@ export async function getMyOrgs(supabase: SupabaseClient): Promise<OrgMembership
       planTier: (r.plan_tier ?? "free") as OrgPlanTier,
       isPersonal: r.is_personal ?? false,
       expiresAt: r.expires_at ?? null,
+      logoUrl: r.logo_url ?? null,
     })
   );
 }
@@ -270,6 +271,7 @@ export async function getInvitePreview(
   valid: boolean;
   reason?: InviteInvalidReason;
   orgName?: string;
+  orgLogoUrl?: string | null;
   teamName?: string | null;
   role?: string;
   email?: string | null;
@@ -280,6 +282,7 @@ export async function getInvitePreview(
     valid: boolean;
     reason?: string;
     org_name?: string;
+    org_logo_url?: string | null;
     team_name?: string | null;
     role?: string;
     email?: string | null;
@@ -288,6 +291,7 @@ export async function getInvitePreview(
     valid: r.valid,
     reason: r.reason as InviteInvalidReason | undefined,
     orgName: r.org_name,
+    orgLogoUrl: r.org_logo_url ?? null,
     teamName: r.team_name,
     role: r.role,
     email: r.email ?? null,

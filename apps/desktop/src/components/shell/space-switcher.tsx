@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { ArrowUpRight, Building2, Check, ChevronsUpDown, Settings, ShoppingBag, User } from "lucide-react";
+import { ArrowUpRight, Check, ChevronsUpDown, Settings, ShoppingBag, User } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import type { OrgMembership } from "@scoutable/shared/types/org";
 import { sortOrgsClubFirst } from "@scoutable/shared/lib/orgs";
 import { orgPlanLabel, type ImportQuota } from "@scoutable/shared/lib/plan-tier";
 import { PlanBadge } from "@/components/plan-badge";
+import { SpaceAvatar } from "@/components/space-avatar";
 import { useAuth } from "@/lib/auth-context";
 import { openUpgradeFlow } from "@/lib/billing";
 import { usePlayerAccess } from "@/lib/player-access";
@@ -20,12 +21,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-
-function orgInitials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
-  return name.slice(0, 2).toUpperCase();
-}
 
 function orgLabel(org: OrgMembership): string {
   return org.isPersonal ? "Personal" : org.orgName;
@@ -87,14 +82,7 @@ export function SpaceSwitcher({
           type="button"
           className="mx-2 flex items-center gap-2.5 rounded-md px-2 py-1.5 text-left outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 active:scale-[0.99] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection data-[state=open]:bg-fill-2"
         >
-          <span
-            className={cn(
-              "flex size-7 shrink-0 items-center justify-center rounded-md text-[11px] font-semibold",
-              org.isPersonal ? "bg-fill-2 text-muted-foreground" : "bg-primary text-primary-foreground",
-            )}
-          >
-            {org.isPersonal ? <User className="size-4" /> : orgInitials(org.orgName)}
-          </span>
+          <SpaceAvatar name={org.orgName} personal={org.isPersonal} logoUrl={org.logoUrl} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold text-foreground">{orgLabel(org)}</span>
             <span
@@ -112,11 +100,14 @@ export function SpaceSwitcher({
       <DropdownMenuContent align="start" sideOffset={4} className="w-64">
         {canSwitch && <DropdownMenuLabel>Spaces</DropdownMenuLabel>}
         {sortedOrgs.map((o) => {
-          const Icon = o.isPersonal ? User : Building2;
           const active = o.orgId === org.orgId;
           return (
             <DropdownMenuItem key={o.orgId} onSelect={() => setActiveOrg(o.orgId)}>
-              <Icon className="text-muted-foreground" />
+              {o.isPersonal ? (
+                <User className="text-muted-foreground" />
+              ) : (
+                <SpaceAvatar name={o.orgName} personal={false} logoUrl={o.logoUrl} className="-my-0.5 size-5 rounded-[5px] text-[8px]" />
+              )}
               <span className="flex-1 truncate">{orgLabel(o)}</span>
               <PlanBadge tier={o.planTier} size="xs" />
               {active && <Check className="size-3.5 shrink-0" />}

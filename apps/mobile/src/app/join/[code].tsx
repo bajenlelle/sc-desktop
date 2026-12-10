@@ -19,6 +19,7 @@ import { AuthStatus } from "@/components/auth/AuthFrame";
 import { FocusedStep } from "@/components/auth/FocusedStep";
 import { Button } from "@/components/ui/Button";
 import { Text } from "@/components/ui/Text";
+import { ClubBadge } from "@/components/ClubBadge";
 import { titleStyle } from "@/lib/fonts";
 
 // A dead invite says why in the web's words. No renewal call to action for an
@@ -32,6 +33,7 @@ export default function JoinScreen() {
   const t = useCopy(JOIN_COPY);
   const [error, setError] = useState<{ title: string; body: string } | null>(null);
   const [orgName, setOrgName] = useState<string | null>(null);
+  const [orgLogoUrl, setOrgLogoUrl] = useState<string | null>(null);
 
   const normalized = typeof code === "string" ? code.toUpperCase() : "";
 
@@ -47,6 +49,7 @@ export default function JoinScreen() {
           return;
         }
         if (preview?.orgName) setOrgName(preview.orgName);
+        if (preview?.orgLogoUrl) setOrgLogoUrl(preview.orgLogoUrl);
         const result = await joinByCode(supabase, normalized);
         if (cancelled) return;
         trackEvent("org_joined", { org_id: result.orgId });
@@ -89,6 +92,7 @@ export default function JoinScreen() {
   // The club's name, large, while the join goes through.
   return (
     <View className="flex-1 justify-center gap-4 bg-background px-5">
+      {orgName && orgLogoUrl ? <ClubBadge name={orgName} logoUrl={orgLogoUrl} size={64} /> : null}
       {orgName ? (
         <Text accessibilityRole="header" style={titleStyle(30)}>
           {orgName}
