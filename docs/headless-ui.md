@@ -82,6 +82,7 @@ Screenshots and the storage state carry the port in their names.
 | `get_device_identity` | `{ hardwareId: HEADLESS_DEVICE_ID, hostName: "headless-<port>" }`; rejects without `HEADLESS_DEVICE_ID` |
 | `get_temp_dir` | `/tmp` |
 | `probe_video` | The fixture's numbers (`120000` ms, 1280×720, 25 fps) for the fixture; rejects for any other path |
+| `list_video_files` | The files a spec put in `window.__headlessVideoDirs[dir]`; any other folder rejects `Not a folder` |
 | `read_file`, `delete_file` | An in-memory map, `window.__headlessFiles` (a spec may put bytes there) |
 | `menu_set_enabled`, `menu_set_text`, `menu_sync_theme` | No-ops |
 | `cancel_export` | No-op (no export ever starts) |

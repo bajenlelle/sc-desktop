@@ -21,6 +21,8 @@ declare global {
     __headlessOpened: string[];
     /** read_file / delete_file's disk: a spec may put bytes here before a step reads them. */
     __headlessFiles: Map<string, Uint8Array>;
+    /** The video files list_video_files finds in a folder (path → files): a spec may put some there; any other folder doesn't exist. */
+    __headlessVideoDirs?: Record<string, { path: string; file_name: string; size: number }[]>;
     /** The hard cuts find_cuts reports for any stretch of any video: a spec may set them before a step looks. */
     __headlessCuts?: number[];
     /** What the updater finds (the plugin's metadata: rid, version, body…): a spec sets it to show the update card. */
@@ -70,6 +72,8 @@ const commands: Record<string, (args: Args) => unknown> = {
       ? { hardwareId: __HEADLESS__.deviceId, hostName: `headless-${__HEADLESS__.port}` }
       : Promise.reject("headless: no HEADLESS_DEVICE_ID"),
   get_temp_dir: () => "/tmp",
+  // A folder's video files, as the bulk relink and Details' look for a moved file scan them.
+  list_video_files: (args) => window.__headlessVideoDirs?.[String(args?.dir)] ?? Promise.reject("Not a folder"),
   probe_video: (args) =>
     localPath(String(args?.path)) === FIXTURE_VIDEO ? FIXTURE_PROBE : Promise.reject("probe_video: could not read the video"),
   read_file: (args) => {

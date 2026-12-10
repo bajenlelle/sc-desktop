@@ -4,9 +4,9 @@
 game's timeline right under it, and beside them a list of its plays that
 follows the footage. The timeline is the story of the score and a way through
 the game. From the page a coach collects plays into a playlist and labels
-them. The same game as numbers is **Stats**, and the settings form the page
-used to be is **Details**: one **Game | Stats | Details** switch (see
-"Stats" below).
+them. The same game as numbers is **Stats**, and where a game gets ready to
+watch (its video and sync, then its title, colours and rosters) is **Details**:
+one **Game | Stats | Details** switch (see "Stats" and "Details" below).
 
 Built after a contact at the federation called a full game view the page that
 matters most, and the first coach interview asked for the same things: jump
@@ -16,8 +16,9 @@ stretch where a game turned.
 ## The page (`apps/desktop/src/pages/game.tsx`)
 
 - `GamePage` is the route's host. It opens on **Game** when the video plays on
-  this computer and the game is synced, else on **Details** (the unchanged
-  `MatchDetailPage`, which gets the switch as a `viewSwitch` prop).
+  this computer and the game is synced, else on **Details**
+  (`MatchDetailPage`, which gets the switch as a `viewSwitch` prop and the way
+  to the Game view as `onOpenGame`).
   `?view=details|game` names a view outright, `?play=<eventId>` opens the game
   on a play, and every `openQuarters` link lands on Details.
 - **Only one view is mounted.** Details' tip-off picker has a video of its
@@ -258,6 +259,51 @@ lead to it, as references in the text, not new buttons:
   it (YouTube's chapters, Frame.io's comments, Hudl). A timeline across the
   bottom of the window is the editing tools' convention, where the timeline
   is the thing being worked on; here the plays and the footage are.
+
+## Details (`apps/desktop/src/pages/match-detail.tsx`, `components/game/details/`)
+
+Coaches come to Details to sync a game and to choose or re-point its video, so
+the page leads with those (redesigned 2026-12-10 after the web design system,
+`docs/web-design-system.md`, and research on Final Cut / Premiere / Lightroom
+relink, Hudl / Catapult sync and Vercel / YouTube Studio status pages).
+
+- **The hero** (`details-hero.tsx`), the page's one picture: a still from the
+  video a minute and a half after the sync (ten minutes in without one), both
+  crests while there is none and dimmed with "Video not found" over a missing
+  file; the crests and the score; one meta line; and where the game stands
+  with **one ink action** for it. The stage comes from
+  `packages/shared/lib/game-setup.ts` (`gameSetup`, tested), read from the
+  same `gameIssues` the Games page shows: no video → Choose video, missing →
+  Locate, unreadable → Choose again, not synced → Sync the game (scrolls to
+  the step, picker open), synced with a warning (jumps, overlap, ends early)
+  → Check sync (the Game view, where its banner is), ready → Open game, with
+  Build a playlist beside it.
+- **Two numbered steps** (`setup-step.tsx`): only the next step carries the
+  main action, a done step folds to a check that springs in.
+  - **Video** (`video-step.tsx`): the file, its length, frame rate and folder
+    (`~/…`), Change and Show in Finder. A missing file is first looked for
+    near where it was (`lib/find-moved-video.ts`: the old folder and two above
+    it inside the home folder, never the home folder itself, then ~/Movies;
+    `nearbyVideoFolders` in `lib/video-relink.ts`), and one file by the same
+    name is offered as **Use this file**. Other games of the space with missing files
+    bring the bulk Find missing videos beside it.
+  - A file linked to a synced game is checked against the length the sync was
+    made on (`librarySummary.durationS`, `relinkVerdict`): the same recording
+    says so in a toast, another length puts a warning on the sync step and
+    turns its Adjust into the main action.
+  - **Sync**: done, it shows a still of the very frame that was set (the
+    tip-off or the basket), the time, and one line on the quarters
+    (`syncSummary`); Adjust opens the workspace. Not done, the workspace is
+    open: `SyncPointPicker` in its split layout (the footage left; the prompt,
+    the tip-off suggestion, the set button and the first basket on the right,
+    the quarters below them). A video that can't be watched here gets the
+    typed times behind "Type the time…". Fix sync's From-this-play-on fixes
+    are rows under it.
+- **Folded below**: Game (title, date, each team's kit colour by its crest)
+  and Rosters (both teams side by side, a league photo where the line matches
+  a player in the plays by number or name, numbers otherwise), then Delete.
+- Stills are drawn by ffmpeg (`useReportFrame`, `lib/report-frames.ts`), never
+  a second `<video>`: the picker plays the same file.
 
 ## What it reads from the stats (`packages/shared/lib`, pure, tested)
 

@@ -69,6 +69,12 @@ export interface SyncPointPickerProps {
    * set row and `aside` in a column beside it, which never adds height.
    */
   layout?: "stacked" | "split";
+  /**
+   * The split layout's column grows with what it holds instead of being held to the footage's height: for a
+   * page (Details), where the suggestion and the first basket's panel may run longer than the footage. The
+   * sheet keeps the default, which never adds height.
+   */
+  sideInFlow?: boolean;
   /** The split layout's column below the set row; it fills what is left. */
   aside?: React.ReactNode;
   /** A second line inside the note box (the plays a coach can look at). */
@@ -150,6 +156,7 @@ export function SyncPointPicker({
   onScrub,
   alternative,
   belowSet,
+  sideInFlow = false,
 }: SyncPointPickerProps) {
   const copy = { ...TIPOFF_COPY, ...copyOverride };
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -461,7 +468,7 @@ export function SyncPointPicker({
 
   // One row, one height: the states swap in place.
   const setRow = (
-    <div className={cn("flex h-9 items-center gap-3", !split && "mt-3")}>
+    <div className={cn("flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2", !split && "mt-3")}>
       <AnimatePresence mode="popLayout" initial={false}>
         {atConfirmed ? (
           <motion.span
@@ -471,7 +478,7 @@ export function SyncPointPicker({
             animate="visible"
             exit="exit"
             role="status"
-            className="flex h-9 items-center gap-2 rounded-md bg-emerald-500/12 px-3 text-sm font-medium text-emerald-700 dark:text-emerald-300"
+            className="flex h-9 shrink-0 items-center gap-2 rounded-md bg-emerald-500/12 px-3 text-sm font-medium whitespace-nowrap text-emerald-700 dark:text-emerald-300"
           >
             <motion.span
               initial={{ scale: 0 }}
@@ -518,6 +525,21 @@ export function SyncPointPicker({
       )}
     </div>
   );
+
+  if (split && sideInFlow) {
+    return (
+      <div className="flex items-start gap-5">
+        <div className="min-w-0 flex-1">{stage}</div>
+        <div className="flex w-80 shrink-0 flex-col gap-3">
+          {prompt}
+          {suggestionSlot}
+          {setRow}
+          {belowSet}
+          {aside}
+        </div>
+      </div>
+    );
+  }
 
   if (split) {
     return (

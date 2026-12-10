@@ -107,6 +107,8 @@ export type AnalyticsEvent =
   | "video_cut_scan_done" // source (shared: another coach's scan of the same recording | local: searched here), cuts, jumps (isolated cuts), seconds (search time, local only)
   | "sync_fix_peeked" // period: another quarter's play looked at inside Fix sync
   | "sync_cut_removed" // surface: a "From this play on" fix removed
+  | "game_video_linked" // surface, relink (a file replaced another), found_nearby (the file found near the old one was used)
+  | "game_relink_checked" // surface, verdict (same | different | unknown), delta_s: a relinked file's length against the one the sync was made on
   | "sync_hint_shown" // reason (past_end | looks_cut), clips
   | "sync_hint_dismissed" // reason
   | "sync_tip_shown" // the editor's one-time "Play a clip to check the timing" callout
