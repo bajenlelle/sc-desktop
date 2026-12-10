@@ -127,6 +127,10 @@ test("games open in tabs, switch without loading, and close", { tag: "@alone" },
   renamedGame = { id: g1.id, original: original! };
   try {
     await page.getByRole("radio", { name: "Details" }).click();
+    // The title sits under the folded Game section, which stays open for the session once opened.
+    const gameSection = page.locator("[data-section=game] > button");
+    await expect(gameSection).toBeVisible({ timeout: 15_000 });
+    if ((await gameSection.getAttribute("aria-expanded")) !== "true") await gameSection.click();
     const field = page.locator("#game-title");
     await expect(field).toHaveValue(original!, { timeout: 15_000 });
     await field.fill(renamed);

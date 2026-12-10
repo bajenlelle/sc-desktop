@@ -27,6 +27,8 @@ const buttonVariants = cva(
           "bg-fill-1 text-foreground hover:bg-fill-2 active:bg-fill-3 disabled:hover:bg-fill-1",
         secondary:
           "bg-fill-1 text-foreground hover:bg-fill-2 active:bg-fill-3 disabled:hover:bg-fill-1",
+        // Ink: the one action of a screen, as on the web (docs/web-design-system.md): foreground on background.
+        ink: "bg-foreground text-background hover:bg-foreground/85 active:bg-foreground/75 disabled:hover:bg-foreground [&_svg]:stroke-2",
         ghost: "text-foreground hover:bg-fill-1 active:bg-fill-3 disabled:hover:bg-transparent",
         link: "text-primary underline-offset-4 hover:underline active:scale-100",
       },

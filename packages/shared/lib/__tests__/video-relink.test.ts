@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MissingVideoRef, VideoCandidate } from "../video-relink";
-import { matchMissingVideos } from "../video-relink";
+import { displayFolder, homeOfPath, matchMissingVideos, nearbyVideoFolders } from "../video-relink";
 
 const ref = (matchId: string, fileName: string): MissingVideoRef => ({ matchId, fileName });
 
@@ -92,5 +92,54 @@ describe("matchMissingVideos", () => {
     );
     expect(out.map((r) => r.matchId)).toEqual(["m3", "m1", "m2"]);
     expect(out.map((r) => r.outcome)).toEqual(["matched", "unmatched", "matched"]);
+  });
+});
+
+describe("nearbyVideoFolders", () => {
+  const HOME = "/Users/coach";
+
+  it("looks in the old folder and two above it, then Movies", () => {
+    expect(nearbyVideoFolders("/Users/coach/Videos/Basket/2026/lions.mp4", HOME)).toEqual([
+      "/Users/coach/Videos/Basket/2026",
+      "/Users/coach/Videos/Basket",
+      "/Users/coach/Videos",
+      "/Users/coach/Movies",
+    ]);
+  });
+
+  it("never scans the home folder itself", () => {
+    expect(nearbyVideoFolders("/Users/coach/Basket/lions.mp4", HOME)).toEqual(["/Users/coach/Basket", "/Users/coach/Movies"]);
+  });
+
+  it("leaves Desktop, Documents and Downloads alone: macOS asks before they are read", () => {
+    expect(nearbyVideoFolders("/Users/coach/Downloads/lions.mp4", HOME)).toEqual(["/Users/coach/Movies"]);
+    expect(nearbyVideoFolders("/Users/coach/Documents/Games/2026/lions.mp4", HOME)).toEqual(["/Users/coach/Movies"]);
+    expect(nearbyVideoFolders("/Users/coach/Desktop/lions.mp4", HOME)).toEqual(["/Users/coach/Movies"]);
+  });
+
+  it("doesn't add Movies when it is already covered", () => {
+    expect(nearbyVideoFolders("/Users/coach/Movies/Basket/lions.mp4", HOME)).toEqual(["/Users/coach/Movies/Basket", "/Users/coach/Movies"]);
+  });
+
+  it("leaves folders outside home alone (an external disk, another user)", () => {
+    expect(nearbyVideoFolders("/Volumes/Disk/Basket/lions.mp4", HOME)).toEqual(["/Users/coach/Movies"]);
+  });
+
+  it("finds nothing without a home", () => {
+    expect(nearbyVideoFolders("/Users/coach/Movies/lions.mp4", null)).toEqual([]);
+  });
+});
+
+describe("homeOfPath and displayFolder", () => {
+  it("finds a macOS home and shortens it to ~", () => {
+    expect(homeOfPath("/Users/coach/Movies/lions.mp4")).toBe("/Users/coach");
+    expect(displayFolder("/Users/coach/Movies/Basket/lions.mp4")).toBe("~/Movies/Basket");
+    expect(displayFolder("/Users/coach/lions.mp4")).toBe("~");
+  });
+
+  it("keeps other folders whole", () => {
+    expect(homeOfPath("/Volumes/Disk/lions.mp4")).toBeNull();
+    expect(displayFolder("/Volumes/Disk/Basket/lions.mp4")).toBe("/Volumes/Disk/Basket");
+    expect(displayFolder("C:\\Users\\coach\\Videos\\lions.mp4")).toBe("C:\\Users\\coach\\Videos");
   });
 });

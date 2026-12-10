@@ -32,7 +32,8 @@ import { MatchDetailPage } from "./match-detail";
 /**
  * The game page (`/matches/:id`), in two views of the same game behind one
  * switch: Game (the whole game: footage, plays, timeline; GameWatchView) and
- * Details (title, video, sync, rosters; MatchDetailPage, as it always was).
+ * Details (where the game gets ready: its video and sync first, then title,
+ * colours and rosters; MatchDetailPage).
  *
  * A game opens on Game when its video plays on this computer and it is
  * synced, since that is what a coach comes for; otherwise on Details, where
@@ -229,7 +230,7 @@ export function GamePage() {
   const viewSwitch = <GameViewSwitch value={view ?? "game"} onChange={(next) => show(next)} />;
 
   // A game that isn't there is the Details view's to say (it has the empty state).
-  if (view === "details" || missing) return <MatchDetailPage viewSwitch={missing ? undefined : viewSwitch} />;
+  if (view === "details" || missing) return <MatchDetailPage viewSwitch={missing ? undefined : viewSwitch} onOpenGame={() => show("game")} />;
 
   if (!loaded || view === null) {
     return (
