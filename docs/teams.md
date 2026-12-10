@@ -206,9 +206,13 @@ Pairs, On/off, the scout lines and Watch all in the first version.
   score's one formula, both ends averaged), points for and against, offence,
   defence and net per 100. A five is rated from `LINEUP_MIN_POSS` (50)
   possessions, a pair from `PAIR_MIN_POSS` (100), a player's on and off from
-  `ONOFF_MIN_POSS` (50) each; under it a row shows minutes and raw
-  plus-minus only, dimmed, behind "Show all". A game with no score counts
-  its time and not its possessions.
+  `ONOFF_MIN_POSS` (50) each; under it Off, Def and Net are a dash and
+  the raw plus-minus beside them says what happened. The table lists the
+  most-used fives whatever their sample (ten, then "Show all"): on real
+  Superettan data (Malbas, 12 games) a team used 172 fives and the busiest
+  played 21 minutes, 39 possessions, so at this level fives describe and
+  pairs and on/off rate. A game with no score counts its time and not its
+  possessions.
 - **Scout lines** (`lineupLines` in `team-copy.ts`): the five that started
   most ("Started Lind, Berg, Ek, Al and Nyström in 11 of 14 games."), the
   five that closed most close games (closed = played most of the last five
@@ -216,7 +220,7 @@ Pairs, On/off, the scout lines and Watch all in the first version.
   with five minutes left), and how many players average
   `ROTATION_MINUTES` (10) minutes. Each is left out with nothing to say.
 - **Fives:** faces when anyone has a photo, numbers and family names,
-  "Started n", GP, Min, Poss, Off, Def, Net; sorted by minutes, every
+  "Started n", GP, Min, Poss, +/-, Off, Def, Net; sorted by minutes, every
   column sorts. **Pairs:** the same for two players. **On/off:** the
   team's net per 100 with each player on and off the floor, and the
   difference; on and off add up to the team.

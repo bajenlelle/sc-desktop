@@ -190,7 +190,7 @@ test("a game's team name opens the team, and Back returns to the game", async ({
   await expect(page).toHaveURL(new RegExp(`/matches/${mine.id}`));
 });
 
-test("a stable team id finds this season's page", async ({ page }) => {
+test("a stable team id finds this season's page", async ({ page, browserName }) => {
   await page.goto("/teams");
   await expect(page.getByRole("heading", { level: 1, name: "Teams" })).toBeVisible({ timeout: 30_000 });
   const teams = await withAppModule<null, { id: string }[]>(
@@ -204,6 +204,11 @@ test("a stable team id finds this season's page", async ({ page }) => {
   // The real team's page reads its players from Genius's hosted pages and its plays: a load cutting those off is a
   // WebKit page error ("… due to access control checks"), so the next load waits for them.
   await expect(page.getByRole("region", { name: "Players" }).locator(".animate-pulse")).toHaveCount(0, { timeout: 30_000 });
+  // Lineups read every game the team has played: the next load waits for those too.
+  const lineups = page.getByRole("region", { name: "Lineups" });
+  await expect(lineups.getByRole("radiogroup", { name: "Lineups" }).or(lineups.getByText(/^(Couldn't read their games|No lineups yet)/))).toBeVisible({ timeout: 90_000 });
+  await lineups.scrollIntoViewIfNeeded();
+  await shot(page, `${browserName}-P-team-lineups-real`);
   await waitForQuiet(page);
   await page.goto("/teams/find/00000000-0000-0000-0000-000000000000");
   await expect(page.getByText("This team isn't in a league we follow.")).toBeVisible({ timeout: 30_000 });
@@ -833,14 +838,14 @@ test("a team's lineups over its season: who starts, its fives, pairs and on/off"
   await expect(lineups.getByText(/^From their 6 games, every minute counted\./)).toBeVisible();
   // The five that played most of the last five minutes of the fourth closes; whether a game was close is the margin then.
   await expect(lineups.getByText(/^Closed \d+ of \d+ close games? with Lind, Berg, Ek, Al and Sund\.$/)).toBeVisible();
-  // The starters and the second five have enough possessions to be rated; the closing five doesn't, so it waits under Show all.
+  // Every five shows, most minutes first; only one with enough possessions is rated.
   const fives = lineups.getByRole("row").filter({ has: page.getByRole("rowheader") });
-  await expect(fives).toHaveCount(2);
+  await expect(fives).toHaveCount(3);
   await expect(fives.first()).toContainText("1 Lind · 2 Berg · 3 Ek · 4 Al · 5 Nyström");
   await expect(fives.first()).toContainText("Started 6");
-  await lineups.getByRole("button", { name: "Show all 3" }).click();
-  await expect(fives).toHaveCount(3);
-  await expect(fives.nth(2).getByRole("cell").nth(5)).toHaveText(/^[+−]?\d+$/); // raw plus-minus, not a rating
+  await expect(fives.first().getByRole("cell").nth(6)).toHaveText(/^[+−]\d+\.\d$|^0\.0$/); // net per 100
+  await expect(fives.nth(2).getByRole("cell").nth(3)).toHaveText(/^[+−]?\d+$/); // raw plus-minus
+  await expect(fives.nth(2).getByRole("cell").nth(6)).toHaveText("–"); // too few possessions to rate
 
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });

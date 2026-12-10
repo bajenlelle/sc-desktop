@@ -18,7 +18,8 @@ How it works: docs/game-view.md ("Lineups", in Stats) and docs/teams.md ("Lineup
   period's start to its first play's five, its end to its last. Plays with no five change nothing.
 - One game is described, never rated: no per-100 and no ranking in the game's Stats view.
 - A season rates only from a minimum (`LINEUP_MIN_POSS`, `PAIR_MIN_POSS`, `ONOFF_MIN_POSS`);
-  under it a row shows minutes and raw plus-minus, dimmed, behind "Show all".
+  under it Off/Def/Net are a dash and the raw +/- column speaks. Rows are never hidden for being
+  unrated: real teams spread minutes over 100+ fives, so few fives ever reach the minimum.
 - Every minute counts, garbage time too (Leonard, 2026-12-10).
 - Season lineups read every played game of the team through the `genius` function's `match`
   action (server-cached), not only the coach's imports. Reads only; never write plays or games.

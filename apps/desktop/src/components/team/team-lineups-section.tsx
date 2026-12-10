@@ -13,14 +13,15 @@ import { WatchLink } from "./watch-link";
 
 export type LineupsTab = "fives" | "pairs" | "players";
 
-/** Rated rows shown before "Show all". */
+/** Rows shown before "Show all", the most minutes first whatever their sample. */
 const FIRST = 10;
 
-type SortKey = "games" | "seconds" | "possessions" | "offRtg" | "defRtg" | "net";
+type SortKey = "games" | "seconds" | "possessions" | "plusMinus" | "offRtg" | "defRtg" | "net";
 const UNIT_COLS: Array<{ key: SortKey; label: string; title: string }> = [
   { key: "games", label: "GP", title: "Games it played" },
   { key: "seconds", label: "Min", title: "Minutes together" },
   { key: "possessions", label: "Poss", title: "Possessions together" },
+  { key: "plusMinus", label: "+/-", title: "Points scored minus allowed together" },
   { key: "offRtg", label: "Off", title: "Points scored per 100 possessions" },
   { key: "defRtg", label: "Def", title: "Points allowed per 100 possessions" },
   { key: "net", label: "Net", title: "Scored minus allowed per 100 possessions" },
@@ -171,8 +172,7 @@ function UnitTable({
     const value = (u: SeasonUnit) => u[sort.key] ?? -Infinity;
     return [...units].sort((a, b) => (sort.desc ? value(b) - value(a) : value(a) - value(b)) || b.seconds - a.seconds);
   }, [units, sort]);
-  const rated = sorted.filter((u) => u.net !== null);
-  const shown = all ? sorted : rated.slice(0, FIRST);
+  const shown = all ? sorted : sorted.slice(0, FIRST);
   const hidden = sorted.length - shown.length;
 
   // In how many of the coach's games each five was on: what Watch opens.
@@ -213,9 +213,10 @@ function UnitTable({
             {shown.map((u) => {
               const names = kind === "fives" ? familyNames(u.personIds, people) : namesList(u.personIds.map((id) => people.get(id)?.family || "Unknown"));
               const games = inYourGames.get(u.personIds.join());
-              const dim = u.net === null;
+              const rated = u.net !== null;
+              const unrated = rated ? undefined : `Rated from ${min} possessions together`;
               return (
-                <tr key={u.personIds.join()} className={dim ? "text-muted-foreground" : undefined}>
+                <tr key={u.personIds.join()}>
                   <th scope="row" className="py-1.5 pr-3 pl-4 text-left font-normal" title={fullNames(u.personIds, people)}>
                     <span className="flex min-w-0 items-center gap-2.5">
                       {photos.size > 0 && <LineupFaces ids={u.personIds} people={people} photos={photos} px={24} />}
@@ -226,10 +227,11 @@ function UnitTable({
                   <td className="px-2 py-1.5 text-right nums">{u.games}</td>
                   <td className="px-2 py-1.5 text-right nums">{Math.round(u.seconds / 60)}</td>
                   <td className="px-2 py-1.5 text-right nums">{Math.round(u.possessions)}</td>
-                  <td className="px-2 py-1.5 text-right nums">{one(u.offRtg)}</td>
-                  <td className="px-2 py-1.5 text-right nums">{one(u.defRtg)}</td>
-                  <td className="px-2 py-1.5 text-right font-medium nums" title={dim ? `${signed(u.plusMinus)} in ${minutesClock(u.seconds)} minutes` : undefined}>
-                    {dim ? signed(u.plusMinus) : signed(u.net, 1)}
+                  <td className="px-2 py-1.5 text-right nums">{signed(u.plusMinus)}</td>
+                  <td className="px-2 py-1.5 text-right nums text-muted-foreground" title={unrated}>{one(u.offRtg)}</td>
+                  <td className="px-2 py-1.5 text-right nums text-muted-foreground" title={unrated}>{one(u.defRtg)}</td>
+                  <td className="px-2 py-1.5 text-right font-medium nums" title={unrated}>
+                    {rated ? signed(u.net, 1) : <span className="font-normal text-muted-foreground">–</span>}
                   </td>
                   {video && (
                     <td className="py-1.5 pr-4 pl-3 text-right whitespace-nowrap">
@@ -247,13 +249,6 @@ function UnitTable({
                 </tr>
               );
             })}
-            {shown.length === 0 && (
-              <tr>
-                <td colSpan={UNIT_COLS.length + 3} className="px-4 py-2.5 text-subheadline text-muted-foreground">
-                  No {kind === "fives" ? "five" : "pair"} has {min} possessions together yet.
-                </td>
-              </tr>
-            )}
           </tbody>
         </table>
       </div>
@@ -323,7 +318,7 @@ function OnOffTable({ players, people, photos }: { players: NonNullable<TeamLine
             {rows.map((p) => {
               const person = people.get(p.personId);
               return (
-                <tr key={p.personId} className={p.diff === null ? "text-muted-foreground" : undefined}>
+                <tr key={p.personId}>
                   <th scope="row" className="py-1.5 pr-3 pl-4 text-left font-normal">
                     <span className="flex min-w-0 items-center gap-2">
                       {photos.size > 0 && <LineupFaces ids={[p.personId]} people={people} photos={photos} px={24} />}
