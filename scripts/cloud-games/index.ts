@@ -54,7 +54,7 @@ import {
 } from "@scoutable/shared/lib/video-fingerprint";
 import { saveVideoSyncHint } from "@scoutable/shared/lib/video-sync-hints-db";
 import { CUT_THRESHOLD, saveVideoCutScan } from "@scoutable/shared/lib/video-cut-scans-db";
-import { scanCuts } from "./cuts.ts";
+import { checkedCuts, scanCuts } from "./cuts.ts";
 import { finalScore, librarySummary } from "@scoutable/shared/lib/library-summary";
 import { BaskettvError, downloadUrl, login, watch } from "../nightly-tipoff/baskettv-client.ts";
 import { grabGray9x8, grabJpeg, grabRange, jpegSize, probe, type Probe } from "../nightly-tipoff/ffmpeg.ts";
@@ -79,6 +79,8 @@ const only = list(flag("games") ?? env("GAMES"));
 const onlyUser = flag("only-user") ?? env("ONLY_USER");
 const dryRun = has("dry-run") || env("DRY_RUN") === "true";
 const tipoffOverride = flag("tipoff") ?? env("TIPOFF");
+/** Search the named games' copies again and record their cuts (after a change to how cuts are judged), nothing else. */
+const recheckCuts = has("recheck-cuts") || env("RECHECK_CUTS") === "true";
 const workDir = env("WORK_DIR") ?? join(process.cwd(), ".cloud-games-work");
 
 function required(name: string): string {
@@ -339,6 +341,39 @@ interface Outcome {
 /** Copies made before the job kept their cuts, searched over a signed URL, this many a run. */
 const BACKFILL_PER_RUN = 2;
 
+/** The named games' copies searched again and their cuts recorded (--recheck-cuts with --games). */
+async function recheckCopies(supabase: SupabaseClient, secret: string, slugs: string[]): Promise<number> {
+  const { data, error } = await supabase.rpc("list_cloud_game_videos", { p_slugs: slugs });
+  if (error) {
+    console.error(`list_cloud_game_videos failed: ${error.message}`);
+    return 1;
+  }
+  let failed = 0;
+  for (const v of (data ?? []) as { baskettv_slug: string; status: string; r2_key: string | null }[]) {
+    const log = (msg: string) => console.log(`[${v.baskettv_slug}] ${msg}`);
+    if (v.status !== "ready" || !v.r2_key) {
+      log("not in the libraries, skipped");
+      continue;
+    }
+    try {
+      const t = Date.now();
+      const { url } = await callFunction<{ url: string }>(supabase, secret, { action: "read_url", key: v.r2_key });
+      mask(url);
+      const p = await probe(url);
+      if (!p) throw new Error("probe_failed");
+      const found = await scanCuts(url, p.durationS);
+      const cuts = await checkedCuts(url, found);
+      const { error: recordError } = await supabase.rpc("record_cloud_video_cuts", { p_slug: v.baskettv_slug, p_cuts: cuts });
+      if (recordError) throw new Error(recordError.message);
+      log(`cuts: ${cuts.length} kept, ${found.length - cuts.length} dropout(s) left out (${Math.round((Date.now() - t) / 1000)} s)`);
+    } catch (e) {
+      failed++;
+      log(`cuts not rechecked (${safeError(e)})`);
+    }
+  }
+  return failed ? 1 : 0;
+}
+
 /**
  * The cuts of copies already in the libraries that nobody has searched (cloud_game_videos.cuts null), read over
  * a presigned GET of the copy: what the desktop's jump warnings and the Games page read (docs/cloud-games.md).
@@ -359,7 +394,7 @@ async function backfillCuts(supabase: SupabaseClient, secret: string): Promise<v
       const t = Date.now();
       const { url } = await callFunction<{ url: string }>(supabase, secret, { action: "read_url", key: v.r2_key });
       mask(url);
-      const cuts = await scanCuts(url, v.duration_s);
+      const cuts = await checkedCuts(url, await scanCuts(url, v.duration_s));
       const { error: recordError } = await supabase.rpc("record_cloud_video_cuts", { p_slug: v.baskettv_slug, p_cuts: cuts });
       if (recordError) throw new Error(recordError.message);
       log(`cuts: ${cuts.length} kept for an earlier copy (${Math.round((Date.now() - t) / 1000)} s)`);
@@ -413,6 +448,14 @@ async function main(): Promise<number> {
     console.log("switched off (app_config cloud_games_pilot.enabled)");
     summary([], dryRun, config.channel);
     return 0;
+  }
+
+  if (recheckCuts) {
+    if (only.length === 0) {
+      console.error("--recheck-cuts takes the games to search again in --games");
+      return 1;
+    }
+    return recheckCopies(supabase, cloudSecret, only);
   }
 
   // What is due.
@@ -570,7 +613,7 @@ async function main(): Promise<number> {
         let cuts: number[] | null = null;
         try {
           const t = Date.now();
-          cuts = await scanCuts(output, copy.durationS);
+          cuts = await checkedCuts(output, await scanCuts(output, copy.durationS));
           out.cuts = cuts;
           await saveVideoCutScan(supabase, await fingerprint(output, copy), cuts, CUT_THRESHOLD);
           log(`cuts: ${cuts.length} shared (${Math.round((Date.now() - t) / 1000)} s)`);

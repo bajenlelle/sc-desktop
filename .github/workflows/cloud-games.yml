@@ -33,6 +33,10 @@ on:
         description: "Download, detect and copy, but upload and write nothing"
         type: boolean
         default: false
+      recheck_cuts:
+        description: "Only search the copies of the games in `games` again for their cuts and record them"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -76,4 +80,5 @@ jobs:
           ONLY_USER: ${{ inputs.only_user }}
           TIPOFF: ${{ inputs.tipoff }}
           DRY_RUN: ${{ inputs.dry_run == true && 'true' || 'false' }}
+          RECHECK_CUTS: ${{ inputs.recheck_cuts == true && 'true' || 'false' }}
         run: npm run cloud-games
