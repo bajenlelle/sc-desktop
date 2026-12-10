@@ -6,10 +6,11 @@ import { GroupHeader } from "@/components/ui/group";
 import { usePlayerPhotos } from "@/components/report/use-player-photos";
 import type { OpenPlays } from "./stat-cell";
 import { SideTeamLink } from "./side-team-link";
-import { familyNames, fullNames, LineupFaces, LineupWhen, minutesClock, PeriodTicks, signed, type LineupPeople } from "./lineup-parts";
+import { familyNames, fullNames, LineupFaces, LineupNames, LineupWhen, minutesClock, PeriodTicks, signed, type LineupPeople } from "./lineup-parts";
 
-/** Faces, names; when; Min; Score; +/-. */
-const GRID = "grid grid-cols-[auto_minmax(0,1fr)_minmax(7rem,13rem)_3.25rem_4rem_3rem] items-center gap-x-4";
+/** Faces (when anyone has a photo), names; when; Min; Score; +/-. */
+const gridOf = (faces: boolean) =>
+  `grid ${faces ? "grid-cols-[auto_minmax(0,1fr)_minmax(7rem,13rem)_3.25rem_4rem_3rem]" : "grid-cols-[minmax(0,1fr)_minmax(7rem,13rem)_3.25rem_4rem_3rem]"} items-center gap-x-4`;
 
 /**
  * The fives each team used, longest on the floor first: who, when they were
@@ -64,8 +65,8 @@ function TeamLineups({
 
   return (
     <div className="overflow-hidden rounded-window bg-card ring-1 ring-separator" data-testid={`lineups-${side}`}>
-      <div className={`${GRID} px-4 pt-2.5 pb-2 text-subheadline text-muted-foreground`}>
-        <span className="col-span-2 truncate text-body font-semibold text-foreground">
+      <div className={`${gridOf(photos.size > 0)} px-4 pt-2.5 pb-2 text-subheadline text-muted-foreground`}>
+        <span className={`${photos.size > 0 ? "col-span-2" : ""} truncate text-body font-semibold text-foreground`}>
           <SideTeamLink side={side} name={name} />
         </span>
         <PeriodTicks periods={periods} />
@@ -116,11 +117,11 @@ function LineupRow({
       onClick={() => onOpen({ name: `Lineup ${names}`, eventIds: l.eventIds }, { kind: "lineup" })}
       aria-label={`Lineup ${names}, ${minutesClock(l.seconds)} minutes, ${signed(l.plusMinus)}, show plays`}
       title={`Show plays: ${fullNames(l.personIds, people)}`}
-      className={`${GRID} w-full px-4 py-2 text-left text-sm outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection`}
+      className={`${gridOf(photos.size > 0)} w-full px-4 py-2 text-left text-sm outline-none transition-colors duration-100 hover:bg-fill-1 active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection`}
     >
-      <LineupFaces ids={l.personIds} people={people} photos={photos} />
+      {photos.size > 0 && <LineupFaces ids={l.personIds} people={people} photos={photos} />}
       <span className="min-w-0">
-        <span className="block truncate text-foreground">{names}</span>
+        <LineupNames ids={l.personIds} people={people} className="block text-foreground" />
         {roles && <span className="block text-subheadline text-muted-foreground">{roles}</span>}
       </span>
       <LineupWhen periods={periods} stints={l.stints} />

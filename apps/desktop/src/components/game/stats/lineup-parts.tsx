@@ -96,3 +96,24 @@ export function PeriodTicks({ periods }: { periods: readonly LineupPeriod[] }) {
     </span>
   );
 }
+
+/**
+ * A lineup's players as shirt number and family name, the number in
+ * secondary text: "4 Lind · 12 Berg · …". `join` is what sits between two.
+ */
+export function LineupNames({ ids, people, join = " · ", className }: { ids: readonly number[]; people: LineupPeople; join?: string; className?: string }) {
+  return (
+    <span className={cn("min-w-0 truncate", className)}>
+      {ids.map((id, i) => {
+        const p = people.get(id);
+        return (
+          <span key={id}>
+            {i > 0 && join}
+            {p?.number && <span className="text-muted-foreground nums">{p.number}&nbsp;</span>}
+            {p?.family || "Unknown"}
+          </span>
+        );
+      })}
+    </span>
+  );
+}

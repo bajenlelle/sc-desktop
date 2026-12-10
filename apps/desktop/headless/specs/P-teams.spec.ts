@@ -5,7 +5,7 @@
  */
 import type { Locator, Page } from "@playwright/test";
 import { type GameReadPatch, chooseNewTarget, delayPlaysReads, deleteOwnedPlaylists, expect, failPlaysReads, filterButton, filterPopover, filterSearch, FIXTURE_VIDEO, mockLeague, mockRoster, openLibraryGame, owned, patchGameReads, playlistClips, recordAnalytics, selectRows, shot, test, waitForQuiet, withAppModule } from "../helpers";
-import { madeUpLeague } from "../team-league";
+import { madeUpLeague, madeUpMatch } from "../team-league";
 
 const teamRow = (page: Page, name: string) => page.getByRole("row").filter({ has: page.getByRole("link", { name, exact: true }) });
 
@@ -818,4 +818,56 @@ test("dragging the divider resizes the list and the player, and the split is kep
   const after = (await list.boundingBox())!.width;
   await reopenPlays(page);
   await expect.poll(async () => Math.abs((await list.boundingBox())!.width - after)).toBeLessThan(4);
+});
+
+test("a team's lineups over its season: who starts, its fives, pairs and on/off", async ({ page, browserName }) => {
+  const league = madeUpLeague();
+  await mockLeague(page, { ...league, matches: (id) => madeUpMatch(league, id) });
+  await page.goto("/teams");
+  await page.getByRole("link", { name: "Alfa", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Alfa" })).toBeVisible({ timeout: 30_000 });
+
+  const lineups = page.getByRole("region", { name: "Lineups" });
+  await lineups.scrollIntoViewIfNeeded();
+  await expect(lineups.getByText("Started Lind, Berg, Ek, Al and Nyström in every game.")).toBeVisible({ timeout: 30_000 });
+  await expect(lineups.getByText(/^From their 6 games, every minute counted\./)).toBeVisible();
+  // The five that played most of the last five minutes of the fourth closes; whether a game was close is the margin then.
+  await expect(lineups.getByText(/^Closed \d+ of \d+ close games? with Lind, Berg, Ek, Al and Sund\.$/)).toBeVisible();
+  // The starters and the second five have enough possessions to be rated; the closing five doesn't, so it waits under Show all.
+  const fives = lineups.getByRole("row").filter({ has: page.getByRole("rowheader") });
+  await expect(fives).toHaveCount(2);
+  await expect(fives.first()).toContainText("1 Lind · 2 Berg · 3 Ek · 4 Al · 5 Nyström");
+  await expect(fives.first()).toContainText("Started 6");
+  await lineups.getByRole("button", { name: "Show all 3" }).click();
+  await expect(fives).toHaveCount(3);
+  await expect(fives.nth(2).getByRole("cell").nth(5)).toHaveText(/^[+−]?\d+$/); // raw plus-minus, not a rating
+
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await lineups.scrollIntoViewIfNeeded();
+    await shot(page, `${browserName}-P-team-lineups-${scheme}`);
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+
+  await lineups.getByRole("radio", { name: "Pairs" }).click();
+  await expect(lineups.getByRole("radio", { name: "Pairs" })).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(400); // the selection's slide
+  await expect(lineups.getByRole("columnheader", { name: "Pair" })).toBeVisible();
+  await expect(lineups.getByRole("rowheader").first()).toContainText(" and ");
+  await shot(page, `${browserName}-P-team-lineups-pairs`);
+  await lineups.getByRole("radio", { name: "On/off" }).click();
+  await expect(lineups.getByRole("radio", { name: "On/off" })).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(400); // the selection's slide
+  await expect(lineups.getByRole("columnheader", { name: "On − off" })).toBeVisible();
+  await expect(lineups.getByRole("rowheader")).toHaveCount(8);
+  await shot(page, `${browserName}-P-team-lineups-onoff`);
+});
+
+test("lineups say when their games couldn't be read", async ({ page }) => {
+  await mockLeague(page, madeUpLeague());
+  await page.goto("/teams");
+  await page.getByRole("link", { name: "Alfa", exact: true }).click();
+  const lineups = page.getByRole("region", { name: "Lineups" });
+  await expect(lineups.getByText("Couldn't read their games.")).toBeVisible({ timeout: 30_000 });
+  await expect(lineups.getByRole("button", { name: "Try again" })).toBeVisible();
 });

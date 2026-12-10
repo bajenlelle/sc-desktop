@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverageLine, failedReadsLine, meetingLine, paceLine, pickLabel, placeTooltip, playersCell, videoKeyLine } from "../team-copy";
+import { coverageLine, failedReadsLine, lineupLines, meetingLine, paceLine, pickLabel, placeTooltip, playersCell, videoKeyLine } from "../team-copy";
 import type { KeyStat, PlaysSide } from "../team-video";
 
 describe("meetingLine", () => {
@@ -80,5 +80,31 @@ describe("failedReadsLine", () => {
     expect(failedReadsLine(1, 1)).toBe("Couldn't read the plays of your game.");
     expect(failedReadsLine(1, 3)).toBe("Couldn't read the plays of 1 of your 3 games.");
     expect(failedReadsLine(3, 3)).toBe("Couldn't read the plays of your 3 games.");
+  });
+});
+
+describe("lineupLines", () => {
+  const names: Record<number, string> = { 1: "Lind", 2: "Berg", 3: "Ek", 4: "Al", 5: "Nyström", 6: "Ros" };
+  const nameOf = (id: number) => names[id];
+
+  it("who starts, who closes, how deep", () => {
+    expect(
+      lineupLines(
+        { games: 14, starting: { personIds: [1, 2, 3, 4, 5], games: 11 }, closing: { personIds: [1, 2, 3, 4, 6], games: 5, of: 7 }, rotation: 9 },
+        nameOf,
+        10,
+      ),
+    ).toEqual([
+      "Started Lind, Berg, Ek, Al and Nyström in 11 of 14 games.",
+      "Closed 5 of 7 close games with Lind, Berg, Ek, Al and Ros.",
+      "9 players average 10 minutes or more.",
+    ]);
+  });
+
+  it("every game, one close game, and lines with nothing to say left out", () => {
+    expect(
+      lineupLines({ games: 3, starting: { personIds: [1, 2, 3, 4, 5], games: 3 }, closing: { personIds: [1, 2, 3, 4, 5], games: 1, of: 1 }, rotation: 0 }, nameOf, 10),
+    ).toEqual(["Started Lind, Berg, Ek, Al and Nyström in every game.", "Closed 1 of 1 close game with Lind, Berg, Ek, Al and Nyström."]);
+    expect(lineupLines({ games: 0, starting: null, closing: null, rotation: 0 }, nameOf, 10)).toEqual([]);
   });
 });
