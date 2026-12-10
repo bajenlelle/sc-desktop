@@ -734,6 +734,45 @@ at 1:25, 6:26 and 41:11.
 - Not done: the editor, Add clips and the players' apps don't read lost
   plays yet.
 
+## The Games page (`apps/desktop/src/pages/matches.tsx`)
+
+The library of the coach's games in the space, read before any is opened.
+
+- **Rows** (`components/match-row.tsx`): one line in shared columns, as Linear
+  and Hudl list theirs: the day, the game with its team colours (the space's
+  team's games in a heavier weight), its league (only when the list holds more
+  than one), the result from the space's team's side ("W 78–65"; other teams'
+  games home first), the clips, a cloud where the video plays from the cloud
+  (local is the usual case and has no mark), and the status. Games by month,
+  newest game first; a narrow window drops League, then Clips, then the
+  status's words (container queries on `@container/games`).
+- **The status** says something only when something is wrong or left to do,
+  worst first, the rest in its tooltip (`gameIssues`): Video not found / No
+  access to video (red: it can't play), Video jumps, Quarters overlap, Video
+  ends early (amber: plays may be in the wrong place; the same readings as the
+  game view's banners), Not synced and No video (grey notes). "Needs attention"
+  counts and filters the red and amber ones.
+- **Filters** (`components/games-filter-bar.tsx`, the plays lists' Filter
+  menu and tokens): whose games (all, the space's team's, other teams', by
+  name with `sameTeam`; only where the space has a team), League, Season and
+  Video (cloud or on this computer), each only where the library has more than
+  one value. Kept per person and space on this computer
+  (`scoutable_games_filter:<user>:<space>`).
+- **The summary** (`packages/shared/lib/library-summary.ts`,
+  `matches.library_summary`, migration 20261211100000): the list loads no
+  plays and no video length, so the score and the readings are kept with the
+  game, for one video and one sync (`key`). Written by the import (jumps
+  unknown until the search is in), the cloud-games job, the game view
+  (`useKeepLibrarySummary`, once the length and the cuts are known, when it
+  differs), and the Games page's own background check
+  (`lib/use-library-check.ts`): games without a summary, with one for another
+  video or sync (a sync changed in Details or on another computer), or whose
+  cuts weren't known (again after a day, or at once when this run's search
+  has finished), two at a time, newest first. The check reads the plays, the
+  recording's length and its cuts as far as they are known (`lookUpVideo`:
+  never a search of its own) and skips games whose file is missing. Released
+  desktops never write the column (`saveMatch` names its columns).
+
 ## Collecting (`use-collect.ts`, `collect-control.tsx`)
 
 `useCollect` takes a `CollectScope` (the games, where the target is

@@ -10,7 +10,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { currentUserId } from "./current-user";
 import { applyOrgScope, clearLegacyShippedClipsForMatch, type OrgScopeOpts } from "./playlists-db";
 import { reportDbError } from "./report";
-import type { PlaylistFolder, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
+import type { LibrarySummary, PlaylistFolder, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
+import { parseLibrarySummary } from "./library-summary";
 import { normalizeSyncPoint } from "./period-sync";
 import { normalizeGameMarks } from "./game-marks";
 import { placeLatePlays } from "./late-plays";
@@ -41,6 +42,8 @@ interface MatchRow {
   game_marks?: unknown;
   /** Absent on a database the archive migration hasn't reached. */
   archived_at?: string | null;
+  /** Absent on a database the library summary migration hasn't reached. */
+  library_summary?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -126,6 +129,7 @@ function rowToStoredMatch(row: MatchRow, events: EventRow[]): StoredMatch {
     sourceGameId: row.source_game_id ?? undefined,
     gameMarks: row.game_marks ? normalizeGameMarks(row.game_marks) : undefined,
     archivedAt: row.archived_at ?? undefined,
+    librarySummary: parseLibrarySummary(row.library_summary),
     events: rowsToEvents(events),
   };
 }
@@ -644,6 +648,16 @@ export async function setMatchArchived(
     throw new Error("The game wasn't changed — it may belong to another account.");
   }
   return (data[0] as { archived_at: string | null }).archived_at;
+}
+
+/**
+ * Keeps what the Games page knows about a game (lib/library-summary.ts). Only
+ * that column: a save never touches the game itself. A database the
+ * migration hasn't reached (42703) is left alone.
+ */
+export async function saveLibrarySummary(supabase: SupabaseClient, matchId: string, summary: LibrarySummary): Promise<void> {
+  const { error } = await supabase.from("matches").update({ library_summary: summary }).eq("id", matchId);
+  if (error && error.code !== "42703") reportDbError("saveLibrarySummary", error);
 }
 
 // ---------------------------------------------------------------------------

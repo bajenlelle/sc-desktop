@@ -151,7 +151,7 @@ test("the + opens a picker of the games: a new one opens as a new row, an open o
   await page.locator("header").getByRole("button", { name: "Games", exact: true }).click();
   const third = page.locator('main a[href^="/matches/"]').nth(2);
   await expect(third).toBeVisible({ timeout: 30_000 });
-  const g2: Game = { id: (await third.getAttribute("href"))!.replace("/matches/", ""), title: (await third.locator("span").first().innerText()).trim() };
+  const g2: Game = { id: (await third.getAttribute("href"))!.replace("/matches/", ""), title: (await third.locator("[data-game-title]").innerText()).trim() };
   await openLibraryGame(page, 1);
 
   await plus(page).click();

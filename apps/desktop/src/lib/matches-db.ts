@@ -28,6 +28,8 @@ export const findMatchBySourceGame = (sourceGameId: string, orgId?: string) =>
 export const findImportedSourceGames = (sourceGameIds: string[], orgId?: string) =>
   db.findImportedSourceGames(c(), sourceGameIds, orgId);
 export const getMatch = (id: string) => db.getMatch(c(), id);
+// What the Games page knows about a game (lib/library-summary.ts): only that column, never the game itself.
+export const saveLibrarySummary = (matchId: string, summary: Parameters<typeof db.saveLibrarySummary>[2]) => db.saveLibrarySummary(c(), matchId, summary);
 // A game's timeouts and period bounds, read from the league feed the first time
 // the game is opened. Not announced: nothing but the open game view draws them.
 export const fillGameMarks = (match: Parameters<typeof gmf.fillGameMarks>[1], competitionId: number | null) =>

@@ -180,7 +180,8 @@ export function normalizeTeamName(name: string): string {
     .join(" ");
 }
 
-function sameTeam(a: string, b: string): boolean {
+/** Two names for the same team, after normalizeTeamName ("KFUM Blackebergs IK" and "Blackeberg Basket"). */
+export function sameTeam(a: string, b: string): boolean {
   const x = normalizeTeamName(a);
   const y = normalizeTeamName(b);
   if (!x || !y) return false;

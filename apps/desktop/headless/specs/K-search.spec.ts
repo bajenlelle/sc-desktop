@@ -79,7 +79,7 @@ async function twoGames(page: Page): Promise<{ id: string; title: string }[]> {
   const rows = page.locator('a[href^="/matches/"]');
   await expect(rows.first()).toBeVisible({ timeout: 30_000 });
   const all = await rows.evaluateAll((as) =>
-    as.map((a) => ({ id: a.getAttribute("href")!.replace("/matches/", ""), title: (a.querySelector("span")?.textContent ?? "").trim() })),
+    as.map((a) => ({ id: a.getAttribute("href")!.replace("/matches/", ""), title: (a.querySelector("[data-game-title]")?.textContent ?? "").trim() })),
   );
   const unique = all.filter((g) => g.title && all.filter((o) => o.title === g.title).length === 1);
   expect(unique.length, "the test account has two games with titles of their own").toBeGreaterThanOrEqual(2);

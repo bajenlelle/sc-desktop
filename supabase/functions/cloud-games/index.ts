@@ -1,13 +1,16 @@
 // Scoutable — cloud games (the Basketettan pilot). Two actions:
 //
 //   ingest   (the batch bot, from scripts/cloud-games, with x-cloud-games-secret)
-//            { baskettvSlug, key, geniusMatchId, match, events, onlyUserId? }
+//            { baskettvSlug, key, geniusMatchId, match, events, librarySummary?, onlyUserId? }
 //            → one `matches` row per coach in app_config.cloud_games_pilot's
 //              recipients, with its plays, video_url = `cloud:<key>`. Matches
 //              are owner-only (RLS), so every coach gets a row of their own;
 //              the id is cloudMatchId(user, game), so a rerun updates in place.
 //              A game without a sync is refused (no_sync); a coach's own
-//              sync, once set, is kept.
+//              sync, once set, is kept. A new row also gets the job's
+//              library_summary (packages/shared/lib/library-summary.ts: what
+//              the Games page shows before the game is opened); a row that
+//              keeps a coach's sync is checked again by their desktop.
 //   upload_start / upload_parts / upload_complete / upload_abort (the bot, with the secret):
 //            a multipart upload of a copy into the private bucket through
 //            presigned part URLs, so the job never holds bucket credentials.
@@ -203,6 +206,9 @@ async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Pro
   const match = body.match as Record<string, unknown> | undefined;
   const events = body.events as Array<Record<string, unknown>> | undefined;
   const onlyUserId = typeof body.onlyUserId === "string" && body.onlyUserId ? body.onlyUserId.toLowerCase() : null;
+  // Shape only; the desktop reads it with parseLibrarySummary and ignores anything else.
+  const summary = body.librarySummary as Record<string, unknown> | undefined;
+  const librarySummary = summary && typeof summary === "object" && summary.v === 1 && JSON.stringify(summary).length < 2000 ? summary : null;
   if (!ownKey(key)) return err(400, "invalid_key");
   if (!Number.isInteger(geniusMatchId) || geniusMatchId <= 0) return err(400, "invalid_game");
   if (!match || typeof match !== "object" || typeof match.title !== "string") return err(400, "invalid_match");
@@ -254,6 +260,7 @@ async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Pro
     // A coach who has synced the game keeps their sync.
     const keptSync = !!existing?.sync_point;
     if (keptSync || row.sync_point == null) delete row.sync_point;
+    if (!existing && librarySummary) row.library_summary = librarySummary;
     const { error: matchError } = await admin.from("matches").upsert(row, { onConflict: "id" });
     if (matchError) {
       console.error("[cloud-games] match upsert failed:", matchError.message);

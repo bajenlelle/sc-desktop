@@ -21,16 +21,21 @@ federation can feel what a Solidsport partnership would be like.
      starts just before the game and plays and seeks over HTTP at once;
    - uploads it through part URLs the function signs (the job holds no
      bucket keys);
+   - searches the copy for its cuts and shares them (`scanCuts`,
+     `video_cut_scans`), so the desktop only looks them up;
    - builds the match exactly as a desktop import does (`loadGeniusGame`,
-     `importedMatch`, `matchRowData`, `eventRowData`) and sends it to
-     `ingest`;
+     `importedMatch`, `matchRowData`, `eventRowData`), works out what the
+     Games page shows about it (`librarySummary`: score, jumps, plays past the
+     end; docs/game-view.md, "The Games page") and sends both to `ingest`;
    - records the outcome in `cloud_game_videos` (`record_cloud_game_video`).
 2. **The function** `supabase/functions/cloud-games`:
    - `ingest` (bot + `CLOUD_GAMES_SECRET`): one `matches` row per coach in
      the config's `recipients`, id `cloudMatchId(user, Genius match)` so a
      rerun updates in place, `video_url = cloud:<key>`, plus the plays. A coach
-     who has set the sync keeps it. Matches are owner-only (RLS), which is
-     why every coach gets a row of their own.
+     who has set the sync keeps it. A new row gets the job's
+     `library_summary`; a row that keeps a coach's sync is checked again by
+     their desktop. Matches are owner-only (RLS), which is why every coach
+     gets a row of their own.
    - `upload_*` (bot + secret): the multipart upload into the private bucket.
    - `play_url` (any user): a 12-hour presigned GET for each key the caller
      has a match row for.
@@ -38,7 +43,7 @@ federation can feel what a Solidsport partnership would be like.
    and an http URL (`lib/stream.ts`, `lib/cloud-video.ts`): players get the
    signed URL (`useVideoSrc`, `resolveVideoSrc`), and Clip & Ship, export and
    the re-cut after a sync change hand ffmpeg the signed URL
-   (`resolveVideoInput`). The Games row says Cloud. Cut scans, first basket
+   (`resolveVideoInput`). The Games row has a cloud. Cut scans, first basket
    and the tip-off suggestion skip cloud games (they would read the whole
    file; the job has synced them), and so do highlights for now. Desktops
    released before this see "Video file not found".
