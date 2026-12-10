@@ -6,6 +6,7 @@ import { gameBox, teamFactors } from "@scoutable/shared/lib/game-box";
 import { seasonGaps, seasonMatchOf } from "@scoutable/shared/lib/season-context";
 import { FactorsSection } from "./factors-section";
 import { LineupsSection } from "./lineups-section";
+import type { LineupPerson } from "./lineup-parts";
 import { PlayersSection } from "./players-section";
 import { ShotsSection } from "./shots-section";
 import { useGameBoxScore } from "./use-game-box-score";
@@ -25,8 +26,8 @@ import type { OpenPlays } from "./stat-cell";
 
 /**
  * The game as numbers (docs/game-view.md, "Stats"): the score by quarter and
- * the lead graph, why it went that way, both teams' players, their shots and
- * the lineups. Everything is counted from the stored plays, and a number
+ * the lead graph, why it went that way, the lineups, both teams' players and
+ * their shots. Everything is counted from the stored plays, and a number
  * opens exactly the plays it counts in the Game view (`onOpenPlays`).
  */
 export function GameStatsView({
@@ -102,13 +103,18 @@ export function GameStatsView({
     });
   }, [boxScore.status, season.status, gaps, entry, shots.hasPositions, hasFives, match.events.length]);
 
-  /** Shirt number and name by personId: the plays first, then the box score for players with none. */
+  /** Shirt number and names by personId: the plays first, then the box score for players with none. */
   const people = useMemo(() => {
-    const out = new Map<number, { number: string; name: string }>();
-    for (const [id, p] of boxScore.byPerson) out.set(id, { number: p.number ?? "", name: p.name });
-    for (const p of [...box.home.players, ...box.away.players]) out.set(p.personId, { number: p.number, name: p.name });
+    const out = new Map<number, LineupPerson>();
+    const lastWord = (name: string) => name.trim().split(/\s+/).at(-1) ?? name;
+    for (const [id, p] of boxScore.byPerson) out.set(id, { number: p.number ?? "", name: p.name, family: lastWord(p.name) });
+    const family = new Map<number, string>();
+    for (const e of match.events) if (e.player?.familyName) family.set(e.player.playerId, e.player.familyName);
+    for (const p of [...box.home.players, ...box.away.players]) {
+      out.set(p.personId, { number: p.number, name: p.name, family: family.get(p.personId) ?? lastWord(p.name) });
+    }
     return out;
-  }, [box, boxScore.byPerson]);
+  }, [box, boxScore.byPerson, match.events]);
 
   // Where each team's page is, once the season is in: every team name in Stats opens it.
   const competitionId = seasonMatchOf(match, leagues)?.competitionId ?? null;
@@ -151,9 +157,9 @@ export function GameStatsView({
           <GameTeamsProvider value={gameTeams}>
             <ScoreSection match={match} flow={flow} season={season.context} onOpen={open} />
             <FactorsSection match={match} box={box} season={season} onOpen={open} />
+            <LineupsSection match={match} hasFives={hasFives} people={people} onOpen={open} />
             <PlayersSection match={match} box={box} flow={flow} boxScore={boxScore} leagues={leagues} onOpen={open} />
             <ShotsSection match={match} shots={shots} people={people} onOpen={open} />
-            <LineupsSection match={match} hasFives={hasFives} people={people} onOpen={open} />
           </GameTeamsProvider>
         )}
       </PageContent>

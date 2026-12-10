@@ -219,9 +219,32 @@ export interface FactorTotals {
 
 const ratio = (a: number, b: number): number | null => (b > 0 ? a / b : null);
 
-/** The one formula for tonight's numbers and a season's: possessions are FGA − OREB + TO + 0.44 × FTA. */
+/** What possessions are counted from. */
+export type PossessionInputs = Pick<FactorTotals, "fga" | "oreb" | "tov" | "fta">;
+
+/** The one formula for tonight's numbers, a season's and a lineup's: possessions are FGA − OREB + TO + 0.44 × FTA. */
+export function possessionsOf(t: PossessionInputs): number {
+  return Math.max(0, t.fga - t.oreb + t.tov + 0.44 * t.fta);
+}
+
+/**
+ * What one play adds to its team's possession count, by the box score's own
+ * rules (a play with no player counts only as a team rebound or turnover);
+ * null for a play that counts nowhere. Lineups add these up, so a team's
+ * lineups add up to its box score.
+ */
+export function playPossessionInputs(e: PlayByPlayEvent): (PossessionInputs & { side: 1 | 2 }) | null {
+  if (isBookkeepingEvent(e)) return null;
+  const side = sideOf(e);
+  if (!side) return null;
+  if (!e.player && e.type !== "rebound" && e.type !== "turnover") return null;
+  const t = tallies();
+  addPlay(t, e);
+  return { side, fga: t.fg.attempts, oreb: t.oreb.value, tov: t.tov.value, fta: t.ft.attempts };
+}
+
 export function factorsOf(t: FactorTotals, opp: Pick<FactorTotals, "dreb">): TeamFactors {
-  const possessions = Math.max(0, t.fga - t.oreb + t.tov + 0.44 * t.fta);
+  const possessions = possessionsOf(t);
   return {
     possessions,
     ppp: ratio(t.pts, possessions),

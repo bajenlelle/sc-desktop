@@ -91,6 +91,35 @@ describe("pickKeys", () => {
   });
 });
 
+describe("pickKeys: a five", () => {
+  const FIVE = [5, 4, 3, 2, 1];
+  const OTHER = [1, 2, 3, 4, 6];
+  const OPP = [11, 12, 13, 14, 15];
+  // The team is away: its five is the away five.
+  const g: GamePlays = {
+    game: tgame({ gameId: "g1", side: 2 }),
+    events: [
+      ev(1, "2pt", 2, { onCourtAway: [1, 2, 3, 4, 5], onCourtHome: OPP }),
+      ev(2, "2pt", 1, { onCourtAway: [1, 2, 3, 4, 5], onCourtHome: OPP }),
+      ev(3, "2pt", 2, { onCourtAway: OTHER, onCourtHome: OPP }),
+      ev(4, "2pt", 2, { onCourtAway: null, onCourtHome: null }),
+    ],
+  };
+  const pick = { kind: "lineup" as const, personIds: FIVE, name: "Lineup" };
+
+  it("with the ball: the team's plays while the five was on, in any listed order", () => {
+    expect(pickKeys(pick, "with", [g])).toEqual(["g1:1"]);
+  });
+
+  it("without the ball: the opponents' plays against it", () => {
+    expect(pickKeys(pick, "without", [g])).toEqual(["g1:2"]);
+  });
+
+  it("stays picked when the side flips", () => {
+    expect(flipPick(pick, "without")).toBe(pick);
+  });
+});
+
 describe("flipPick", () => {
   it("swaps a stat to the other side and clears a zone or a player", () => {
     expect(flipPick({ kind: "stat", stat: "tov", side: "with" }, "without")).toEqual({ kind: "stat", stat: "tov", side: "without" });

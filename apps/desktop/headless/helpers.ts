@@ -1349,7 +1349,7 @@ export async function mockSeason(page: Page, answer: (matchId: number) => Season
  */
 export async function mockLeague(
   page: Page,
-  answer: { season: SeasonPayload | "fail" | "unknown"; fixtures: GeniusFixture[] | "fail" },
+  answer: { season: SeasonPayload | "fail" | "unknown"; fixtures: GeniusFixture[] | "fail"; matches?: (matchId: number) => unknown | null },
 ): Promise<void> {
   await page.unroute("**/functions/v1/genius");
   await page.route("**/functions/v1/genius", async (route) => {
@@ -1362,6 +1362,10 @@ export async function mockLeague(
     if (body?.action === "fixtures") {
       if (answer.fixtures === "fail") return route.fulfill({ status: 502, json: { error: "upstream_failed" } });
       return route.fulfill({ status: 200, json: { fixtures: answer.fixtures } });
+    }
+    if (body?.action === "match" && answer.matches) {
+      const match = answer.matches(Number(body.matchId));
+      if (match) return route.fulfill({ status: 200, json: match });
     }
     if (body?.action === "match" && Number(body.matchId) >= 9_000_001) {
       return route.fulfill({ status: 502, json: { error: "upstream_failed" } });

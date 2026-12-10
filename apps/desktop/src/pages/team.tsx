@@ -17,6 +17,8 @@ import { useTeamPlays } from "@/lib/use-team-plays";
 import { teamGameRows, teamGroupLabel, teamNames, type TeamGameRow } from "@scoutable/shared/lib/team-schedule";
 import { TeamGamesSection, type ImportPick } from "@/components/team/team-games-section";
 import { TeamPlayersSection } from "@/components/team/team-players-section";
+import { TeamLineupsSection } from "@/components/team/team-lineups-section";
+import { useTeamLineups } from "@/lib/use-team-lineups";
 import { useTeamPlayers } from "@/lib/use-team-players";
 import { EmptyState } from "@/components/empty-state";
 import { Page, PageContent } from "@/components/shell/page";
@@ -53,12 +55,14 @@ export interface TeamPageState {
   playsFrom?: PlaysFrom;
 }
 
-type PlaysFrom = "switch" | "watch_all" | "key" | "shots" | "player";
-const PLAYS_FROM: Record<"watch_all" | "watch_key" | "watch_shots" | "watch_player", PlaysFrom> = {
+type PlaysFrom = "switch" | "watch_all" | "key" | "shots" | "player" | "lineup";
+type WatchAction = "watch_all" | "watch_key" | "watch_shots" | "watch_player" | "watch_lineup";
+const PLAYS_FROM: Record<WatchAction, PlaysFrom> = {
   watch_all: "watch_all",
   watch_key: "key",
   watch_shots: "shots",
   watch_player: "player",
+  watch_lineup: "lineup",
 };
 
 /** Where a team goes back to when nothing was before it (the app started on it, a reload). */
@@ -118,6 +122,8 @@ export function TeamPage() {
   const teamGames = useMemo(() => teamLibraryGames(rows, library.games), [rows, library.games]);
   const plays = useTeamPlays(teamGames, `${competitionId}:${teamId}`, library.ready);
   const video = useMemo(() => (plays.status === "ready" && plays.games.length > 0 ? teamVideo(plays.games) : null), [plays.status, plays.games]);
+  // The team's season of lineups, from the play-by-play of every game it has played (not only the coach's).
+  const lineups = useTeamLineups(competitionId, rows, `${competitionId}:${teamId}`);
 
   // Once per open, when the season and the library are in. An open is a mount: every route is keyed by its path
   // (App.tsx), while Season | Plays, the side and the pick change only the search and the router state.
@@ -140,7 +146,7 @@ export function TeamPage() {
   const action = useCallback((a: "open_game" | "import" | "open_team" | "show_all_players" | "show_all_games") => trackEvent("team_page_action", { action: a }), []);
   // Watch: Plays with this pick and side, in place of Season (as the switch does): Back leaves the team.
   const watch = useCallback(
-    (pick: PlaysPick | null, side: PlaysSide, a: "watch_all" | "watch_key" | "watch_shots" | "watch_player", extra: Record<string, string> = {}) => {
+    (pick: PlaysPick | null, side: PlaysSide, a: WatchAction, extra: Record<string, string> = {}) => {
       trackEvent("team_page_action", { action: a, ...extra });
       navigate(`${location.pathname}?view=plays`, { replace: true, state: { ...state, pick, side, playsFrom: PLAYS_FROM[a] } satisfies TeamPageState });
     },
@@ -291,6 +297,12 @@ export function TeamPage() {
               retry={players.retry}
               onShowAll={() => action("show_all_players")}
               video={video ? { players: video.players, onWatch: (personId, name) => watch({ kind: "player", personId, name }, "with", "watch_player") } : null}
+            />
+            <TeamLineupsSection
+              lineups={lineups}
+              libraryGames={plays.status === "ready" ? plays.games : []}
+              onWatch={(personIds, five) => watch({ kind: "lineup", personIds, name: five }, "with", "watch_lineup")}
+              onTab={(tab) => trackEvent("team_page_action", { action: "lineups_tab", tab })}
             />
             <TeamGamesSection
               rows={rows}

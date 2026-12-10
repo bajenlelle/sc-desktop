@@ -1071,17 +1071,28 @@ with (Hudl, Synergy) open clips from a stat, and one game is a small sample.
   runs, largest leads, lead changes and ties); Why it went that way (points
   per possession and the four factors as paired bars, home left; the better
   side in the heavier weight, never a colour; then points from the paint,
-  second chance, fast break, turnovers and bench); Players (both teams, home
+  second chance, fast break, turnovers and bench); Lineups (moved up here
+  on 2026-12-10, coaches' favourite: see below); Players (both teams, home
   first; starters then bench; Game | Season); Shots (a half court per team,
   basket at the top, a dot per field goal, made filled, missed a ring; at
   the rim (within 2 m of the basket), mid-range and threes as makes of
-  attempts; one player at a time); Lineups
-  (fives by time on the floor, the five longest of at least two minutes,
-  "Show all").
+  attempts; one player at a time).
+- **Lineups** (`lineups-section.tsx`, `lineup-parts.tsx`, `gameLineups`): a
+  card per team, home first, full width; every five of at least two minutes,
+  longest first, eight before "Show all". A row: faces (only when someone in
+  the game has a roster photo), shirt numbers and family names, a strip of
+  the game's quarters (and overtimes) with the five's stretches in ink, its
+  minutes, the score while it was on ("19–12") and the change. "Started" on
+  the five of the first play, "Closed" on the five that played most of the
+  last five minutes of the fourth and overtime. The whole row opens every
+  play the five was listed on. Possessions are counted per five with the box
+  score's one formula (`possessionsOf`, `playPossessionInputs`), so a team's
+  fives add up to its box score; a game shows no rating.
 - **Small-sample honesty**: one player's shooting is makes of attempts, never
-  a percentage; a season 3P% needs `LEADER_MIN_3PA` attempts; lineups are
-  described (time, score change), not rated (Leonard took the footnote that
-  said so off on 2026-11-20).
+  a percentage; a season 3P% needs `LEADER_MIN_3PA` attempts; one game's
+  lineups are described (time, score, change), not rated (Leonard took the
+  footnote that said so off on 2026-11-20); the team page rates a season's
+  fives per 100 possessions from a minimum (docs/teams.md, "Lineups").
 - **From a number to its plays**: `GameFilters.picked` (`game-list.ts`) is a
   named set of event ids; `keepPlay` keeps only those, combined with any other
   filter. A click hands the Game view the set and its first play in the same

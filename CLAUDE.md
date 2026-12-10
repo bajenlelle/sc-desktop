@@ -182,7 +182,7 @@ playlists, and share them with teams; players watch on web/mobile.
 - Feature rules live in `.claude/rules/` and load on their own when a feature's files are
   read or edited (`paths:` in each rule): a short list of invariants and gotchas that points
   into the feature's doc. Put durable "how it works" knowledge there, not in personal memory.
-  So far: `scouting-reports.md`.
+  So far: `scouting-reports.md`, `lineups.md`.
 - `docs/scouting-reports.md`: the scouting report: its draft, the desktop view and the public page.
 - `docs/cloud-games.md`: the cloud games pilot: a league group's BasketTV replays copied to the
   private bucket and put into chosen coaches' libraries (`cloud:<key>` videos), the job, the function, the config.

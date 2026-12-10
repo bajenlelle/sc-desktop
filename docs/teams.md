@@ -67,6 +67,9 @@ store a section in a report and the web page will draw it):
   league's season averages, most minutes first. The roster is
   `league_player_teams` for this season's team id; the lines are the league's
   season page. Earlier seasons have no roster.
+- **Lineups** (`season-lineups.ts`, `team-lineups-section.tsx`,
+  `use-team-lineups.ts`; see "Lineups" below): who starts, who closes, how
+  deep, then Fives | Pairs | On/off.
 - **Games:** the next two still to play, then the played ones newest first:
   "Imported" opens the game on Stats, **Import** opens the import page
   with that game chosen (`ImportPick`), else "No play-by-play" or the tip-off.
@@ -183,6 +186,53 @@ it, and playback skips it.
   "None of their games are imported yet."; a filter menu's type-ahead keeps
   its letters (Plays' keys ignore keys inside a menu, list box or dialog).
 
+## Lineups
+
+Built 2026-12-10 at Leonard's ask ("which fives work" is what coaches value
+most in Stats). His calls: **every game the team has played** counts, not only
+the coach's imports; **every minute** counts (no garbage-time filter); Fives,
+Pairs, On/off, the scout lines and Watch all in the first version.
+
+- **Data:** the play-by-play of every played game of the team in this
+  competition with play-by-play upstream (`TeamGameRow.importable`), read
+  through the `genius` function's `match` action (its `genius_match_cache`;
+  an uncached game costs the Warehouse one or two calls once, a league season
+  a few hundred), four at a time, newest first, mapped with
+  `normalizeGeniusActions` and kept in memory for the app session (80 games,
+  `use-team-lineups.ts`). Nothing is written. The team's side is the
+  fixture's, never a name.
+- **Counted** by `seasonLineups` from each game's `gameLineups`, so the season
+  says what its games say: a five's games, minutes, possessions (the box
+  score's one formula, both ends averaged), points for and against, offence,
+  defence and net per 100. A five is rated from `LINEUP_MIN_POSS` (50)
+  possessions, a pair from `PAIR_MIN_POSS` (100), a player's on and off from
+  `ONOFF_MIN_POSS` (50) each; under it Off, Def and Net are a dash and
+  the raw plus-minus beside them says what happened. The table lists the
+  most-used fives whatever their sample (ten, then "Show all"): on real
+  Superettan data (Malbas, 12 games) a team used 172 fives and the busiest
+  played 21 minutes, 39 possessions, so at this level fives describe and
+  pairs and on/off rate. A game with no score counts its time and not its
+  possessions.
+- **Scout lines** (`lineupLines` in `team-copy.ts`): the five that started
+  most ("Started Lind, Berg, Ek, Al and Nyström in 11 of 14 games."), the
+  five that closed most close games (closed = played most of the last five
+  minutes of the fourth and overtime; close = within `CLOSE_GAME_MARGIN`, 10,
+  with five minutes left), and how many players average
+  `ROTATION_MINUTES` (10) minutes. Each is left out with nothing to say.
+- **Fives:** faces when anyone has a photo, numbers and family names,
+  "Started n", GP, Min, Poss, +/-, Off, Def, Net; sorted by minutes, every
+  column sorts. **Pairs:** the same for two players. **On/off:** the
+  team's net per 100 with each player on and off the floor, and the
+  difference; on and off add up to the team.
+- **Watch:** a five that was on the floor in any of the coach's own games
+  gets "n games · Watch", which opens Plays with the lineup pick
+  (`{ kind: "lineup", personIds }`): With the ball the team's plays while
+  that five was on, Without the opponents' plays against it, so flipping the
+  side keeps the pick. The season's numbers and the video's count never mix.
+- **States:** "Reading their games… 6 of 14" with a skeleton; every game
+  failed: "Couldn't read their games." with Try again; some failed: the
+  footer says how many, with Try again.
+
 ## Open teams
 
 A coach scouting two or three opponents goes back and forth between them, so
@@ -239,6 +289,8 @@ migration and no new Genius calls.
 
 ## Analytics
 
+Lineups: `team_page_action` with `watch_lineup` and `lineups_tab` (`tab`:
+fives, pairs, players); `team_plays_viewed` with from `lineup`.
 `team_page_viewed` once per open (a mount: switching views, sides or picks
 isn't an open; league, season, games, library_games, keys, own_team, from), `team_page_action` (open_game, import, open_team, show_all_players,
 show_all_games, watch_all, watch_key with `key`, watch_shots with `zone`,
@@ -252,7 +304,10 @@ view's events with surface `team_plays`.
 
 - `packages/shared`: `npm test` (`league-season`, `team-keys`, `team-schedule`,
   `team-players`, `team-copy`, `teams-league`, `league-players-db`,
-  `team-video`, `team-tabs`).
+  `team-video`, `team-tabs`, `game-lineups`, `season-lineups`).
+- Lineups headless: `P-teams` "a team's lineups over its season" answers
+  each made-up game's `match` with fives (`madeUpMatch` in
+  `headless/team-league.ts`, `mockLeague`'s `matches`), light and dark shots.
 - Headless: `P-teams` runs on a made-up league (`headless/team-league.ts`,
   answered by `mockLeague`), and `Q-open-teams` with `I-game-tabs` (the rows
   Open games shares), plus `K-search`, `F-go-keys` and `O-game-stats`.

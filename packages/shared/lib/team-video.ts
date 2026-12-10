@@ -14,6 +14,7 @@ import type { GameMoment } from "./game-flow";
 import { applyPlayFilters, type PlayFilters } from "./play-filters";
 import { isBookkeepingEvent, sortPlaysChronologically } from "./events";
 import { gameBox, type BoxStat } from "./game-box";
+import { lineupKey } from "./game-lineups";
 import { gameShots, SHOT_ZONES, type ChartShot, type ShotZone } from "./game-shots";
 import type { End } from "./league-season";
 import type { KeyMetric } from "./team-keys";
@@ -55,7 +56,9 @@ export type KeyStat = "threes" | "oreb" | "tov";
 export type PlaysPick =
   | { kind: "stat"; stat: KeyStat; side: PlaysSide }
   | { kind: "zone"; zone: ShotZone }
-  | { kind: "player"; personId: number; name: string };
+  | { kind: "player"; personId: number; name: string }
+  /** A five: with the ball its own plays while it was on, without the opponents' plays against it. */
+  | { kind: "lineup"; personIds: readonly number[]; name: string };
 
 const STAT_CELL: Record<KeyStat, BoxStat> = { threes: "tp", oreb: "oreb", tov: "tov" };
 
@@ -124,6 +127,14 @@ function gameKeys(pick: PlaysPick | null, side: PlaysSide, g: GamePlays): string
     const team = n === 1 ? box.home : box.away;
     return team.totals[STAT_CELL[pick.stat]].eventIds.map((id) => keyOf(g.game, id));
   }
+  if (pick.kind === "lineup") {
+    // The five is the team's in this game, whichever side is listed.
+    const key = lineupKey(pick.personIds);
+    const fiveOf = (e: PlayByPlayEvent) => (g.game.side === 1 ? e.onCourtHome : e.onCourtAway);
+    return g.events
+      .filter((e) => !isBookkeepingEvent(e) && sideOf(e) === n && !!fiveOf(e)?.length && lineupKey(fiveOf(e)!) === key)
+      .map((e) => keyOf(g.game, e.eventId));
+  }
   if (side !== "with") return [];
   if (pick.kind === "zone") {
     const shots = gameShots(g.events);
@@ -143,10 +154,11 @@ export function pickKeys(pick: PlaysPick | null, side: PlaysSide, games: readonl
   return games.flatMap((g) => gameKeys(pick, side, g));
 }
 
-/** The pick after a flip of the side: a stat follows to the other side; a zone or a player has no other side and goes. */
+/** The pick after a flip of the side: a stat follows to the other side, a five stays (its plays at the other end); a zone or a player has no other side and goes. */
 export function flipPick(pick: PlaysPick | null, to: PlaysSide): PlaysPick | null {
   if (!pick) return null;
-  return pick.kind === "stat" ? { ...pick, side: to } : null;
+  if (pick.kind === "stat") return { ...pick, side: to };
+  return pick.kind === "lineup" ? pick : null;
 }
 
 /** Whether a game's plays can play here: "sync" without a tip-off, "video" without a readable file, else "ok" (not probed yet counts as ok). */

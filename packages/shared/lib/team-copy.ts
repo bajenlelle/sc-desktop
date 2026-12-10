@@ -81,3 +81,40 @@ export function failedReadsLine(failed: number, of: number): string {
 export function playersCell(games: number): string {
   return plural(games, "game", "games");
 }
+
+/** "Lind, Berg, Ek, Al and Nyström". */
+export function namesList(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
+
+/**
+ * The lines a scout reads first above a team's lineups: who starts, who
+ * closes close games, how deep the rotation goes. Each is left out when it
+ * has nothing to say.
+ */
+export function lineupLines(
+  s: {
+    games: number;
+    starting: { personIds: readonly number[]; games: number } | null;
+    closing: { personIds: readonly number[]; games: number; of: number } | null;
+    rotation: number;
+  },
+  nameOf: (personId: number) => string,
+  rotationMinutes: number,
+): string[] {
+  const out: string[] = [];
+  const five = (ids: readonly number[]) => namesList(ids.map(nameOf));
+  if (s.starting && s.starting.games > 0) {
+    out.push(
+      s.starting.games === s.games
+        ? `Started ${five(s.starting.personIds)} in every game.`
+        : `Started ${five(s.starting.personIds)} in ${s.starting.games} of ${games(s.games)}.`,
+    );
+  }
+  if (s.closing && s.closing.games > 0 && s.closing.of > 0) {
+    out.push(`Closed ${s.closing.games} of ${s.closing.of} close ${s.closing.of === 1 ? "game" : "games"} with ${five(s.closing.personIds)}.`);
+  }
+  if (s.rotation > 0) out.push(`${s.rotation} ${s.rotation === 1 ? "player averages" : "players average"} ${rotationMinutes} minutes or more.`);
+  return out;
+}

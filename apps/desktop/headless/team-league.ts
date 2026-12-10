@@ -5,7 +5,8 @@
  * that Alfa takes 45 of its 65 shots from three, so it has exactly one key.
  * Match ids start at 9,000,001, so nothing real is ever asked for.
  */
-import type { GeniusFixture } from "@scoutable/shared/lib/genius";
+import type { GeniusAction, GeniusFixture } from "@scoutable/shared/lib/genius";
+import type { GeniusMatchData } from "@scoutable/shared/lib/genius-client";
 import type { SeasonGame, SeasonPayload, SeasonStanding, TeamGame } from "@scoutable/shared/lib/season-payload";
 
 export const TEAM_NAMES = ["Alfa", "Beta", "Gamma", "Delta", "Epsilon", "Zeta"];
@@ -100,4 +101,72 @@ function fixture(
       { teamId: away, teamName: TEAM_NAMES[away - 1], scoreString: scores[1], isHomeCompetitor: 0, logoUrl: "" },
     ],
   };
+}
+
+/** The made-up players' family names, by the last digit of their id (team × 100 + 1 to 8). */
+const FAMILY = ["", "Lind", "Berg", "Ek", "Al", "Nyström", "Ros", "Holm", "Sund"];
+
+/**
+ * A made-up game's play-by-play with both fives on every play, for the Teams
+ * lineups: in each quarter the starters (1–5) play the first five minutes,
+ * a second five (1, 2, 3, 6, 7) the next two and a closing five (1, 2, 3,
+ * 4, 8) the last three. A team shoots every minute, the other half a minute
+ * later; odd teams' starters and even teams' other fives make two of three,
+ * the rest one of two, so games stay close. Null for a game not played.
+ */
+export function madeUpMatch(league: MadeUpLeague, matchId: number): GeniusMatchData | null {
+  const f = league.fixtures.find((x) => x.matchId === matchId);
+  if (!f || f.matchStatus !== "COMPLETE") return null;
+  const [home, away] = [f.competitors[0].teamId, f.competitors[1].teamId];
+  const five = (team: number, second: number) => {
+    const ids = second > 300 ? [1, 2, 3, 4, 5] : second > 180 ? [1, 2, 3, 6, 7] : [1, 2, 3, 4, 8];
+    return ids.map((n) => team * 100 + n);
+  };
+  const actions: GeniusAction[] = [];
+  const score = { [home]: 0, [away]: 0 };
+  const shots = { [home]: 0, [away]: 0 };
+  let n = 1;
+  for (let period = 1; period <= 4; period++) {
+    for (let left = 600; left > 0; left -= 30) {
+      const team = left % 60 === 0 ? home : away;
+      const shooters = five(team, left);
+      const starters = shooters.includes(team * 100 + 5);
+      const k = ++shots[team];
+      // Odd teams' starters shoot better, even teams' benches: fives differ, games stay close.
+      const better = (team % 2 === 1) === starters;
+      const made = better ? k % 3 !== 0 : k % 2 === 0;
+      if (made) score[team] += 2;
+      const person = shooters[n % 5];
+      actions.push({
+        actionNumber: n++,
+        actionType: "2pt",
+        subType: "jumpshot",
+        period,
+        periodType: "REGULAR",
+        clock: `${String(Math.floor((left - 1) / 60)).padStart(2, "0")}:${String((left - 1) % 60).padStart(2, "0")}:00`,
+        shotClock: "",
+        timeActual: geniusTime(new Date(Date.UTC(2026, 9, 1, 17, period * 12, 600 - left))),
+        success: made ? 1 : 0,
+        personId: person,
+        shirtNumber: String(person % 100),
+        firstName: "",
+        familyName: FAMILY[person % 100],
+        teamId: team,
+        teamName: TEAM_NAMES[team - 1],
+        qualifiers: "",
+        previousAction: 0,
+        x: 0,
+        y: 0,
+        area: "",
+        playersTeam1: five(home, left).join(";"),
+        playersTeam2: five(away, left).join(";"),
+        score1: String(score[home]),
+        score2: String(score[away]),
+      });
+    }
+  }
+  const players = [home, away].flatMap((team) =>
+    [1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ personId: team * 100 + i, firstName: "", familyName: FAMILY[i], shirtNumber: String(i), teamId: team, isPlayer: 1 })),
+  );
+  return { fixture: f, actions, players, pbpStatus: "ok" };
 }

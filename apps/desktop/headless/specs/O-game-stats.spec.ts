@@ -57,6 +57,21 @@ test("Stats reads the game, and a number opens its plays in the Game view", asyn
   await factors.scrollIntoViewIfNeeded();
   await shot(page, name("factors"));
 
+  // Lineups come right after Why: every five of two minutes, who, when, how long, the score and its change.
+  const lineupsHeading = page.getByRole("heading", { name: "Lineups", level: 2 });
+  const order = await page.getByRole("heading", { level: 2 }).allTextContents();
+  expect(order.indexOf("Lineups"), "Lineups follows Why it went that way").toBe(order.indexOf("Why it went that way") + 1);
+  await lineupsHeading.scrollIntoViewIfNeeded();
+  const lineupRow = page.getByRole("button", { name: /^Lineup .+, \d+:\d\d minutes, .+, show plays$/ }).first();
+  await expect(lineupRow).toBeVisible();
+  await expect(page.getByTestId("lineups-1").getByText(/^Started/).first()).toBeVisible();
+  for (const scheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await lineupsHeading.scrollIntoViewIfNeeded();
+    await shot(page, name(`lineups-${scheme}`));
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+
   // Players: both teams, with the league's minutes; Season swaps in the league's averages.
   const players = page.getByRole("heading", { name: "Players", level: 2 });
   await players.scrollIntoViewIfNeeded();
@@ -76,10 +91,6 @@ test("Stats reads the game, and a number opens its plays in the Game view", asyn
   await expect(page.getByRole("group", { name: /: shot chart$/ })).toHaveCount(2);
   await expect(page.getByRole("button", { name: /: threes, \d+\/\d+, show plays$/ }).first()).toBeVisible();
   await shot(page, name("shots"));
-  const lineupsHeading = page.getByRole("heading", { name: "Lineups", level: 2 });
-  await lineupsHeading.scrollIntoViewIfNeeded();
-  await expect(page.getByRole("button", { name: /^Lineup .+, show plays$/ }).first()).toBeVisible();
-  await shot(page, name("lineups"));
   await page.evaluate(() => document.querySelector("[data-page-scroller]")?.scrollTo(0, 0));
 
   // A quarter's figure: the home team's points in Q1.
