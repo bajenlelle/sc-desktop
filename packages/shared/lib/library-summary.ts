@@ -52,6 +52,11 @@ export function summaryKey(videoUrl: string | null | undefined, sync: SyncPoint 
   return fnv1a(`${videoUrl ?? ""}\n${sync ? canonical(normalizeSyncPoint(sync)) : ""}`);
 }
 
+/** The cuts a summary was worked out with: a summary whose recording's cuts have changed since is checked again. */
+export function cutsKey(cuts: readonly number[] | null | undefined): string | null {
+  return cuts ? fnv1a(cuts.map((c) => c.toFixed(2)).join(",")) : null;
+}
+
 /** The final score by the plays: each side's highest running score. */
 export function finalScore(events: readonly Pick<PlayByPlayEvent, "scoreHome" | "scoreAway">[]): FinalScore | null {
   let home = -1;
@@ -95,6 +100,7 @@ export function librarySummary(input: {
     key: summaryKey(input.videoUrl, sync),
     checkedAt: (input.now ?? new Date()).toISOString(),
     durationS,
+    cutsKey: cutsKey(input.cuts),
     issues: {
       pastEnd: synced ? timeline.pastEnd : 0,
       overlaps: synced && timeline.overlaps && checksLeft > 0,
@@ -114,6 +120,7 @@ export function parseLibrarySummary(raw: unknown): LibrarySummary | null {
     key: s.key,
     checkedAt: s.checkedAt,
     durationS: typeof s.durationS === "number" ? s.durationS : null,
+    ...(typeof s.cutsKey === "string" || s.cutsKey === null ? { cutsKey: s.cutsKey } : {}),
     issues: {
       pastEnd: typeof i.pastEnd === "number" ? i.pastEnd : 0,
       overlaps: i.overlaps === true,

@@ -76,7 +76,8 @@ them alone (`only_user`).
   (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TIPOFF_BOT_*`, `BASKETTV_*`); the
   function's `CLOUD_GAMES_SECRET` (same value) and `R2_VIDEOS_*`.
 - By hand: Actions → cloud-games → Run workflow (`max_games`, `games`,
-  `only_user`, `tipoff`, `dry_run`). A game whose tip-off isn't found (a
+  `only_user`, `tipoff`, `dry_run`, `recheck_cuts`: search the copies of the
+  games in `games` again for their cuts and record them, nothing else). A game whose tip-off isn't found (a
   broadcast that starts after it) still goes into the libraries, the whole
   replay and not synced: its row says Not synced and it opens on Details, where
   the coach sets the tip-off or a basket. `tipoff` (seconds into the replay,

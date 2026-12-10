@@ -18,7 +18,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { CUT_THRESHOLD, findVideoCutScan, saveVideoCutScan } from "@scoutable/shared/lib/video-cut-scans-db";
 import type { VideoFingerprint } from "@scoutable/shared/lib/video-fingerprint";
-import { isolatedCuts } from "@scoutable/shared/lib/video-jumps";
+import { DROPOUT_THUMB, isolatedCuts, withoutDropouts } from "@scoutable/shared/lib/video-jumps";
 import { trackEvent } from "@/lib/analytics";
 import { Sentry } from "@/lib/sentry";
 import { isLocalPath, resolveVideoInput } from "@/lib/stream";
@@ -26,7 +26,7 @@ import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { createClient } from "@/lib/supabase/client";
 import { computeVideoFingerprint } from "@/lib/video-fingerprint";
 import { cloudVideoFacts } from "@/lib/cloud-video-facts";
-import { findCuts } from "@/lib/video-frames";
+import { base64ToBytes, findCuts, grabFramesParallel } from "@/lib/video-frames";
 
 /** How much video one ffmpeg run reads (find_cuts' own limit): a quit loses at most this much work. */
 const CHUNK_S = 900;
@@ -147,8 +147,15 @@ async function scan(path: string) {
     progress.doneTo = Math.min(duration, progress.doneTo + span);
     writeJson(progressKey(fp.key), progress);
   }
+  // A lone cut where the picture only went black for a moment is a dropout, not a jump (lib/video-jumps.ts).
+  const found = progress.cuts;
+  progress.cuts = await withoutDropouts(found, async (times) =>
+    (await grabFramesParallel(path, times, { kind: "gray_thumb", ...DROPOUT_THUMB })).map((f) => ({ t: f.t, px: base64ToBytes(f.dataBase64) })),
+  );
+  writeJson(progressKey(fp.key), progress);
   trackEvent("video_cut_scan_done", {
     source: "local",
+    dropouts: found.length - progress.cuts.length,
     cuts: progress.cuts.length,
     jumps: isolatedCuts(progress.cuts).length,
     seconds: Math.round((performance.now() - startedAt) / 1000),

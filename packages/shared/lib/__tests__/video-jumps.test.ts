@@ -4,7 +4,7 @@ import { computeVideoTime } from "../clip-timing";
 import { buildGameTimeline } from "../game-timeline";
 import { normalizeSyncPoint, sameSyncPoint } from "../period-sync";
 import { withCheck } from "../sync-check";
-import { isolatedCuts, lostInJump, lostPlays, syncFromJump, videoJumps } from "../video-jumps";
+import { dropoutProbeTimes, isDropout, isolatedCuts, lostInJump, lostPlays, syncFromJump, videoJumps, withoutDropouts } from "../video-jumps";
 
 // A first quarter from 13:00:00 on the wall clock, a play every 20 s for ten minutes; the tip-off at 60 s in the video.
 const TIP = Date.parse("2026-11-22T13:00:00Z");
@@ -96,5 +96,40 @@ describe("syncFromJump", () => {
   it("replaces a try at the same jump", () => {
     const tried: SyncPoint = { ...sync, cuts: [{ period: 1, syncVideoTime: 395, syncRealWorldTime: iso(355), eventId: 19 }] };
     expect(syncFromJump(tried, 386, events[18], 400).cuts).toHaveLength(1);
+  });
+});
+
+describe("dropouts", () => {
+  const N = 32 * 18;
+  // A view: a court-like gradient; another view: the same shifted, as another camera spot would be.
+  const view = (shift = 0) => Array.from({ length: N }, (_, i) => 60 + ((i + shift) % 32) * 3);
+  const black = () => Array.from({ length: N }, (_, i) => (i > N - 40 ? 200 : 5));
+  const thumbs = (cut: number, at: (t: number) => number[]) => dropoutProbeTimes(cut).map((t) => ({ t, px: at(t) }));
+
+  it("is a dip to black that comes back to the same picture (Uppsala–Central, Q2 2:10)", () => {
+    const cut = 2023.94;
+    const dip = thumbs(cut, (t) => (t > cut && t < cut + 0.7 ? black() : view()));
+    expect(isDropout(cut, dip)).toBe(true);
+  });
+
+  it("is not a straight cut to another picture (Lidingö–Aros, 551.8 s), nor black that comes back elsewhere", () => {
+    const cut = 551.8;
+    expect(isDropout(cut, thumbs(cut, (t) => (t < cut ? view() : view(11))))).toBe(false);
+    expect(isDropout(cut, thumbs(cut, (t) => (t < cut ? view() : t < cut + 0.7 ? black() : view(11))))).toBe(false);
+    // Still black at the end of the look: not known to come back, kept.
+    expect(isDropout(cut, thumbs(cut, (t) => (t < cut ? view() : black())))).toBe(false);
+    // Nothing to look at: kept.
+    expect(isDropout(cut, [])).toBe(false);
+  });
+
+  it("leaves a dropout out of the cuts, burst and all, and keeps the rest", async () => {
+    const look = async (times: number[]) => {
+      const cut = times[0] + 0.5;
+      const isGlitch = Math.abs(cut - 2023.94) < 0.01;
+      return times.map((t) => ({ t, px: isGlitch && t > cut && t < cut + 0.7 ? black() : t < cut || isGlitch ? view() : view(11) }));
+    };
+    expect(await withoutDropouts([551.8, 2023.4, 2023.94, 4000, 4003, 4006], look)).toEqual([551.8, 4000, 4003, 4006]);
+    // A video that can't be read keeps its cuts.
+    expect(await withoutDropouts([551.8], async () => Promise.reject(new Error("unreadable")))).toEqual([551.8]);
   });
 });

@@ -11,7 +11,7 @@
  *   length is known and its cut search is over.
  */
 import { useEffect, useRef } from "react";
-import { needsCheck } from "@scoutable/shared/lib/library-summary";
+import { cutsKey, needsCheck } from "@scoutable/shared/lib/library-summary";
 import type { GameMarks } from "@scoutable/shared/types/game-marks";
 import type { StoredMatch } from "@/types/match";
 import { keepGameReadings } from "@/lib/library-summary-keep";
@@ -23,14 +23,17 @@ import type { VideoFileStatus } from "@/lib/video-probe";
 /** Games whose plays one query reads. */
 const BATCH = 4;
 
-/** A cloud game kept before the job had searched its copy: worth a look once the copy's cuts are on record. */
-const cloudJumpsUnknown = (m: StoredMatch) =>
-  !!m.videoUrl && isCloudVideo(m.videoUrl) && !!m.syncPoint && m.librarySummary?.issues.jumps === null;
+/** A synced cloud game: its copy's cuts are on record for everyone and may have come in, or changed, since it was kept. */
+const cloudGame = (m: StoredMatch) => !!m.videoUrl && isCloudVideo(m.videoUrl) && !!m.syncPoint;
 
-/** Whether the game should be worked out now: never kept, kept for another sync, or its copy's cuts are in since. */
+/**
+ * Whether the game should be worked out now: never kept, kept for another sync, or kept with other cuts than
+ * its copy has on record now (the job searched it since, or judged a cut again).
+ */
 async function worthKeeping(m: StoredMatch): Promise<boolean> {
   if (needsCheck(m)) return true;
-  return !!(await cloudVideoFacts(m.videoUrl!))?.cuts;
+  const cuts = (await cloudVideoFacts(m.videoUrl!))?.cuts;
+  return !!cuts && cutsKey(cuts) !== (m.librarySummary?.cutsKey ?? null);
 }
 
 export function useLibraryCheck(matches: readonly StoredMatch[], videoStatus: ReadonlyMap<string, VideoFileStatus>, probed: boolean) {
@@ -50,7 +53,7 @@ export function useLibraryCheck(matches: readonly StoredMatch[], videoStatus: Re
 
   // Newest first: the list's own order.
   const due = probed
-    ? matches.filter((m) => !m.archivedAt && !seen.current.has(m.id) && (videoStatus.get(m.id) ?? "ok") === "ok" && (needsCheck(m) || cloudJumpsUnknown(m)))
+    ? matches.filter((m) => !m.archivedAt && !seen.current.has(m.id) && (videoStatus.get(m.id) ?? "ok") === "ok" && (needsCheck(m) || cloudGame(m)))
     : [];
   const dueKey = due.map((m) => m.id).join(",");
 

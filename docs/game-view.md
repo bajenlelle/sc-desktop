@@ -717,6 +717,17 @@ at 1:25, 6:26 and 41:11.
   Beasts P16 vs Södertälje), inside a quarter's play by the sync
   (not before the tip-off, in a break or after the final play), after where
   the game's footage starts.
+- **Dropouts aren't jumps** (`isDropout`, `withoutDropouts`): a broadcast that
+  goes black for a moment and comes back to the same picture has lost nothing
+  (Uppsala–Central, 2026-12-05: 0.7 s of black during a stoppage, the clock on
+  2:23 before and after), where a stream joined back on cuts straight to
+  another moment (Lidingö–Aros: another camera spot, the clock 6:04 → 4:11).
+  Each lone cut is looked at once found, by small grey thumbnails from half a
+  second before it to three seconds after; one that went dark and came back to
+  the picture before it is left out of the cuts that are kept and shared (the
+  desktop's search in `video-cut-scan.ts`, the cloud-games job in
+  `scripts/cloud-games/cuts.ts`). Scans shared before 2026-12-11 weren't
+  looked at this way.
 - **The warning**: "The video has 2 jumps in it (Q1 6:58, Q2 1:10).
   Plays after a jump may be off." with **Check the jumps**, while a
   jump is unanswered. A jump is answered by a fix within 30 s of it or a play

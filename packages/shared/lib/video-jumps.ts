@@ -40,6 +40,83 @@ const ANSWERED_NEAR_S = 30;
 export const JUMP_ASK_AFTER_S = 45;
 
 /**
+ * A dropout is not a jump: the picture goes black for a moment and comes back
+ * to the same view (Uppsala Basket–KFUM Central, 2026-12-05, Q2 2:10: 0.7 s of
+ * black during a stoppage, the clock on 2:23 before and after). A stream that
+ * was dropped and joined back on cuts straight to another moment, with no black
+ * (Lidingö–Aros, 551.8 s: another camera spot, the clock 6:04 → 4:11). So a
+ * lone cut is looked at once found: small grey thumbnails from just before it
+ * through DROPOUT_SPAN_S after it (dropoutProbeTimes), and it is a dropout when
+ * the picture went dark in between and the last one is the picture before it.
+ */
+export const DROPOUT_SPAN_S = 3;
+/** A thumbnail this dark (mean of 0–255) is the black of a dropout. */
+export const DROPOUT_DARK = 30;
+/** Pictures this close (mean absolute difference of 0–255) are the same view. */
+export const DROPOUT_SAME = 12;
+/** The thumbnails' size: enough to tell a view, small enough to grab a few dozen. */
+export const DROPOUT_THUMB = { width: 32, height: 18 } as const;
+
+/** When to look around a cut: half a second before it, then every 0.2 s up to DROPOUT_SPAN_S after. */
+export function dropoutProbeTimes(cut: number): number[] {
+  const times = [Math.max(0, cut - 0.5)];
+  for (let t = 0.1; t <= DROPOUT_SPAN_S + 1e-9; t += 0.2) times.push(Math.round((cut + t) * 1000) / 1000);
+  return times;
+}
+
+export interface CutThumb {
+  /** Seconds into the video. */
+  t: number;
+  /** Grey levels, 0–255, row by row. */
+  px: ArrayLike<number>;
+}
+
+const meanOf = (px: ArrayLike<number>) => {
+  let sum = 0;
+  for (let i = 0; i < px.length; i++) sum += px[i];
+  return px.length ? sum / px.length : 0;
+};
+
+function difference(a: ArrayLike<number>, b: ArrayLike<number>): number {
+  const n = Math.min(a.length, b.length);
+  if (n === 0) return Infinity;
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / n;
+}
+
+/** Whether the cut at `cut` is a dropout (black, then the same picture), by thumbnails around it. */
+export function isDropout(cut: number, thumbs: readonly CutThumb[]): boolean {
+  const sorted = [...thumbs].sort((a, b) => a.t - b.t);
+  const before = [...sorted].reverse().find((f) => f.t < cut);
+  const after = sorted.filter((f) => f.t > cut);
+  const last = after[after.length - 1];
+  if (!before || !last) return false;
+  const wentDark = after.some((f) => meanOf(f.px) < DROPOUT_DARK);
+  const back = meanOf(last.px) >= DROPOUT_DARK;
+  return wentDark && back && difference(before.px, last.px) < DROPOUT_SAME;
+}
+
+/**
+ * The cuts without the lone ones that are dropouts. `look` gives the thumbnails at the times asked for (an
+ * empty list when the video can't be read there: the cut is kept).
+ */
+export async function withoutDropouts(
+  cuts: readonly number[],
+  look: (times: number[]) => Promise<CutThumb[]>,
+): Promise<number[]> {
+  const lone = isolatedCuts(cuts);
+  const dropouts = new Set<number>();
+  for (const cut of lone) {
+    const thumbs = await look(dropoutProbeTimes(cut)).catch(() => []);
+    if (isDropout(cut, thumbs)) dropouts.add(cut);
+  }
+  if (dropouts.size === 0) return [...cuts];
+  // A burst counts as one cut at its last; a dropout takes its whole burst with it.
+  return cuts.filter((c) => ![...dropouts].some((d) => c <= d && d - c < CUT_BURST_S));
+}
+
+/**
  * The cuts with no other cut within JUMP_ALONE_S. A burst of cuts under
  * CUT_BURST_S apart counts as one, at its last cut, where the picture after
  * the drop starts.
