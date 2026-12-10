@@ -4,7 +4,7 @@
  * adding to that section, the clips land there, a play already in another
  * section moves here, Undo takes an add back, the toolbar's Add clips lets
  * each clip go to its player, and a player's section starts the sheet on
- * that player. Creates "headless-<port>-<slot> Report clips" and deletes it.
+ * that player and the games they played. Creates "headless-<port>-<slot> Report clips" and deletes it.
  */
 import type { Locator, Page } from "@playwright/test";
 import { createPlaylist, deleteOwnedPlaylists, expect, filterButton, owned, readSheetRows, selectRows, selectionPill, sheetRow, shot, test, waitForPlays, withAppModule } from "../helpers";
@@ -168,11 +168,39 @@ test("the toolbar's Add clips lets each clip go to its player, and a player's se
   await page.keyboard.press("Escape");
   await deleteOwnedPlaylists(page, [NAME]);
 
-  // A report with that player's section: its + Add clips starts the sheet on them.
-  await openReport(page, [{ id: "p1", player: { id: play!.id, name: play!.name, number: play!.number, teamId: null, teamName: play!.teamName }, note: "", stats: null }]);
+  // A report with that player's section, whose last round browsed a game the player wasn't in:
+  // its + Add clips starts the sheet on the player and the games they played, over that game.
+  const id1 = await openReport(page, [{ id: "p1", player: { id: play!.id, name: play!.name, number: play!.number, teamId: null, teamName: play!.teamName }, note: "", stats: null }]);
+  const without = await withAppModule<{ playerId: number; matchId: string }, string | null>(
+    page,
+    "/src/lib/matches-db.ts",
+    `
+      const games = (await mod.listMatchesLight(undefined, { ownOnly: true, includeUnscoped: true })).filter((m) => m.id !== arg.matchId).slice(0, 12);
+      const { byMatch } = await mod.listEventsForMatchesChecked(games.map((m) => m.id));
+      const g = games.find((m) => (byMatch[m.id] ?? []).length > 0 && !(byMatch[m.id] ?? []).some((e) => e.player?.playerId === arg.playerId));
+      return g ? g.id : null;
+    `,
+    { playerId: Number(play!.id), matchId },
+  );
+  if (without) await withAppModule(page, "/src/lib/prefs.ts", `mod.setAddClipsScope(arg.id, { gameIds: [arg.game], teams: [] });`, { id: id1, game: without });
   const region = page.getByRole("region", { name: play!.name });
   await region.getByRole("button", { name: "Add clips" }).click();
   const forPlayer = reportSheet(page);
   await expect(forPlayer.getByRole("button", { name: "Section to add to" })).toHaveText(new RegExp(play!.name.split(" ").at(-1)!));
   await expect(filterButton(forPlayer)).toHaveAccessibleName(/^Filters, \d+ on$/, { timeout: 30_000 });
+  await waitForPlays(forPlayer);
+  // The games it started on (remembered as the report's last round): the player's, the one we found them in among them.
+  const chosen = await withAppModule<{ id: string }, string[]>(page, "/src/lib/prefs.ts", `return mod.getAddClipsScope(arg.id)?.gameIds ?? [];`, { id: id1 });
+  expect(chosen).toContain(matchId);
+  if (without) expect(chosen).not.toContain(without);
+  const playedAll = await withAppModule<{ ids: string[]; playerId: number }, boolean>(
+    page,
+    "/src/lib/matches-db.ts",
+    `
+      const { byMatch } = await mod.listEventsForMatchesChecked(arg.ids);
+      return arg.ids.every((id) => (byMatch[id] ?? []).some((e) => e.player?.playerId === arg.playerId));
+    `,
+    { ids: chosen, playerId: Number(play!.id) },
+  );
+  expect(playedAll, "every game it started on has a play by the player").toBe(true);
 });

@@ -694,8 +694,25 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const stopReportClip = useCallback(() => setPlaying(null), []);
   const addSource = useReportAddClips(addTo !== null, playlist, draft?.team ?? null);
   const { activeOrgId } = useAuth();
-  // What the sheet starts on, fixed when it opens: the opponent's games, and the section's player.
+  // What the sheet starts on, fixed when it opens: the opponent's games, or the section's player and their games.
   const [addStart, setAddStart] = useState<ClipBrowserStart | undefined>(undefined);
+  // A player's section waits for their games (the sheet shows "Reading your games…"); each such open restarts the plays.
+  const [pendingPlayer, setPendingPlayer] = useState<{ key: string; teamName: string } | null>(null);
+  const [playerOpens, setPlayerOpens] = useState(0);
+  const { playerGames, opponentGames, opponentNames } = addSource;
+  // The library has games they played: those, on the player. None: the opponent's games, as from any section.
+  const playerStart = useCallback(
+    (key: string, ids: string[]): ClipBrowserStart =>
+      ids.length > 0 ? { games: ids, teams: [], players: [key], firm: true } : { games: opponentGames, teams: opponentNames, players: [] },
+    [opponentGames, opponentNames],
+  );
+  useEffect(() => {
+    if (!pendingPlayer) return;
+    const ids = playerGames(pendingPlayer.key, pendingPlayer.teamName);
+    if (ids === null) return;
+    setAddStart(playerStart(pendingPlayer.key, ids));
+    setPendingPlayer(null);
+  }, [pendingPlayer, playerGames, playerStart]);
   const sectionName = useCallback(
     (id: string) => {
       if (id === SORTED_BY_PLAYER) return "Sorted by player";
@@ -712,7 +729,15 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       const player = draft?.sections.find((s) => s.id === to)?.player;
       // The Player filter holds playerKey()s: a league person id, or a Profixio key as it is.
       const playerKey = player ? (player.id.startsWith("px:") ? player.id : `id:${player.id}`) : null;
-      setAddStart({ games: addSource.opponentGames, teams: playerKey ? [] : addSource.opponentNames, players: playerKey ? [playerKey] : [] });
+      if (player && playerKey) {
+        const known = playerGames(playerKey, player.teamName);
+        if (known) setAddStart(playerStart(playerKey, known));
+        setPendingPlayer(known ? null : { key: playerKey, teamName: player.teamName });
+        setPlayerOpens((n) => n + 1);
+      } else {
+        setPendingPlayer(null);
+        setAddStart({ games: addSource.opponentGames, teams: addSource.opponentNames, players: [] });
+      }
       setPlaying(null);
       // Wide enough: the plays dock beside the report (already docked, only the target follows); else the sheet.
       const docked = addToRef.current !== null && addMode === "panel";
@@ -720,7 +745,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       setAddTo(to);
       if (!docked) trackEvent("scouting_report_add_clips_opened", { from: sectionId === null ? "toolbar" : to === TEAM_SECTION ? "team" : player ? "player" : "section", docked: window.innerWidth >= DOCK_MIN_WIDTH });
     },
-    [props.addClips, draft?.sections, addSource.opponentGames, addSource.opponentNames, addMode],
+    [props.addClips, draft?.sections, addSource.opponentGames, addSource.opponentNames, addMode, playerGames, playerStart],
   );
 
   const addOptions = useMemo(
@@ -1242,8 +1267,9 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
             <ResizableHandle />
             <ResizablePanel id="plays" defaultSize="38" minSize="320px" maxSize="55">
               <div role="complementary" aria-label="Plays" className="h-full bg-background">
-                {addSource.games ? (
+                {addSource.games && !pendingPlayer ? (
                   <ClipBrowserPanel
+                    key={playerOpens}
                     layout="panel"
                     handleRef={browserRef}
                     onClose={() => setAddTo(null)}
@@ -1281,8 +1307,9 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
               if (!(t instanceof Element && t.closest('[data-slot="sheet-overlay"]'))) e.preventDefault();
             }}
           >
-            {addSource.games ? (
+            {addSource.games && !pendingPlayer ? (
               <ClipBrowserPanel
+                key={playerOpens}
                 matches={addSource.games}
                 matchLookup={addLookup}
                 playlist={playlist}

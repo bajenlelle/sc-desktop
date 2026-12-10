@@ -3,8 +3,11 @@ import {
   IN_PLAYLIST_MAX,
   MAX_BROWSER_GAMES,
   gameGroups,
+  gamesWithPlayer,
   latestGames,
   orderForAdd,
+  pickStart,
+  playerCandidateGames,
   playerTeam,
   startGame,
   startGames,
@@ -151,5 +154,64 @@ describe("playerTeam", () => {
     const b = { ...game("b", "2026-10-08", "Fryshuset", "Umeå"), events: [play(8, 1)] };
     expect(playerTeam([a, b], "id:8")).toBe("Fryshuset");
     expect(playerTeam([a, b], "id:99")).toBeNull();
+  });
+});
+
+describe("gamesWithPlayer", () => {
+  const by = (playerId: number, source?: "profixio") =>
+    ({ eventId: playerId, player: { playerId, pno: 1, firstName: "Al", familyName: "Ek", teamNumber: 1, ...(source ? { source } : {}) } }) as PlayByPlayEvent;
+  const sub = { eventId: 99 } as PlayByPlayEvent;
+  it("lists the games whose plays have the player, latest first", () => {
+    const plays = { aik: [by(8), sub], sod: [sub], ume: [by(8)], bor: [by(8), by(3)] };
+    expect(gamesWithPlayer(matches, plays, "id:8")).toEqual(["bor", "aik", "ume"]);
+    expect(gamesWithPlayer(matches, plays, "id:3")).toEqual(["bor"]);
+  });
+  it("finds none for a player in none of them, or games without plays read", () => {
+    expect(gamesWithPlayer(matches, { aik: [by(3)] }, "id:8")).toEqual([]);
+    expect(gamesWithPlayer(matches, {}, "id:8")).toEqual([]);
+  });
+  it("tells a Profixio player apart from a league one with the same number", () => {
+    const plays = { aik: [by(8, "profixio")], sod: [by(8)] };
+    expect(gamesWithPlayer(matches, plays, "px:8")).toEqual(["aik"]);
+    expect(gamesWithPlayer(matches, plays, "id:8")).toEqual(["sod"]);
+  });
+  it("keeps the latest at most max", () => {
+    const many = Array.from({ length: MAX_BROWSER_GAMES + 3 }, (_, i) => game(`g${i}`, `2026-10-${String(i + 1).padStart(2, "0")}`, "A", "B"));
+    const plays = Object.fromEntries(many.map((m) => [m.id, [by(8)]]));
+    const got = gamesWithPlayer(many, plays, "id:8");
+    expect(got).toHaveLength(MAX_BROWSER_GAMES);
+    expect(got[0]).toBe(`g${MAX_BROWSER_GAMES + 2}`);
+    expect(gamesWithPlayer(many, plays, "id:8", 2)).toEqual(["g12", "g11"]);
+  });
+});
+
+describe("playerCandidateGames", () => {
+  it("takes the player's team's games and the opponent's, latest first, once each", () => {
+    const more = [...matches, game("aik2", "2026-10-25", "Fryshuset", "AIK")];
+    expect(playerCandidateGames(more, "aik", ["aik", "ume"])).toEqual(["aik2", "aik", "ume"]);
+  });
+  it("works with only one of the two", () => {
+    expect(playerCandidateGames(matches, "", ["ume", "sod"])).toEqual(["sod", "ume"]);
+    expect(playerCandidateGames(matches, "Borås", [])).toEqual(["bor"]);
+    expect(playerCandidateGames(matches, "Nobody", ["gone"])).toEqual([]);
+  });
+});
+
+describe("pickStart", () => {
+  const remembered = { gameIds: ["ume"], teams: ["Umeå"] };
+  it("starts where the last round left the playlist, with its team, over a given start", () => {
+    expect(pickStart(matches, [], remembered, null, { games: ["aik"], teams: ["AIK"] })).toEqual({ ids: ["ume"], source: "remembered", teams: ["Umeå"] });
+  });
+  it("starts on the given games when nothing was browsed, with the given teams", () => {
+    expect(pickStart(matches, [], null, null, { games: ["aik", "gone"], teams: ["AIK"] })).toEqual({ ids: ["aik"], source: "given", teams: ["AIK"] });
+  });
+  it("lets a firm start (a player's games) win over the last round", () => {
+    expect(pickStart(matches, [], remembered, null, { games: ["sod", "aik"], teams: [], firm: true })).toEqual({ ids: ["sod", "aik"], source: "given", teams: [] });
+  });
+  it("still starts on the game the coach came from", () => {
+    expect(pickStart(matches, [], remembered, "bor", { games: ["sod"], teams: [], firm: true })).toEqual({ ids: ["bor"], source: "preferred", teams: [] });
+  });
+  it("falls back when a firm start's games are gone", () => {
+    expect(pickStart(matches, [], remembered, null, { games: ["gone"], teams: [], firm: true })).toEqual({ ids: ["ume"], source: "remembered", teams: ["Umeå"] });
   });
 });
