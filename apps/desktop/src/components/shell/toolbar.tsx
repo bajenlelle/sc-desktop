@@ -33,13 +33,39 @@ export function useToolbarTight(): boolean {
 }
 
 /**
+ * Whether the toolbar's way around (Back's label, a page's view switch) shows icons only. Apart from the fit
+ * levels, which follow what each view puts beside its title: in an auto toolbar it goes by the bar's width alone
+ * (`NAV_COMPACT_BELOW`), and the width is the same on every view of a page, so Game | Stats | Details and
+ * Season | Plays keep their labels and their place when another view is picked, and give way only as the window
+ * narrows (Leonard, 2026-12-10). A numeric toolbar's follows its compact width, as before.
+ */
+const ToolbarNavContext = React.createContext(false);
+export function useToolbarNavCompact(): boolean {
+  return React.useContext(ToolbarNavContext);
+}
+
+/** Narrower than this (px of bar), an auto toolbar's Back and view switch show their icons only. */
+export const NAV_COMPACT_BELOW = 900;
+
+/**
  * A toolbar action that keeps its label while the bar has room and drops it when the bar is compact: the
  * render function gets `compact` to leave the label out, and the label becomes the action's tooltip. Rendered
  * inside the toolbar, so it reads the toolbar's own width. The tooltip is there at both widths, only opening
  * while compact, so a change of width keeps the same button (and the keyboard's focus on it).
  */
-export function ToolbarAction({ label, children }: { label: string; children: (compact: boolean) => React.ReactElement }) {
-  const compact = useToolbarCompact();
+export function ToolbarAction({
+  label,
+  nav = false,
+  children,
+}: {
+  label: string;
+  /** The way around (Back): follows `useToolbarNavCompact` instead of the fit level. */
+  nav?: boolean;
+  children: (compact: boolean) => React.ReactElement;
+}) {
+  const fitCompact = useToolbarCompact();
+  const navCompact = useToolbarNavCompact();
+  const compact = nav ? navCompact : fitCompact;
   const [open, setOpen] = React.useState(false);
   return (
     <Tooltip open={compact && open} onOpenChange={setOpen}>
@@ -59,7 +85,7 @@ export function ToolbarBackButton({ fallback }: { fallback?: BackFallback }) {
   const back = useBack(fallback);
   if (!back) return null;
   return (
-    <ToolbarAction label={`Back to ${back.label}`}>
+    <ToolbarAction label={`Back to ${back.label}`} nav>
       {(compact) => (
         <Button
           variant="ghost"
@@ -163,17 +189,21 @@ function useAutoFit(
   headerRef: React.RefObject<HTMLElement | null>,
   titleRef: React.RefObject<HTMLElement | null>,
   enabled: boolean,
-): ToolbarFitLevel {
+): { level: ToolbarFitLevel; nav: boolean } {
   const [level, setLevel] = React.useState<ToolbarFitLevel>(0);
+  const [nav, setNav] = React.useState(false);
   const fit = React.useRef<ToolbarFit>(INITIAL_TOOLBAR_FIT);
   const drawn = React.useRef<ToolbarFitLevel>(0);
+  const drawnNav = React.useRef(false);
   React.useLayoutEffect(() => {
     const header = headerRef.current;
     const titleArea = titleRef.current;
     if (!enabled || !header || !titleArea) {
       fit.current = INITIAL_TOOLBAR_FIT;
       drawn.current = 0;
+      drawnNav.current = false;
       setLevel(0);
+      setNav(false);
       return;
     }
     const draw = (next: ToolbarFitLevel) => {
@@ -182,6 +212,15 @@ function useAutoFit(
       flushSync(() => setLevel(next));
     };
     const run = () => {
+      // The way around first, by the width alone (with the hysteresis), drawn before the fit measures: the fit
+      // then sees the bar as it will be. A change of it changes what the steps saved, so they are measured anew.
+      const width = header.getBoundingClientRect().width;
+      const nextNav = drawnNav.current ? width < NAV_COMPACT_BELOW + COMPACT_HYSTERESIS : width < NAV_COMPACT_BELOW;
+      if (nextNav !== drawnNav.current) {
+        drawnNav.current = nextNav;
+        flushSync(() => setNav(nextNav));
+        fit.current = { ...fit.current, savings: [0, 0], leftOther: null };
+      }
       fit.current = settleToolbarFit(fit.current, (f) => {
         draw(f.level);
         return measureBar(header, titleArea);
@@ -220,7 +259,7 @@ function useAutoFit(
       items.disconnect();
     };
   }, [headerRef, titleRef, enabled]);
-  return level;
+  return { level, nav };
 }
 
 /** A toolbar button that shows or hides one panel, with its label and shortcut in the tooltip. */
@@ -360,9 +399,11 @@ export function Toolbar({
   const titleRef = React.useRef<HTMLDivElement | null>(null);
   const auto = compactBelow === "auto";
   const belowWidth = useCompactBelow(headerRef, auto ? undefined : compactBelow);
-  const autoLevel = useAutoFit(headerRef, titleRef, auto);
-  const level: ToolbarFitLevel = auto ? autoLevel : belowWidth ? 1 : 0;
+  const autoFit = useAutoFit(headerRef, titleRef, auto);
+  const level: ToolbarFitLevel = auto ? autoFit.level : belowWidth ? 1 : 0;
+  const navCompact = auto ? autoFit.nav : belowWidth;
   return (
+    <ToolbarNavContext.Provider value={navCompact}>
     <ToolbarFitContext.Provider value={level}>
     <header
       ref={headerRef}
@@ -428,5 +469,6 @@ export function Toolbar({
       )}
     </header>
     </ToolbarFitContext.Provider>
+    </ToolbarNavContext.Provider>
   );
 }

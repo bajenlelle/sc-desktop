@@ -157,3 +157,57 @@ test("Teams' Plays toolbar keeps the team's name and drops the labels", async ({
 
   await headerShots(page, "team");
 });
+
+/** Where the view switch sits and how wide it is, Back's text, and how the rest of the bar fits. */
+async function navState(page: Page) {
+  const box = (await page.getByRole("radiogroup", { name: "View" }).boundingBox())!;
+  const back = (await header(page).getByRole("button", { name: /^(Games|Teams|Back to .*)$/ }).first().textContent()) ?? "";
+  const bar = (await header(page).boundingBox())!.width;
+  return { x: Math.round(box.x), w: Math.round(box.width), back: back.trim(), bar: Math.round(bar), fit: await fitLevel(page), whole: await titleWhole(page) };
+}
+
+/** Picks a view and lets the switch's thumb land. */
+async function pick(page: Page, name: string): Promise<void> {
+  await page.getByRole("radio", { name }).click();
+  await expect(page.getByRole("radio", { name })).toHaveAttribute("aria-checked", "true");
+  await page.waitForTimeout(500);
+}
+
+test("picking another view never moves or collapses the view switch; only the width does", async ({ page }) => {
+  test.setTimeout(180_000);
+  const game = await gameView(page);
+  const [row] = await selectRows<{ source_game_id: string | null }>(page, "matches", "source_game_id", { id: game.id });
+  for (const w of [1024, 1180, 1280, 1440, 1728]) {
+    await width(page, w);
+    const states = [];
+    for (const view of ["Game", "Stats", "Details", "Game"]) {
+      await pick(page, view);
+      states.push({ view, ...(await navState(page)) });
+    }
+    for (const s of states.slice(1)) {
+      expect({ x: s.x, w: s.w, back: s.back }, `${s.view} at ${w}`).toEqual({ x: states[0].x, w: states[0].w, back: states[0].back });
+    }
+  }
+  // Wide, every label shows; at the narrowest window with the sidebar, the icons alone.
+  await width(page, 1728);
+  expect((await page.getByRole("radio", { name: "Game" }).boundingBox())!.width).toBeGreaterThan(60);
+
+  await mockLeague(page, madeUpLeague({ libraryGame: Number(row.source_game_id) }));
+  await page.goto("/teams");
+  await page.getByRole("link", { name: "Alfa", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Alfa" })).toBeVisible({ timeout: 30_000 });
+  await pick(page, "Plays");
+  await expect(page.getByRole("list", { name: "Plays" })).toBeVisible({ timeout: 30_000 });
+  await chooseExistingTarget(page);
+  for (const w of [1024, 1180, 1280, 1440, 1728]) {
+    await width(page, w);
+    const states = [];
+    for (const view of ["Plays", "Season", "Plays"]) {
+      await pick(page, view);
+      states.push({ view, ...(await navState(page)) });
+    }
+    for (const s of states.slice(1)) {
+      expect({ x: s.x, w: s.w, back: s.back }, `${s.view} at ${w}`).toEqual({ x: states[0].x, w: states[0].w, back: states[0].back });
+    }
+  }
+});
