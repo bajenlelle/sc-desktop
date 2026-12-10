@@ -581,6 +581,8 @@ export interface CreateOrgInput {
   expiresAt?: string | null;
   contactName?: string | null;
   contactEmail?: string | null;
+  /** A league crest url; an uploaded image is saved after the org exists. */
+  logoUrl?: string | null;
 }
 
 export async function createOrgForPlatform(input: CreateOrgInput): Promise<string> {
@@ -594,6 +596,9 @@ export async function createOrgForPlatform(input: CreateOrgInput): Promise<strin
     p_expires_at: input.expiresAt ?? null,
     p_contact_name: input.contactName ?? null,
     p_contact_email: input.contactEmail ?? null,
+    // Only when set, so a create without a logo also works against a database
+    // that predates 20261212100000_org_logos.
+    ...(input.logoUrl ? { p_logo_url: input.logoUrl } : {}),
   });
   if (error) {
     if (error.message.includes("not_platform_admin")) throw new Error("Not authorized as platform admin.");

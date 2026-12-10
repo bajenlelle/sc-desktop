@@ -16,6 +16,10 @@ import { LicenseBadge } from "@/components/license-badge";
 import { SpaceAvatar } from "@/components/space-avatar";
 import { AdminSections, useAdminGate } from "@/components/admin/admin-sections";
 import { PlanTierMenu } from "@/components/admin/plan-tier-menu";
+import { ClubLogoPicker, saveLogoChoice, type LogoChoice } from "@/components/admin/club-logo-picker";
+import { SuggestedLogos } from "@/components/admin/suggested-logos";
+import { useTeamCatalog } from "@/lib/my-team";
+import { clubCrestCandidates } from "@scoutable/shared/lib/club-crest";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import {
@@ -266,6 +270,7 @@ export default function AdminPage() {
               />
             ) : (
               <>
+                {filter === "all" && !query.trim() && <SuggestedLogos orgs={orgs} onSaved={loadOrgs} />}
                 {section("Organizations", clubs)}
                 {section("Personal spaces", personal)}
               </>
@@ -303,7 +308,14 @@ function CreateOrgDialog({
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [adminEmail, setAdminEmail] = useState("");
+  const [chosenLogo, setChosenLogo] = useState<LogoChoice>(null);
+  // Until the admin chooses, the logo follows the name: a crest the name
+  // points at without doubt, else none.
+  const [logoChosen, setLogoChosen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const { teams: catalog } = useTeamCatalog();
+  const suggestedLogo = useMemo(() => (name.trim() ? clubCrestCandidates(name, { catalog }).confident : null), [name, catalog]);
+  const logo: LogoChoice = logoChosen ? chosenLogo : suggestedLogo ? { kind: "url", url: suggestedLogo } : null;
 
   function reset() {
     setName("");
@@ -315,6 +327,8 @@ function CreateOrgDialog({
     setContactName("");
     setContactEmail("");
     setAdminEmail("");
+    setChosenLogo(null);
+    setLogoChosen(false);
   }
 
   async function handleCreate() {
@@ -338,7 +352,12 @@ function CreateOrgDialog({
         expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59`).toISOString() : null,
         contactName: contactName.trim() || null,
         contactEmail: contactEmail.trim() || null,
+        logoUrl: logo?.kind === "url" ? logo.url : null,
       });
+      if (logo?.kind === "file") {
+        // The org exists either way; a failed upload is fixed on its admin page.
+        await saveLogoChoice(orgId, logo).catch((e) => toast.error(`Created, but the logo wasn't saved: ${(e as Error).message}`));
+      }
 
       let summary = `${name.trim()} created`;
       if (adminEmail.trim()) {
@@ -383,6 +402,16 @@ function CreateOrgDialog({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 autoFocus
+              />
+            </FormRow>
+            <FormRow label="Logo" description={!logoChosen && logo ? "From the league" : undefined}>
+              <ClubLogoPicker
+                name={name}
+                value={logo}
+                onChange={(choice) => {
+                  setChosenLogo(choice);
+                  setLogoChosen(true);
+                }}
               />
             </FormRow>
             <FormRow label="National team" htmlFor="org-nt" description="Coaches join as secondary members">
