@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PopUpButton } from "@/components/ui/pop-up-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { AddSectionItems, addableSections } from "@/components/report/add-section-items";
 import { StatsCardInspector } from "@/components/editor/stats-card-inspector";
 import { LabelChip } from "@/components/labels/LabelChip";
@@ -33,6 +34,8 @@ import {
   holdsClips,
   holdsText,
   sectionLabel,
+  sectionPlayer,
+  shirtNumber,
   type DraftSection,
   type Placement,
   type ReportBlock,
@@ -115,6 +118,8 @@ export interface ReportDocumentProps {
   onOpponent: (opponent: string) => void;
   onIntro: (intro: string) => void;
   onNote: (id: string, note: string) => void;
+  /** The coach's shirt number for a player's section (report-draft's setSectionNumber); "" for none. */
+  onNumber: (id: string, typed: string) => void;
   onStats: (id: string, stats: StatsCardSpec) => void;
   onRetryStats: (id: string, competitionId?: number) => void;
   /** To a section's end, or out of the report (LEFT_OUT). */
@@ -640,9 +645,79 @@ function ClipGrid({
   );
 }
 
+/**
+ * The player's shirt number in this report, large beside the name, as players read it on the court. A quiet
+ * button: a click (or Change number… in the section's menu) makes it a field; Enter or leaving it saves, Esc
+ * puts it back, an empty field means no number. Without a number it waits as a dim "#" until hovered.
+ */
+function JerseyNumber({ number, name, editing, onEdit, onDone }: { number: string | null; name: string; editing: boolean; onEdit: () => void; onDone: (typed: string | null) => void }) {
+  const [value, setValue] = useState(number ?? "");
+  const done = useRef(false);
+  useEffect(() => {
+    if (editing) {
+      setValue(number ?? "");
+      done.current = false;
+    }
+  }, [editing, number]);
+  const finish = (v: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(v);
+  };
+  const figure = "type-jersey text-[2.125rem] text-muted-foreground";
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        data-jersey-field
+        aria-label={`Number for ${name} in this report`}
+        inputMode="numeric"
+        maxLength={4}
+        value={value}
+        placeholder="#"
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={() => finish(value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") finish(value);
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            finish(null);
+          }
+        }}
+        className={cn(figure, "h-10 w-[3.25ch] shrink-0 rounded-md bg-card px-1 text-center text-foreground ring-2 ring-selection outline-none placeholder:text-muted-foreground/40")}
+      />
+    );
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          data-jersey={number ?? ""}
+          aria-label={number ? `Number ${number}. Change number for ${name}` : `Add a number for ${name}`}
+          onClick={onEdit}
+          className={cn(
+            figure,
+            "-mx-1 flex h-10 min-w-[2ch] shrink-0 items-center justify-center rounded-md px-1 transition-[background-color,color,opacity] duration-100 outline-none hover:bg-fill-1 hover:text-foreground active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection",
+            !number && "text-muted-foreground/40 opacity-0 group-hover/section:opacity-100 focus-visible:opacity-100",
+          )}
+        >
+          {number ?? "#"}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{number ? "Number in this report" : "Add number"}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function PlayerSection({ view, targets, props }: { view: ViewSection; targets: { id: Placement; label: string }[]; props: ReportDocumentProps }) {
   const section = view.section!;
   const { player } = section;
+  const number = shirtNumber(section);
+  const [editingNumber, setEditingNumber] = useState(false);
+  // Change number… opens the field once the menu has let go of the keyboard.
+  const toField = useRef(false);
   return (
     <section id={sectionDomId(section.id)} data-section-id={section.id} aria-labelledby={`${sectionDomId(section.id)}-h`} className="group/section flex flex-col gap-5 border-t border-separator pt-8">
       <div className="flex flex-col gap-4">
@@ -650,17 +725,20 @@ function PlayerSection({ view, targets, props }: { view: ViewSection; targets: {
           <PlayerPhoto
             photoKey={props.photos.get(player.id)}
             px={56}
-            fallback={
-              player.number && (
-                <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full text-callout font-semibold text-foreground ring-1 ring-foreground/30 nums">
-                  {player.number}
-                </span>
-              )
-            }
-            badge={player.number}
+            fallback={<span aria-hidden className="size-14 shrink-0 rounded-full bg-fill-1 ring-1 ring-foreground/10" />}
+          />
+          <JerseyNumber
+            number={number}
+            name={player.name}
+            editing={editingNumber}
+            onEdit={() => setEditingNumber(true)}
+            onDone={(typed) => {
+              setEditingNumber(false);
+              if (typed !== null) props.onNumber(section.id, typed);
+            }}
           />
           <div className="min-w-0 flex-1">
-            <h2 id={`${sectionDomId(section.id)}-h`} className="truncate text-title-2 text-foreground">
+            <h2 id={`${sectionDomId(section.id)}-h`} aria-label={number ? `Number ${number}, ${player.name}` : undefined} className="truncate text-title-2 text-foreground">
               {player.name}
             </h2>
             {player.teamName && <p className="truncate text-subheadline text-muted-foreground">{player.teamName}</p>}
@@ -675,7 +753,17 @@ function PlayerSection({ view, targets, props }: { view: ViewSection; targets: {
                 <MoreHorizontal className="size-4" />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent
+              align="end"
+              onCloseAutoFocus={(e) => {
+                if (!toField.current) return;
+                toField.current = false;
+                e.preventDefault();
+                setEditingNumber(true);
+              }}
+            >
+              <DropdownMenuItem onSelect={() => (toField.current = true)}>{number ? "Change number…" : "Add number…"}</DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => props.onRemoveSection(section.id)} className="text-destructive focus:text-destructive">
                 Remove from report
               </DropdownMenuItem>
@@ -962,7 +1050,7 @@ export function ReportDocument(props: ReportDocumentProps) {
   const blocks = blocksOf(draft);
   const targets: { id: Placement; label: string }[] = blocks.flatMap((b) =>
         b.kind === "players"
-          ? draft.sections.map((s) => ({ id: s.id, label: sectionLabel(s.player) }))
+          ? draft.sections.map((s) => ({ id: s.id, label: sectionLabel(sectionPlayer(s)) }))
           : holdsClips(b.kind)
             ? [{ id: b.id, label: reportSectionTitle(b.kind as Exclude<ReportBlockKind, "players">, b.title) }]
             : [],

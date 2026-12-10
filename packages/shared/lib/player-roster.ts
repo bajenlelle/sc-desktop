@@ -87,9 +87,13 @@ export function playerRoster(input: {
     return best;
   };
 
-  // Everyone the data has for the games the clips come from, in playlist order.
+  // Everyone the data has for the games the clips come from, the newest game first: a player's number is
+  // the one they wore last, the likeliest for the next game (players change numbers between games).
   const known = new Map<string, { name: string; number: string | null; teamName: string; matchId: string }>();
-  for (const matchId of new Set(clips.map((c) => c.matchId))) {
+  const gameIds = [...new Set(clips.map((c) => c.matchId))];
+  const dateOf = (id: string) => matches.get(id)?.date ?? "";
+  gameIds.sort((a, b) => (dateOf(a) < dateOf(b) ? 1 : dateOf(a) > dateOf(b) ? -1 : 0));
+  for (const matchId of gameIds) {
     const match = matches.get(matchId);
     if (!match) continue;
     for (const [id, p] of eventPeople(match)) {
@@ -106,7 +110,7 @@ export function playerRoster(input: {
     (p): PlayerChoice => ({
       playerId: p.playerId,
       name: p.name,
-      number: p.number,
+      number: known.get(p.playerId)?.number ?? p.number,
       // A play without its team leaves the name blank: the game data knows it.
       teamName: p.teamName || known.get(p.playerId)?.teamName || "",
       clips: p.clips,

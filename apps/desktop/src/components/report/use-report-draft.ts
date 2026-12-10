@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { getReportDraft, saveReportDraft } from "@/lib/report-drafts-db";
 import { emptyHistory, takeRedo, takeUndo, type History } from "@scoutable/shared/lib/playlist-history";
-import { emptyDraft, pruneDraft, recordReportEdit, removeSection, restoreStructure, sectionLabel, type ReportDraft, type ReportEdit } from "@scoutable/shared/lib/report-draft";
+import { emptyDraft, pruneDraft, recordReportEdit, removeSection, restoreStructure, sectionLabel, sectionPlayer, type ReportDraft, type ReportEdit } from "@scoutable/shared/lib/report-draft";
 import type { PlaylistItem } from "@/types/match";
 
 export type DraftStatus = "loading" | "ready" | "saving" | "error";
@@ -250,7 +250,7 @@ export function useReportDraft({ playlistId, items }: { playlistId: string; item
     (id: string, clips: number) => {
       const section = drafts.get(playlistId)?.draft.sections.find((s) => s.id === id);
       if (!section) return;
-      const name = sectionLabel(section.player);
+      const name = sectionLabel(sectionPlayer(section));
       const hadNote = section.note.trim().length > 0;
       if (!apply((d) => removeSection(d, id), `Remove ${name}`)) return;
       const edit = latestEdit();

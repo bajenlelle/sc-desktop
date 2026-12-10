@@ -11,6 +11,7 @@ import {
   setBlockText,
   setIntro,
   setNote,
+  setSectionNumber,
   setOpponent,
   setStats,
   setTitle,
@@ -536,5 +537,17 @@ describe("changedSinceSharing", () => {
     expect(changedSinceSharing(shared, { contentKey: "k1", title: "  AIK · Sat 28 Nov  " })).toBe(false);
     const long = `${"a".repeat(119)} b`;
     expect(changedSinceSharing({ contentKey: "k1", title: "a".repeat(119) }, { contentKey: "k1", title: long })).toBe(false);
+  });
+});
+
+describe("the coach's shirt number in the published report", () => {
+  it("publishes the coach's number and changes the content key", () => {
+    const items = [clip("m1", 1), clip("m1", 3)];
+    const before = buildScoutingReport(input(twoPlayers(), items));
+    const after = buildScoutingReport(input(setSectionNumber(twoPlayers(), "s1", "23"), items));
+    expect(after.report.sections.find((s) => s.player?.id === ALVA.id)?.player?.number).toBe("23");
+    expect(after.contentKey).not.toBe(before.contentKey);
+    expect(reportJumpItems(after.report.sections).find((j) => j.label.endsWith("Berg"))?.label).toBe("#23 Berg");
+    expect(reportClipTargets(setSectionNumber(twoPlayers(), "s1", "23")).find((t) => t.id === "s1")?.label).toBe("#23 Alva Berg");
   });
 });

@@ -99,6 +99,16 @@
 /* Counters, clocks, dates, quotas: figures that must align. */
 @utility nums { font-variant-numeric: tabular-nums; }
 
+/* A shirt number as players read it on the court: Archivo Condensed (the web's display face, the subset
+   the story cards use: figures and Latin), tabular, tight. Only for numbers beside a player's name. */
+@font-face {
+  font-family: "Scoutable Figures";
+  src: url("./assets/fonts/Archivo-Card-Condensed-800.woff2") format("woff2");
+  font-weight: 800;
+  font-display: block;
+}
+@utility type-jersey { font-family: "Scoutable Figures", system-ui, sans-serif; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; line-height: 0.9; }
+
 /* Menus, popovers and tooltips materialise from their trigger and leave the
    same way. Radix keeps the node mounted while the close animation runs. */
 @utility chrome-animate {

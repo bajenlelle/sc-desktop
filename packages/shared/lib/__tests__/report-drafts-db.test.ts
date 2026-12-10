@@ -98,14 +98,14 @@ describe("listReportDraftPlaylistIds", () => {
 });
 
 describe("listReportDrafts", () => {
-  it("reads every draft's title, player count, team and game, not the whole draft", async () => {
+  it("reads every draft's title, player count, faces, team and game, not the whole draft", async () => {
     const { client, calls } = tableClient({
       data: [
         {
           playlist_id: "pl1",
           updated_at: "2026-10-26T10:00:00Z",
           title: "AIK scouting",
-          sections: [{}, {}, {}],
+          sections: [{ player: { id: "1", name: "Alva Berg", number: "7" }, number: "23" }, {}, {}],
           team: { competitionId: 41001, teamId: 7, name: "AIK" },
           game: { id: "2903959", at: "2026-11-28T15:00:00Z", home: false },
         },
@@ -120,8 +120,9 @@ describe("listReportDrafts", () => {
         players: 3,
         team: { competitionId: 41001, teamId: 7, name: "AIK" },
         game: { id: "2903959", at: "2026-11-28T15:00:00Z", home: false },
+        faces: [{ id: "1", name: "Alva Berg", number: "23" }],
       },
-      { playlistId: "pl2", updatedAt: "2026-10-27T10:00:00Z", title: null, players: 0, team: null, game: null },
+      { playlistId: "pl2", updatedAt: "2026-10-27T10:00:00Z", title: null, players: 0, team: null, game: null, faces: [] },
     ]);
     expect(calls.table).toBe("scouting_report_drafts");
     expect(calls.select).toBe("playlist_id, updated_at, title:content->>title, sections:content->sections, team:content->team, game:content->game");

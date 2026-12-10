@@ -138,6 +138,7 @@ export type AnalyticsEvent =
   | "scouting_report_clips_added" // clips, to (sorted | player | team | section): added from the report's Add clips sheet
   | "scouting_report_clip_played" // via (tile | panel), source (local | shared | none)
   | "scouting_report_section_removed" // had_note, clips, undone
+  | "scouting_report_number_changed" // cleared: the coach set or removed a player's shirt number in a report
   | "scouting_report_section_hidden" // section (keys | players | actions | profile | games | custom), hidden
   | "scouting_report_section_added" // section
   | "scouting_report_previewed" // players, clips (the share sheet opened)

@@ -25,7 +25,7 @@ import { SLOW_MAX_LENGTH, SLOW_RATES } from "./clip-timeline";
 import { eventLabel, formatGameClock, periodLabel } from "./events";
 import { cyrb53 } from "./highlight-shares-db";
 import { itemKey } from "./playlist-edits";
-import { blocksOf, deriveReportLayout, holdsClips, keyLines, sectionLabel, REPORT_MAX_SECTIONS, REPORT_TITLE_MAX, type ReportBlockKind, type ReportDraft } from "./report-draft";
+import { blocksOf, deriveReportLayout, holdsClips, keyLines, sectionLabel, sectionPlayer, REPORT_MAX_SECTIONS, REPORT_TITLE_MAX, type ReportBlockKind, type ReportDraft } from "./report-draft";
 import { isPlayerPhotoKey } from "./player-photos";
 import { cardContent, type StatsCardSpec } from "./stats-card";
 import { clipWatchEffects, type WatchDrawing, type WatchSlow } from "./watch-queue";
@@ -236,7 +236,7 @@ export function reportClipTargets(draft: ReportDraft): ReportClipTarget[] {
   const out: ReportClipTarget[] = [];
   for (const b of blocksOf(draft)) {
     if (b.kind === "players") {
-      for (const s of draft.sections) out.push({ id: s.id, label: sectionLabel(s.player), hidden: b.hidden });
+      for (const s of draft.sections) out.push({ id: s.id, label: sectionLabel(sectionPlayer(s)), hidden: b.hidden });
     } else if (holdsClips(b.kind)) {
       out.push({ id: b.id, label: reportSectionTitle(b.kind, b.title), hidden: b.hidden });
     }
@@ -414,7 +414,7 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
   const playerSection = (sec: NonNullable<(typeof layout.sections)[number]["section"]>, blocks: ReportBlock[]): ReportSection => ({
     id: `p${++players}`,
     kind: "player",
-    player: reportPlayer(sec.player, input.photos?.get(sec.player.id)),
+    player: reportPlayer(sectionPlayer(sec), input.photos?.get(sec.player.id)),
     note: sec.note.trim(),
     stats: sec.stats ? statsOf(sec.stats) : null,
     blocks,
@@ -773,7 +773,7 @@ export function reportOutline(draft: ReportDraft, items: readonly PlaylistItem[]
     .sections.filter((s) => !s.hidden)
     .map((s) => {
       if (s.section) {
-        return { id: `p${++players}`, label: sectionLabel(s.section.player), clips: s.clips.length, note: s.section.note.trim().length > 0, stats: s.section.stats !== null };
+        return { id: `p${++players}`, label: sectionLabel(sectionPlayer(s.section)), clips: s.clips.length, note: s.section.note.trim().length > 0, stats: s.section.stats !== null };
       }
       if (!draft.blocks) return { id: "team", label: "Team", clips: s.clips.length, note: draft.intro.trim().length > 0, stats: false };
       const b = s.block!;

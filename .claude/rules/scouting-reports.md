@@ -30,6 +30,9 @@ Loaded because you touched a report file. The full design is `docs/scouting-repo
   (`20261124100000_scouting_report_recipients.sql`).
 
 ## Invariants and gotchas
+- A player's shirt number in a report is read through `shirtNumber` / `sectionPlayer`
+  (`report-draft.ts`), never `section.player.number`: the coach's number lives on the section
+  (`DraftSection.number`) so a stats read can't overwrite it.
 - `report-drafts-db.ts` read **throws** on failure, so an edit never overwrites a draft it
   hasn't seen. Keep it that way.
 - Draft ≤ 256 KB and ≤ 60 sections; a published body past the checks is `invalid_content`.
@@ -57,7 +60,7 @@ Migration → web → desktop. Mobile ships as an OTA when the fingerprint is un
 - SQL probes `supabase/tests/*report*.sh` against staging (rolled back).
 
 ## Where to read more (`docs/scouting-reports.md`)
-Draft → "The draft" · Clips owned by the report, delete, legacy → "The report's clips" ·
+Draft, shirt numbers → "The draft" · Reports page → "The Reports page" · Clips owned by the report, delete, legacy → "The report's clips" ·
 Add clips → "Adding clips" · Section kinds → "Sections" · Desktop UI → "The desktop" ·
 From a team → "Starting from a team" · Share limits, expiry, sweep → "Publishing" ·
 Web page → "The page" · Phones and Seen by → "On players' phones" · Takedown →

@@ -64,6 +64,12 @@ export interface DraftSection {
   note: string;
   /** The player's numbers; null where the league has none or they could not be read. */
   stats: StatsCardSpec | null;
+  /**
+   * The shirt number the coach gave the player in this report (shirtNumber), null for "no number";
+   * absent: the number the games or the season roster give (player.number). Kept apart from `player`,
+   * which a stats read replaces with the box score's version (setSectionPlayer).
+   */
+  number?: string | null;
 }
 
 /** A section id, TEAM_SECTION, or (as a placement only) LEFT_OUT. */
@@ -140,6 +146,24 @@ export interface ReportGame {
 
 export function emptyDraft(): ReportDraft {
   return { v: REPORT_DRAFT_VERSION, title: null, opponent: null, intro: "", sections: [], placements: {}, order: [], team: null, game: null, blocks: null };
+}
+
+/** A shirt number as the coach types it: digits only, at most three ("0", "00", "23"); anything else is not one. */
+export const SHIRT_NUMBER_MAX = 3;
+export function cleanShirtNumber(typed: string): string | null {
+  const v = typed.trim().replace(/^#/, "").trim();
+  return /^\d{1,3}$/.test(v) ? v : null;
+}
+
+/** The number a section's player wears in this report: the coach's, else the games' or the roster's. */
+export function shirtNumber(section: Pick<DraftSection, "player" | "number">): string | null {
+  return section.number !== undefined ? section.number : section.player.number;
+}
+
+/** The section's player with the number this report gives them: what every label and the published report read. */
+export function sectionPlayer(section: Pick<DraftSection, "player" | "number">): StatsCardPlayer {
+  const number = shirtNumber(section);
+  return number === section.player.number ? section.player : { ...section.player, number };
 }
 
 /** "#7 Alva Berg", or "Alva Berg" when the player has no number. */
@@ -233,6 +257,7 @@ export function parseReportDraft(raw: unknown): ReportDraft | null {
       player,
       note: typeof s.note === "string" ? s.note.slice(0, REPORT_NOTE_STORED_MAX) : "",
       stats: s.stats == null ? null : parseCardSpec(s.stats),
+      ...(s.number === null ? { number: null } : typeof s.number === "string" && cleanShirtNumber(s.number) !== null ? { number: cleanShirtNumber(s.number) } : {}),
     });
   }
   const placements: Record<string, Placement> = {};
@@ -324,6 +349,20 @@ export function setSectionPlayer(draft: ReportDraft, id: string, player: StatsCa
 
 function samePlayer(a: StatsCardPlayer, b: StatsCardPlayer): boolean {
   return a.id === b.id && a.name === b.name && a.number === b.number && a.teamId === b.teamId && a.teamName === b.teamName;
+}
+
+/**
+ * The coach's shirt number for the section's player: a typed number ("#" and spaces ignored), or "" for
+ * no number. It wins over what the games say from then on, a later stats read included. Unchanged when
+ * the typing isn't a number, or is the number the section already shows.
+ */
+export function setSectionNumber(draft: ReportDraft, id: string, typed: string): ReportDraft {
+  return updateSection(draft, id, (s) => {
+    const blank = typed.trim() === "" || typed.trim() === "#";
+    const value = blank ? null : cleanShirtNumber(typed);
+    if (!blank && value === null) return s;
+    return value === shirtNumber(s) ? s : { ...s, number: value };
+  });
 }
 
 export function setNote(draft: ReportDraft, id: string, note: string): ReportDraft {

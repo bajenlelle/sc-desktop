@@ -9,7 +9,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { currentUserId } from "./current-user";
 import { REPORT_DRAFT_MAX_BYTES, draftBytes, parseReportDraft, parseReportGame, parseReportTeam, type ReportDraft } from "./report-draft";
 import { reportDbError } from "./report";
-import type { ReportDraftRow } from "./scouting-report-list";
+import { draftFaces, type ReportDraftRow } from "./scouting-report-list";
 
 const TABLE = "scouting_report_drafts";
 
@@ -91,6 +91,7 @@ export async function listReportDrafts(supabase: SupabaseClient): Promise<Report
     players: Array.isArray(r.sections) ? r.sections.length : 0,
     team: parseReportTeam(r.team),
     game: parseReportGame(r.game),
+    faces: draftFaces(r.sections),
   }));
 }
 

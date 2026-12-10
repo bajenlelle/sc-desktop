@@ -2,42 +2,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FilePlus, Loader2, Plus } from "lucide-react";
 import { searchTeams } from "@scoutable/shared/lib/league-teams";
 import { reportGameDay } from "@scoutable/shared/lib/team-report";
-import type { ReportGame } from "@scoutable/shared/lib/report-draft";
 import type { LeagueTeam } from "@scoutable/shared/types/league-team";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SearchField } from "@/components/ui/search-field";
 import { useTeamCatalog } from "@/lib/my-team";
-import { nextOpponent } from "@/lib/team-report";
-import { useLeagues } from "@/lib/use-leagues";
+import { useNextOpponent, type NextOpponent } from "@/lib/use-next-opponent";
 import { useSpaceTeam } from "@/lib/use-my-team-ids";
 import { useReportStarter } from "@/lib/use-team-report";
 import { cn } from "@/lib/utils";
 
-type NextOpponent = { competitionId: number; teamId: number; name: string; game: ReportGame };
 type Option =
   | { kind: "blank"; key: string }
   | { kind: "next"; key: string; next: NextOpponent }
   | { kind: "team"; key: string; team: LeagueTeam }
   | { kind: "name"; key: string; name: string };
 
-/** The space's next opponent, read when the popover first opens. */
-function useNextOpponent(open: boolean): NextOpponent | null {
-  const spaceTeamId = useSpaceTeam()?.id ?? null;
-  const leagues = useLeagues();
-  const [next, setNext] = useState<{ for: string; value: NextOpponent | null } | null>(null);
-  useEffect(() => {
-    if (!open || !spaceTeamId || leagues.length === 0 || next?.for === spaceTeamId) return;
-    let cancelled = false;
-    nextOpponent(spaceTeamId, leagues)
-      .then((value) => !cancelled && setNext({ for: spaceTeamId, value }))
-      .catch(() => !cancelled && setNext({ for: spaceTeamId, value: null }));
-    return () => {
-      cancelled = true;
-    };
-  }, [open, spaceTeamId, leagues, next?.for]);
-  return next?.for === spaceTeamId ? next.value : null;
-}
 
 /**
  * Reports' New report: who the report is about. The space's next opponent
@@ -51,7 +31,7 @@ export function NewReportPopover({ variant = "ghost" }: { variant?: "ghost" | "d
   const inputRef = useRef<HTMLInputElement>(null);
   const catalog = useTeamCatalog();
   const spaceTeam = useSpaceTeam();
-  const next = useNextOpponent(open);
+  const next = useNextOpponent(open) ?? null;
   const starter = useReportStarter();
 
   const options = useMemo<Option[]>(() => {
