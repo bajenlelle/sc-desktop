@@ -738,14 +738,24 @@ at 1:25, 6:26 and 41:11.
 
 The library of the coach's games in the space, read before any is opened.
 
-- **Rows** (`components/match-row.tsx`): one line in shared columns, as Linear
-  and Hudl list theirs: the day, the game with its team colours (the space's
-  team's games in a heavier weight), its league (only when the list holds more
-  than one), the result from the space's team's side ("W 78–65"; other teams'
-  games home first), the clips, a cloud where the video plays from the cloud
-  (local is the usual case and has no mark), and the status. Games by month,
-  newest game first; a narrow window drops League, then Clips, then the
-  status's words (container queries on `@container/games`).
+- **The latest game** (`components/latest-game-card.tsx`): the newest game in
+  the list, with the filters on, is the page's one picture (the web's design
+  test, docs/web-design-system.md): a real frame from its video (metadata only,
+  90 s after the tip-off; the crests on a quiet fill until it draws), both
+  crests, the score large, one meta line (Won or Lost for the space's team, the
+  day, the league, the plays, a cloud) and its status, and Open game. Not
+  repeated in the list; hidden while searching.
+- **Rows** (`components/match-row.tsx`): a fixture list on the page, by month,
+  no cards: the day, the home team's name and crest, the score in the middle
+  (the winner's figure in ink, `vs` without one), the away team's crest and
+  name, the league (only when the list holds more than one), W or L for the
+  space's team's games, a cloud where the video plays from the cloud, and the
+  status. Crests come from the league catalogue by the names the games were
+  imported with (`packages/shared/lib/team-crests.ts`: the game's league
+  first, another league's only when every match wears the same crest); a team
+  without one gets a quiet circle, never initials (`components/crest.tsx`).
+  The space's team is in semibold. A narrow window drops League, then the
+  status's words.
 - **The status** says something only when something is wrong or left to do,
   worst first, the rest in its tooltip (`gameIssues`): Video not found / No
   access to video (red: it can't play), Video jumps, Quarters overlap, Video

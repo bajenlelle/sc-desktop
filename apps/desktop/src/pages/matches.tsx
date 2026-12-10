@@ -6,7 +6,10 @@ import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { GroupedList, GroupHeader } from "@/components/ui/group";
 import { EmptyState } from "@/components/empty-state";
-import { GameColumnHeads, MatchRow } from "@/components/match-row";
+import { MatchRow } from "@/components/match-row";
+import { LatestGameCard } from "@/components/latest-game-card";
+import { useTeamCatalog } from "@/lib/my-team";
+import { crestLookup } from "@scoutable/shared/lib/team-crests";
 import { GamesFilterBar, type CountedValue } from "@/components/games-filter-bar";
 import { RelinkVideosDialog } from "@/components/relink-videos-dialog";
 import { Page, PageContent } from "@/components/shell/page";
@@ -50,6 +53,16 @@ function filterBySearch(list: StoredMatch[], search: string): StoredMatch[] {
 function monthLabel(key: string): string {
   if (!key) return "No date";
   return new Date(`${key}-01T12:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
+/** A month's heading over its games: plain text on the page, the count muted (the web's game log, not a card). */
+function MonthLabel({ id, label, count }: { id: string; label: string; count: number }) {
+  return (
+    <h2 id={id} className="flex items-baseline gap-2 pb-1.5 text-callout font-semibold text-foreground">
+      {label}
+      <span className="font-normal text-muted-foreground nums">{count}</span>
+    </h2>
+  );
 }
 
 /** "2026-27" as the importer shows a season: "2026/27". */
@@ -186,7 +199,12 @@ export function MatchesPage() {
     filterBySearch(byGameDate(filterLibrary(list, filter, { teamName, attention: attentionOf })), search);
   const filteredActive = narrow(active);
   const filteredArchived = narrow(archived);
-  const groups = groupByMonth(filteredActive);
+  // The newest game in the list is the page's one picture (LatestGameCard); the rest follow by month.
+  const latest = search.trim() === "" ? (filteredActive[0] ?? null) : null;
+  const groups = groupByMonth(latest ? filteredActive.slice(1) : filteredActive);
+  // Crests from the league catalogue, by the names the games were imported with (lib/team-crests.ts).
+  const { teams: catalog } = useTeamCatalog();
+  const crestOf = useMemo(() => crestLookup(catalog), [catalog]);
   const filtering = filterIsOn(filter);
 
   useEffect(() => {
@@ -243,6 +261,7 @@ export function MatchesPage() {
       issues={issues.get(match.id) ?? []}
       teamName={teamName}
       leagueName={showLeague ? (match.leagueId ? leagueName(match.leagueId) : null) : undefined}
+      crestOf={crestOf}
       openInTab={openInTabs.has(match.id)}
       fresh={fresh.has(match.id)}
       onArchive={(a) => void setArchived(match, a)}
@@ -344,22 +363,26 @@ export function MatchesPage() {
             ) : (
             <>
             {filteredActive.length > 0 ? (
-              <div className="space-y-6">
-                <GameColumnHeads showLeague={showLeague} />
-                {groups.map((g, i) => (
-                  <section key={g.key || "none"} aria-label={monthLabel(g.key)} className={i === 0 ? "-mt-4" : undefined}>
-                    <GroupHeader
-                      title={
-                        <>
-                          {monthLabel(g.key)} <span className="ml-1.5 font-normal text-muted-foreground nums">{g.games.length}</span>
-                        </>
-                      }
-                    />
-                    <GroupedList>{g.games.map(renderRow)}</GroupedList>
+              <div className="space-y-8">
+                {latest && (
+                  <LatestGameCard
+                    key={latest.id}
+                    match={latest}
+                    issues={issues.get(latest.id) ?? []}
+                    teamName={teamName}
+                    leagueName={latest.leagueId ? leagueName(latest.leagueId) : null}
+                    crestOf={crestOf}
+                    playable={(videoStatus.get(latest.id) ?? "ok") === "ok"}
+                    openInTab={openInTabs.has(latest.id)}
+                  />
+                )}
+                {groups.map((g) => (
+                  <section key={g.key || "none"} aria-labelledby={`month-${g.key || "none"}`}>
+                    <MonthLabel id={`month-${g.key || "none"}`} label={monthLabel(g.key)} count={g.games.length} />
+                    <div className="-mx-3">{g.games.map(renderRow)}</div>
                   </section>
                 ))}
-              </div>
-            ) : (
+              </div>            ) : (
               !searching && (
                 <EmptyState
                   title="Every game is archived"
@@ -390,7 +413,7 @@ export function MatchesPage() {
                     )
                   }
                 />
-                {archivedRowsShown && <GroupedList>{filteredArchived.map(renderRow)}</GroupedList>}
+                {archivedRowsShown && <div className="-mx-3">{filteredArchived.map(renderRow)}</div>}
               </section>
             )}
             </>

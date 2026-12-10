@@ -157,6 +157,24 @@ async function stubLibrary(page: Page) {
       ),
     );
   });
+  // The league catalogue's crests (lib/team-crests.ts): drawn circles, so nothing is fetched.
+  const crest = (fill: string) =>
+    `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="${fill}"/></svg>`)}`;
+  const catalogTeam = (name: string, league: string, fill: string) => ({
+    id: `team-${name}`, name, club_name: null, club_key: null, gender: "men", league_id: league,
+    league_name: league, season_id: "2026-27", logo_url: crest(fill),
+  });
+  await page.route("**/rest/v1/league_teams?*", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill(
+      json([
+        catalogTeam("Blackeberg Basket", "basketettan-herr", "#d62828"),
+        catalogTeam("KFUM Umeå BSKT", "basketettan-herr", "#1d3557"),
+        catalogTeam("Jämtland Basket", "basketettan-herr", "#264653"),
+        catalogTeam("Fryshuset Basket", "superettan-herr", "#111111"),
+      ]),
+    );
+  });
   // Whatever an earlier run left on, off: the default view first.
   await page.evaluate(() => {
     for (const k of Object.keys(localStorage)) if (k.startsWith("scoutable_games_filter:")) localStorage.removeItem(k);
@@ -165,35 +183,45 @@ async function stubLibrary(page: Page) {
   await expect(gameRow(page, IDS.cloud)).toBeVisible({ timeout: 30_000 });
 }
 
-const gameRow = (page: Page, id: string) => page.locator(`a[data-game-row="${id}"]`);
-const shownIds = async (page: Page) => page.locator("main a[data-game-row]").evaluateAll((els) => els.map((e) => e.getAttribute("data-game-row")));
+/** A game on the page: the latest game's card or a row. */
+const gameRow = (page: Page, id: string) => page.locator(`a[data-game-row="${id}"], a[data-latest-game="${id}"]`);
+const shownIds = async (page: Page) =>
+  page.locator("main a[data-latest-game], main a[data-game-row]").evaluateAll((els) => els.map((e) => e.getAttribute("data-game-row") ?? e.getAttribute("data-latest-game")));
 const subtitle = (page: Page) => page.getByText(/^\d+( of \d+)? games$/);
 
 test("Games: months, columns, what is wrong, and the filters @smoke", async ({ page }) => {
   await stubLibrary(page);
 
-  // Newest game first, in month groups with their counts.
+  // Newest game first (the latest game card), then the rest in month groups with their counts.
   expect(await shownIds(page)).toEqual([IDS.cloud, IDS.scout, IDS.unsynced, IDS.missing]);
-  await expect(page.getByRole("heading", { level: 2, name: /^December 2026\s*2$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: /^December 2026\s*1$/ })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: /^November 2026\s*2$/ })).toBeVisible();
 
-  // The cloud game: a cloud, its result from Blackeberg's side, and its jumps.
+  // The newest game is the latest game card: a cloud, the score, Won from Blackeberg's side, and its jumps.
   const cloud = gameRow(page, IDS.cloud);
+  await expect(cloud).toHaveAttribute("data-latest-game", IDS.cloud);
   await expect(cloud.locator('[data-video="cloud"]')).toBeVisible();
-  await expect(cloud).toContainText("W78–65");
+  await expect(cloud.locator("[data-score]")).toHaveText("78–65");
+  await expect(cloud.locator('[data-result="W"]')).toHaveText("Won");
   await expect(cloud.locator('[data-status="jumps"]')).toHaveText("Video jumps");
+  // Crests from the catalogue, by the names the game was imported with ("KFUM Blackebergs IK").
+  await expect(cloud.locator('img[src^="data:image/svg"]').first()).toBeVisible();
   // Other teams' game: the score as it was, and nothing wrong, so nothing said.
   const scout = gameRow(page, IDS.scout);
-  await expect(scout).toContainText("70–61");
+  await expect(scout.locator("[data-score]")).toHaveText("70–61");
+  await expect(scout.locator("[data-result]")).toHaveCount(0);
   await expect(scout.locator("[data-status]")).toHaveCount(0);
   await expect(scout.locator('[data-video="cloud"]')).toHaveCount(0);
   // Not synced is a note; a lost file comes first, with the rest counted.
   await expect(gameRow(page, IDS.unsynced).locator('[data-status="not_synced"]')).toHaveText("Not synced");
-  await expect(gameRow(page, IDS.unsynced)).toContainText("W81–77");
+  await expect(gameRow(page, IDS.unsynced).locator("[data-score]")).toHaveText("77–81");
+  await expect(gameRow(page, IDS.unsynced).locator('[data-result="W"]')).toBeVisible();
   await expect(gameRow(page, IDS.missing).locator('[data-status="missing"]')).toHaveText("Video not found +1");
-  await expect(gameRow(page, IDS.missing)).toContainText("L77–81");
+  await expect(gameRow(page, IDS.missing).locator('[data-result="L"]')).toBeVisible();
+  // A team the catalogue has no crest for gets the quiet circle, never initials.
+  await expect(gameRow(page, IDS.missing)).not.toContainText("AB");
   // Two leagues: the League column is there.
-  await expect(cloud).toContainText("Basketettan");
+  await expect(scout).toContainText("Superettan");
   await shot(page, "games-library");
 
   // Readings kept elsewhere while the page is open (a sync saved in Details) reach the row, faded in.
@@ -253,18 +281,18 @@ test("Games: months, columns, what is wrong, and the filters @smoke", async ({ p
   await expect(subtitle(page)).toHaveText("4 games");
 });
 
-test("Games: a narrow window drops League, then Clips, then the status's words", async ({ page }) => {
+test("Games: a narrow window drops League, then the status's words", async ({ page }) => {
   await stubLibrary(page);
-  const cloud = gameRow(page, IDS.cloud);
+  const missing = gameRow(page, IDS.missing);
   await page.setViewportSize({ width: 1000, height: 800 });
-  await expect(cloud.getByText("Basketettan Herr")).toBeHidden();
-  await expect(cloud.locator("[data-clips]")).toBeVisible();
-  await page.setViewportSize({ width: 760, height: 800 });
-  await expect(cloud.locator("[data-clips]")).toBeHidden();
+  await expect(missing.getByText("Basketettan Herr")).toBeHidden();
+  await page.setViewportSize({ width: 820, height: 800 });
   // The icon stays; the words are there for VoiceOver only.
-  await expect(cloud.locator('[data-status="jumps"] svg')).toBeVisible();
-  // Nothing runs out of its row.
-  const overflow = await cloud.evaluate((el) => el.scrollWidth - el.clientWidth);
-  expect(overflow).toBeLessThanOrEqual(1);
+  await expect(missing.locator('[data-status="missing"] svg')).toBeVisible();
+  // Nothing runs out of its row, and the latest game stacks its frame over its score.
+  for (const el of [missing, gameRow(page, IDS.cloud)]) {
+    const overflow = await el.evaluate((e) => e.scrollWidth - e.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
   await shot(page, "games-library-narrow");
 });
