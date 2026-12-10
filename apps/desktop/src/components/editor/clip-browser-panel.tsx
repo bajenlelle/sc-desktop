@@ -14,7 +14,7 @@ import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing"
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, nextShuttleRate, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
 import { labelForKey, labelKeySlot } from "@scoutable/shared/lib/label-keys";
 import { clickSelection, extendSelection, moveFocus, pruneSelection, selectAll, selectAllState, toggleKey, type FocusMove } from "@scoutable/shared/lib/list-selection";
-import { MAX_BROWSER_GAMES, orderForAdd, playerTeam, startGames, type StartSource } from "@scoutable/shared/lib/add-clips-games";
+import { orderForAdd, pickStart, playerTeam } from "@scoutable/shared/lib/add-clips-games";
 import { applyPresetFilters, presetLabelsGone, type FilterPreset } from "@scoutable/shared/lib/filter-presets";
 import {
   keepKnownChoices,
@@ -264,12 +264,14 @@ export interface ClipBrowserTarget {
 
 /** What the sheet starts on when the page knows better than the last round (a report's opponent and player). */
 export interface ClipBrowserStart {
-  /** The games, when nothing was browsed for this target yet (latest first; the first MAX_BROWSER_GAMES). */
+  /** The games, when nothing was browsed for this target yet or `firm` (latest first; the first MAX_BROWSER_GAMES). */
   games: readonly string[];
   /** Team names to filter to, kept only where the plays name them so. */
   teams: readonly string[];
   /** Player filter (playerKey()s), kept only where the plays have them. */
   players: readonly string[];
+  /** These games over the ones last browsed (a player's games, from their section). */
+  firm?: boolean;
 }
 
 /**
@@ -347,15 +349,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
 }) {
   const docked = layout === "panel";
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [start] = useState(() => {
-    const scope = getAddClipsScope(playlist.id);
-    const s = startGames(matches, playlist.items, scope?.gameIds ?? [], preferredMatchId);
-    const givenGames = (given?.games ?? []).filter((id) => matches.some((m) => m.id === id)).slice(0, MAX_BROWSER_GAMES);
-    const picked: { ids: string[]; source: StartSource | "given" } =
-      s.source !== "remembered" && s.source !== "preferred" && givenGames.length > 0 ? { ids: givenGames, source: "given" } : s;
-    const teams = s.source === "remembered" && picked === s ? (scope?.teams ?? []) : [...(given?.teams ?? [])];
-    return { ...picked, teams };
-  });
+  const [start] = useState(() => pickStart(matches, playlist.items, getAddClipsScope(playlist.id), preferredMatchId ?? null, given));
   const [gameIds, setGameIds] = useState<string[]>(start.ids);
   // Once per opening: where it started, and that start is now the playlist's last games.
   useEffect(() => {

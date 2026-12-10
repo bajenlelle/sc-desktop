@@ -212,10 +212,18 @@ adds to one section of the report.
 - **Where it starts** (`ClipBrowserStart`): the games last browsed for this
   report, else the opponent's played games in the library
   (`teamLibraryGames`, from the draft's `team`), else the editor's default.
-  From a player's section the Player filter starts on that player
-  (`id:<personId>`, or the `px:` key); from any other with the opponent's
-  name as the Team filter. Both are pruned, as any filter, to what the games'
-  plays have.
+  From a player's section it starts on **the games the player played**
+  (`useReportAddClips().playerGames`: their team's library games and the
+  opponent's, at most 20, read through the plays cache the sheet shares, kept
+  where a play has them, `gamesWithPlayer`), the latest 10 ticked, with the
+  Player filter on them (`id:<personId>`, or the `px:` key). These beat the
+  games last browsed (`firm`, `pickStart`). "Reading your games…" shows until
+  they are known (once per player for the page's life; a failed read serves that
+  opening only, the next asks again). When the library has none, it starts as from any other section: the
+  opponent's games with the opponent's name as the Team filter, pruned, as any
+  filter, to what the games' plays have. Docked, + Add clips under another
+  player starts the plays again on that player; a drop or the header's menu
+  only changes the section.
 - **What a row says** (`ClipBrowserTarget.placement`): + for a play not in
   the report; ✓ for one in this section (a press leaves it out of the
   report, with the report's Undo); ⇄ "In Keys. Move to Their actions" for one

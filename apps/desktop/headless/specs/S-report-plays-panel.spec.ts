@@ -3,7 +3,8 @@
  * on a wide window + Add clips opens the plays as a panel at the report's
  * side, not a sheet over it; the panel adds to the section last asked for, a
  * play dragged onto a section lands there, Esc in the panel and the
- * toolbar's Add clips put it away, and a narrow window gets the sheet.
+ * toolbar's Add clips put it away, a narrow window gets the sheet, and + Add
+ * clips under another player starts the panel again on that player's games.
  * Creates "headless-<port>-<slot> Plays panel" and deletes it.
  */
 import type { Locator, Page } from "@playwright/test";
@@ -15,14 +16,21 @@ test.afterEach(async ({ page }) => {
   await deleteOwnedPlaylists(page, [NAME]);
 });
 
-async function openReport(page: Page): Promise<string> {
+interface Section {
+  id: string;
+  player: { id: string; name: string; number: string | null; teamId: string | null; teamName: string };
+  note: string;
+  stats: null;
+}
+
+async function openReport(page: Page, sections: Section[] = []): Promise<string> {
   const id = await createPlaylist(page, NAME);
   const draft = {
     v: 1,
     title: null,
     opponent: "Opponent",
     intro: "",
-    sections: [],
+    sections,
     placements: {},
     order: [],
     blocks: [
@@ -102,5 +110,67 @@ test("on a wide window the plays dock beside the report: add, drag onto a sectio
   await page.setViewportSize({ width: 1000, height: 900 });
   await toolbarAdd.click();
   await expect(page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: /^Add clips to / }) })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+});
+
+test("docked, + Add clips under another player starts the plays again on that player and their games", { tag: "@alone:report-clips" }, async ({ page }) => {
+  await page.goto("/");
+  // Two players from the newest game in the library that has plays.
+  const two = await withAppModule<null, Section["player"][]>(
+    page,
+    "/src/lib/matches-db.ts",
+    `
+      const games = (await mod.listMatchesLight(undefined, { ownOnly: true, includeUnscoped: true })).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
+      const { byMatch } = await mod.listEventsForMatchesChecked(games.map((m) => m.id));
+      for (const m of games) {
+        const seen = new Map();
+        for (const e of byMatch[m.id] ?? []) {
+          const p = e.player;
+          if (!p || !(p.playerId > 0) || p.source === "profixio" || seen.has(p.playerId)) continue;
+          seen.set(p.playerId, { id: String(p.playerId), name: (p.firstName + " " + p.familyName).trim(), number: null, teamId: null, teamName: e.eventTeam?.teamName ?? "" });
+        }
+        const found = [...seen.values()].filter((x) => x.name);
+        if (found.length >= 2) return found.slice(0, 2);
+      }
+      return [];
+    `,
+    null,
+  );
+  expect(two, "a game with two players").toHaveLength(2);
+  const id = await openReport(page, two.map((player, i) => ({ id: `p${i}`, player, note: "", stats: null })));
+  const panel = plays(page);
+  const chosen = () => withAppModule<{ id: string }, string[]>(page, "/src/lib/prefs.ts", `return mod.getAddClipsScope(arg.id)?.gameIds ?? [];`, { id });
+  const allBy = (keys: string[], playerId: string) =>
+    withAppModule<{ keys: string[]; playerId: number }, boolean>(
+      page,
+      "/src/lib/matches-db.ts",
+      `
+        const ids = [...new Set(arg.keys.map((k) => k.split(":")[0]))];
+        const { byMatch } = await mod.listEventsForMatchesChecked(ids);
+        return arg.keys.every((k) => { const [m, e] = k.split(":"); return (byMatch[m] ?? []).some((x) => String(x.eventId) === e && x.player?.playerId === arg.playerId); });
+      `,
+      { keys, playerId: Number(playerId) },
+    );
+
+  for (const player of two) {
+    await page.getByRole("region", { name: player.name }).getByRole("button", { name: "Add clips" }).click();
+    await expect(panel.getByRole("button", { name: "Section to add to" })).toHaveText(new RegExp(player.name.split(" ").at(-1)!));
+    await expect(panel.getByRole("button", { name: /^Filters, \d+ on$/ })).toBeVisible({ timeout: 30_000 });
+    await waitForPlays(panel);
+    // Every listed play is theirs (the filter), and every game it started on has them.
+    const keys = [...(await readSheetRows(panel)).keys()];
+    expect(keys.length).toBeGreaterThan(0);
+    expect(await allBy(keys, player.id), `every play listed is by ${player.name}`).toBe(true);
+    const games = await chosen();
+    expect(games.length).toBeGreaterThan(0);
+    const played = await withAppModule<{ ids: string[]; playerId: number }, boolean>(
+      page,
+      "/src/lib/matches-db.ts",
+      `const { byMatch } = await mod.listEventsForMatchesChecked(arg.ids); return arg.ids.every((id) => (byMatch[id] ?? []).some((e) => e.player?.playerId === arg.playerId));`,
+      { ids: games, playerId: Number(player.id) },
+    );
+    expect(played, `every game it started on has ${player.name}`).toBe(true);
+  }
+  await page.getByRole("button", { name: "Add clips", exact: true }).first().click();
   await expect(panel).toHaveCount(0);
 });

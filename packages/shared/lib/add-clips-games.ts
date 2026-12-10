@@ -6,7 +6,7 @@
  * few likely picks first, the whole list under them) and can be searched.
  * Pure: the sheet and the tests share it.
  */
-import type { PlaylistClipItem, PlaylistItem, StoredMatch } from "../types/match";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistItem, StoredMatch } from "../types/match";
 import { isClipItem } from "../types/match";
 import { foldForSearch } from "./league-teams";
 import { playerKey } from "./clip-filters";
@@ -151,4 +151,71 @@ export function playerTeam(matches: readonly BrowserGame[], key: string): string
     if (e?.player) return e.player.teamNumber === 2 ? m.awayTeam.name : m.homeTeam.name;
   }
   return null;
+}
+
+/**
+ * The games the player played, latest first, at most `max`: those whose plays
+ * have them (a player who comes on has a substitution play). `playsByGame` is
+ * each game's plays as read; a game without them has no player.
+ */
+export function gamesWithPlayer(
+  matches: readonly BrowserGame[],
+  playsByGame: Readonly<Record<string, readonly PlayByPlayEvent[] | undefined>>,
+  key: string,
+  max: number = MAX_BROWSER_GAMES,
+): string[] {
+  return matches
+    .filter((m) => (playsByGame[m.id] ?? []).some((e) => playerKey(e) === key))
+    .sort(byDateDesc)
+    .slice(0, max)
+    .map((m) => m.id);
+}
+
+/** The most games read to find a player's: a season's worth, a fetch of plays each. */
+export const PLAYER_CANDIDATE_GAMES = 2 * MAX_BROWSER_GAMES;
+
+/**
+ * Where a player's games are looked for: their team's games (the name as the
+ * report has it) and the opponent's games, latest first, at most
+ * PLAYER_CANDIDATE_GAMES. Either may be empty.
+ */
+export function playerCandidateGames(matches: readonly BrowserGame[], teamName: string, opponentGames: readonly string[]): string[] {
+  const ids = new Set(opponentGames);
+  if (teamName.trim()) for (const id of teamGames(matches, teamName, matches.length)) ids.add(id);
+  return matches
+    .filter((m) => ids.has(m.id))
+    .sort(byDateDesc)
+    .slice(0, PLAYER_CANDIDATE_GAMES)
+    .map((m) => m.id);
+}
+
+/** What the page asks the sheet to start on (clip-browser-panel's ClipBrowserStart). */
+export interface GivenStart {
+  games: readonly string[];
+  teams: readonly string[];
+  /** Beats the games last browsed (a player's games), not the game the coach came from. */
+  firm?: boolean;
+}
+
+/**
+ * The sheet's games and Team filter as it opens: the game the coach came from;
+ * else a firm given start; else the games and team last browsed for this
+ * playlist; else the given start; else startGame's game. Given games that no
+ * longer exist are dropped (the first MAX_BROWSER_GAMES kept).
+ */
+export function pickStart(
+  matches: readonly BrowserGame[],
+  items: readonly PlaylistItem[],
+  remembered: { gameIds: readonly string[]; teams: readonly string[] } | null,
+  preferred: string | null,
+  given?: GivenStart,
+): { ids: string[]; source: StartSource | "given"; teams: string[] } {
+  const s = startGames(matches, items, remembered?.gameIds ?? [], preferred);
+  const givenGames = (given?.games ?? []).filter((id) => matches.some((m) => m.id === id)).slice(0, MAX_BROWSER_GAMES);
+  const givenTeams = [...(given?.teams ?? [])];
+  if (s.source === "preferred" || givenGames.length === 0) {
+    return { ...s, teams: s.source === "remembered" ? [...(remembered?.teams ?? [])] : givenTeams };
+  }
+  if (s.source === "remembered" && !given?.firm) return { ...s, teams: [...(remembered?.teams ?? [])] };
+  return { ids: givenGames, source: "given", teams: givenTeams };
 }
