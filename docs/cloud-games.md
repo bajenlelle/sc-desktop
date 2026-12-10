@@ -76,9 +76,11 @@ them alone (`only_user`).
   (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `TIPOFF_BOT_*`, `BASKETTV_*`); the
   function's `CLOUD_GAMES_SECRET` (same value) and `R2_VIDEOS_*`.
 - By hand: Actions → cloud-games → Run workflow (`max_games`, `games`,
-  `only_user`, `tipoff`, `dry_run`). A game whose tip-off isn't found is
-  never put into libraries (the function refuses `no_sync`); it is tried
-  three times, then needs `tipoff` (seconds into the replay) with that one game. Locally: `npm run cloud-games -- --games <slug>`
+  `only_user`, `tipoff`, `dry_run`). A game whose tip-off isn't found (a
+  broadcast that starts after it) still goes into the libraries, the whole
+  replay and not synced: its row says Not synced and it opens on Details, where
+  the coach sets the tip-off or a basket. `tipoff` (seconds into the replay,
+  with that one game) syncs it for everyone instead. Locally: `npm run cloud-games -- --games <slug>`
   with the same env (and `WORK_DIR` with ~12 GB free).
 - A replay is published about five minutes after BasketTV's scheduled
   `live_end_at` (start + ~3 h), not at the final buzzer: that, not the job,
