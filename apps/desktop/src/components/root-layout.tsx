@@ -7,6 +7,7 @@ import { LicenseBanner } from "@/components/license-banner";
 import { TeamStep } from "@/components/team-step";
 import { useRememberLastPage } from "@/lib/last-page";
 import { useTrackNavHistory } from "@/lib/nav-history";
+import { useLeavePageOnSpaceSwitch } from "@/lib/space-switch";
 
 /**
  * The window: a source-list sidebar beside the content column. Pages built
@@ -14,11 +15,13 @@ import { useTrackNavHistory } from "@/lib/nav-history";
  * scroll in the column itself. No page transition: a source-list app swaps
  * content in place, and the sidebar selection plus the toolbar title say
  * where you are. The key resets scroll position between pages. It notes the
- * page as the one to reopen on the next start (lib/last-page.ts).
+ * page as the one to reopen on the next start (lib/last-page.ts), and a space
+ * switch takes a game's or a team's page to Games or Teams (lib/space-switch.ts).
  */
 export function RootLayout() {
   const { pathname } = useLocation();
   useRememberLastPage();
+  useLeavePageOnSpaceSwitch();
   // First, so the page rendered for a location already finds its entry in the history (lib/nav-history.ts).
   const entryId = useTrackNavHistory()?.id ?? 0;
   const action = useNavigationType();

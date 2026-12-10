@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { rememberablePath, startPath, type StartInput } from "../start-page";
+import { pageAfterSpaceSwitch, rememberablePath, startPath, type StartInput } from "../start-page";
+
+describe("pageAfterSpaceSwitch", () => {
+  it("takes a game's page to Games and a team's to Teams", () => {
+    expect(pageAfterSpaceSwitch("/matches/0b6c8d6e-1f0a-4c3e-9a51-2f6f1b1c2d3e")).toBe("/matches");
+    expect(pageAfterSpaceSwitch("/teams/41234/987")).toBe("/teams");
+  });
+  it("leaves every other page where it is", () => {
+    for (const path of ["/matches", "/teams", "/teams/find/12", "/playlists", "/reports", "/reports/abc", "/settings"]) {
+      expect(pageAfterSpaceSwitch(path), path).toBeNull();
+    }
+  });
+});
 
 const base: StartInput = { remembered: null, openGameIds: [], clubPlayer: false, personal: false };
 
