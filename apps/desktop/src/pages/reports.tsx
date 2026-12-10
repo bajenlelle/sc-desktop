@@ -3,6 +3,19 @@ import { useNavigate } from "react-router-dom";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { toast } from "sonner";
 import { FileText, MoreHorizontal } from "lucide-react";
+import { Crest } from "@/components/crest";
+import { DisclosureHeading } from "@/components/disclosure-heading";
+import { NextGameCard, ReachBar } from "@/components/report/next-game-card";
+import { ReportFaces } from "@/components/report/report-faces";
+import { usePlayerPhotos } from "@/components/report/use-player-photos";
+import { useTeamCatalog } from "@/lib/my-team";
+import { useNextOpponent } from "@/lib/use-next-opponent";
+import { useReportGames } from "@/lib/use-report-games";
+import { useSpaceTeam } from "@/lib/use-my-team-ids";
+import { useStored } from "@/lib/use-stored";
+import { useReportStarter } from "@/lib/use-team-report";
+import { crestLookup } from "@scoutable/shared/lib/team-crests";
+import { reportGameDay } from "@scoutable/shared/lib/team-report";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -29,7 +42,6 @@ import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
 import { useAuth } from "@/lib/auth-context";
 import { trackEvent } from "@/lib/analytics";
-import { relativeTime } from "@/lib/format-date";
 import { reportBaseUrl } from "@/lib/scouting-report";
 import { revokeScoutingReport } from "@/lib/scouting-reports-db";
 import { deleteReport, renameReport } from "@/lib/team-report";
@@ -41,10 +53,27 @@ import { REPORT_TITLE_MAX } from "@scoutable/shared/lib/report-draft";
 import { listMyReportReach } from "@/lib/scouting-report-inbox-db";
 import {
   filterReportList,
-  reportStatusLabel,
+  gamePlayed,
+  groupReportList,
+  type ReportGameFacts,
   type ReportListFilter,
+  type ReportListGroupKey,
   type ReportListItem,
 } from "@scoutable/shared/lib/scouting-report-list";
+
+const GROUP_LABEL: Record<ReportListGroupKey, string> = { coming: "Coming up", played: "Played", none: "No game" };
+
+/** The groups folded away, kept per person and space on this computer. */
+const foldedKey = (userId: string | undefined, orgId: string | null | undefined) => `scoutable_reports_folded:${userId ?? ""}:${orgId ?? ""}`;
+const parseFolded = (raw: unknown): ReportListGroupKey[] =>
+  Array.isArray(raw) ? raw.filter((k): k is ReportListGroupKey => k === "coming" || k === "played" || k === "none") : [];
+
+/** The name a row shows: the team for a report named after it ("AIK · Sat 28 Nov" → "AIK", the day has its column), else its title. */
+function rowName(item: ReportListItem): string {
+  const team = item.team?.name;
+  if (team && (item.title === team || item.title.startsWith(`${team} · `))) return team;
+  return item.title;
+}
 
 type RowAction = "open" | "rename" | "copy" | "browser" | "stop" | "share_again" | "show_clips" | "delete";
 
@@ -79,11 +108,15 @@ const ACTION_LABEL: Record<RowAction, string> = {
 
 /**
  * Every scouting report the coach has in this space, shared or still a draft
- * (lib/scouting-report-list.ts). A row opens its playlist's Report view; its
- * menu copies or opens the link, stops it, or shares an ended one again.
+ * (lib/scouting-report-list.ts), by the game it prepares for: the next game
+ * as the page's one card (its report, or Start report), then Coming up,
+ * Played (with the result) and No game. A row shows the opponent's crest, the
+ * day, the players by face and number and how it was read; it opens the
+ * report, and its menu copies or opens the link, stops it, or shares an ended
+ * one again.
  */
 export function ReportsPage() {
-  const { activeOrgId, activeOrgRole, activeOrgIsPersonal, profileLoading } = useAuth();
+  const { user, activeOrgId, activeOrgRole, activeOrgIsPersonal, profileLoading } = useAuth();
   const navigate = useNavigate();
   const canAccess = activeOrgIsPersonal || activeOrgRole === "coach" || activeOrgRole === "admin";
   const { state, reload } = useReportList();
@@ -124,6 +157,38 @@ export function ReportsPage() {
     [items],
   );
   const visible = useMemo(() => filterReportList(items, filter, search), [items, filter, search]);
+  // The day the page reads the games against; a new day on the next list read.
+  const now = useMemo(() => new Date(), [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const groups = useMemo(() => groupReportList(visible, now), [visible, now]);
+  const games = useReportGames(items);
+  const photos = usePlayerPhotos(useMemo(() => items.flatMap((i) => i.faces.map((f) => f.id)), [items]));
+  const { teams: catalog } = useTeamCatalog();
+  const crestOf = useMemo(() => crestLookup(catalog), [catalog]);
+  const spaceTeam = useSpaceTeam();
+  const starter = useReportStarter();
+  const next = useNextOpponent(state.kind === "ready");
+  const [folded, setFolded] = useStored(foldedKey(user?.id, activeOrgId), parseFolded);
+  const searching = search.trim() !== "";
+  const groupOpen = (key: ReportListGroupKey) => searching || !folded.includes(key);
+  const toggleGroup = (key: ReportListGroupKey, all: boolean) => {
+    const open = groupOpen(key);
+    if (all) setFolded(open ? groups.map((g) => g.key) : []);
+    else setFolded(open ? [...folded, key] : folded.filter((k) => k !== key));
+  };
+
+  // The page's one card: the space's next game and its report (or none yet); without a known next game, the
+  // soonest report with its game ahead. Only on the whole list.
+  const hero = useMemo(() => {
+    if (filter !== "all" || searching || state.kind !== "ready") return null;
+    if (next) {
+      const item = items.find((i) => i.game?.id === next.game.id && (!i.team || i.team.teamId === next.teamId));
+      return { eyebrow: "Next game", teamName: next.name, game: next.game, item, competitionId: next.competitionId, teamId: next.teamId };
+    }
+    if (next === undefined) return null;
+    const soonest = items.filter((i) => i.game && !gamePlayed(i.game, now)).sort((a, b) => Date.parse(a.game!.at) - Date.parse(b.game!.at))[0];
+    if (!soonest?.game) return null;
+    return { eyebrow: "Coming up", teamName: soonest.team?.name ?? rowName(soonest), game: soonest.game, item: soonest, competitionId: soonest.team?.competitionId, teamId: soonest.team?.teamId };
+  }, [filter, searching, state.kind, next, items, now]);
 
   if (!profileLoading && !canAccess) return null;
 
@@ -220,7 +285,7 @@ export function ReportsPage() {
       <Toolbar
         title="Reports"
         subtitle={counts.all > 0 ? `${counts.all} ${counts.all === 1 ? "report" : "reports"}` : undefined}
-        actions={counts.all > 0 ? <NewReportPopover /> : undefined}
+        actions={counts.all > 0 || hero ? <NewReportPopover /> : undefined}
         principal={
           counts.all > 0 ? (
             <SegmentedControl
@@ -246,8 +311,9 @@ export function ReportsPage() {
           ) : undefined
         }
       />
-      <PageContent width="medium">
-        {state.kind === "loading" ? (
+      <PageContent width="wide">
+        {/* With no reports yet, the page waits for the next game too, so it never swaps its empty state for the card under the pointer. */}
+        {state.kind === "loading" || (state.kind === "ready" && counts.all === 0 && next === undefined) ? (
           <GroupedList>
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="flex min-h-14 items-center gap-3 px-4 py-2">
@@ -268,7 +334,7 @@ export function ReportsPage() {
               </Button>
             }
           />
-        ) : counts.all === 0 ? (
+        ) : counts.all === 0 && !hero ? (
           <EmptyState
             icon={<FileText />}
             title="No reports yet"
@@ -279,36 +345,75 @@ export function ReportsPage() {
             }
             action={<NewReportPopover variant="default" />}
           />
-        ) : visible.length === 0 ? (
-          <EmptyState
-            title="No reports match"
-            body={search.trim() ? "Try a different title or playlist name." : "Nothing here with this filter."}
-            action={
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setFilter("all");
-                  setSearch("");
-                }}
-              >
-                Show all reports
-              </Button>
-            }
-          />
         ) : (
-          <GroupedList>
-            {visible.map((item) => (
-              <ReportRow
-                key={item.playlistId}
-                item={names.has(item.playlistId) ? { ...item, title: names.get(item.playlistId)! } : item}
-                reach={item.reportId ? reach.get(item.reportId) : undefined}
-                renaming={renaming === item.playlistId}
-                onRename={(name) => (name === null ? setRenaming(null) : rename(item, name))}
-                onAction={(a) => act(item, a)}
+          <div className="@container/reports space-y-8">
+            {hero && (
+              <NextGameCard
+                key={`${hero.game.id}:${hero.item?.playlistId ?? "none"}`}
+                eyebrow={hero.eyebrow}
+                teamName={hero.teamName}
+                game={hero.game}
+                ownCrest={spaceTeam?.logoUrl ?? null}
+                theirCrest={(hero.item && games.get(hero.item.playlistId)?.crest) || crestOf(hero.teamName)}
+                item={hero.item}
+                reach={hero.item?.reportId ? reach.get(hero.item.reportId) : undefined}
+                photos={photos}
+                now={now}
+                busy={starter.busy}
+                onOpen={() => hero.item && act(hero.item, "open")}
+                onShareAgain={() => hero.item && act(hero.item, "share_again")}
+                onStart={() => {
+                  if (hero.competitionId && hero.teamId) void starter.forTeam({ competitionId: hero.competitionId, teamId: hero.teamId }, hero.game);
+                }}
               />
-            ))}
-          </GroupedList>
+            )}
+            {counts.all > 0 && visible.length === 0 ? (
+              <EmptyState
+                title="No reports match"
+                body={searching ? "Try a different title or playlist name." : "Nothing here with this filter."}
+                action={
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setFilter("all");
+                      setSearch("");
+                    }}
+                  >
+                    Show all reports
+                  </Button>
+                }
+              />
+            ) : (
+              groups.map((g) => {
+                const id = `reports-${g.key}`;
+                const open = groupOpen(g.key);
+                return (
+                  <section key={g.key} aria-labelledby={id} data-report-group={g.key}>
+                    <DisclosureHeading id={id} controls={`${id}-rows`} label={GROUP_LABEL[g.key]} count={g.items.length} open={open} onToggle={(all) => toggleGroup(g.key, all)} />
+                    {open && (
+                      <div id={`${id}-rows`} className="-mx-3">
+                        {g.items.map((item) => (
+                          <ReportRow
+                            key={item.playlistId}
+                            item={names.has(item.playlistId) ? { ...item, title: names.get(item.playlistId)! } : item}
+                            group={g.key}
+                            facts={games.get(item.playlistId)}
+                            crest={games.get(item.playlistId)?.crest ?? (item.team ? crestOf(item.team.name) : null)}
+                            photos={photos}
+                            reach={item.reportId ? reach.get(item.reportId) : undefined}
+                            renaming={renaming === item.playlistId}
+                            onRename={(name) => (name === null ? setRenaming(null) : rename(item, name))}
+                            onAction={(a) => act(item, a)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })
+            )}
+          </div>
         )}
       </PageContent>
 
@@ -334,14 +439,66 @@ export function ReportsPage() {
   );
 }
 
+/**
+ * The columns every row shares, so days, faces and readings line up down the page. The list is a container
+ * (`@container/reports`): below a width the faces go, then the result.
+ */
+const COL = {
+  crest: "w-7 shrink-0",
+  day: "w-24 shrink-0",
+  faces: "w-32 shrink-0 @max-[50rem]/reports:hidden",
+  result: "w-20 shrink-0 @max-[40rem]/reports:hidden",
+  reading: "w-40 shrink-0",
+} as const;
+
+/** How the report was read, one meaning per state: draft, Seen by on phones, opens of the link, or ended. */
+function Reading({ item, reach }: { item: ReportListItem; reach?: { reached: number; opened: number } }) {
+  if (item.status === "draft") {
+    return (
+      <span className="truncate text-callout text-muted-foreground">
+        Draft{item.players === 0 ? " · no players" : ""}
+      </span>
+    );
+  }
+  if (item.status !== "live") {
+    return <span className="truncate text-callout text-muted-foreground">{item.status === "expired" ? "Link expired" : "Sharing stopped"}</span>;
+  }
+  if (reach && reach.reached > 0) {
+    return (
+      <span className="flex min-w-0 items-center gap-2 text-callout nums">
+        <span className="truncate">
+          Seen by {reach.opened} <span className="text-muted-foreground">of {reach.reached}</span>
+        </span>
+        <ReachBar opened={reach.opened} reached={reach.reached} className="w-8 shrink-0" />
+      </span>
+    );
+  }
+  return <span className="truncate text-callout text-muted-foreground nums">{openedLabel(item.opens)}</span>;
+}
+
+/**
+ * One report in the list, as a line of a fixture list: the opponent's crest (the first face for a report on
+ * no team, else a document on a fill), its name, the day of the game, the players by face and number, the
+ * result once the game is played (from the space's side), and how it was read. A click opens it; ⋯ and
+ * right-click hold the rest; Rename… makes the name a field.
+ */
 function ReportRow({
   item,
+  group,
+  facts,
+  crest,
+  photos,
   reach,
   renaming,
   onRename,
   onAction,
 }: {
   item: ReportListItem;
+  group: ReportListGroupKey;
+  /** Its game in the league's fixtures, once read. */
+  facts?: ReportGameFacts;
+  crest: string | null;
+  photos: ReadonlyMap<string, string>;
   /** The title is a field: Enter or leaving it saves, Esc puts it back (null). */
   renaming: boolean;
   onRename: (name: string | null) => void;
@@ -349,27 +506,8 @@ function ReportRow({
   reach?: { reached: number; opened: number };
   onAction: (a: RowAction) => void;
 }) {
-  // What the report holds goes in the meta line; the trailing column is only
-  // ever how it was read (players who opened it, else opens of the link), so
-  // it reads the same on every row.
-  const players =
-    item.players > 0
-      ? `${item.players} ${item.players === 1 ? "player" : "players"}`
-      : item.status === "draft"
-        ? "no players yet"
-        : null;
-  const meta = [
-    reportStatusLabel(item),
-    item.status === "draft" ? `edited ${relativeTime(item.changedAt)}` : null,
-    players,
-    item.playlistName !== item.title ? item.playlistName : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  // A draft has no link yet, so nothing to have been opened.
-  const trailing =
-    item.status === "draft" ? null : reach && reach.reached > 0 ? `Seen by ${reach.opened} of ${reach.reached}` : openedLabel(item.opens);
   const actions = rowActions(item);
+  const name = rowName(item);
   // Rename… opens the name field once the menu has let go of the keyboard (a menu keeps focus inside it while
   // open), and the menu doesn't hand the keyboard back to its trigger.
   const toField = useRef(false);
@@ -383,31 +521,54 @@ function ReportRow({
     e.preventDefault();
     onAction("rename");
   };
+  const picture = item.team ? (
+    <Crest key={crest ?? "none"} url={crest} size={28} />
+  ) : (
+    <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-fill-2 text-muted-foreground">
+      <FileText className="size-3.5" />
+    </span>
+  );
+  const day = item.game ? reportGameDay(item.game.at) : null;
+  const score = group === "played" ? facts?.score : null;
 
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className="flex min-h-14 items-center gap-3 py-2 pr-3 pl-4">
-          <RowBody
-            renaming={renaming}
-            onOpen={() => onAction("open")}
-          >
-            <span
-              aria-hidden
-              className={cn(
-                "size-2 shrink-0 rounded-full",
-                item.status === "live" ? "bg-success" : item.status === "draft" ? "border border-separator" : "bg-fill-3",
+        <div data-report-row={item.playlistId} data-status={item.status} className="group flex min-h-12 items-center gap-1 rounded-lg pr-2 transition-colors duration-100 hover:bg-fill-1 has-[button:active]:bg-fill-2">
+          <RowBody renaming={renaming} onOpen={() => onAction("open")}>
+            <span className={COL.crest}>{picture}</span>
+            <span className="flex min-w-0 flex-1 items-center gap-2">
+              {renaming ? (
+                <RenameField name={item.title} onDone={onRename} />
+              ) : (
+                <span data-report-title className="truncate text-sm font-medium text-foreground" title={item.title !== name ? item.title : undefined}>
+                  {name}
+                </span>
               )}
-            />
-            <span className="flex min-w-0 flex-1 flex-col">
-              {renaming ? <RenameField name={item.title} onDone={onRename} /> : <span className="truncate text-sm font-medium">{item.title}</span>}
-              <span className="truncate text-callout text-muted-foreground nums">{meta}</span>
             </span>
-            {trailing && <span className="shrink-0 text-callout text-muted-foreground nums">{trailing}</span>}
+            <span className={cn(COL.day, "truncate text-subheadline text-muted-foreground nums")} title={item.game ? (item.game.home ? "Away" : "Home") : undefined}>
+              {day ?? ""}
+            </span>
+            <span className={cn(COL.faces, "flex items-center")}>
+              <ReportFaces faces={item.faces.slice(0, 4)} total={item.players} photos={photos} size={24} />
+            </span>
+            <span data-result={score ? facts?.outcome ?? "" : undefined} className={cn(COL.result, "text-subheadline nums")}>
+              {score && (
+                <>
+                  <span className={cn("font-semibold", facts?.outcome === "W" ? "text-foreground" : "text-muted-foreground")}>{facts?.outcome ?? "–"}</span>{" "}
+                  <span className="text-muted-foreground">
+                    {score.own}–{score.their}
+                  </span>
+                </>
+              )}
+            </span>
+            <span className={cn(COL.reading, "flex min-w-0 items-center")}>
+              <Reading item={item} reach={reach} />
+            </span>
           </RowBody>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="icon-xs" variant="ghost" aria-label={`More for ${item.title}`} className="shrink-0">
+              <Button size="icon-xs" variant="ghost" aria-label={`More for ${item.title}`} className="shrink-0 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100">
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
@@ -442,7 +603,7 @@ function ReportRow({
 
 /** A row's body: a button that opens the report, or, while its name is typed, a plain row (a field can't sit in a button). */
 function RowBody({ renaming, onOpen, children }: { renaming: boolean; onOpen: () => void; children: ReactNode }) {
-  const className = "flex min-w-0 flex-1 items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-selection";
+  const className = "flex min-h-12 min-w-0 flex-1 items-center gap-3 rounded-lg py-2 pl-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection";
   if (renaming) return <div className={className}>{children}</div>;
   return (
     <button type="button" onClick={onOpen} className={className}>

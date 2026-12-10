@@ -7,6 +7,7 @@
 import { foldForSearch } from "./league-teams";
 import { formatCardDate } from "./stats-card";
 import { cleanShirtNumber, type ReportGame, type ReportTeam } from "./report-draft";
+import type { GeniusFixture } from "./genius";
 
 /** A published report as the list reads it (`scouting_reports`, owner only). */
 export interface ReportRow {
@@ -256,4 +257,45 @@ export function groupReportList(items: readonly ReportListItem[], now: Date): Re
     { key: "none", items: none },
   ];
   return groups.filter((g) => g.items.length > 0);
+}
+
+/** A report's game as the league's fixture list has it, from the space's side (the opponent's opponent). */
+export interface ReportGameFacts {
+  /** The opponent's crest from the fixture; null when the fixture has none. */
+  crest: string | null;
+  /** The final score once the game is complete: ours (the other side's) first. */
+  score: { own: number; their: number } | null;
+  /** W or L for the space's team; null before the game or for a draw. */
+  outcome: "W" | "L" | null;
+}
+
+/** The report's game in the competition's fixtures (the report is about `teamId`); null when it isn't there. */
+export function reportGameFacts(fixtures: readonly GeniusFixture[], game: Pick<ReportGame, "id">, teamId: number): ReportGameFacts | null {
+  const f = fixtures.find((x) => String(x.matchId) === game.id);
+  if (!f) return null;
+  const their = f.competitors.find((c) => c.teamId === teamId);
+  const own = f.competitors.find((c) => c.teamId !== teamId);
+  if (!their) return null;
+  const crest = their.logoUrl?.trim() ? their.logoUrl : null;
+  const a = Number.parseInt(own?.scoreString ?? "", 10);
+  const b = Number.parseInt(their.scoreString ?? "", 10);
+  const complete = f.matchStatus === "COMPLETE" && Number.isFinite(a) && Number.isFinite(b);
+  const score = complete ? { own: a, their: b } : null;
+  return { crest, score, outcome: score ? (score.own > score.their ? "W" : score.own < score.their ? "L" : null) : null };
+}
+
+/** Midnight of the day, on this computer's clock. */
+function dayStart(t: number): number {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+/** How far off a game is, in days on the local calendar: "Today", "Tomorrow", "In 3 days"; null once it is past. */
+export function gameCountdown(at: string, now: Date): string | null {
+  const days = Math.round((dayStart(time(at)) - dayStart(now.getTime())) / 86_400_000);
+  if (days < 0) return null;
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return `In ${days} days`;
 }

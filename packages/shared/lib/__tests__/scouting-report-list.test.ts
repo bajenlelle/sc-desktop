@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   draftFaces,
   filterReportList,
+  gameCountdown,
   gamePlayed,
   groupReportList,
   mergeReportList,
+  reportGameFacts,
   reportStatusLabel,
   type ReportDraftRow,
   type ReportListItem,
@@ -303,5 +305,42 @@ describe("groupReportList", () => {
     expect(gamePlayed({ at: "2026-11-10T09:00:00Z" }, NOW)).toBe(true);
     expect(groupReportList([item("today", "2026-11-10T11:00:00Z")], NOW).map((g) => g.key)).toEqual(["coming"]);
     expect(groupReportList([], NOW)).toEqual([]);
+  });
+});
+
+describe("reportGameFacts", () => {
+  const fixture = (status: string, own: string, their: string) => ({
+    matchId: 2903959,
+    matchTimeUTC: "2026-11-28 15:00:00",
+    matchStatus: status,
+    matchType: "REGULAR",
+    statsSource: "x",
+    venueName: "",
+    competitors: [
+      { teamId: 1, teamName: "Bajen", scoreString: own, isHomeCompetitor: 1, logoUrl: "https://x/bajen.png" },
+      { teamId: 7, teamName: "AIK", scoreString: their, isHomeCompetitor: 0, logoUrl: "https://x/aik.png" },
+    ],
+  });
+  const game = { id: "2903959" };
+
+  it("gives the opponent's crest and the result from our side once the game is complete", () => {
+    expect(reportGameFacts([fixture("COMPLETE", "78", "71")], game, 7)).toEqual({ crest: "https://x/aik.png", score: { own: 78, their: 71 }, outcome: "W" });
+    expect(reportGameFacts([fixture("COMPLETE", "60", "64")], game, 7)?.outcome).toBe("L");
+  });
+
+  it("has no score before the game, and nothing for a game or team the fixtures don't have", () => {
+    expect(reportGameFacts([fixture("SCHEDULED", "", "")], game, 7)).toEqual({ crest: "https://x/aik.png", score: null, outcome: null });
+    expect(reportGameFacts([fixture("COMPLETE", "1", "2")], { id: "1" }, 7)).toBeNull();
+    expect(reportGameFacts([fixture("COMPLETE", "1", "2")], game, 99)).toBeNull();
+  });
+});
+
+describe("gameCountdown", () => {
+  const now = new Date(2026, 10, 10, 12, 0);
+  it("counts calendar days to the game", () => {
+    expect(gameCountdown(new Date(2026, 10, 10, 19, 0).toISOString(), now)).toBe("Today");
+    expect(gameCountdown(new Date(2026, 10, 11, 9, 0).toISOString(), now)).toBe("Tomorrow");
+    expect(gameCountdown(new Date(2026, 10, 14, 15, 0).toISOString(), now)).toBe("In 4 days");
+    expect(gameCountdown(new Date(2026, 10, 9, 15, 0).toISOString(), now)).toBeNull();
   });
 });

@@ -18,7 +18,8 @@ import { makeSeasonCard, seasonOfCompetition } from "@scoutable/shared/lib/stats
 import { teamSeasons } from "@scoutable/shared/lib/team-games";
 import { teamKeys } from "@scoutable/shared/lib/team-keys";
 import { teamPlayers, whoDoesWhat } from "@scoutable/shared/lib/team-players";
-import { buildTeamReportDraft, pickReportPlayers, reportPlayerOf, teamReportKeys, teamReportName } from "@scoutable/shared/lib/team-report";
+import { buildTeamReportDraft, gameShirtNumbers, latestPlayedGame, pickReportPlayers, reportPlayerOf, teamReportKeys, teamReportName, withGameNumbers } from "@scoutable/shared/lib/team-report";
+import { getGeniusMatch } from "@scoutable/shared/lib/genius-client";
 import { meeting, nextGame, teamGameRows, teamGroupLabel, teamNames } from "@scoutable/shared/lib/team-schedule";
 import type { League } from "@scoutable/shared/types/league";
 import { trackEvent } from "@/lib/analytics";
@@ -155,11 +156,23 @@ async function startingPlayers(competitionId: number, teamId: number, teamName: 
   const seasonPlayers = await loadSeasonPlayers(competitionId);
   const rows = teamPlayers(roster, seasonPlayers);
   const season = seasonOfCompetition(competitionId, leagues);
-  return pickReportPlayers(rows, whoDoesWhat(rows)).map((row) => {
+  const picked = pickReportPlayers(rows, whoDoesWhat(rows)).map((row) => {
     const player = reportPlayerOf(row, teamName);
     const line = seasonPlayers.get(row.personId);
     return { player, stats: season && line ? makeSeasonCard(season, player, line) : null };
   });
+  // The league's rosters often have no shirt numbers: the team's newest game gives them (one cached match read).
+  if (picked.every((p) => p.player.number)) return picked;
+  const numbers = await latestGameNumbers(competitionId, teamId).catch(() => new Map<string, string>());
+  return withGameNumbers(picked, numbers);
+}
+
+/** The team's players' numbers in its newest played game in the competition; empty when it has none. */
+export async function latestGameNumbers(competitionId: number, teamId: number): Promise<Map<string, string>> {
+  const latest = latestPlayedGame(await loadFixtures(competitionId), teamId);
+  if (!latest) return new Map();
+  const res = await getGeniusMatch(createClient(), competitionId, latest.matchId);
+  return res.ok ? gameShirtNumbers(res.data.players ?? [], teamId) : new Map();
 }
 
 /** A report about an opponent the Teams pages don't have: a playlist named after it, and a draft that knows only the name. */

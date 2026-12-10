@@ -23,6 +23,7 @@ import {
   type ReportGame,
   type ReportTeam,
 } from "./report-draft";
+import type { GeniusFixture, GeniusPlayer } from "./genius";
 import type { ReportDraftRow } from "./scouting-report-list";
 import type { StatsCardPlayer, StatsCardSpec } from "./stats-card";
 import { keySentence, type TeamKey, type TeamKeys } from "./team-keys";
@@ -94,6 +95,34 @@ export function teamReportBlocks(keysText: string): ReportBlock[] {
 /** A roster row as a report section names its player. */
 export function reportPlayerOf(row: TeamPlayerRow, teamName: string): StatsCardPlayer {
   return { id: row.personId, name: row.name, number: row.number, teamId: null, teamName };
+}
+
+/**
+ * The team's newest played game in the fixtures (the one whose shirt numbers they most likely wear next),
+ * or null when they haven't played one.
+ */
+export function latestPlayedGame(fixtures: readonly GeniusFixture[], teamId: number): GeniusFixture | null {
+  let best: GeniusFixture | null = null;
+  for (const f of fixtures) {
+    if (f.matchStatus !== "COMPLETE" || !f.competitors.some((c) => c.teamId === teamId)) continue;
+    if (!best || f.matchTimeUTC > best.matchTimeUTC) best = f;
+  }
+  return best;
+}
+
+/** The team's players' shirt numbers in one game (the match's participants), by personId. */
+export function gameShirtNumbers(players: readonly Pick<GeniusPlayer, "personId" | "shirtNumber" | "teamId">[], teamId: number): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const p of players) {
+    const n = (p.shirtNumber ?? "").trim();
+    if (p.teamId === teamId && /^\d{1,3}$/.test(n)) out.set(String(p.personId), n);
+  }
+  return out;
+}
+
+/** Each player with the number a game gives them, where the roster had none (the league's rosters often don't). */
+export function withGameNumbers<T extends { player: StatsCardPlayer }>(players: readonly T[], numbers: ReadonlyMap<string, string>): T[] {
+  return players.map((p) => (p.player.number || !numbers.has(p.player.id) ? p : { ...p, player: { ...p.player, number: numbers.get(p.player.id)! } }));
 }
 
 export interface TeamReportStart {

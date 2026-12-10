@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronRight, Film, Plus } from "lucide-react";
+import { Film, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
@@ -8,6 +8,8 @@ import { GroupedList, GroupHeader } from "@/components/ui/group";
 import { EmptyState } from "@/components/empty-state";
 import { MatchRow } from "@/components/match-row";
 import { LatestGameCard } from "@/components/latest-game-card";
+import { DisclosureHeading } from "@/components/disclosure-heading";
+import { useStored } from "@/lib/use-stored";
 import { useTeamCatalog } from "@/lib/my-team";
 import { crestLookup } from "@scoutable/shared/lib/team-crests";
 import { GamesFilterBar, type CountedValue } from "@/components/games-filter-bar";
@@ -19,7 +21,6 @@ import { listMatchesLight, setMatchArchived } from "@/lib/matches-db";
 import { probeMatches, type VideoFileStatus } from "@/lib/video-probe";
 import { useAuth } from "@/lib/auth-context";
 import { Sentry } from "@/lib/sentry";
-import { cn } from "@/lib/utils";
 import type { StoredMatch } from "@/types/match";
 import {
   byGameDate,
@@ -56,45 +57,6 @@ function monthLabel(key: string): string {
   return new Date(`${key}-01T12:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
 }
 
-/**
- * A month's heading over its games: plain text on the page, the count muted (the web's game log, not a card).
- * A click folds the month away and back; Option-click folds or opens every month, as Finder's disclosure does.
- */
-function MonthLabel({
-  id,
-  label,
-  count,
-  open,
-  onToggle,
-}: {
-  id: string;
-  label: string;
-  count: number;
-  open: boolean;
-  onToggle: (all: boolean) => void;
-}) {
-  return (
-    <h2 id={id} className="pb-1.5 text-callout font-semibold text-foreground">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={`${id}-games`}
-        onClick={(e) => onToggle(e.altKey)}
-        className="group/month -mx-1 flex items-baseline gap-2 rounded-md px-1 outline-none focus-visible:ring-2 focus-visible:ring-selection"
-      >
-        {label}
-        <span className="font-normal text-muted-foreground nums">{count}</span>
-        <ChevronRight
-          aria-hidden
-          className={cn(
-            "size-3.5 self-center text-muted-foreground/60 transition-transform duration-150 ease-out group-hover/month:text-muted-foreground motion-reduce:transition-none",
-            open && "rotate-90",
-          )}
-        />
-      </button>
-    </h2>
-  );
-}
 
 /** "2026-27" as the importer shows a season: "2026/27". */
 const seasonLabel = (id: string) => id.replace(/^(\d{4})-(\d{2})$/, "$1/$2");
@@ -106,26 +68,6 @@ const foldedKey = (userId: string | undefined, orgId: string | null | undefined)
 /** The folded months as stored: month keys ("2026-11", "" for no date), anything else dropped. */
 const parseFolded = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((k): k is string => typeof k === "string") : []);
 
-function useStored<T>(key: string, parse: (raw: unknown) => T): [T, (next: T) => void] {
-  const read = () => {
-    try {
-      return parse(JSON.parse(localStorage.getItem(key) ?? "null"));
-    } catch {
-      return parse(null);
-    }
-  };
-  const [state, setState] = useState<{ key: string; value: T }>(() => ({ key, value: read() }));
-  const value = state.key === key ? state.value : read();
-  const set = (next: T) => {
-    setState({ key, value: next });
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Without storage the choice holds for this visit.
-    }
-  };
-  return [value, set];
-}
 
 /** The values a field of the library has, with their counts, most games first. */
 function counted(matches: readonly StoredMatch[], valueOf: (m: StoredMatch) => string | null, labelOf: (v: string) => string): CountedValue[] {
@@ -424,8 +366,9 @@ export function MatchesPage() {
                   const open = monthOpen(g.key);
                   return (
                     <section key={g.key || "none"} aria-labelledby={id} data-month={g.key}>
-                      <MonthLabel
+                      <DisclosureHeading
                         id={id}
+                        controls={`${id}-games`}
                         label={monthLabel(g.key)}
                         count={g.games.length}
                         open={open}

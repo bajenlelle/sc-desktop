@@ -61,6 +61,7 @@ import {
   setIntro,
   setNote,
   setOpponent,
+  setSectionNumber,
   setSectionPlayer,
   shirtNumber,
   setStats,
@@ -1201,6 +1202,10 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 onOpponent={(o) => apply((d) => setOpponent(d, o))}
                 onIntro={(i) => apply((d) => setIntro(d, i))}
                 onNote={(id, n) => apply((d) => setNote(d, id, n))}
+                onNumber={(id, n) => {
+                  // Words, like a note: the field's Esc puts it back, and the report's ⌘Z is for its structure.
+                  if (apply((d) => setSectionNumber(d, id, n))) trackEvent("scouting_report_number_changed", { cleared: n.trim() === "" });
+                }}
                 onStats={(id, s) => apply((d) => setStats(d, id, s))}
                 onRetryStats={retryStats}
                 leftOutCount={layout?.leftOut.length ?? 0}

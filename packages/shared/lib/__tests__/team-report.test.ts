@@ -5,7 +5,17 @@ import type { StatsCardSpec } from "../stats-card";
 import type { SeasonLine } from "../stat-lines";
 import type { TeamKey, TeamKeys } from "../team-keys";
 import type { TeamPlayerRow, WhoDoesWhat } from "../team-players";
-import { buildTeamReportDraft, findTeamReport, pickReportPlayers, reportPlayerOf, teamReportKeys, teamReportName } from "../team-report";
+import {
+  gameShirtNumbers,
+  latestPlayedGame,
+  withGameNumbers,
+  buildTeamReportDraft,
+  findTeamReport,
+  pickReportPlayers,
+  reportPlayerOf,
+  teamReportKeys,
+  teamReportName,
+} from "../team-report";
 
 const line = (over: Partial<SeasonLine> = {}): SeasonLine => ({
   gp: 10,
@@ -202,5 +212,32 @@ describe("findTeamReport", () => {
       draftRow("d", { team: null }),
     ];
     expect(findTeamReport(list, space, team, game.id)).toBeNull();
+  });
+});
+
+describe("shirt numbers from the team's latest game", () => {
+  const fx = (matchId: number, at: string, status: string, teams: number[]) =>
+    ({ matchId, matchTimeUTC: at, matchStatus: status, matchType: "REGULAR", statsSource: "x", venueName: "", competitors: teams.map((teamId) => ({ teamId, teamName: "", scoreString: "", isHomeCompetitor: 0, logoUrl: "" })) }) as const;
+
+  it("finds the newest complete game the team played", () => {
+    const fixtures = [fx(1, "2026-10-01 18:00:00", "COMPLETE", [7, 2]), fx(2, "2026-11-01 18:00:00", "COMPLETE", [3, 7]), fx(3, "2026-12-01 18:00:00", "SCHEDULED", [7, 4]), fx(4, "2026-11-20 18:00:00", "COMPLETE", [2, 3])];
+    expect(latestPlayedGame(fixtures as never, 7)?.matchId).toBe(2);
+    expect(latestPlayedGame(fixtures as never, 99)).toBeNull();
+  });
+
+  it("reads the team's numbers and gives them to players the roster left without", () => {
+    const numbers = gameShirtNumbers(
+      [
+        { personId: 11, shirtNumber: "23", teamId: 7 },
+        { personId: 12, shirtNumber: " 4 ", teamId: 7 },
+        { personId: 13, shirtNumber: "9", teamId: 2 },
+        { personId: 14, shirtNumber: "", teamId: 7 },
+      ],
+      7,
+    );
+    expect([...numbers]).toEqual([["11", "23"], ["12", "4"]]);
+    const player = (id: string, number: string | null) => ({ player: { id, name: id, number, teamId: null, teamName: "AIK" }, stats: null });
+    const out = withGameNumbers([player("11", null), player("12", "5"), player("15", null)], numbers);
+    expect(out.map((p) => p.player.number)).toEqual(["23", "5", null]);
   });
 });

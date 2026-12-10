@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { listTeamRoster } from "@scoutable/shared/lib/league-players-db";
 import { teamPlayers, type TeamPlayerRow } from "@scoutable/shared/lib/team-players";
 import { loadSeasonPlayers } from "@/lib/stats-card-data";
+import { latestGameNumbers } from "@/lib/team-report";
 import { createClient } from "@/lib/supabase/client";
 
 /** "no_roster": the roster sync hasn't reached this team. "past_season": rosters exist for current seasons only. */
 export type TeamPlayersStatus = "reading" | "ready" | "failed" | "no_roster" | "past_season";
 
-/** A team's players with their season lines: its roster joined to the league's season page. */
+/** A team's players with their season lines: its roster joined to the league's season page, numbers from its newest game where the roster has none. */
 export function useTeamPlayers(
   competitionId: number | null,
   teamId: number,
@@ -24,7 +25,11 @@ export function useTeamPlayers(
       const roster = await listTeamRoster(createClient(), String(teamId));
       if (roster.length === 0) return { status: "no_roster" as const, rows: [] };
       const season = await loadSeasonPlayers(competitionId, { fresh: attempt > 0 });
-      return { status: "ready" as const, rows: teamPlayers(roster, season) };
+      const rows = teamPlayers(roster, season);
+      if (rows.every((r) => r.number)) return { status: "ready" as const, rows };
+      // The league's rosters often have no shirt numbers: the team's newest game gives them.
+      const numbers = await latestGameNumbers(competitionId, teamId).catch(() => new Map<string, string>());
+      return { status: "ready" as const, rows: rows.map((r) => (r.number || !numbers.has(r.personId) ? r : { ...r, number: numbers.get(r.personId)! })) };
     })()
       .then((r) => !cancelled && setState({ key, ...r }))
       .catch((e) => {
