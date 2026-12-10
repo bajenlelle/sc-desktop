@@ -8,7 +8,7 @@ federation can feel what a Solidsport partnership would be like.
 ## How it fits together
 
 1. **The job** (`scripts/cloud-games`, `.github/workflows/cloud-games.yml`,
-   every 15 minutes) lists the league channel's BasketTV replays, keeps the
+   started every 15 minutes by Supabase, see "What starts it") lists the league channel's BasketTV replays, keeps the
    group's finished ones not yet done (`selectCloudGames`), and per game:
    - finds the Genius fixture (`matchBaskettvToGenius`: both teams, the
      closest start within three hours) and waits while it isn't COMPLETE;
@@ -91,6 +91,20 @@ shared object.
   the coach sets the tip-off or a basket. `tipoff` (seconds into the replay,
   with that one game) syncs it for everyone instead. Locally: `npm run cloud-games -- --games <slug>`
   with the same env (and `WORK_DIR` with ~12 GB free).
+- **What starts it.** The prod pg_cron job `cloud-games-dispatch` (at :07,
+  :22, :37, :52) calls `run_cloud_games_dispatch()`, which starts the workflow
+  on `main` through GitHub's workflow_dispatch API
+  (`20261214100000_cloud_games_dispatch.sql`). GitHub's own `schedule` was
+  dropped: it started the job once in its first day. The function does nothing
+  while `cloud_games_pilot` is off or Vault has no `github_dispatch_token`: a
+  fine-grained token for `bajenlelle/sc-desktop` only, Actions read and write
+  (stored 2026-12-10; a copy in the keychain as `github-dispatch-token-prod`).
+  When it expires, dispatching stops without an error in the app: make a new
+  one and `SELECT vault.update_secret(id, '<token>') FROM vault.secrets WHERE
+  name = 'github_dispatch_token';`. Check it: `cron.job_run_details` for the
+  job, and `net._http_response` (204 from GitHub). A copy run longer than 15
+  minutes makes the next start wait, and a third replaces the waiting one
+  ("cancelled" in Actions): noise, not a failure.
 - A replay is published about five minutes after BasketTV's scheduled
   `live_end_at` (start + ~3 h), not at the final buzzer: that, not the job,
   sets how soon a game appears.

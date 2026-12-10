@@ -3,14 +3,14 @@ name: cloud-games
 # The cloud games pilot (scripts/cloud-games): copies a league group's BasketTV
 # replays to the private R2 bucket and puts each game into the chosen coaches'
 # libraries. Which league, group and coaches: app_config 'cloud_games_pilot'
-# (the job does nothing while it is switched off). Every quarter hour, so a
-# game is in the app soon after its replay is published; run it by hand from
-# the Actions tab to backfill, redo games, or try one coach first.
+# (the job does nothing while it is switched off). Supabase starts it every
+# quarter hour (pg_cron job cloud-games-dispatch, migration
+# 20261214100000_cloud_games_dispatch: GitHub's own schedule ran it once a
+# day at best), so a game is in the app soon after its replay is published;
+# run it by hand from the Actions tab to backfill, redo games, or try one coach first.
 # Never triggered by pull requests: the secrets stay out of fork builds.
 
 on:
-  schedule:
-    - cron: "*/15 * * * *"
   workflow_dispatch:
     inputs:
       max_games:
