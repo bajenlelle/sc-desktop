@@ -16,9 +16,11 @@ import type { ReportsCopy } from "@/lib/i18n/messages/reports";
 import { useReports } from "@/lib/reports-store";
 import { useTeamCatalog } from "@/lib/my-team";
 import { useThemeColors } from "@/lib/theme-context";
+import { displayStyle } from "@/lib/fonts";
 import { shortDate } from "@/lib/format-lang";
 import { TeamCrest } from "@/components/TeamCrest";
 import { PlayFace } from "@/components/media/PlayFace";
+import { Text } from "@/components/ui/Text";
 
 /** The scouted team's crest, matched by name in the league catalogue (one read per app session). */
 export function useOpponentCrest(name: string | null | undefined): string | null {
@@ -29,6 +31,8 @@ export function useOpponentCrest(name: string | null | undefined): string | null
 export interface ReportFace {
   name: string;
   photoUrl: string | null;
+  /** The shirt number, as published (the coach's override when set). */
+  number: string | null;
 }
 
 /** The players a report's sections are about, in page order, with their league portraits. */
@@ -36,7 +40,7 @@ export function sectionFaces(sections: readonly ReportSection[], max = 3): Repor
   return sections
     .filter((s) => s.player)
     .slice(0, max)
-    .map((s) => ({ name: s.player!.name, photoUrl: playerPhotoUrl(MEDIA_BASE, s.player!.photoKey, "S1") }));
+    .map((s) => ({ name: s.player!.name, photoUrl: playerPhotoUrl(MEDIA_BASE, s.player!.photoKey, "S1"), number: s.player!.number }));
 }
 
 /**
@@ -53,18 +57,59 @@ export function useReportFaces(id: string, max = 3): ReportFace[] {
   return useMemo(() => (page?.valid ? sectionFaces(page.report.sections, max) : []), [page, max]);
 }
 
-/** Up to three faces overlapping, each ringed in the page colour so the overlap reads. */
+/**
+ * Up to three faces overlapping, each ringed in the page colour so the
+ * overlap reads, with the shirt number on a small ink tab at the bottom of
+ * each face: players know opponents by number, not by face.
+ */
 export function FaceStack({ faces, size = 28 }: { faces: ReportFace[]; size?: number }) {
   const colors = useThemeColors();
   if (faces.length === 0) return null;
+  const tab = Math.round(size * 0.5);
+  const overhang = Math.round(tab * 0.45);
+  // Room for the tabs below, and as much above, so the faces stay on the row's centre line.
   return (
-    <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row" }}>
+    <View accessible={false} importantForAccessibility="no-hide-descendants" style={{ flexDirection: "row", paddingVertical: faces.some((f) => f.number) ? overhang : 0 }}>
       {faces.map((f, i) => (
         <View
           key={`${f.name}-${i}`}
           style={{ marginLeft: i === 0 ? 0 : -size * 0.3, borderRadius: size / 2 + 2, borderWidth: 2, borderColor: colors.background, zIndex: faces.length - i }}
         >
           <PlayFace name={f.name} photoUrl={f.photoUrl} size={size} />
+          {f.number ? (
+            <View
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                bottom: -overhang - 2,
+                alignItems: "center",
+              }}
+            >
+              <View
+                style={{
+                  minWidth: tab,
+                  height: tab,
+                  paddingHorizontal: 3,
+                  borderRadius: 4,
+                  backgroundColor: colors.foreground,
+                  borderWidth: 1.5,
+                  borderColor: colors.background,
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Text
+                  maxFontSizeMultiplier={1}
+                  nums
+                  numberOfLines={1}
+                  style={[displayStyle(800), { fontSize: tab - 3, lineHeight: tab - 1, color: colors.background, includeFontPadding: false }]}
+                >
+                  {f.number}
+                </Text>
+              </View>
+            </View>
+          ) : null}
         </View>
       ))}
     </View>

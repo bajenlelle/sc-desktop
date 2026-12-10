@@ -1,7 +1,7 @@
 /**
  * One section of a scouting report as the phone draws it, the web page's
  * report-document.tsx at phone width, in the house look: a player as a
- * portrait with the jersey number on an ink disc, then the name. Their
+ * portrait, the shirt number as a big condensed figure, then the name. Their
  * numbers are big condensed figures in a row with the label under each, no
  * boxes, and the line that says what they are under them. The coach's note
  * sits in a soft card with the coach's initials (it's the coach speaking).
@@ -288,49 +288,37 @@ function SectionHeading({ section }: { section: ReportSection }) {
     const photo = playerPhotoUrl(MEDIA_BASE, p.photoKey, "S1");
     return (
       <View
-        className="flex-row items-center gap-4"
+        className="flex-row items-center gap-3"
         accessible
         accessibilityRole="header"
         accessibilityLabel={[p.number ? t.numberA11y(p.number) : null, p.name, p.teamName].filter(Boolean).join(", ")}
       >
-        <View>
-          <View style={{ width: PHOTO, height: PHOTO, borderRadius: PHOTO / 2, overflow: "hidden", borderWidth: 1, borderColor: colors.separator, alignItems: "center", justifyContent: "center", backgroundColor: photo ? "#ffffff" : colors.fill2 }}>
-            {photo ? (
-              <Image
-                source={{ uri: photo }}
-                style={{ width: PHOTO, height: PHOTO }}
-                contentFit="cover"
-                contentPosition="top"
-                transition={150}
-                accessibilityIgnoresInvertColors
-              />
-            ) : (
-              <Avatar name={p.name} size={PHOTO} />
-            )}
-          </View>
-          {p.number ? (
-            <View
-              style={{
-                position: "absolute",
-                right: -6,
-                bottom: -4,
-                minWidth: 28,
-                height: 28,
-                paddingHorizontal: 5,
-                borderRadius: 14,
-                backgroundColor: colors.foreground,
-                borderWidth: 2.5,
-                borderColor: colors.background,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Text maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 16, lineHeight: 18, color: colors.background }]}>
-                {p.number}
-              </Text>
-            </View>
-          ) : null}
+        <View style={{ width: PHOTO, height: PHOTO, borderRadius: PHOTO / 2, overflow: "hidden", borderWidth: 1, borderColor: colors.separator, alignItems: "center", justifyContent: "center", backgroundColor: photo ? "#ffffff" : colors.fill2 }}>
+          {photo ? (
+            <Image
+              source={{ uri: photo }}
+              style={{ width: PHOTO, height: PHOTO }}
+              contentFit="cover"
+              contentPosition="top"
+              transition={150}
+              accessibilityIgnoresInvertColors
+            />
+          ) : (
+            <Avatar name={p.name} size={PHOTO} />
+          )}
         </View>
+        {/* The shirt number as players see it on court: a big condensed figure before the name. */}
+        {p.number ? (
+          <Text
+            importantForAccessibility="no"
+            maxFontSizeMultiplier={1.2}
+            nums
+            numberOfLines={1}
+            style={[displayStyle(800), { fontSize: 32, lineHeight: 36, paddingTop: 2, color: colors.mutedForeground }]}
+          >
+            {p.number}
+          </Text>
+        ) : null}
         <View className="min-w-0 flex-1">
           <Text style={titleStyle(22)}>{p.name}</Text>
           {p.teamName ? (
