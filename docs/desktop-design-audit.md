@@ -327,12 +327,20 @@ and the "Adding to" control with Open playlist (and New report on a team), and n
 window with the sidebar, the game's title kept 4 px and a team's name none, while every label stayed. Their bars
 step by the title itself (`compactBelow="auto"`, `packages/shared/lib/toolbar-fit.ts`), not by a width: what sits
 beside the title changes by 200 px and more once a playlist is chosen. When the title would be cut, the bar goes
-compact: the back button becomes its chevron (as iOS drops a back button's title first; "Back to …" in its
-tooltip), the Game | Stats | Details and Season | Plays switches their icons, Open playlist and New report their
-icons. If the title is still cut, the bar goes tight: the subtitle (a team's season) goes and "Adding to" drops its
-words, keeping the playlist's name and count. The sidebar toggle, the title, the playlist and the view on screen
-always stay. Each step is measured on the bar and drawn before the frame is painted (no label flickers out and
-back), and a step back needs the saving it took plus 32 px.
+compact: Open playlist and New report show their icons. If the title is still cut, the bar goes tight: the
+subtitle (a team's season) goes and "Adding to" drops its words, keeping the playlist's name and count. The
+sidebar toggle, the title, the playlist and the view on screen always stay. Each step is measured on the bar and
+drawn before the frame is painted (no label flickers out and back), and a step back needs the saving it took plus
+32 px.
+
+**The way around stays put (2026-12-10).** Back and the Game | Stats | Details and Season | Plays switches used to
+follow the same steps, so Game and Plays (with their collect control) showed icons where Stats and Season showed
+labels, and the switch shrank and slid when another view was picked. Now they go by the bar's width alone
+(`useToolbarNavCompact`, `NAV_COMPACT_BELOW` = 900 px of bar, 32 px of hysteresis; decided in the same pass, before
+the steps measure): the bar is as wide on every view of a page, so the switch keeps its labels and its place,
+and gives way only as the window narrows (icons from about a 1,100 px window with the sidebar). Back becomes its
+chevron at the same width, as iOS drops a back button's title first, with "Back to …" in its tooltip. Headless:
+`V-toolbar-fit` "picking another view never moves or collapses the view switch".
 
 ## Buttons and filters (2026-11-21)
 

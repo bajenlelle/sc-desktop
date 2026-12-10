@@ -12,6 +12,8 @@
 import type { PlayByPlayEvent } from "../types/match";
 import { CLOSING_SECONDS, gameLineups, lineupKey, type Lineup } from "./game-lineups";
 
+/** A five or a pair is listed from this many seconds together (Leonard, 2026-12-10: five minutes). */
+export const LIST_MIN_SECONDS = 300;
 /** A five is rated from this many possessions. */
 export const LINEUP_MIN_POSS = 50;
 /** A pair is rated from this many possessions. */

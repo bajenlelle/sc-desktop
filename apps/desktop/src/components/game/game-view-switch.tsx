@@ -1,5 +1,5 @@
 import { ChartColumn, Film, SlidersHorizontal } from "lucide-react";
-import { useToolbarCompact } from "@/components/shell/toolbar";
+import { useToolbarNavCompact } from "@/components/shell/toolbar";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 
 export type GameViewMode = "game" | "stats" | "details";
@@ -12,7 +12,7 @@ export type GameViewMode = "game" | "stats" | "details";
  * to" control and a long title, which leave no stable centre.
  */
 export function GameViewSwitch({ value, onChange }: { value: GameViewMode; onChange: (view: GameViewMode) => void }) {
-  const compact = useToolbarCompact();
+  const compact = useToolbarNavCompact();
   const name = (text: string) => (compact ? <span className="sr-only">{text}</span> : text);
   return (
     <SegmentedControl
