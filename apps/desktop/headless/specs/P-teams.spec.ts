@@ -208,6 +208,8 @@ test("a stable team id finds this season's page", async ({ page, browserName }) 
   const lineups = page.getByRole("region", { name: "Lineups" });
   await expect(lineups.getByRole("radiogroup", { name: "Lineups" }).or(lineups.getByText(/^(Couldn't read their games|No lineups yet)/))).toBeVisible({ timeout: 90_000 });
   await lineups.scrollIntoViewIfNeeded();
+  // A real team spreads its minutes over many fives: those under five minutes together are left out, said in one line.
+  await expect(lineups.getByText(/^\d+ fives under 5 minutes together aren't listed\.$/)).toBeVisible();
   await shot(page, `${browserName}-P-team-lineups-real`);
   await waitForQuiet(page);
   await page.goto("/teams/find/00000000-0000-0000-0000-000000000000");

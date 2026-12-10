@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { LINEUP_MIN_POSS, ONOFF_MIN_POSS, PAIR_MIN_POSS, ROTATION_MINUTES, type SeasonFive, type SeasonUnit } from "@scoutable/shared/lib/season-lineups";
+import { LIST_MIN_SECONDS, LINEUP_MIN_POSS, ONOFF_MIN_POSS, PAIR_MIN_POSS, ROTATION_MINUTES, type SeasonFive, type SeasonUnit } from "@scoutable/shared/lib/season-lineups";
 import { lineupLines, namesList, playersCell } from "@scoutable/shared/lib/team-copy";
 import { pickKeys, type GamePlays } from "@scoutable/shared/lib/team-video";
 import { familyNames, fullNames, LineupFaces, LineupNames, minutesClock, signed, type LineupPeople } from "@/components/game/stats/lineup-parts";
@@ -168,10 +168,13 @@ function UnitTable({
 }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "seconds", desc: true });
   const [all, setAll] = useState(false);
+  // Under five minutes together says nothing: those are left out, and a line says how many.
+  const listed = useMemo(() => units.filter((u) => u.seconds >= LIST_MIN_SECONDS), [units]);
+  const short = units.length - listed.length;
   const sorted = useMemo(() => {
     const value = (u: SeasonUnit) => u[sort.key] ?? -Infinity;
-    return [...units].sort((a, b) => (sort.desc ? value(b) - value(a) : value(a) - value(b)) || b.seconds - a.seconds);
-  }, [units, sort]);
+    return [...listed].sort((a, b) => (sort.desc ? value(b) - value(a) : value(a) - value(b)) || b.seconds - a.seconds);
+  }, [listed, sort]);
   const shown = all ? sorted : sorted.slice(0, FIRST);
   const hidden = sorted.length - shown.length;
 
@@ -260,6 +263,12 @@ function UnitTable({
         >
           {all ? "Show fewer" : `Show all ${sorted.length}`}
         </button>
+      )}
+      {short > 0 && (
+        <p className="border-t border-separator px-4 py-2 text-subheadline text-muted-foreground">
+          {sorted.length === 0 ? `No ${kind === "fives" ? "five" : "pair"} played ${LIST_MIN_SECONDS / 60} minutes together yet. ` : ""}
+          {short} {short === 1 ? (kind === "fives" ? "five" : "pair") : kind} under {LIST_MIN_SECONDS / 60} minutes together {short === 1 ? "isn't" : "aren't"} listed.
+        </p>
       )}
     </div>
   );
