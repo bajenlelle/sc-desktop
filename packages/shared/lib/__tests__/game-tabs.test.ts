@@ -4,6 +4,7 @@ import {
   closeGameTab,
   closeOtherGameTabs,
   GAME_TABS_MAX,
+  gameInOtherSpace,
   gameTabForKey,
   NO_GAME_TABS,
   orderGameTabs,
@@ -235,6 +236,16 @@ describe("stepGameTab", () => {
   it("has nowhere to go with one tab or an unknown game", () => {
     expect(stepGameTab(st(["a"]), "a", 1)).toBeNull();
     expect(stepGameTab(st(["a", "b"]), "z", 1)).toBeNull();
+  });
+});
+
+describe("gameInOtherSpace", () => {
+  it("is another space only when both spaces are known and differ", () => {
+    expect(gameInOtherSpace("club-b", "club-a")).toBe(true);
+    expect(gameInOtherSpace("club-a", "club-a")).toBe(false);
+    expect(gameInOtherSpace(undefined, "club-a"), "a game not read yet").toBe(false);
+    expect(gameInOtherSpace(null, "club-a"), "an old game without a space").toBe(false);
+    expect(gameInOtherSpace("club-b", null), "no space open").toBe(false);
   });
 });
 

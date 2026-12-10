@@ -174,9 +174,13 @@ export function TeamPage() {
   const teamKey = `${competitionId}:${teamId}`;
   const { user, activeOrgId, activeOrgIsPersonal } = useAuth();
   // An open team in the sidebar once its name is known, and how it was left, so its row opens it that way.
+  // Open in the space its page was opened in: a space switch while the page is on screen doesn't plant it
+  // among the new space's open teams (as pages/game.tsx keeps its game's tab).
   const tabScope = gameTabsScope(user?.id, activeOrgId);
+  const tabScopeAtMount = useRef(tabScope);
+  tabScopeAtMount.current ??= tabScope;
   useEffect(() => {
-    if (competitionId && name) rememberTeamTab(tabScope, teamTabId(competitionId, teamId), name);
+    if (competitionId && name) rememberTeamTab(tabScopeAtMount.current, teamTabId(competitionId, teamId), name);
   }, [tabScope, competitionId, teamId, name]);
   useEffect(() => {
     if (competitionId) rememberTeamLeft(teamTabId(competitionId, teamId), location.search, location.state);

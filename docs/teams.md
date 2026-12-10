@@ -259,7 +259,9 @@ sidebar, after Open games (`apps/desktop/src/components/shell/open-teams.tsx`).
   so a team the season doesn't list never does.
 - Kept per user and space across launches (localStorage
   `scoutable_team_tabs:<user>:<space>`, `apps/desktop/src/lib/team-tabs.ts`)
-  and forgotten on sign-out. Ids are `<competition>:<team>`
+  and forgotten on sign-out. A team is open in the space its page was opened
+  in: a space switch with its page on screen leaves it there, not among the
+  new space's. Ids are `<competition>:<team>`
   (`packages/shared/lib/team-tabs.ts`).
 - No + and no keys of their own: Teams is the row above, and ⌘T, ⌘W, ⌃Tab and
   Reopen Closed Tab stay the games'.
