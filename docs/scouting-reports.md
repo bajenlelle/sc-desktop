@@ -36,6 +36,24 @@ and tells the coach who read it ("On players' phones" below).
   a draft drops `order` and the left-out placements (it reads neither).
 - **The playlist's text and stats cards are video cards**, not part of the
   report. The report has its own intro and notes.
+- **Shirt numbers** (2026-12-10). A section's `number` is the coach's number
+  for the player in this report (null: no number; absent: the games' or the
+  roster's, `player.number`). It is kept apart from `player` because a stats
+  read replaces `player` with the box score's version (`setSectionPlayer`);
+  the report view also keeps the section's own `player.number` on a read, as
+  the stats may come from an older game. Everything reads the number through
+  `shirtNumber` / `sectionPlayer`: labels, the outline, the published
+  `ReportPlayer.number` (so a corrected number changes the content key and
+  reads "Changed since sharing"), the Reports list's faces (`draftFaces`). Set
+  with `setSectionNumber` (digits, at most three; "#" and spaces ignored).
+  Like a note it is words, not structure: the field's Esc puts it back and
+  the report's ⌘Z doesn't undo it. No migration; a desktop before it drops
+  the field when it saves. Defaults: a player's number comes from their newest
+  game in the playlist (`playerRoster`, players change numbers between games),
+  and a team's roster (`useTeamPlayers`, a team report's starting players)
+  takes numbers from the team's newest played game where the league's roster
+  has none (`latestGameNumbers`: one cached `match` read; SBF's rosters mostly
+  have no numbers). A change fires `scouting_report_number_changed` (`cleared`).
 - **Whose section**: anyone in the games the playlist's clips come from, not
   only players with clips (`playerRoster`, `lib/player-roster.ts`): the clipped
   players first, most clips first, then the rest of those games' players (both
@@ -462,32 +480,66 @@ A player's section shows their roster photo with the number as a badge on it; wi
 
 ## The Reports page (`apps/desktop/src/pages/reports.tsx`)
 
+Redesigned 2026-12-10 with the same eye as the Games library: the page is
+about the games the reports prepare for (FastScout and Hudl organise scouting
+by opponent and schedule; Loom and DocSend put who has seen it beside the
+document; Linear keeps one line per item in shared columns).
+
 - A sidebar item after Playlists: every report the coach has in the active
   space, one row per playlist (`lib/scouting-report-list.ts`,
   `mergeReportList`). A playlist shows its report that is not switched off,
   else its latest stopped one, else its draft. Rows come from three reads
   (`listPlaylistNames` for the space, `listMyScoutingReports`,
-  `listReportDrafts`, which reads only the draft's title and section count);
-  reports and drafts of playlists outside the space, or deleted, are left out.
-  Reports are owner-only, so a club space shows your own reports from the
-  club's playlists, never a colleague's.
-- Status: Shared (expires …, or never for a kept report), Expired, Stopped,
-  Draft. All / Shared / Drafts filter it (Shared includes ended ones), the
-  search matches title and playlist name, and the newest change (report or
-  draft) comes first. Shared rows show `openedLabel`, drafts their players.
-- A row opens the report page (`/reports/:playlistId`, Back to Reports). Its menu (⋯ and
-  right-click) copies the link, opens it in the browser (`#app`, not
+  `listReportDrafts`, which reads the draft's title, team, game and sections:
+  the players become `faces` with their numbers, `draftFaces`); reports and
+  drafts of playlists outside the space, or deleted, are left out. Reports are
+  owner-only, so a club space shows your own reports from the club's
+  playlists, never a colleague's.
+- **The next game** is the page's one card (`components/report/next-game-card.tsx`):
+  the space's next opponent and game (`useNextOpponent`, the same read as New
+  report's "Your next game"), both crests on a quiet tile, the day, how far off
+  (`gameCountdown`), home or away, the opponent's name, the report's players
+  by face and number, where it stands and one action. No report for that game
+  yet: Start report (`useReportStarter.forTeam` with the game). A draft:
+  Continue. Sent to phones: Seen by N of M with a bar and "Not yet: Erik,
+  Sami and 2 more" (`getReportDelivery`, one read for the card). A link only:
+  its opens. Ended: Share again. Without a space team or a next game, the
+  soonest report with its game ahead takes the card. Only on All with no
+  search. With no reports at all the page waits for the next game before
+  drawing, so the empty state never swaps for the card under the pointer.
+- **Groups by game** (`groupReportList`): Coming up (soonest first; a game
+  stays coming up until three hours after its start), Played (latest first),
+  No game (latest change first). Each heading folds like the Games page's
+  months (`DisclosureHeading`; Option-click folds every group; kept per person
+  and space, `scoutable_reports_folded:<user>:<org>`); a search opens them.
+- **A row** is a fixture-list line in shared columns (container queries on
+  `@container/reports`): the opponent's crest (from the fixture, else the
+  catalogue by name; a report on no team gets a document glyph), its name
+  (the team for a report named after it, as the day has its column), the day,
+  the players by face with their number on an ink tab (`ReportFaces`; hover
+  names them), the result from the space's side once Played (`reportGameFacts`
+  over the cached fixtures, `useReportGames`), and how it was read: Draft,
+  Seen by N of M with a bar, opens of the link, Link expired or Sharing
+  stopped. Faces fold away below 50rem, the result below 40rem.
+- All / Shared / Drafts sit on the page above the card (Shared includes ended
+  ones), the search in the toolbar matches title and playlist name.
+- A row opens the report page (`/reports/:playlistId`, Back to Reports). Its menu (⋯ on hover and
+  right-click) renames it, copies the link, opens it in the browser (`#app`, not
   counted), shows the clips, or stops sharing (confirmed). An expired or
   stopped report offers Share again, which opens the report page with `share: true`, so the
   share sheet opens once the report is read (`autoOpenShare`): an expired one keeps its
   link (the publish updates its row), a stopped one gets a new one.
-- **New report** in the toolbar (once there is a report) and as the empty
+- **New report** in the toolbar (once there is a report or a next game) and as the empty
   state's action: see "Starting from a team".
 - Live reports are listed on the Reports page, and the share sheet's done step
   links to it ("See all reports").
 - Analytics: `scouting_report_list_action` (action, status) for each row
-  action, `scouting_report_revoked` with `via: "list"`; the page view is
+  action, `scouting_report_revoked` with `via: "list"`,
+  `scouting_report_started` with `from: "reports"` from the card; the page view is
   `page_viewed`.
+- Headless: `R-reports-page.spec.ts` (the card, Start report, a number set in
+  the report and shown in the list, groups folding), against the staging
+  account's real next game.
 
 ## Publishing (`supabase/migrations/20261029100000_scouting_reports.sql`, `20261102100000_scouting_report_launch.sql`)
 
