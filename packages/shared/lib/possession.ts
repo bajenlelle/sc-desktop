@@ -129,6 +129,20 @@ function fixed(at: PossessionAt, period: number | null): PossessionWindow {
 }
 
 /**
+ * What a press of Clip means where the coach is: the play on screen while the
+ * playhead hasn't passed it by more than the tail (a row just clicked starts
+ * its pre-roll before it; a basket just scored), else the playhead itself. A
+ * playhead well past the last play is in the possession after it: past a
+ * basket, the inbound that follows, not the possession the basket ended.
+ * Without footage, the play on screen.
+ */
+export function clipAnchor(play: PossessionPlay | null, playhead: number | null): PossessionAt | null {
+  if (playhead === null) return play ? { play } : null;
+  if (play && play.time + POSSESSION_TAIL_SECONDS >= playhead) return { play };
+  return { time: playhead };
+}
+
+/**
  * The possession around a play or a second: from the change of possession
  * before it (POSSESSION_LEAD_SECONDS earlier) to the play that ends it
  * (POSSESSION_TAIL_SECONDS later), inside its period. Around a second, a
