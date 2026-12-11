@@ -1,10 +1,10 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { motion } from "framer-motion";
 import { Check, MessageSquare, PenLine, Play, Quote } from "lucide-react";
 import { formatGameClock, playerName } from "@scoutable/shared/lib/events";
-import { scoreAfter } from "@scoutable/shared/lib/watch-story";
+import { scoreAfter, type ScoreAfter } from "@scoutable/shared/lib/watch-story";
 import { cn } from "@/lib/utils";
 import { ClipFrame } from "./clip-frame";
 import { PlayFace } from "./play-card";
@@ -145,6 +145,7 @@ export function WatchCustomRow({
   title,
   people,
   when,
+  score = null,
   face,
   frameUrl,
   matchTitle,
@@ -161,6 +162,8 @@ export function WatchCustomRow({
   people: string;
   /** Where it starts: "P2" and "01:55"; null when the game can't tell. */
   when: { period: string; clock: string | null } | null;
+  /** The score its key play left, as that play's row shows it; null without a key play. */
+  score?: ScoreAfter | null;
   /** The first person in it; null when it names nobody. */
   face: { name: string; photoUrl: string | null } | null;
   /** The clip's file, for a frame when there is no face. */
@@ -176,7 +179,15 @@ export function WatchCustomRow({
   onPlay: () => void;
 }) {
   const t = useCopy(PLAYLISTS_COPY);
-  const meta = [when?.period, when?.clock, matchTitle].filter((m): m is string => !!m);
+  const meta: ReactNode[] = [when?.period, when?.clock].filter((m): m is string => !!m);
+  if (score)
+    meta.push(
+      <>
+        <span className={score.scored === 1 ? "font-semibold text-foreground" : undefined}>{score.home}</span>–
+        <span className={score.scored === 2 ? "font-semibold text-foreground" : undefined}>{score.away}</span>
+      </>,
+    );
+  if (matchTitle) meta.push(matchTitle);
   return (
     <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={cn(rowClass, "gap-3 pl-4")}>
       {active && <ActiveRowPill />}

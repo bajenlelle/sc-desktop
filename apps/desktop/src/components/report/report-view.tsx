@@ -476,7 +476,9 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
         const first = clip.players[0];
         // As a play: the first person in its Who, where the section isn't theirs.
         const actor = first && personKeyOf(first) !== playerId ? first.name.split(/\s+/).at(-1) || null : null;
-        m.set(key, { item, title: words.title, clock: words.clock, strip: "bg-fill-3", who: clip.players.map((p) => p.name).join(", ") || null, actor, game, labels });
+        // Coloured as its key play, as that play's row is; neutral without one.
+        const kp = keyPlayOf(clip, matchLookup.get(item.matchId)?.events);
+        m.set(key, { item, title: words.title, clock: words.clock, strip: kp ? eventColors(kp).strip : "bg-fill-3", who: clip.players.map((p) => p.name).join(", ") || null, actor, game, labels });
         return;
       }
       const event = eventByKey.get(key);

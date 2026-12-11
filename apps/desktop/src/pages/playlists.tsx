@@ -73,7 +73,7 @@ import { customClipKey, parseClipKey } from "@scoutable/shared/lib/clip-key";
 import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
 import { placeTimeouts, placeWhistles, possessionAround } from "@scoutable/shared/lib/possession";
 import { findItem, isItemOf, refKey, type ClipRef } from "@scoutable/shared/lib/clip-ref";
-import { customItemOffsets, customItemWindow, keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { customClipPeopleWords, customItemOffsets, customItemWindow, keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { clockWords, customClipTitle, gameClockAt, lengthWords, type ClockPlay, type ClockWhistle } from "@scoutable/shared/lib/clip-composer";
 import { customClipMatches } from "@scoutable/shared/lib/game-list";
 import { listCustomClipsByIds } from "@/lib/custom-clips-db";
@@ -5521,7 +5521,7 @@ export function PlaylistsPage() {
       title: customClipTitle(qi.clip, key ? eventLabel(key) : null, names),
       titleIsLabels: !qi.clip.name?.trim() && !key && names.length > 0,
       length: lengthWords(w.end - w.start),
-      people: qi.clip.players.map((p) => p.name).join(", "),
+      people: customClipPeopleWords(qi.clip.players),
     };
   };
 
