@@ -12,6 +12,7 @@ import {
   watchProgress,
   customWatchPeople,
   customWatchTitle,
+  customWatchWhen,
   gameMomentAt,
   isMyWatchItem,
   watchFace,
@@ -448,13 +449,19 @@ describe("customWatchTitle", () => {
   const words = { clip: "Clip", period: (n: number) => `Q${n}` };
 
   it("is the clip's name when it has one", () => {
-    expect(customWatchTitle({ clip: { name: "  Box out " }, at: { period: 2, clock: 271 } }, words)).toBe("Box out");
+    expect(customWatchTitle({ clip: { name: "  Box out " } }, words)).toBe("Box out");
   });
 
-  it("is the word and where it starts in the game, as far as known", () => {
-    expect(customWatchTitle({ clip: { name: null }, at: { period: 2, clock: 271 } }, words)).toBe("Clip · Q2 4:31");
-    expect(customWatchTitle({ clip: { name: "" }, at: { period: 5, clock: null } }, { clip: "Klipp", period: (n) => `P${n}` })).toBe("Klipp · P5");
-    expect(customWatchTitle({ clip: { name: null }, at: null }, words)).toBe("Clip");
+  it("is just the word without one: where it is goes under it, as a play's does", () => {
+    expect(customWatchTitle({ clip: { name: null } }, words)).toBe("Clip");
+    expect(customWatchTitle({ clip: { name: "  " } }, { clip: "Klipp" })).toBe("Klipp");
+  });
+
+  it("says where it starts as a play's row does: the period, and the clock as MM:SS", () => {
+    expect(customWatchWhen({ period: 2, clock: 115 }, words.period)).toEqual({ period: "Q2", clock: "01:55" });
+    expect(customWatchWhen({ period: 1, clock: 600 }, words.period)).toEqual({ period: "Q1", clock: "10:00" });
+    expect(customWatchWhen({ period: 5, clock: null }, (n) => `P${n}`)).toEqual({ period: "P5", clock: null });
+    expect(customWatchWhen(null, words.period)).toBeNull();
   });
 
   it("names the people in order", () => {

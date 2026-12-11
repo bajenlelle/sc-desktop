@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import { motion } from "framer-motion";
 import { Check, MessageSquare, PenLine, Play, Quote } from "lucide-react";
 import { formatGameClock, playerName } from "@scoutable/shared/lib/events";
@@ -131,19 +132,19 @@ export function WatchClipRow({
 }
 
 /**
- * A coach's own clip of a stretch of the game, as a clip's row: the first
- * person in it as the face (a real frame of the clip when it names nobody),
- * its name in bold (or "Klipp · P2 4:31"), and one quiet line with who is in
- * it, where it starts when the name doesn't say, and how long it runs. Its
- * labels are the coach's and never shown. Watched, playing and the
- * signed-in player's ring as a play's row.
+ * A coach's own clip of a stretch of the game, read as any clip (a player
+ * needn't know it isn't a play): the first person in it as the face (a real
+ * frame of the clip when it names nobody), its name in bold where a play's
+ * kind goes ("Klipp" without one), who is in it where a play's player goes,
+ * and the period and clock on the line under it, as a play's. Its labels are
+ * the coach's and never shown. Watched, playing and the signed-in player's
+ * ring as a play's row.
  */
 export function WatchCustomRow({
   rowKey,
   title,
   people,
-  where,
-  length,
+  when,
   face,
   frameUrl,
   matchTitle,
@@ -158,14 +159,13 @@ export function WatchCustomRow({
   title: string;
   /** "Ali Kılıç, Sam Berg"; empty when it names nobody. */
   people: string;
-  /** "P2 4:31", when the title doesn't already say it. */
-  where?: string | null;
-  /** "18 s" */
-  length?: string | null;
+  /** Where it starts: "P2" and "01:55"; null when the game can't tell. */
+  when: { period: string; clock: string | null } | null;
   /** The first person in it; null when it names nobody. */
   face: { name: string; photoUrl: string | null } | null;
   /** The clip's file, for a frame when there is no face. */
   frameUrl: string;
+  /** Shown in multi-game playlists only. */
   matchTitle?: string;
   note?: string;
   drawings?: number;
@@ -176,7 +176,7 @@ export function WatchCustomRow({
   onPlay: () => void;
 }) {
   const t = useCopy(PLAYLISTS_COPY);
-  const meta = [people || null, where, length, matchTitle].filter((m): m is string => !!m);
+  const meta = [when?.period, when?.clock, matchTitle].filter((m): m is string => !!m);
   return (
     <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={cn(rowClass, "gap-3 pl-4")}>
       {active && <ActiveRowPill />}
@@ -188,11 +188,21 @@ export function WatchCustomRow({
         )}
       </span>
       <span className={cn("relative z-10 flex min-w-0 flex-1 flex-col justify-center py-2 transition-opacity duration-200", watched && !active && "opacity-55")}>
-        <span className="truncate text-[15px] font-bold text-foreground">
-          {title}
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className={cn("text-[15px] font-bold text-foreground", people ? "max-w-[60%] shrink-0 truncate" : "truncate")}>{title}</span>
+          {people && <span className="truncate text-[15px] text-foreground">{people}</span>}
           {mine && <span className="sr-only"> ({t.yourPlay})</span>}
         </span>
-        {meta.length > 0 && <span className="truncate text-subheadline text-muted-foreground nums">{meta.join(" · ")}</span>}
+        {meta.length > 0 && (
+          <span className="flex min-w-0 items-center gap-1 text-subheadline text-muted-foreground nums">
+            {meta.map((m, i) => (
+              <Fragment key={i}>
+                {i > 0 && <span aria-hidden>·</span>}
+                <span className={i === meta.length - 1 && matchTitle ? "truncate" : "shrink-0"}>{m}</span>
+              </Fragment>
+            ))}
+          </span>
+        )}
       </span>
       <span className="relative z-10 flex shrink-0 items-center gap-1.5">
         {note && (

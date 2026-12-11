@@ -296,19 +296,27 @@ export function watchFace(item: WatchItem): { key: string; name: string } | null
 }
 
 /**
- * A custom clip's title in the players' list: its name, else "Clip · Q2 4:31"
- * (where the file starts in the game), "Clip · Q2" without a clock, "Clip"
- * without either. Never its labels: they are the coach's own words. `words`
- * carries the reader's language ("Klipp", "P2").
+ * A custom clip's title for players: its name, else just the word ("Klipp"), as a play's title is its kind
+ * ("Trea i"). Where it is in the game goes on the line under it, as a play's does (customWatchWhen): a player
+ * reads a coach's own clip as any other clip. Never its labels: they are the coach's own words.
  */
-export function customWatchTitle(
-  item: { clip: Pick<CustomClip, "name">; at: GameMoment | null },
-  words: { clip: string; period: (n: number) => string },
-): string {
-  const name = item.clip.name?.trim();
-  if (name) return name;
-  const where = momentWords(item.at, words.period);
-  return where ? `${words.clip} · ${where}` : words.clip;
+export function customWatchTitle(item: { clip: Pick<CustomClip, "name"> }, words: { clip: string }): string {
+  return item.clip.name?.trim() || words.clip;
+}
+
+/**
+ * Where a custom clip starts in its game, in a play's words: the period ("P2") and the clock as a play's reads
+ * ("01:55", formatGameClock), the clock null where the game can't tell it; null when the period isn't known either.
+ */
+export function customWatchWhen(at: GameMoment | null, period: (n: number) => string): { period: string; clock: string | null } | null {
+  if (!at) return null;
+  return { period: period(at.period), clock: at.clock !== null ? paddedClock(at.clock) : null };
+}
+
+/** "01:55", as a play's clock reads (Genius's "MM:SS"). */
+function paddedClock(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
 /** A moment in the game as a row says it: "Q2 4:31", "Q2" without a clock; null when unknown. */

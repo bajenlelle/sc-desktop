@@ -197,16 +197,16 @@ export function PlayCard({
 /**
  * A coach's own clip as the card under the footage, built like the play's:
  * the first person in it (a frame of the clip when it names nobody), its
- * title large, who is in it with "You" when the signed-in player is, and
- * where it starts, how long it runs and its place in the playlist. Its
- * labels are the coach's and never shown.
+ * title large where a play's kind goes (its name, else "Klipp"), who is in it
+ * with "You" when the signed-in player is, and the period, clock and its place
+ * in the playlist as a play's card says them. Its labels are the coach's and
+ * never shown.
  */
 export function CustomClipCard({
   clipKey,
   title,
   people,
-  where,
-  length,
+  when,
   face,
   frameUrl,
   mine,
@@ -221,8 +221,8 @@ export function CustomClipCard({
   clipKey: string;
   title: string;
   people: string;
-  where?: string | null;
-  length?: string | null;
+  /** Where it starts: "P2" and "05:12"; null when the game can't tell. */
+  when: { period: string; clock: string | null } | null;
   face: { name: string; photoUrl: string | null } | null;
   frameUrl: string;
   mine: boolean;
@@ -239,7 +239,8 @@ export function CustomClipCard({
   const w = useCopy(WATCH_COPY);
   const reduced = useReducedMotion();
   const accent = colour ?? colors.foreground;
-  const meta = [where, length, w.position(position, total)].filter(Boolean).join("  ·  ");
+  const at = when ? [when.period, when.clock].filter(Boolean).join(" · ") : null;
+  const meta = [at, w.position(position, total)].filter(Boolean).join("  ·  ");
 
   const x = useSharedValue(0);
   const swipe = Gesture.Pan()
@@ -268,7 +269,7 @@ export function CustomClipCard({
         key={clipKey}
         entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
         accessible
-        accessibilityLabel={[title, people || null, mine ? w.you : null, where, length, w.position(position, total)].filter(Boolean).join(", ")}
+        accessibilityLabel={[title, people || null, mine ? w.you : null, at, w.position(position, total)].filter(Boolean).join(", ")}
         accessibilityHint={canPrev || canNext ? w.swipeHint : undefined}
         style={[{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 12 }, style]}
       >

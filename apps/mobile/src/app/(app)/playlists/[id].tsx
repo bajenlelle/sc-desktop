@@ -11,12 +11,11 @@ import {
   buildWatchItems,
   canScrubPlaylist,
   clipKey,
-  customFileLength,
   customWatchPeople,
   customWatchTitle,
+  customWatchWhen,
   firstUnwatchedKey,
   isMyWatchItem,
-  momentWords,
   playlistTint,
   watchFace,
   watchProgress,
@@ -24,7 +23,6 @@ import {
   type VideoWatchItem,
   type WatchItem,
 } from "@scoutable/shared/lib/watch-queue";
-import { lengthWords } from "@scoutable/shared/lib/clip-composer";
 import { watchGameGroups } from "@scoutable/shared/lib/watch-groups";
 import { spaceForPlaylist } from "@scoutable/shared/lib/orgs";
 import { getPlaylistOrgId } from "@scoutable/shared/lib/playlists-db";
@@ -207,17 +205,15 @@ export default function WatchScreen() {
     },
     [photoKeys],
   );
-  /** How a custom clip reads: its title (never its labels), who is in it, where it starts when the title doesn't say, its length. */
-  const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => {
-    const named = !!item.clip.name?.trim();
-    const length = customFileLength(item);
-    return {
-      title: customWatchTitle(item, { clip: w.customClip, period: w.period }),
-      people: customWatchPeople(item.clip),
-      where: named ? momentWords(item.at, w.period) : null,
-      length: length !== null ? lengthWords(length) : null,
-    };
-  };
+  /**
+   * How a custom clip reads, in a play's places: its title where a play's kind goes (its name, else "Klipp"; never
+   * its labels), who is in it where a play's player goes, and the period and clock as a play's.
+   */
+  const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => ({
+    title: customWatchTitle(item, { clip: w.customClip }),
+    people: customWatchPeople(item.clip),
+    when: customWatchWhen(item.at, w.period),
+  });
   // The text colour marks your own plays (rings, story bar), as the Me tab does: never a colour guessed from the team name.
   const mineColour = myId ? colors.foreground : null;
   const [nudge, setNudge] = useState<"hidden" | "shown" | "gone">("hidden");

@@ -165,7 +165,7 @@ export type AnalyticsEvent =
   | "label_key_set" // slot (1–9, 0 when taken away), replaced (the key was another label's): a label given its key
   // Game view (desktop /matches/:id: the whole game, its plays and its timeline; docs/game-view.md)
   | "game_view_opened" // plays, synced, video (ok | missing | unreadable | none | remote), score (plays | feed | none), timeouts, entry (library | details | link | tab | library_tab: a game marked Open in the Library | picker: the tab bar's + | search: the search over the space), restored (came back with filters or a quarter zoom), is_demo
-  // A coach's own clips (docs/custom-clips.md). created: via (button | key | row | io | play | highlight_cut: Cut from the game in the highlight editor, sent with length_s only), prefill (possession | fixed | io | play),
+  // A coach's own clips (docs/custom-clips.md). created: via (button | key | row | io | play | editor: the editor's New clip from game… | highlight_cut: Cut from the game in the highlight editor, sent with length_s only), prefill (possession | fixed | io | play),
   // length_s, in_moved, out_moved (whether the coach moved the edge the composer proposed), labels, players, named, and_add.
   | "custom_clip_created"
   // edited: length_s, range_changed, labels, players, named. deleted: via (row | key | menu | now_bar), in_playlists.

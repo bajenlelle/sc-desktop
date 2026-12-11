@@ -387,6 +387,8 @@ export function GamePlayList({
                     title={words.title}
                     titleIsLabels={words.titleIsLabels}
                     length={words.length}
+                    people={row.clip.clip.players.map((p) => p.name).join(", ")}
+                    teamCodes={teamCodes}
                     active={active}
                     selected={selected.has(row.key)}
                     playing={active && playing}

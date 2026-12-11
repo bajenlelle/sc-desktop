@@ -24,6 +24,7 @@ import { GlassBackButton } from "@/components/shell/GlassButton";
 import { Button } from "@/components/ui/Button";
 import { StatusScreen } from "@/components/ui/EmptyState";
 import { Icon } from "@/components/ui/Icon";
+import { ClipFrame } from "@/components/media/ClipFrame";
 import { Tappable } from "@/components/ui/Tappable";
 import { Text } from "@/components/ui/Text";
 import { sectionLabel } from "@/components/report/report-parts";
@@ -50,7 +51,7 @@ function ReportClipRow({
   const t = useCopy(REPORTS_COPY);
   const c = item.clip;
   const meta = [[c.period, c.clock].filter(Boolean).join(" "), c.game, ...c.labels].filter(Boolean).join(" · ");
-  // A coach's own clip is no kind of play: a neutral tile with a film, not a play's code and colour.
+  // A coach's own clip is no kind of play: a frame of the clip in the tile (a picture on every row), not a play's code and colour.
   const own = isCustomReportClip(c);
   const code = own ? undefined : eventShortLabel({ type: c.type, subType: c.subType, isSuccessful: c.made ? 1 : 0 } as Parameters<typeof eventShortLabel>[0]);
   return (
@@ -65,7 +66,7 @@ function ReportClipRow({
     >
       <PlayTile
         code={code}
-        glyph={own ? <Icon name="film" size={19} strokeWidth={2.25} color={colors.foreground} /> : undefined}
+        glyph={own ? <ClipFrame url={item.r2Url} radius={11} style={{ width: 44, height: 44 }} /> : undefined}
         color={own ? null : colors.eventDot[eventHue({ type: c.type, isSuccessful: c.made })]}
         watched={watched}
         playing={active}

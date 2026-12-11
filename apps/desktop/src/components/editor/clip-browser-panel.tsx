@@ -1697,7 +1697,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       {activeEntry && isClipEntry(activeEntry) ? (
         <CustomClipNowBar
           title={activeEntry.words.title}
-          range={[isMultiMatch ? activeEntry.matchTitle : null, activeEntry.words.clock, activeEntry.words.length].filter(Boolean).join(" · ")}
+          range={[activeEntry.words.clock, activeEntry.words.length, isMultiMatch ? activeEntry.matchTitle : null].filter(Boolean).join(" · ")}
           labels={labelsByKey.get(activeKeyOf(activeEntry)) ?? NO_LABELS}
           collect={blockedSet.has(activeKeyOf(activeEntry)) ? "in" : "none"}
           targetName={targetLabel}
