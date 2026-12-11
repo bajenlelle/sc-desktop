@@ -9,18 +9,29 @@
  *
  * A feed that records no rebounds and no turnovers (Profixio's district
  * protocol) can't say where a possession changes hands, and neither can a
- * stretch the feed missed plays in (a possession over MAX_SECONDS): both get
- * a fixed length instead (`kind: "fixed"`). Pure; times are on the game
+ * stretch the feed missed plays in: both get a fixed length instead
+ * (`kind: "fixed"`). A possession is measured on the game clock: free throws,
+ * a foul's stoppage and a timeout make it long in the video, not on the clock. Pure; times are on the game
  * timeline's axis (lib/game-timeline.ts).
  */
 import type { PlayByPlayEvent } from "../types/match";
+import { clockSeconds } from "./game-flow";
 
 /** Before the change of possession that starts it: the made basket or the rebound, in the picture. */
 export const POSSESSION_LEAD_SECONDS = 1;
 /** After the play that ends it: the ball through the net, the rebound secured. */
 export const POSSESSION_TAIL_SECONDS = 2;
-/** Longer than this, the feed missed something: no possession runs a minute. */
-export const POSSESSION_MAX_SECONDS = 60;
+/**
+ * Longer than this on the game clock, the feed missed something: two shot
+ * clocks, room for an offensive rebound or a kicked ball. (Alvik–Fryshuset,
+ * Q1 0:54 → 0:40: a foul, two missed free throws, an offensive rebound and a
+ * basket are 14 s on the clock and 86 s in the video.)
+ */
+export const POSSESSION_MAX_CLOCK_SECONDS = 48;
+/** Longer than this in the video, whatever the clock says: free throws and a timeout fit, a quarter break doesn't. */
+export const POSSESSION_MAX_VIDEO_SECONDS = 240;
+/** For a feed with no game clock: the video's length is all there is to go by. */
+export const POSSESSION_MAX_UNCLOCKED_SECONDS = 60;
 /** Shorter than this is no possession to watch (two plays stamped together). */
 export const POSSESSION_MIN_SECONDS = 3;
 /** A fixed clip: this long, ending at the playhead, or around a play as its clip is (its play 3 s from the end). */
@@ -193,6 +204,22 @@ function windowOf(
   const end = to ? to.time + POSSESSION_TAIL_SECONDS : band?.end;
   if (start === undefined || end === undefined) return fixed(at, period);
   const length = end - start;
-  if (length > POSSESSION_MAX_SECONDS || length < POSSESSION_MIN_SECONDS) return fixed(at, period);
+  if (length < POSSESSION_MIN_SECONDS || length > POSSESSION_MAX_VIDEO_SECONDS) return fixed(at, period);
+  if (tooLongOnTheClock(from, to, length)) return fixed(at, period);
   return { start: Math.max(0, start), end, kind: "possession", from, to, period };
+}
+
+/**
+ * Whether the possession ran longer than one does: on the game clock between
+ * its two plays when both have one (a period's start or end counts as the
+ * play's own clock: the clock starts at the period's length, which isn't
+ * known here, so only the far end is measured), else in the video.
+ */
+function tooLongOnTheClock(from: PossessionPlay | null, to: PossessionPlay | null, videoLength: number): boolean {
+  const a = from ? clockSeconds(from.event) : -1;
+  const b = to ? clockSeconds(to.event) : -1;
+  if (from && to && a >= 0 && b >= 0) return a - b > POSSESSION_MAX_CLOCK_SECONDS;
+  if ((from && a < 0) || (to && b < 0) || (!from && !to)) return videoLength > POSSESSION_MAX_UNCLOCKED_SECONDS;
+  // One end is the period's edge: its clock isn't on a play. The video's length, with room for stoppages.
+  return videoLength > POSSESSION_MAX_VIDEO_SECONDS / 2;
 }
