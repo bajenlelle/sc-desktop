@@ -74,7 +74,7 @@ import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
 import { placeTimeouts, placeWhistles, possessionAround } from "@scoutable/shared/lib/possession";
 import { findItem, isItemOf, refKey, type ClipRef } from "@scoutable/shared/lib/clip-ref";
 import { customItemOffsets, customItemWindow, type CustomClip } from "@scoutable/shared/lib/custom-clip";
-import { clockWords, customClipTitle, gameClockAt, lengthWords, type ClockPlay } from "@scoutable/shared/lib/clip-composer";
+import { clockWords, customClipTitle, gameClockAt, lengthWords, type ClockPlay, type ClockWhistle } from "@scoutable/shared/lib/clip-composer";
 import { customClipMatches } from "@scoutable/shared/lib/game-list";
 import { listCustomClipsByIds } from "@/lib/custom-clips-db";
 import { customClipsEnabled } from "@/lib/release-flags";
@@ -5480,28 +5480,29 @@ export function PlaylistsPage() {
   // ---------------------------------------------------------------------------
 
   /** Clips whose game has stats, in playlist order. */
-  // A coach's own clip in its row: the game clock it starts at (read off its game's plays), what it is called, its length.
+  // A coach's own clip in its row: the game clock it starts at (read off its game's plays and the clock's whistles, as
+  // the game view reads it), what it is called, its length.
   const clockPlaysByGame = useMemo(() => {
-    const cache = new Map<string, ClockPlay[]>();
-    return (matchId: string): ClockPlay[] => {
+    const cache = new Map<string, { plays: ClockPlay[]; whistles: ClockWhistle[] }>();
+    return (matchId: string): { plays: ClockPlay[]; whistles: ClockWhistle[] } => {
       const hit = cache.get(matchId);
       if (hit) return hit;
       const m = matchLookup.get(matchId);
-      const plays = m?.syncPoint
-        ? (m.events ?? []).flatMap((e) => {
-            const time = computeVideoTime(e, m.syncPoint!);
-            return time === null ? [] : [{ event: e, time }];
-          })
-        : [];
-      cache.set(matchId, plays);
-      return plays;
+      let out: { plays: ClockPlay[]; whistles: ClockWhistle[] } = { plays: [], whistles: [] };
+      if (m?.syncPoint) {
+        const timeline = buildGameTimeline({ matchId, events: m.events ?? [], sync: m.syncPoint, marks: m.gameMarks ?? null, durationSeconds: null, preRoll: 0 });
+        out = { plays: timeline.plays, whistles: placeWhistles(m.gameMarks?.whistles, timeline.timeOf) };
+      }
+      cache.set(matchId, out);
+      return out;
     };
   }, [matchLookup]);
   const ownClipWords = (qi: CustomQueueItem) => {
     const m = matchLookup.get(qi.matchId);
     const row = selected ? findItem(selected.items, refOfQueue(qi)) : undefined;
     const w = customItemWindow(row?.type === "custom" ? row : qi.custom, qi.clip, m?.events ?? [], m?.syncPoint);
-    const at = gameClockAt(w.start, clockPlaysByGame(qi.matchId));
+    const game = clockPlaysByGame(qi.matchId);
+    const at = gameClockAt(w.start, game.plays, game.whistles);
     const names = [...(clipAssignments.get(itemKey(qi)) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []).sort();
     return {
       clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : "",

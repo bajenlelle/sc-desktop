@@ -567,7 +567,7 @@ export function CustomClipNowBar({
   return (
     <div data-now="custom" className="@container/now flex h-11 shrink-0 items-center gap-2 px-1">
       <Scissors className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <span data-now="name" className="min-w-16 shrink truncate text-callout font-medium">
+      <span data-now="name" className="min-w-0 shrink truncate text-callout font-medium">
         {title}
       </span>
       <span className="min-w-0 truncate text-callout text-muted-foreground nums" title={range}>
