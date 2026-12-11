@@ -80,7 +80,9 @@ export function useReportWorkspace(playlistId: string) {
       if (plays.failed.length > 0) throw new Error(`plays not read for ${plays.failed.length} games`);
       const events = new Map<string, PlayByPlayEvent>();
       for (const [matchId, list] of Object.entries(plays.byMatch)) for (const e of list) events.set(`${matchId}:${e.eventId}`, e);
-      return { status: "ready" as const, playlist, matches: new Map(games.map((m) => [m.id, m])), events, customClips };
+      // Each game with its plays: a coach's own clip reads where it is in the game (its clock) off them, here and in
+      // what is published.
+      return { status: "ready" as const, playlist, matches: new Map(games.map((m) => [m.id, { ...m, events: plays.byMatch[m.id] ?? m.events ?? [] }])), events, customClips };
     })()
       .then((r) => !cancelled && setState({ for: playlistId, ...r }))
       .catch((e) => {
@@ -138,7 +140,7 @@ export function useReportWorkspace(playlistId: string) {
     setState((s) => {
       if (s.playlist?.id !== pl.id) return s;
       const matches = new Map(s.matches);
-      for (const m of games) matches.set(m.id, m);
+      for (const m of games) matches.set(m.id, { ...m, events: plays[m.id] ?? m.events ?? [] });
       const events = new Map(s.events);
       for (const [matchId, list] of Object.entries(plays)) for (const e of list) events.set(`${matchId}:${e.eventId}`, e);
       const customClips = own.size > 0 ? new Map([...s.customClips, ...own]) : s.customClips;

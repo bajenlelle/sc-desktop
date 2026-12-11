@@ -527,7 +527,8 @@ const ClipTileCard = memo(function ClipTileCard({
           {when && <span className="text-callout text-muted-foreground nums">{when}</span>}
           {gameTitle && (
             <span className="truncate text-callout text-muted-foreground">
-              ·{" "}
+              {/* After the clock, a dot; with no clock the game's name stands on its own (a wrap never starts with one). */}
+              {when ? "· " : ""}
               {/* The clip's game, at this play (docs/navigation.md). */}
               <GameLink gameId={clip.item.matchId} title={gameTitle} play={play}>
                 {gameTitle}
