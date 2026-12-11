@@ -6,6 +6,7 @@ import {
   POSSESSION_TAIL_SECONDS,
   clipAnchor,
   feedSplitsPossessions,
+  placeTimeouts,
   possessionAround,
   type PossessionPlay,
   type PossessionTimeline,
@@ -168,6 +169,34 @@ describe("possessionAround", () => {
     // What Alvik did between 0:54 and 0:44, up to the foul; then from the missed last free throw to Lindahl's basket.
     expect(possessionAround(tl, { time: 1547 })).toMatchObject({ kind: "possession", from: theirs, to: foul, start: 1539, end: 1556 });
     expect(possessionAround(tl, { play: ours })).toMatchObject({ kind: "possession", from: ft2, to: ours, start: 1597, end: 1625 });
+  });
+});
+
+describe("timeouts", () => {
+  it("a timeout after a whistle is that whistle's: the play out of it starts when the clock does", () => {
+    const start = play(1000, "rebound", 1, { subType: "defensive", gameClockTime: "06:20" });
+    const foul = play(1020, "foul", 2, { gameClockTime: "06:00" });
+    const ours = made(1130, 1, { gameClockTime: "05:50" });
+    const tl = { ...timeline([start, foul, ours]), timeouts: [{ period: 2, at: 1025, resume: 1110, clock: "06:00" }] };
+    expect(possessionAround(tl, { play: foul })).toMatchObject({ from: start, to: foul, toKind: "play" });
+    expect(possessionAround(tl, { play: ours })).toMatchObject({ from: null, fromKind: "timeout", to: ours, start: 1109, end: 1132 });
+    expect(possessionAround(tl, { time: 1060 }), "during the timeout: the stretch that led to it").toMatchObject({ to: foul });
+  });
+
+  it("a timeout with no whistle before it ends the stretch the feed didn't stop (a ball out of bounds)", () => {
+    const start = play(1000, "rebound", 1, { subType: "defensive", gameClockTime: "06:40" });
+    const ours = made(1130, 1, { gameClockTime: "06:05" });
+    const tl = { ...timeline([start, ours]), timeouts: [{ period: 2, at: 1012, resume: 1100, clock: "06:30" }] };
+    expect(possessionAround(tl, { time: 1008 })).toMatchObject({ from: start, to: null, toKind: "timeout", end: 1014 });
+    expect(possessionAround(tl, { play: ours })).toMatchObject({ fromKind: "timeout", start: 1099, to: ours });
+  });
+
+  it("places the game's timeouts on the axis", () => {
+    const placed = placeTimeouts(
+      [{ eventId: 9, period: 2, clock: "06:00", realWorldTime: "a", resumeRealWorldTime: "b", kind: "team", teamNumber: 1, scoreHome: null, scoreAway: null }],
+      (rwt) => (rwt === "a" ? 1025 : rwt === "b" ? 1110 : null),
+    );
+    expect(placed).toEqual([{ period: 2, at: 1025, resume: 1110, clock: "06:00" }]);
   });
 });
 
