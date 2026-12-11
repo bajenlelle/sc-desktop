@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
-import { clipBounds, clipShipKey, computeVideoTime, formatClipTime, isWatchedPosition, syncForPeriod } from "../clip-timing";
+import { clipBounds, clipShipKey, computeVideoTime, formatClipTime, formatVideoTime, isWatchedPosition, syncForPeriod } from "../clip-timing";
 
 function ev(partial: Partial<PlayByPlayEvent>): PlayByPlayEvent {
   return partial as PlayByPlayEvent;
@@ -102,6 +102,16 @@ describe("isWatchedPosition", () => {
     expect(isWatchedPosition(5, NaN)).toBe(false);
     expect(isWatchedPosition(5, Infinity)).toBe(false);
     expect(isWatchedPosition(5, -1)).toBe(false);
+  });
+});
+
+describe("formatVideoTime", () => {
+  it("shows a place in a whole recording in whole seconds, with hours past the hour", () => {
+    expect(formatVideoTime(462)).toBe("7:42");
+    expect(formatVideoTime(4354)).toBe("1:12:34");
+    expect(formatVideoTime(3600)).toBe("1:00:00");
+    expect(formatVideoTime(59.6)).toBe("1:00");
+    expect(formatVideoTime(-2)).toBe("0:00");
   });
 });
 

@@ -3,7 +3,7 @@ import { animate, motion, useMotionValue } from "framer-motion";
 import type { CropKeyframe } from "@scoutable/shared/lib/crop-path";
 import type { SlowRate } from "@scoutable/shared/lib/clip-timeline";
 import { clamp, rubberband } from "@scoutable/shared/lib/motion-math";
-import { formatClipTime } from "@scoutable/shared/lib/clip-timing";
+import { formatClipTime, formatVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { PlayheadClock } from "@scoutable/shared/lib/playhead-clock";
 import { cn } from "@/lib/utils";
 import { springs } from "@/lib/motion";
@@ -11,14 +11,8 @@ import { useFrameSeek } from "./use-frame-seek";
 
 const THUMB_HIT = 10;
 
-/** A position in a whole game: "7:42", "1:32:10". Whole seconds, since an hour of footage isn't read in tenths. */
-export function formatLongTime(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rest = String(s % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${rest}` : `${m}:${rest}`;
-}
+/** A position in a whole game: "7:42", "1:32:10" (shared with the game view's readouts). */
+export const formatLongTime = formatVideoTime;
 
 /**
  * The active clip's timeline, built like NSSlider: pressing the thumb keeps

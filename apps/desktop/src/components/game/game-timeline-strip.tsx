@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { animate, motion, useMotionValue } from "framer-motion";
 import { ChevronLeft } from "lucide-react";
+import { formatVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { describePlay, formatGameClock, periodLabel } from "@scoutable/shared/lib/events";
 import { flowChart, scoreAfter, type CourtStint, type GameFlow, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import {
@@ -100,14 +101,6 @@ const RUNS_SHOWN = 6;
 
 /** A word on the graph keeps a rim of the page's colour, so the line it crosses doesn't strike it through. */
 const HALO = { paintOrder: "stroke", stroke: "var(--background)", strokeWidth: 3, strokeLinejoin: "round" } as const;
-
-function formatVideoTime(seconds: number): string {
-  const s = Math.max(0, Math.round(seconds));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rest = String(s % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${rest}` : `${m}:${rest}`;
-}
 
 /** What a folded stretch of footage is, in words. */
 function notchName(s: ScaleSegment): string {

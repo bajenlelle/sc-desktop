@@ -50,7 +50,7 @@ import { usePlayerFullscreen } from "@/lib/use-player-fullscreen";
 import { videoBasename, type VideoFileStatus } from "@/lib/video-probe";
 import { cn } from "@/lib/utils";
 import type { PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
-import type { VideoJump } from "@scoutable/shared/lib/video-jumps";
+import { jumpsWarning } from "@scoutable/shared/lib/video-jumps";
 import { CollectControl } from "./collect-control";
 import { GameFilterBar, type GamePerson } from "./game-filters";
 import { GameLabelKeys } from "./game-label-keys";
@@ -114,18 +114,6 @@ function StagePanel({ title, body, action }: { title: string; body: string; acti
  * its plays and its moments, and its plays can still be collected and
  * labelled.
  */
-
-/** "The video has 2 jumps in it (Q1 6:58, Q2 1:10). Plays after a jump may be off." */
-function jumpWords(jumps: readonly VideoJump<PlayByPlayEvent>[]): string {
-  const where = jumps
-    .slice(0, 3)
-    .map((j) => [periodLabel(j.period), j.after.gameClockTime ? formatGameClock(j.after.gameClockTime).replace(/^0(\d:)/, "$1") : null].filter(Boolean).join(" "))
-    .join(", ");
-  const more = jumps.length > 3 ? ", …" : "";
-  return jumps.length === 1
-    ? `The video has a jump in it (${where}). Plays after it may be off.`
-    : `The video has ${jumps.length} jumps in it (${where}${more}). Plays after a jump may be off.`;
-}
 
 export function GameWatchView({
   match,
@@ -1025,7 +1013,7 @@ export function GameWatchView({
   // Jumps lose play, so a video with jumps is shorter than the game: that, not skipped breaks, is why plays fall past its end.
   const banner = !footage ? null : timeline.pastEnd > 0 && sync.jumpsLeft.length > 0 && !sync.active ? (
     <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={sync.startJumps}>Check the jumps</Button>}>
-      {`${jumpWords(sync.jumpsLeft)} ${pastEndWords}`}
+      {`${jumpsWarning(sync.jumpsLeft)} ${pastEndWords}`}
     </Callout>
   ) : timeline.pastEnd > 0 ? (
     <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={() => onOpenDetails({ openQuarters: true })}>Set quarters</Button>}>
@@ -1035,7 +1023,7 @@ export function GameWatchView({
     </Callout>
   ) : sync.jumpsLeft.length > 0 && !sync.active ? (
     <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={sync.startJumps}>Check the jumps</Button>}>
-      {jumpWords(sync.jumpsLeft)}
+      {jumpsWarning(sync.jumpsLeft)}
     </Callout>
   ) : timeline.overlaps && !sync.active && sync.progress.left > 0 ? (
     <Callout tone="warning" action={<Button variant="outline" size="sm" onClick={() => sync.startCheck("banner")}>Check sync</Button>}>

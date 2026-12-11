@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { computeVideoTime } from "@scoutable/shared/lib/clip-timing";
-import { formatGameClock, periodLabel } from "@scoutable/shared/lib/events";
+import { computeVideoTime, formatVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { scoreAfter, scoreBefore, type GameFlow } from "@scoutable/shared/lib/game-flow";
 import type { GameTimeline } from "@scoutable/shared/lib/game-timeline";
 import { projectedSync, sameSyncPoint } from "@scoutable/shared/lib/period-sync";
@@ -360,8 +359,8 @@ export function useGameSync({
         if (jump.answered || skippedJumps.current.has(jump.at)) continue;
         const event = jumpCandidate(jump, sync, all);
         if (!event) continue;
-        const clock = jump.after.gameClockTime ? formatGameClock(jump.after.gameClockTime).replace(/^0(\d:)/, "$1") : "";
-        const name = `${periodLabel(jump.period)} ${clock}`.trim();
+        // Where the jump is in the video, as the warning names it (not the game clock the sync puts there).
+        const name = formatVideoTime(jump.at);
         if (ask("jump", event, null, all.length > 1 ? `Jump ${i + 1} of ${all.length} · ${name}` : `Jump · ${name}`, all.length, null, first, jump.at)) return;
       }
       finishJumps();

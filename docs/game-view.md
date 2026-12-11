@@ -778,10 +778,15 @@ at 1:25, 6:26 and 41:11.
   desktop's search in `video-cut-scan.ts`, the cloud-games job in
   `scripts/cloud-games/cuts.ts`). Scans shared before 2026-12-11 weren't
   looked at this way.
-- **The warning**: "The video has 2 jumps in it (Q1 6:58, Q2 1:10).
-  Plays after a jump may be off." with **Check the jumps**, while a
+- **The warning** (`jumpsWarning`): "The video has 2 jumps, at 1:25 and
+  6:26. Plays after a jump may be off." with **Check the jumps**, while a
   jump is unanswered. A jump is answered by a fix within 30 s of it or a play
-  after it seen in the right place.
+  after it seen in the right place. Each jump is named by where it is in the
+  video file (`VideoJump.at`, h:mm:ss past the hour), so a coach can scrub
+  there; Check the jumps' label names it the same way ("Jump 1 of 2 ·
+  1:12:34"). Not by game clock: until a jump is fixed, the play the sync puts
+  at it is where that moment would be without the jump (reported
+  2026-12-11).
 - **Check the jumps** asks about a made basket at least 45 s after each jump
   (the plays just after it may be in what was lost), as Check sync does:
   Looks right saves a check; It's off finds the basket ("After the jump",
