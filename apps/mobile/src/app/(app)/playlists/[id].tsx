@@ -45,6 +45,7 @@ import { Icon } from "@/components/ui/Icon";
 import { Tappable } from "@/components/ui/Tappable";
 import { fetchPlayerPhotos, MEDIA_BASE, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { personKey } from "@scoutable/shared/lib/events";
+import { eventLabelIn } from "@scoutable/shared/lib/event-labels";
 import { myPart } from "@scoutable/shared/lib/watch-story";
 import { computeHero } from "@scoutable/shared/lib/playlist-feed";
 import { useCopy, useLang } from "@/lib/i18n";
@@ -206,11 +207,11 @@ export default function WatchScreen() {
     [photoKeys],
   );
   /**
-   * How a custom clip reads, in a play's places: its title where a play's kind goes (its name, else "Klipp"; never
+   * How a custom clip reads, in a play's places: its title where a play's kind goes (its name, else its key play's kind, else "Klipp"; never
    * its labels), who is in it where a play's player goes, and the period and clock as a play's.
    */
   const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => ({
-    title: customWatchTitle(item, { clip: w.customClip }),
+    title: customWatchTitle(item, { clip: w.customClip, play: (e) => eventLabelIn(e, lang) }),
     people: customWatchPeople(item.clip),
     when: customWatchWhen(item.at, w.period),
   });

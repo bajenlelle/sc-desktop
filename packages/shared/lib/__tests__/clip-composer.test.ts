@@ -152,9 +152,10 @@ describe("a coach's own clips beside the plays", () => {
     expect(timeCustomClips([saved], [e], moved, bands)[0]).toMatchObject({ start: 320, end: 350 });
   });
 
-  it("is called by its name, else its labels, else Clip", () => {
-    expect(customClipTitle({ name: "Press break" }, ["Defence"])).toBe("Press break");
-    expect(customClipTitle({ name: "  " }, ["Defence", "Zone"])).toBe("Defence, Zone");
+  it("is called by its name, else its key play, else its labels, else Clip", () => {
+    expect(customClipTitle({ name: "Press break" }, "3PT made", ["Defence"])).toBe("Press break");
+    expect(customClipTitle({ name: "  " }, "3PT made", ["Defence"])).toBe("3PT made");
+    expect(customClipTitle({ name: "  " }, null, ["Defence", "Zone"])).toBe("Defence, Zone");
     expect(customClipTitle({ name: null })).toBe("Clip");
   });
 

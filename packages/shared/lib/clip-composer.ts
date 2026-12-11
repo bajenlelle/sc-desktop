@@ -78,6 +78,12 @@ export interface ClipDraft {
   name: string;
   players: readonly CustomClipPerson[];
   labelIds: readonly string[];
+  /**
+   * Whether the coach has said who is in it (or the clip had its people).
+   * Until then Who follows the clip's key play (draftWho), so a clip of
+   * Pedro's three is Pedro's without a click.
+   */
+  whoSet: boolean;
 }
 
 export function newDraft(prefill: ClipPrefill, range: { start: number; end: number }, fields: Partial<Pick<ClipDraft, "clipId" | "name" | "players" | "labelIds">> = {}): ClipDraft {
@@ -90,7 +96,15 @@ export function newDraft(prefill: ClipPrefill, range: { start: number; end: numb
     name: fields.name ?? "",
     players: fields.players ?? [],
     labelIds: fields.labelIds ?? [],
+    whoSet: fields.players !== undefined,
   };
+}
+
+/** Who a draft holds until the coach sets it: its key play's player (custom-clip.ts keyPlayAmong), else nobody. */
+export function draftWho(draft: Pick<ClipDraft, "players" | "whoSet">, keyPlay: Pick<PlayByPlayEvent, "player"> | null): readonly CustomClipPerson[] {
+  if (draft.whoSet) return draft.players;
+  const person = keyPlay ? personOf(keyPlay) : null;
+  return person ? [person] : [];
 }
 
 export type ClipEdge = "start" | "end";
@@ -288,10 +302,15 @@ export function withClipsByAnchor<P, C extends { clip: Pick<CustomClip, "anchorE
   return out;
 }
 
-/** What a clip is called in a list: its name, else its labels, else "Clip". */
-export function customClipTitle(clip: Pick<CustomClip, "name">, labelNames: readonly string[] = []): string {
+/**
+ * What a clip is called in a list: its name; else its key play's kind
+ * ("3PT made", custom-clip.ts keyPlayOf), as that play's own row is called;
+ * else, with no play inside it, its labels (the coach's lists only); else "Clip".
+ */
+export function customClipTitle(clip: Pick<CustomClip, "name">, keyPlayWords: string | null = null, labelNames: readonly string[] = []): string {
   const name = clip.name?.trim();
   if (name) return name;
+  if (keyPlayWords) return keyPlayWords;
   if (labelNames.length > 0) return labelNames.join(", ");
   return "Clip";
 }

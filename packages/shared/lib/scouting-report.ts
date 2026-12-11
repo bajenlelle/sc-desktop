@@ -27,7 +27,7 @@ import { drawingShapeKey, HOLD_MAX, HOLD_MIN, parseDrawingShape, type DrawingPoi
 import { clockWords, customClipTitle } from "./clip-composer";
 import { SLOW_MAX_LENGTH, SLOW_RATES } from "./clip-timeline";
 import { shippedCustomWindow } from "./clip-timing";
-import { customItemWindow, type CustomClip } from "./custom-clip";
+import { customItemWindow, keyPlayOf, type CustomClip } from "./custom-clip";
 import { eventLabel, formatGameClock, periodLabel } from "./events";
 import { cyrb53 } from "./highlight-shares-db";
 import { itemKey } from "./playlist-edits";
@@ -103,7 +103,7 @@ export interface ReportClip {
   id: string;
   clipKey: string;
   posterKey: string | null;
-  /** "3PT made"; a coach's own clip's name, else "Clip" (never its labels). */
+  /** "3PT made"; a coach's own clip's name, else its key play's kind, else "Clip" (never its labels). */
   label: string;
   /** The play's type, sub type and result, so the page colours its badge as the apps do. CUSTOM_REPORT_CLIP_TYPE for a coach's own clip. */
   type: string;
@@ -532,12 +532,15 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
 }
 
 /**
- * A coach's own clip as the report names it: its name, else "Clip" (its labels
- * are the coach's own words, never its title); and where its file starts in
- * the game, read through the game's plays and the clock's whistles as the
- * players' list reads it (watch-queue's gameMomentAt): the period and the
- * clock, the period alone where the clock can't be read, neither without a
- * synced game.
+ * A coach's own clip as the report names it: its name, else its key play's
+ * kind ("3PT made", custom-clip.ts keyPlayOf), coloured as that play is,
+ * else "Clip" (its labels are the coach's own words, never its title); and
+ * where its file starts in the game, read through the game's plays and the
+ * clock's whistles as the players' list reads it (watch-queue's
+ * gameMomentAt): the period and the clock, the period alone where the clock
+ * can't be read, neither without a synced game. Only a clip without a key
+ * play is marked as the coach's own (CUSTOM_REPORT_CLIP_TYPE): one with a
+ * key play reads as that play.
  */
 export function customClipWords(
   item: Parameters<typeof customItemWindow>[0],
@@ -547,11 +550,12 @@ export function customClipWords(
 ): Pick<ReportClip, "label" | "type" | "subType" | "made" | "period" | "clock"> {
   const start = (r2Url ? shippedCustomWindow(r2Url)?.start : undefined) ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).start;
   const at = gameMomentAt(game, start);
+  const key = keyPlayOf(clip, game?.events);
   return {
-    label: customClipTitle(clip),
-    type: CUSTOM_REPORT_CLIP_TYPE,
-    subType: "",
-    made: false,
+    label: customClipTitle(clip, key ? eventLabel(key) : null),
+    type: key ? key.type : CUSTOM_REPORT_CLIP_TYPE,
+    subType: key ? (key.subType ?? "") : "",
+    made: key ? !!key.isSuccessful : false,
     period: at ? periodLabel(at.period) : "",
     clock: at && at.clock !== null ? clockWords(at.clock).padStart(5, "0") : "",
   };

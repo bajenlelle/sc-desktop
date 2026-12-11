@@ -8,8 +8,8 @@ import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
 import { listCustomClips } from "@/lib/custom-clips-db";
 import { placeWhistles } from "@scoutable/shared/lib/possession";
 import { clockWords, customClipTitle, gameClockAt, lengthWords, timeCustomClips, type ClipBand, type ClockPlay, type ClockWhistle, type TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
-import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
-import { periodLabel } from "@scoutable/shared/lib/events";
+import { keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { eventLabel, periodLabel } from "@scoutable/shared/lib/events";
 import type { StoredMatch } from "@/types/match";
 
 type Game = Pick<StoredMatch, "id" | "events" | "syncPoint" | "gameMarks">;
@@ -48,7 +48,7 @@ export function ownClipMoment(m: Game | undefined, t: number): { period: number;
 export interface OwnClipWords {
   /** "Q2 04:52": the quarter and the game clock it starts at. */
   clock: string;
-  /** Its name, else its labels, else "Clip". */
+  /** Its name, else its key play's kind ("3PT made"), else its labels, else "Clip". */
   title: string;
   titleIsLabels: boolean;
   /** "31 s" */
@@ -62,10 +62,11 @@ export function ownClipWords(m: Game | undefined, c: TimedCustomClip, labelNames
   const axis = m ? axisOf(m) : null;
   const at = axis ? gameClockAt(window.start, axis.plays, axis.whistles) : null;
   const names = [...labelNames].sort();
+  const key = keyPlayOf(c.clip, m?.events);
   return {
     clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : c.period !== null ? periodLabel(c.period) : "",
-    title: customClipTitle(c.clip, names),
-    titleIsLabels: !c.clip.name?.trim() && names.length > 0,
+    title: customClipTitle(c.clip, key ? eventLabel(key) : null, names),
+    titleIsLabels: !c.clip.name?.trim() && !key && names.length > 0,
     length: lengthWords(window.end - window.start),
     people: c.clip.players.map((p) => p.name).join(", "),
   };

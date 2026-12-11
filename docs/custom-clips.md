@@ -35,9 +35,10 @@ model, 3 the game view's composer, 4 playlists, 5 Add clips and Teams Plays,
 
 A clip is saved in video seconds, but the coach's sync can change after it is
 made (a Fix sync, a new tip-off, a quarter's own sync). So each clip keeps an
-**anchor**: `anchor_event_id`, the play nearest its middle when it was saved,
-and `anchor_at`, that play's second then (`anchorFor`, rounded to the
-millisecond as stored; both null or both set, `custom_clips_anchor_check`).
+**anchor**: `anchor_event_id`, its **key play** when it was saved (below), else,
+with no play inside it, the play nearest its middle; and `anchor_at`, that
+play's second then (`anchorFor`, rounded to the millisecond as stored; both null
+or both set, `custom_clips_anchor_check`).
 
 - `customClipWindow(clip, events, sync)`: where the clip is now, its saved range
   moved by as much as its anchor play has moved since (`computeVideoTime` of the
@@ -47,6 +48,39 @@ millisecond as stored; both null or both set, `custom_clips_anchor_check`).
   a name or Who change keeps it.
 - The highlight editor's hand cuts follow the same rule (`rebaseProject`), and a
   cut saved as a clip shares its anchor (see Highlights).
+
+### Its key play: what it is called without a name
+
+A clip the coach hasn't named is called by the play it is about, as that play's
+own row is ("3PT made" in the desktop, "Trea i" for a Swedish player). The **key
+play** is the play inside the clip that ranks first (`keyPlayIn` /
+`keyPlayAmong`): a basket, a miss, a turnover, a steal or block, a foul, a
+rebound, anything else; the latest of equals. So a whole possession is named by
+how it ended (the basket, the last free throw), and its player is the clip's.
+
+- The anchor **is** the key play, so nothing more is stored: `keyPlayId` reads it
+  back as the anchor when `anchor_at` was inside the clip's saved range (both
+  move together, so the stored seconds still tell); a clip with no play inside it
+  has none and is called "Clip" / "Klipp".
+- **Titles everywhere**: its name, else its key play's kind, else (the coach's
+  lists only) its labels, else "Clip" (`customClipTitle`, `customWatchTitle`).
+  The kind is read off the play in the reader's language each time, never stored.
+- **Who starts as the key play's player** (`draftWho`): until the coach touches
+  Who (`ClipDraft.whoSet`), it follows the key play as the edges move; Save keeps
+  what it shows. A cut saved from the highlight editor gets the same. Editing a
+  saved clip keeps its people.
+- The composer's name field shows the key play's kind as its placeholder: what
+  the clip will be called.
+- **Players read the key play**: `current_user_visible_clip_keys`
+  (`20261218100000_custom_clips_key_play.sql`) counts the anchor play of each
+  custom clip in a playlist they can read, one play per clip and nothing else of
+  the game. The apps read the custom clips' games with the plays
+  (`collectReferencedCustomGames`) and read a game again, once, when a key play
+  is missing from a cached read (`customClipKeyPlays`, `holdsPlays`).
+- Clips saved before key plays were anchored to the play nearest their middle:
+  that play names them when it was inside the clip.
+- A playlist with both a play and a whole-possession clip that ends in it shows
+  two rows with the same title; the coach can name one.
 
 ### Its row in a playlist
 
@@ -241,7 +275,7 @@ updated" with Undo. Every save, change and delete shares one toast
 **In the list.** Saved clips are rows of their own among the plays, where each
 starts, in time order within its period (`gameRows` with `customs`;
 `timeCustomClips` places them, `game-list.ts`): the clock it starts at, scissors,
-its name (else its labels, else "Clip", `customClipTitle`), its labels, its
+its name (else its key play's kind, else its labels, else "Clip", `customClipTitle`), its labels, its
 length, Label and the playlist slot. A row plays its clip, and ⌘ or Shift pick it
 into the selection like a play. Its menu has the collect items, **Edit clip…**
 and **Delete clip**. While a clip plays it has its own Now bar
@@ -327,8 +361,9 @@ not uploaded or not readable is left out, as a play's is.
 
 - **How it reads: as any clip.** A player needn't know a clip is the coach's own
   rather than a play, so its row and card put the same things in a play's places:
-  - the title where a play's kind goes (`customWatchTitle`): its name, else just
-    "Klipp" / "Clip". **Never its labels**: they are the coach's words;
+  - the title where a play's kind goes (`customWatchTitle`): its name, else its
+    key play's kind ("Trea i"), else just "Klipp" / "Clip". **Never its labels**:
+    they are the coach's words;
   - who is in it where a play's player goes (`customWatchPeople`): beside the
     title on the web, first on the quiet line on the phone;
   - the period and clock on the line under it, formatted as a play's
@@ -360,17 +395,18 @@ draft"), keyed `<match>:c:<id>` in `placements` and `order`.
 - The layout, the outline, Save as playlist, the share sheet and the builder take
   the clips read (`customClips`, by id); one not read is `missing` (`no_clip`).
   Pass them everywhere or the clips silently drop out.
-- **Tiles and the outline**: its name, else "Clip", as the published page says it
+- **Tiles and the outline**: its name, else its key play's kind, else "Clip", as the published page says it
   (its labels show as chips, as a play's do, never as its title too); its clock
   where it starts. Edit clip edits its row (trim from its own ends,
   note, drawings, slow motion, labels). New report from a playlist and Duplicate
   copy them.
-- **Published** as a `kind: "clip"` block with `type: "custom"`
-  (`isCustomReportClip`, `customClipWords`): its name for `label` ("Clip" without
-  one, never its labels), `period` and `clock` where its file starts
-  (`gameMomentAt`; the period alone where the clock can't be read, neither
-  without a synced game). Web `/r/[token]` and the phones draw it without a
-  play's badge.
+- **Published** as a `kind: "clip"` block (`customClipWords`): with a key play,
+  as that play (its kind for `label` unless it has a name, its `type`, `subType`
+  and `made`, so the page and the phones colour its badge as the play's); without
+  one, `type: "custom"` (`isCustomReportClip`), its name or "Clip" for `label`,
+  never its labels, and no play's badge. `period` and `clock` are where its file
+  starts (`gameMomentAt`; the period alone where the clock can't be read, neither
+  without a synced game).
 - **A report's games must carry their plays** (`lib/use-report-workspace.ts`
   merges `listEventsForMatchesChecked` into each game). Without them a custom
   clip's tile and outline row have no clock and the published page has none
@@ -430,8 +466,9 @@ mobile OTA (the players' side); then the desktop release that turns the flag on.
   read again.
 - The old R2 files of a re-sent clip (a changed range or trim) are not deleted:
   `clearShippedCustomClip` clears `r2_url` but queues nothing for the purge.
-- A published report's "Clip" (a clip without a name) is stored in English, so
-  the Swedish `/r` page shows "Clip"; the players' watch lists say "Klipp".
+- A published report's "Clip" (a clip without a name or a key play) and a key
+  play's kind are stored in English, as a play's label is, so the Swedish `/r`
+  page shows "Clip" / "3PT made"; the players' watch lists say "Klipp" / "Trea i".
 - New clip from game… appends the new clip at the end of the playlist, not after
   the selected clip.
 - No composer inside the editor itself: a clip is made in the game view.

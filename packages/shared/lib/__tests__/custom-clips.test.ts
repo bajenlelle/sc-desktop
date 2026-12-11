@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, PlaylistTextCard, SyncPoint } from "../../types/match";
 import { customClipKey, isCustomClipKey, parseClipKey } from "../clip-key";
-import { anchorFor, customClipWindow, normalizePeople } from "../custom-clip";
+import { anchorFor, customClipWindow, keyPlayAmong, keyPlayId, keyPlayIn, keyPlayOf, normalizePeople } from "../custom-clip";
+import { draftWho, newDraft } from "../clip-composer";
+import { customClipKeyPlays, holdsPlays, mergePlays } from "../playlist-matches";
 import { rowToCustomClip } from "../custom-clips-db";
 import { itemKey } from "../playlist-edits";
 import { unsendableClips, withUploadedFiles } from "../held-clips";
@@ -69,10 +71,92 @@ describe("customClipWindow", () => {
     expect(customClipWindow(clip, events, null)).toEqual({ start: 150, end: 170 });
   });
 
-  it("anchors a new clip on the play nearest its middle", () => {
+  it("anchors a new clip on its key play", () => {
     expect(anchorFor(200, 240, events, sync(100))).toEqual({ anchorEventId: 11, anchorAt: 220 });
     expect(anchorFor(150, 170, events, sync(100))).toEqual({ anchorEventId: 10, anchorAt: 160 });
     expect(anchorFor(150, 170, events, null)).toEqual({ anchorEventId: null, anchorAt: null });
+  });
+});
+
+describe("key play", () => {
+  // Video seconds at sync(100): 13:00:10 is 110, and so on.
+  const at = (s: number) => `2026-10-10T13:00:${String(s - 100).padStart(2, "0")}Z`;
+  const play = (eventId: number, t: number, type: string, made = 1, over: Partial<PlayByPlayEvent> = {}): PlayByPlayEvent => ({
+    ...ev(eventId, at(t)),
+    type,
+    isSuccessful: made,
+    ...over,
+  });
+  const possession = [
+    play(1, 110, "rebound"),
+    play(2, 118, "foul"),
+    play(3, 124, "2pt", 0),
+    play(4, 126, "rebound"),
+    play(5, 131, "3pt", 1),
+    play(6, 132, "assist"),
+  ];
+
+  it("is the basket a stretch ends with, ahead of what led to it", () => {
+    expect(keyPlayIn(105, 135, possession, sync(100))?.event.eventId).toBe(5);
+    // Without the basket: the miss, then the foul, then the rebound.
+    expect(keyPlayIn(105, 128, possession, sync(100))?.event.eventId).toBe(3);
+    expect(keyPlayIn(105, 120, possession, sync(100))?.event.eventId).toBe(2);
+    expect(keyPlayIn(105, 115, possession, sync(100))?.event.eventId).toBe(1);
+  });
+
+  it("takes the latest of equals: the last free throw", () => {
+    const fts = [play(1, 110, "freethrow"), play(2, 114, "freethrow")];
+    expect(keyPlayIn(105, 120, fts, sync(100))?.event.eventId).toBe(2);
+  });
+
+  it("is a turnover ahead of the steal, and nothing outside the stretch or without a sync", () => {
+    const steal = [play(1, 110, "turnover", 1), play(2, 110, "steal"), play(3, 140, "2pt")];
+    expect(keyPlayIn(105, 120, steal, sync(100))?.event.eventId).toBe(1);
+    expect(keyPlayIn(141, 150, steal, sync(100))).toBeNull();
+    expect(keyPlayIn(105, 150, steal, null)).toBeNull();
+  });
+
+  it("skips the dead-ball rebound the feed keeps for its books", () => {
+    const books = [play(1, 110, "rebound", 1, { subType: "offensivedeadball" })];
+    expect(keyPlayAmong([{ event: books[0], time: 110 }], 105, 120)).toBeNull();
+  });
+
+  it("anchors a clip to its key play, else to the play nearest its middle", () => {
+    expect(anchorFor(105, 135, possession, sync(100))).toEqual({ anchorEventId: 5, anchorAt: 131 });
+    expect(anchorFor(140, 150, possession, sync(100))).toEqual({ anchorEventId: 6, anchorAt: 132 });
+  });
+
+  it("names a clip by its anchor only when the anchor was inside it", () => {
+    expect(keyPlayId({ start: 105, end: 135, anchorEventId: 5, anchorAt: 131 })).toBe(5);
+    expect(keyPlayId({ start: 140, end: 150, anchorEventId: 6, anchorAt: 132 })).toBeNull();
+    expect(keyPlayId({ start: 140, end: 150, anchorEventId: null, anchorAt: null })).toBeNull();
+    expect(keyPlayOf({ start: 105, end: 135, anchorEventId: 5, anchorAt: 131 }, possession)?.type).toBe("3pt");
+    expect(keyPlayOf({ start: 105, end: 135, anchorEventId: 5, anchorAt: 131 }, [])).toBeNull();
+  });
+
+  it("puts the key play's player in a new clip until the coach says who", () => {
+    const pedro = play(5, 131, "3pt", 1, { player: { playerId: 77, pno: 7, firstName: "Pedro", familyName: "Lelo Hök", teamNumber: 2 } });
+    const fresh = newDraft("possession", { start: 105, end: 135 });
+    expect(fresh.whoSet).toBe(false);
+    expect(draftWho(fresh, pedro)).toEqual([{ teamNumber: 2, playerId: 77, pno: 7, name: "Pedro Lelo Hök" }]);
+    expect(draftWho(fresh, null)).toEqual([]);
+    // Cleared by the coach: nobody, whatever the play.
+    expect(draftWho({ ...fresh, whoSet: true }, pedro)).toEqual([]);
+    // A saved clip keeps its own people.
+    expect(newDraft("edit", { start: 105, end: 135 }, { players: [] }).whoSet).toBe(true);
+  });
+
+  it("reads the key plays with the plays behind the clips", () => {
+    const clips = [
+      { matchId: "m1", start: 105, end: 135, anchorEventId: 5, anchorAt: 131 },
+      { matchId: "m1", start: 140, end: 150, anchorEventId: 6, anchorAt: 132 },
+      { matchId: "m2", start: 10, end: 20, anchorEventId: 9, anchorAt: 12 },
+    ];
+    const keys = customClipKeyPlays(clips);
+    expect(keys).toEqual(new Map([["m1", new Set([5])], ["m2", new Set([9])]]));
+    expect(holdsPlays({ m1: possession, m2: [] }, keys)).toBe(false);
+    expect(holdsPlays({ m1: possession, m2: [ev(9, at(112))] }, keys)).toBe(true);
+    expect(mergePlays(new Map([["m1", new Set([1])]]), keys)).toEqual(new Map([["m1", new Set([1, 5])], ["m2", new Set([9])]]));
   });
 });
 

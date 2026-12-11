@@ -16,7 +16,7 @@ import { useClipEdit, type ClipItemPatch } from "@/lib/use-clip-edit";
 import { ownClipMoment } from "@/lib/custom-clip-rows";
 import { clockWords, customClipTitle } from "@scoutable/shared/lib/clip-composer";
 import { isCustomClipKey } from "@scoutable/shared/lib/clip-key";
-import { customItemWindow, personKeyOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { customItemWindow, keyPlayOf, personKeyOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { eventColors, eventLabel, formatGameClock, periodLabel, playerName } from "@scoutable/shared/lib/events";
 import { ReportClipEditor } from "./report-clip-editor";
 import { useAuth } from "@/lib/auth-context";
@@ -257,7 +257,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   // The report's shape, the Team section kept so it can be written in and dropped on.
   const layout = useMemo(() => (draft ? deriveReportLayout(draft, items, eventByKey, { keepTeam: true, customClips }) : null), [draft, items, eventByKey, customClips]);
   /**
-   * How a coach's own clip reads here: its name, else "Clip", as the published page says it (its labels show as
+   * How a coach's own clip reads here: its name, else its key play's kind, else "Clip", as the published page says it (its labels show as
    * chips, as a play's do, never as its title too); and where it starts in the game, read off its plays and the
    * clock's whistles.
    */
@@ -266,7 +266,8 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       const m = matchLookup.get(item.matchId);
       const at = ownClipMoment(m, customItemWindow(item, clip, m?.events ?? [], m?.syncPoint).start);
       const parts = at ? [periodLabel(at.period), at.clock !== null ? clockWords(at.clock) : null].filter((p): p is string => !!p) : [];
-      return { title: customClipTitle(clip), when: parts.join(" · "), clock: parts.join(" ") };
+      const key = keyPlayOf(clip, m?.events);
+      return { title: customClipTitle(clip, key ? eventLabel(key) : null), when: parts.join(" · "), clock: parts.join(" ") };
     },
     [matchLookup],
   );

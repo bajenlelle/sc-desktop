@@ -42,6 +42,9 @@ read the section you need.
 - **A resync moves a clip by its anchor** (`customClipWindow`): always place a clip through it (or
   `customItemWindow` for a playlist row), never from `start`/`end` raw. A range change takes a new
   anchor (`anchorFor`).
+- **The anchor is the key play** that names an unnamed clip (`keyPlayIn`, `keyPlayId`): titles read
+  it through `customClipTitle` / `customWatchTitle`, never a stored kind. Players read that one play
+  through `current_user_visible_clip_keys` (`20261218100000`); keep it there.
 - A shipped file is current while each end is within **0.051 s** of the row's window now (the key
   keeps a tenth); a range or trim change lets the file go and re-sends shared playlists.
 - **Reads that players' apps share** (`listCustomClipsByIds`, `buildWatchItems`,
