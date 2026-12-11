@@ -4,7 +4,7 @@
  * separately-fetched events into light match shells, and club-badged team
  * maps for the aggregated player feed.
  */
-import { isClipItem, type Playlist, type PlaylistItem, type PlayByPlayEvent, type StoredMatch } from '../types/match';
+import { isClipItem, isVideoItem, type Playlist, type PlaylistItem, type PlayByPlayEvent, type StoredMatch } from '../types/match';
 import type { OrgTeam } from '../types/org';
 
 /**
@@ -55,7 +55,8 @@ export function collectClipMatchIds(playlists: Playlist[]): string[] {
   const ids = new Set<string>();
   for (const pl of playlists) {
     for (const item of pl.items) {
-      if (isClipItem(item)) ids.add(item.matchId);
+      // A coach's own clip plays from its game's video and follows its game's plays (docs/custom-clips.md).
+      if (isVideoItem(item)) ids.add(item.matchId);
     }
   }
   return [...ids];
@@ -89,7 +90,7 @@ export function playlistPlaysState(
 ): PlaysState {
   let loading = false;
   for (const item of items ?? []) {
-    if (!isClipItem(item) || read.has(item.matchId)) continue;
+    if (!isVideoItem(item) || read.has(item.matchId)) continue;
     if (failed.has(item.matchId)) return 'failed';
     loading = true;
   }

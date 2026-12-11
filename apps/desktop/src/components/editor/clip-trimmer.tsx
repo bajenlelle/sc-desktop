@@ -47,13 +47,16 @@ export function ClipTrimmer({
   video,
   eventTime,
   initial,
+  wholePossession,
   onCancel,
   onDone,
 }: {
   video: HTMLVideoElement;
-  /** When the play happens, in seconds into the video. */
-  eventTime: number;
+  /** When the play happens, in seconds into the video; null for a coach's own clip (docs/custom-clips.md): no play to keep inside it. */
+  eventTime: number | null;
   initial: TrimWindow;
+  /** The stretch of play around the play (possession.ts), for "Whole possession"; absent when the game can't say. */
+  wholePossession?: TrimWindow | null;
   onCancel: () => void;
   onDone: (window: TrimWindow) => void;
 }) {
@@ -424,14 +427,16 @@ export function ClipTrimmer({
           <div aria-hidden className="absolute inset-x-0 inset-y-1.5 rounded-md bg-white/12" />
           <motion.div aria-hidden className="absolute inset-y-1.5 bg-white/30" style={{ left: inX, width: clipWidth }} />
           {/* The play: the clip always contains it. */}
-          <div
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-primary",
-              !dragging && "transition-[left] duration-300",
-            )}
-            style={{ left: xOf(eventTime) }}
-          />
+          {eventTime !== null && (
+            <div
+              aria-hidden
+              className={cn(
+                "pointer-events-none absolute inset-y-1 w-0.5 -translate-x-1/2 rounded-full bg-primary",
+                !dragging && "transition-[left] duration-300",
+              )}
+              style={{ left: xOf(eventTime) }}
+            />
+          )}
           <motion.div
             aria-hidden
             className="pointer-events-none absolute -inset-y-0.5 left-0 w-0.5 -translate-x-1/2 rounded-full bg-white shadow-[0_0_2px_rgb(0_0_0/0.6)]"
@@ -450,10 +455,34 @@ export function ClipTrimmer({
       <div className="flex items-center gap-2 pl-1.5">
         <p className="min-w-0 flex-1 truncate text-xs nums text-white/75" aria-live="polite">
           <span className="text-white">{formatSeconds(length)}</span>
-          <span aria-hidden> · </span>
-          {formatSeconds(eventTime - win.start)} before, {formatSeconds(win.end - eventTime)} after
+          {eventTime !== null && (
+            <>
+              <span aria-hidden> · </span>
+              {formatSeconds(eventTime - win.start)} before, {formatSeconds(win.end - eventTime)} after
+            </>
+          )}
         </p>
         <div className="flex shrink-0 items-center gap-1.5">
+          {wholePossession && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-white hover:bg-white/10 hover:text-white"
+                  onClick={() => {
+                    const w = winRef.current;
+                    const start = clampTrimEdge("in", wholePossession.start, limitsFor({ ...w, end: Math.max(w.end, wholePossession.end) }));
+                    const end = clampTrimEdge("out", wholePossession.end, limitsFor({ start, end: w.end }));
+                    setWin({ start, end });
+                  }}
+                >
+                  Whole possession
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">From where play started to the whistle</TooltipContent>
+            </Tooltip>
+          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button size="sm" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={cancel}>

@@ -12,3 +12,4 @@ export const listCustomClips = (orgId: string, matchIds: readonly string[]) => d
 export const createCustomClip = (clip: db.NewCustomClip) => db.createCustomClip(c(), clip);
 export const updateCustomClip = (clip: Pick<CustomClip, "id" | "start" | "end">, change: db.CustomClipChange) => db.updateCustomClip(c(), clip, change);
 export const deleteCustomClip = (id: string) => db.deleteCustomClip(c(), id);
+export const listCustomClipsByIds = (ids: readonly string[]) => db.listCustomClipsByIds(c(), ids);

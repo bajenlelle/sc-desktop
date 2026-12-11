@@ -39,8 +39,8 @@ export function trimRange({
 }
 
 export interface TrimLimits {
-  /** When the play happens: the clip always contains it. */
-  eventTime: number;
+  /** When the play happens: the clip always contains it. Null for a coach's own clip, which has no play. */
+  eventTime: number | null;
   start: number;
   end: number;
   /** The video's length, null while unknown. */
@@ -57,8 +57,8 @@ export function trimEdgeLimits(
   edge: "in" | "out",
   { eventTime, start, end, duration, minLength = MIN_CLIP_SECONDS }: TrimLimits,
 ): { min: number; max: number } {
-  if (edge === "in") return { min: 0, max: Math.max(0, Math.min(eventTime, end - minLength)) };
-  const min = Math.max(eventTime, start + minLength);
+  if (edge === "in") return { min: 0, max: Math.max(0, Math.min(eventTime ?? Infinity, end - minLength)) };
+  const min = Math.max(eventTime ?? -Infinity, start + minLength);
   return { min, max: Math.max(min, videoEnd(duration)) };
 }
 

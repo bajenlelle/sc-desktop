@@ -211,6 +211,23 @@ export function clockAt(t: number, period: number, plays: readonly ClockPlay[], 
   return Math.max(0, Math.round(clockSeconds(after!.event) + (after!.time - t)));
 }
 
+/**
+ * Where a second of the video is in the game, from the plays alone (no
+ * timeline at hand: the playlist editor): the period of the play before it
+ * (else the one after) and the clock there; null with no plays placed.
+ */
+export function gameClockAt(t: number, plays: readonly ClockPlay[], whistles: readonly ClockWhistle[] = []): { period: number; clock: number | null } | null {
+  let before: ClockPlay | null = null;
+  let after: ClockPlay | null = null;
+  for (const p of plays) {
+    if (p.time <= t && (!before || p.time > before.time)) before = p;
+    if (p.time > t && (!after || p.time < after.time)) after = p;
+  }
+  const period = (before ?? after)?.event.period;
+  if (period === undefined) return null;
+  return { period, clock: clockAt(t, period, plays, whistles) };
+}
+
 /** A clock reading the way a broadcast shows it: "4:52", "0:07". */
 export function clockWords(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));

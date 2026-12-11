@@ -10,7 +10,7 @@
  * same: rebaseProject). Without an anchor (a game with no play placed) it
  * stays where it was saved.
  */
-import type { PlayByPlayEvent, SyncPoint } from "../types/match";
+import type { PlayByPlayEvent, PlaylistCustomItem, SyncPoint } from "../types/match";
 import { computeVideoTime } from "./clip-timing";
 import { nearestPlay } from "./highlight-games";
 
@@ -73,6 +73,35 @@ function anchorShift(
   const anchor = events.find((e) => e.eventId === clip.anchorEventId);
   const now = anchor ? computeVideoTime(anchor, sync) : null;
   return now === null ? 0 : now - clip.anchorAt;
+}
+
+/**
+ * Where a custom clip's row in a playlist plays in the video: the clip where it
+ * is now (customClipWindow), with the row's own trim (its offsets widen the
+ * clip when positive, narrow it when negative). Never shorter than a second.
+ */
+export function customItemWindow(
+  item: Pick<PlaylistCustomItem, "preRollOffset" | "postRollOffset">,
+  clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt">,
+  events: readonly PlayByPlayEvent[],
+  sync: SyncPoint | null | undefined,
+): { start: number; end: number } {
+  const w = customClipWindow(clip, events, sync);
+  const start = Math.max(0, w.start - (item.preRollOffset ?? 0));
+  const end = Math.max(start + CUSTOM_CLIP_MIN_SECONDS, w.end + (item.postRollOffset ?? 0));
+  return { start, end };
+}
+
+/** The row offsets that make a custom clip's row play `win` (customItemWindow's inverse). */
+export function customItemOffsets(
+  clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt">,
+  win: { start: number; end: number },
+  events: readonly PlayByPlayEvent[],
+  sync: SyncPoint | null | undefined,
+): { preRollOffset: number; postRollOffset: number } {
+  const w = customClipWindow(clip, events, sync);
+  const r = (n: number) => Math.round(n * 10) / 10;
+  return { preRollOffset: r(w.start - win.start), postRollOffset: r(win.end - w.end) };
 }
 
 /** The play a new clip follows: the one nearest its middle, rounded to the millisecond as it is stored. */

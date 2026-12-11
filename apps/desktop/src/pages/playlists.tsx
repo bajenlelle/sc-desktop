@@ -69,7 +69,16 @@ import { isLiveReport, sharedStatusLabel } from "@scoutable/shared/lib/scouting-
 import { defaultOpponent, type ReportDraft } from "@scoutable/shared/lib/report-draft";
 import { addClipsGames } from "@scoutable/shared/lib/archived-games";
 import { dropFuture, emptyHistory, itemsDiff, materialize, pasteIndexAfter, pasteItems, recordEdit, restoreItems, takeRedo, takeUndo, type History, type ItemsEdit } from "@scoutable/shared/lib/playlist-history";
-import { customClipKey } from "@scoutable/shared/lib/clip-key";
+import { customClipKey, parseClipKey } from "@scoutable/shared/lib/clip-key";
+import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
+import { placeTimeouts, placeWhistles, possessionAround } from "@scoutable/shared/lib/possession";
+import { findItem, isItemOf, refKey, type ClipRef } from "@scoutable/shared/lib/clip-ref";
+import { customItemOffsets, customItemWindow, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { clockWords, customClipTitle, gameClockAt, lengthWords, type ClockPlay } from "@scoutable/shared/lib/clip-composer";
+import { customClipMatches } from "@scoutable/shared/lib/game-list";
+import { listCustomClipsByIds } from "@/lib/custom-clips-db";
+import { customClipsEnabled } from "@/lib/release-flags";
+import { updateCustomItem, updateItem } from "@/lib/playlists-db";
 import { failedSidebarStep, nextHistoryStep, recordSidebarEdit, takeSidebarStep, type SidebarEdit } from "@scoutable/shared/lib/sidebar-history";
 import { cardInsertKey, groupItems, insertBefore, newTextCard, ungroupItems, type CardPlace } from "@scoutable/shared/lib/playlist-edits";
 import { IS_MACOS } from "@/lib/platform";
@@ -85,7 +94,7 @@ import { cn } from "@/lib/utils";
 import { listPlaylists, createPlaylist, updatePlaylist, deletePlaylist, addClips, appendClips, writePlaylistItems, changeClipLength, type ClipLengthResult, updateClip, clearShippedClip, updateTextCard, setPlaylistRecipients } from "@/lib/playlists-db";
 import { newRecipients, playlistIsShared } from "@scoutable/shared/lib/playlist-sharing";
 import { groupShipFailures, mergeShipResults, type ClipShipResult } from "@scoutable/shared/lib/ship-result";
-import { listLabels, createLabel as apiCreateLabel, updateLabel as apiUpdateLabel, deleteLabel as apiDeleteLabel, seedDefaultLabels, listAssignmentsForMatches, setClipAssignments as apiSetClipAssignments, bulkAssign as apiBulkAssign, setLabelHotkey as apiSetLabelHotkey } from "@/lib/labels-db";
+import { listLabels, createLabel as apiCreateLabel, updateLabel as apiUpdateLabel, deleteLabel as apiDeleteLabel, seedDefaultLabels, listAssignmentsForMatches, listCustomClipAssignments, setCustomClipAssignments, setClipAssignments as apiSetClipAssignments, bulkAssign as apiBulkAssign, setLabelHotkey as apiSetLabelHotkey } from "@/lib/labels-db";
 import { LABEL_KEY_TOAST, labelKeyMessage, toastNoLabelOnKey } from "@/lib/label-keys";
 import { rememberLabelUsed } from "@/lib/recent-labels";
 import { LabelChip } from "@/components/labels/LabelChip";
@@ -173,8 +182,8 @@ import { clipAndShip } from "@/lib/clip-and-ship";
 import { buildShipSegments, DEFAULT_POST_ROLL, DEFAULT_PRE_ROLL, demoShipBlockReason, shipPlaylistClips } from "@/lib/ship-clips";
 import { onUploaded, shipScheduler } from "@/lib/background-ship";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import type { Playlist, PlaylistFolder, PlaylistItem, PlaylistClipItem, PlaylistTextCard, PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
-import { isClipItem, isReportClips } from "@/types/match";
+import type { Playlist, PlaylistFolder, PlaylistItem, PlaylistClipItem, PlaylistCustomItem, PlaylistTextCard, PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
+import { isClipItem, isReportClips, isVideoItem } from "@/types/match";
 import { projectFromPlaylist, type PlaylistGame } from "@scoutable/shared/lib/highlight-from-playlist";
 import { createHighlightProject } from "@/lib/highlight-projects-db";
 import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
@@ -225,15 +234,39 @@ import { fadeVariants, springs, useReducedMotionSafe } from "@/lib/motion";
 // ---------------------------------------------------------------------------
 
 type ClockSort = "none" | "asc" | "desc";
-type QueueItem = { event: PlayByPlayEvent; matchId: string };
+/** A play's clip in the queue. */
+type PlayQueueItem = { event: PlayByPlayEvent; matchId: string };
+/**
+ * A coach's own clip in the queue (docs/custom-clips.md): its row, the clip,
+ * and `event`, the play it follows (its anchor), when that play is known: what
+ * a clock sort and a quarter filter go by. It plays its own window, never a
+ * play's.
+ */
+type CustomQueueItem = { custom: PlaylistCustomItem; clip: CustomClip; matchId: string; anchor: PlayByPlayEvent | null };
+type QueueItem = PlayQueueItem | CustomQueueItem;
 type PlaybackItem = QueueItem | PlaylistTextCard;
 
 function isTextCard(i: PlaybackItem): i is PlaylistTextCard {
   return (i as PlaylistTextCard).type === 'text';
 }
 
+function isCustomQueue(i: PlaybackItem): i is CustomQueueItem {
+  return "custom" in i;
+}
+
+/** The queue item's footage: a play's clip or a custom clip. */
+function refOfQueue(i: QueueItem): ClipRef {
+  return isCustomQueue(i) ? { kind: "custom", matchId: i.matchId, clipId: i.clip.id } : { kind: "play", matchId: i.matchId, eventId: i.event.eventId };
+}
+
+/** The play a queue item goes by when sorted by the clock or filtered by quarter: its own, or a custom clip's anchor. */
+function eventOfQueue(i: QueueItem): PlayByPlayEvent | null {
+  return isCustomQueue(i) ? i.anchor : i.event;
+}
+
 function itemKey(i: PlaybackItem): string {
   if (isTextCard(i)) return `text:${i.id}`;
+  if (isCustomQueue(i)) return customClipKey(i.matchId, i.clip.id);
   return `${i.matchId}:${i.event.eventId}`;
 }
 
@@ -393,7 +426,9 @@ export function PlaylistsPage() {
   // The name the next page's back button gives this page: the playlist open in it.
   usePageTitle(selected?.name ?? "Playlists");
   const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
-  const [activeEventId, setActiveEventId] = useState<number | null>(null);
+  /** The clip playing (or last played): a play's or a coach's own (docs/custom-clips.md); null between clips and on a text card. */
+  const [activeRef, setActiveRef] = useState<ClipRef | null>(null);
+  const activeEventId = activeRef?.kind === "play" ? activeRef.eventId : null;
   const [isPlaying, setIsPlaying] = useState(false);
   const [preRoll, setPreRoll] = useState(DEFAULT_PRE_ROLL);
   const [postRoll, setPostRoll] = useState(DEFAULT_POST_ROLL);
@@ -534,11 +569,13 @@ export function PlaylistsPage() {
   // Nothing plays or advances on its own meanwhile (trimActiveRef).
   const [trim, setTrim] = useState<{
     key: string;
-    matchId: string;
-    eventId: number;
-    eventTime: number;
+    ref: ClipRef;
+    /** The play's second; null for a coach's own clip (no play to keep inside it). */
+    eventTime: number | null;
     start: number;
     end: number;
+    /** The stretch of play around the play, for "Whole possession" (possession.ts); null for a coach's own clip. */
+    possession: { start: number; end: number } | null;
   } | null>(null);
   const trimActiveRef = useRef(false);
   trimActiveRef.current = trim !== null;
@@ -712,7 +749,7 @@ export function PlaylistsPage() {
 
   const clipNoteSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** What was typed but not saved yet, with the clip it was typed on: a save never lands on whichever clip is active when the timer fires. */
-  const pendingNoteRef = useRef<{ playlistId: string; matchId: string; eventId: number; note: string } | null>(null);
+  const pendingNoteRef = useRef<{ playlistId: string; ref: ClipRef; note: string } | null>(null);
   const noteFieldRef = useRef<HTMLTextAreaElement>(null);
   /** While the coach writes, a clip that ends waits instead of handing the field to the next one. */
   const noteFocusRef = useRef(false);
@@ -722,20 +759,20 @@ export function PlaylistsPage() {
   const draw = useDrawSession();
   const drawModeRef = useRef(false);
   drawModeRef.current = !!draw.session;
-  const drawTargetRef = useRef<{ playlistId: string; matchId: string; eventId: number } | null>(null);
+  const drawTargetRef = useRef<{ playlistId: string; ref: ClipRef } | null>(null);
   /** The clip's drawings when the session began: one analytics event per visit, not per save. */
   const drawingsAtStartRef = useRef<ClipDrawing[] | undefined>(undefined);
-  const pendingDrawingsRef = useRef<{ playlistId: string; matchId: string; eventId: number; drawings: ClipDrawing[] } | null>(null);
+  const pendingDrawingsRef = useRef<{ playlistId: string; ref: ClipRef; drawings: ClipDrawing[] } | null>(null);
   const drawingsSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const finishDrawRef = useRef<(opts?: { remove?: boolean }) => void>(() => {});
   /** The slow-motion section whose bar is open, the clip it is on, and its pending save. */
   const [slowEdit, setSlowEdit] = useState<{ clipKey: string; id: string } | null>(null);
   const slowEditRef = useRef(false);
   slowEditRef.current = !!slowEdit;
-  const slowTargetRef = useRef<{ playlistId: string; matchId: string; eventId: number } | null>(null);
+  const slowTargetRef = useRef<{ playlistId: string; ref: ClipRef } | null>(null);
   /** The clip's sections when the bar opened: one analytics event per visit, not per save. */
   const slowAtOpenRef = useRef<SlowSection[] | undefined>(undefined);
-  const pendingSlowRef = useRef<{ playlistId: string; matchId: string; eventId: number; slowMotion: SlowSection[] } | null>(null);
+  const pendingSlowRef = useRef<{ playlistId: string; ref: ClipRef; slowMotion: SlowSection[] } | null>(null);
   const slowSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeSlowRef = useRef<() => void>(() => {});
   const clipEndRef = useRef<number | undefined>(undefined);
@@ -756,13 +793,15 @@ export function PlaylistsPage() {
     const onPatched = (e: Event) => {
       const { patches } = (e as CustomEvent<{ patches: ClipPatch[] }>).detail;
       const patch = (pl: Playlist): Playlist => {
-        const mine = new Map(patches.filter((x) => x.playlistId === pl.id).map((x) => [`${x.matchId}:${x.eventId}`, x]));
+        // A play's row by its play, a coach's own clip's by its clip (docs/custom-clips.md).
+        const keyOf = (x: ClipPatch) => (x.clipId ? customClipKey(x.matchId, x.clipId) : `${x.matchId}:${x.eventId}`);
+        const mine = new Map(patches.filter((x) => x.playlistId === pl.id).map((x) => [keyOf(x), x]));
         if (mine.size === 0) return pl;
         return {
           ...pl,
           items: pl.items.map((item) => {
-            const x = item.type === "clip" ? mine.get(`${item.matchId}:${item.eventId}`) : undefined;
-            if (!x || item.type !== "clip") return item;
+            const x = isVideoItem(item) ? mine.get(playlistItemKey(item)) : undefined;
+            if (!x || !isVideoItem(item)) return item;
             return { ...item, ...(x.r2Url !== undefined ? { r2Url: x.r2Url ?? undefined } : {}), ...(x.cropKeyframes ? { cropKeyframes: x.cropKeyframes } : {}) };
           }),
         };
@@ -784,22 +823,15 @@ export function PlaylistsPage() {
    * text card). Event ids repeat across games, so a multi-game playlist must
    * never match the playing row by event id alone.
    */
-  const activeKey = activeTextCard
-    ? `text:${activeTextCard.id}`
-    : activeEventId !== null && activeMatchId !== null
-      ? `${activeMatchId}:${activeEventId}`
-      : null;
+  const activeKey = activeTextCard ? `text:${activeTextCard.id}` : activeRef ? refKey(activeRef) : null;
 
   // Sync note textarea when active clip changes; what was typed on the last clip (and drawn on it) is saved first.
   useEffect(() => {
     finishDrawRef.current();
     closeSlowRef.current();
     flushClipNote();
-    if (activeEventId === null || !selected) { setClipNote(""); return; }
-    const clip = selected.items.filter(isClipItem).find(
-      (c) => c.matchId === activeMatchId && c.eventId === activeEventId
-    );
-    setClipNote(clip?.note ?? "");
+    if (activeRef === null || !selected) { setClipNote(""); return; }
+    setClipNote(findItem(selected.items, activeRef)?.note ?? "");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeKey, selected?.id]);
 
@@ -1153,18 +1185,20 @@ export function PlaylistsPage() {
     if (wanted.length === 0) return;
     for (const id of wanted) labelFetchInFlightRef.current.add(id);
     try {
-      const rows = await listAssignmentsForMatches(activeOrgId, wanted);
+      const [rows, customRows] = await Promise.all([listAssignmentsForMatches(activeOrgId, wanted), listCustomClipAssignments(activeOrgId, wanted)]);
       for (const id of wanted) loadedLabelMatchIdsRef.current.add(id);
       // No labels on these games: nothing changes, and nothing behind the clip browser renders again.
-      if (rows.length === 0) return;
+      if (rows.length === 0 && customRows.length === 0) return;
       setClipAssignments((prev) => {
         const next = new Map(prev);
-        for (const r of rows) {
-          const key = `${r.matchId}:${r.eventId}`;
+        const put = (key: string, labelId: string) => {
           const set = new Set(next.get(key) ?? []);
-          set.add(r.labelId);
+          set.add(labelId);
           next.set(key, set);
-        }
+        };
+        for (const r of rows) put(`${r.matchId}:${r.eventId}`, r.labelId);
+        // A coach's own clips, under their own keys (docs/custom-clips.md).
+        for (const r of customRows) put(customClipKey(r.matchId, r.clipId), r.labelId);
         return next;
       });
     } catch (e) {
@@ -1219,6 +1253,37 @@ export function PlaylistsPage() {
     void ensureLabelsFor(games);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedClipKeys is fully represented by selectedClipKeysKey
   }, [selectedClipKeysKey, ensureEventsFor, ensureLabelsFor]);
+
+  // The coach's own clips the open playlist holds (docs/custom-clips.md), read by id as it opens: what each row is
+  // (its range, name, people) lives in custom_clips, not in the row. A clip read once stays for the session; one
+  // that can't be read (deleted, not shared) is counted as read, and its row isn't shown.
+  const [customClipById, setCustomClipById] = useState<ReadonlyMap<string, CustomClip>>(() => new Map());
+  const [customRead, setCustomRead] = useState<ReadonlySet<string>>(() => new Set());
+  const customAskedRef = useRef(new Set<string>());
+  const selectedCustomIds = useMemo(
+    () => (selected ? selected.items.flatMap((i) => (i.type === "custom" ? [i.clipId] : [])) : []),
+    [selected],
+  );
+  const selectedCustomIdsKey = selectedCustomIds.join(",");
+  useEffect(() => {
+    const wanted = selectedCustomIds.filter((id) => !customAskedRef.current.has(id));
+    if (wanted.length === 0) return;
+    for (const id of wanted) customAskedRef.current.add(id);
+    void listCustomClipsByIds(wanted).then((clips) => {
+      setCustomClipById((prev) => {
+        const next = new Map(prev);
+        for (const c of clips) next.set(c.id, c);
+        return next;
+      });
+      setCustomRead((prev) => new Set([...prev, ...wanted]));
+    });
+    // A clip's game: its plays (what the clip follows on a resync) and its labels, as for a play's.
+    const games = [...new Set(selected?.items.flatMap((i) => (i.type === "custom" ? [i.matchId] : [])) ?? [])];
+    const missing = games.filter((id) => !loadedEventMatchIdsRef.current.has(id));
+    if (missing.length > 0) void ensureEventsFor(missing);
+    void ensureLabelsFor(games);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- selectedCustomIds is fully represented by its key
+  }, [selectedCustomIdsKey]);
 
   /**
    * Clip lookup by `matchId:eventId`.
@@ -1285,6 +1350,29 @@ export function PlaylistsPage() {
       }
     },
     [activeOrgId, setClipAssignmentLocal],
+  );
+
+  /** One label on or off a coach's own clip (docs/custom-clips.md), as handleToggleClipLabel for a play. */
+  const handleToggleCustomLabel = useCallback(
+    async (matchId: string, clipId: string, labelId: string, state: LabelTriState) => {
+      if (!activeOrgId) return;
+      const on = state !== "all";
+      const key = customClipKey(matchId, clipId);
+      const before = new Set(clipAssignmentsRef.current.get(key) ?? []);
+      const wanted = new Set(before);
+      if (on) wanted.add(labelId);
+      else wanted.delete(labelId);
+      setClipAssignments((prev) => new Map(prev).set(key, wanted));
+      try {
+        await setCustomClipAssignments(activeOrgId, matchId, clipId, [...wanted]);
+        if (on) trackEvent("label_applied", { bulk: false, custom: true });
+      } catch (e) {
+        console.error("toggle custom clip label:", e);
+        setClipAssignments((prev) => new Map(prev).set(key, before));
+        toast.error("Failed to update label");
+      }
+    },
+    [activeOrgId],
   );
 
   const handleCreateLabel = useCallback(
@@ -1744,10 +1832,12 @@ export function PlaylistsPage() {
   // are, its list shows nothing (loading rows, or a Try again): a clip whose
   // play is missing would be hidden, and what is built from the rows on
   // screen (a move, Group) would save the playlist without it.
-  const openPlays: PlaysState = useMemo(
-    () => playlistPlaysState(selected?.items ?? null, playsRead, playsFailed),
-    [selected, playsRead, playsFailed],
-  );
+  const openPlays: PlaysState = useMemo(() => {
+    const plays = playlistPlaysState(selected?.items ?? null, playsRead, playsFailed);
+    // A coach's own clips wait for their read as the plays do: a row shown later would move the ones after it.
+    if (plays === "ready" && selectedCustomIds.some((id) => !customRead.has(id))) return "loading";
+    return plays;
+  }, [selected, playsRead, playsFailed, selectedCustomIds, customRead]);
 
   // displayItems: ordered mix of QueueItems and PlaylistTextCards
   const displayItems = useMemo((): PlaybackItem[] => {
@@ -1759,20 +1849,26 @@ export function PlaylistsPage() {
         if (event) items.push({ event, matchId: item.matchId });
       } else if (item.type === "text") {
         items.push(item);
+      } else if (item.type === "custom") {
+        // A clip that can't be read (deleted meanwhile) isn't shown; mapDisplayToItems keeps its row where it is.
+        const clip = customClipById.get(item.clipId);
+        if (clip) {
+          const anchor = clip.anchorEventId !== null ? (eventByKey.get(`${item.matchId}:${clip.anchorEventId}`) ?? null) : null;
+          items.push({ custom: item, clip, matchId: item.matchId, anchor });
+        }
       }
-      // A custom clip shows in the editor from step 4 of custom clips (docs/custom-clips.md); until then
-      // mapDisplayToItems keeps it where it is.
     }
     return items;
-  }, [selected, eventByKey, openPlays]);
+  }, [selected, eventByKey, openPlays, customClipById]);
 
   // sortedEvents: displayItems optionally sorted by clock (only when no text cards or groups)
   const sortedEvents = useMemo((): PlaybackItem[] => {
     if (clockSortLocked || clockSort === "none") return displayItems;
     return [...displayItems].sort((a, b) => {
       if (isTextCard(a) || isTextCard(b)) return 0;
-      const aEv = (a as QueueItem).event;
-      const bEv = (b as QueueItem).event;
+      const aEv = eventOfQueue(a);
+      const bEv = eventOfQueue(b);
+      if (!aEv || !bEv) return 0;
       if (aEv.period !== bEv.period)
         return clockSort === "asc" ? aEv.period - bEv.period : bEv.period - aEv.period;
       const aT = parseGameClock(formatGameClock(aEv.gameClockTime));
@@ -1810,8 +1906,9 @@ export function PlaylistsPage() {
     return sortedEvents.filter((item) => {
       if (isTextCard(item)) return false;
       const qi = item as QueueItem;
-      const ev = qi.event;
       if (queueFilters.matchIds.size > 0 && !queueFilters.matchIds.has(qi.matchId)) return false;
+      if (isCustomQueue(qi)) return customClipMatches(queueFilters, qi.clip, clipAssignments.get(itemKey(qi)), qi.anchor?.period ?? null);
+      const ev = qi.event;
       return matchesPlay(queueFilters, ev, clipAssignments.get(`${qi.matchId}:${ev.eventId}`), queueMoments.momentsOf(qi.matchId, ev.eventId));
     });
   }, [sortedEvents, filtersActive, queueFilters, clipAssignments, queueMoments]);
@@ -1841,9 +1938,13 @@ export function PlaylistsPage() {
     for (const item of sortedEvents) {
       if (isTextCard(item)) continue;
       const qi = item as QueueItem;
+      gameIds.add(qi.matchId);
+      if (isCustomQueue(qi)) {
+        if (qi.anchor?.period) periods.add(qi.anchor.period);
+        continue;
+      }
       events.push(qi.event);
       if (qi.event.period) periods.add(qi.event.period);
-      gameIds.add(qi.matchId);
     }
     return {
       players: playersByTeam(events),
@@ -1901,7 +2002,7 @@ export function PlaylistsPage() {
     queueRef.current = [];
     queueIdxRef.current = 0;
     setIsPlaying(false);
-    setActiveEventId(null);
+    setActiveRef(null);
     setActiveTextCard(null);
     setCardPaused(false);
     clipEndRef.current = undefined;
@@ -1916,12 +2017,14 @@ export function PlaylistsPage() {
   /** Reset: the playing clip back to the playlist's clip length, applied while it plays. */
   function adjustActiveClip(preDelta: number, postDelta: number) {
     if (!selected || !activeClipKey) return;
-    const { matchId, eventId } = activeClipKey;
-    const existingClip = clipByKey.get(`${matchId}:${eventId}`);
+    const existingClip = findItem(selected.items, activeClipKey);
     const hundredths = (n: number) => Math.round(n * 100) / 100;
-    const newPre = Math.max(-preRoll, hundredths((existingClip?.preRollOffset ?? 0) + preDelta));
-    const newPost = Math.max(-postRoll, hundredths((existingClip?.postRollOffset ?? 0) + postDelta));
-    void commitClipOffsets(matchId, eventId, newPre, newPost);
+    // A play's clip can't start after its play or end before it; a custom clip keeps a second of its own.
+    const custom = activeClipKey.kind === "custom" ? customClipById.get(activeClipKey.clipId) : undefined;
+    const half = custom ? (custom.end - custom.start - 1) / 2 : 0;
+    const newPre = Math.max(custom ? -half : -preRoll, hundredths((existingClip?.preRollOffset ?? 0) + preDelta));
+    const newPost = Math.max(custom ? -half : -postRoll, hundredths((existingClip?.postRollOffset ?? 0) + postDelta));
+    void commitClipOffsets(activeClipKey, newPre, newPost);
     const curQueueItem = queueRef.current[queueIdxRef.current];
     if (!curQueueItem || isTextCard(curQueueItem)) return;
     if (preDelta !== 0) {
@@ -1942,9 +2045,11 @@ export function PlaylistsPage() {
    * An upload recipients already have was cut at the old length, so it is
    * cleared and, in a shared playlist, made again with the new cut.
    */
-  async function commitClipOffsets(matchId: string, eventId: number, pre: number, post: number): Promise<boolean> {
+  async function commitClipOffsets(ref: ClipRef, pre: number, post: number): Promise<boolean> {
     const before = selectedRef.current;
     if (!before) return false;
+    if (ref.kind === "custom") return commitCustomOffsets(ref, pre, post);
+    const { matchId, eventId } = ref;
     const clip = before.items.filter(isClipItem).find((c) => c.matchId === matchId && c.eventId === eventId);
     if (!clip) return false;
     const shippedUrl = clip.r2Url;
@@ -1996,28 +2101,49 @@ export function PlaylistsPage() {
     return true;
   }
 
+  /**
+   * A custom clip's row trimmed (Reset, a trim): its offsets, applied at once and saved; its shared file, cut at
+   * the old length, is let go and, in a shared playlist, made again (docs/custom-clips.md).
+   */
+  async function commitCustomOffsets(ref: Extract<ClipRef, { kind: "custom" }>, pre: number, post: number): Promise<boolean> {
+    const before = selectedRef.current;
+    if (!before) return false;
+    const row = findItem(before.items, ref);
+    if (!row || row.type !== "custom") return false;
+    const apply = (edit: (c: PlaylistCustomItem) => PlaylistCustomItem) => {
+      const patch = (pl: Playlist): Playlist => ({ ...pl, items: pl.items.map((c) => (isItemOf(c, ref) && c.type === "custom" ? edit(c) : c)) });
+      setSelected((prev) => (prev && prev.id === before.id ? patch(prev) : prev));
+      if (selectedRef.current?.id === before.id) selectedRef.current = patch(selectedRef.current);
+      setPlaylists((prev) => prev.map((p) => (p.id === before.id ? patch(p) : p)));
+    };
+    apply((c) => ({ ...c, preRollOffset: pre, postRollOffset: post, r2Url: undefined }));
+    try {
+      await updateCustomItem(before.id, ref.clipId, { preRollOffset: pre, postRollOffset: post, r2Url: null });
+    } catch (err) {
+      apply((c) =>
+        (c.preRollOffset ?? 0) === pre && (c.postRollOffset ?? 0) === post ? { ...c, preRollOffset: row.preRollOffset, postRollOffset: row.postRollOffset, r2Url: row.r2Url } : c,
+      );
+      Sentry.captureException(err);
+      toast.error("Couldn't save the clip's length");
+      return false;
+    }
+    queuePendingShip({ ...before, items: before.items.map((c) => (isItemOf(c, ref) ? { ...c, r2Url: undefined } : c)) });
+    return true;
+  }
+
   /** Saves a note on the clip it was typed on, and shows every copy of that playlist the new text. */
-  function saveClipNote(target: { playlistId: string; matchId: string; eventId: number; note: string }) {
-    const { playlistId, matchId, eventId } = target;
+  function saveClipNote(target: { playlistId: string; ref: ClipRef; note: string }) {
+    const { playlistId, ref } = target;
     const note = target.note.trim();
     const patch = (pl: Playlist): Playlist =>
-      pl.id !== playlistId
-        ? pl
-        : {
-            ...pl,
-            items: pl.items.map((c) =>
-              isClipItem(c) && c.matchId === matchId && c.eventId === eventId ? { ...c, note: note || undefined } : c,
-            ),
-          };
-    const before =
-      (playlistsRef.current.find((p) => p.id === playlistId) ?? selectedRef.current)?.items
-        .filter(isClipItem)
-        .find((c) => c.matchId === matchId && c.eventId === eventId)?.note ?? "";
+      pl.id !== playlistId ? pl : { ...pl, items: pl.items.map((c) => (isItemOf(c, ref) ? { ...c, note: note || undefined } : c)) };
+    const holder = playlistsRef.current.find((p) => p.id === playlistId) ?? selectedRef.current;
+    const before = (holder ? findItem(holder.items, ref)?.note : undefined) ?? "";
     if (selectedRef.current) selectedRef.current = patch(selectedRef.current);
     setSelected((prev) => (prev ? patch(prev) : prev));
     setPlaylists((prev) => prev.map(patch));
     if (note === before) return;
-    updateClip(playlistId, matchId, eventId, { note: note || null }).catch((e) => {
+    updateItem(playlistId, ref, { note: note || null }).catch((e) => {
       Sentry.captureException(e);
       toast.error("Couldn't save the note");
     });
@@ -2036,8 +2162,8 @@ export function PlaylistsPage() {
 
   function handleNoteChange(value: string) {
     setClipNote(value);
-    if (!selected || activeEventId === null || activeMatchId === null) return;
-    pendingNoteRef.current = { playlistId: selected.id, matchId: activeMatchId, eventId: activeEventId, note: value };
+    if (!selected || activeRef === null) return;
+    pendingNoteRef.current = { playlistId: selected.id, ref: activeRef, note: value };
     if (clipNoteSaveTimerRef.current) clearTimeout(clipNoteSaveTimerRef.current);
     clipNoteSaveTimerRef.current = setTimeout(flushClipNote, 600);
   }
@@ -2064,22 +2190,13 @@ export function PlaylistsPage() {
   useEffect(() => () => closeSlowRef.current(), []);
 
   const activeClipOffsets = useMemo(() => {
-    if (activeEventId === null) return { pre: 0, post: 0 };
-    const matchId = activeMatchId ?? primaryMatchId(selected!);
-    const clip = selected?.items.filter(isClipItem).find(
-      (c) => c.matchId === matchId && c.eventId === activeEventId
-    );
+    const clip = activeRef && selected ? findItem(selected.items, activeRef) : undefined;
     return { pre: clip?.preRollOffset ?? 0, post: clip?.postRollOffset ?? 0 };
-  }, [activeEventId, activeMatchId, selected]);
+  }, [activeRef, selected]);
 
-  // The currently-playing/active clip's identity, or null. Used by the
+  // The currently-playing/active clip's identity (a play's or a coach's own), or null. Used by the
   // active-clip label strip rendered above the note textarea.
-  const activeClipKey = useMemo<ClipKey | null>(() => {
-    if (activeEventId === null || !selected) return null;
-    const matchId = activeMatchId ?? primaryMatchId(selected);
-    if (!matchId) return null;
-    return { matchId, eventId: activeEventId };
-  }, [activeEventId, activeMatchId, selected]);
+  const activeClipKey: ClipRef | null = selected ? activeRef : null;
 
   // The active clip's crop pan (vertical export) + its bounds in source-video
   // seconds — the keyframe strip and seek clamping need the window.
@@ -2092,13 +2209,16 @@ export function PlaylistsPage() {
       end: null as number | null,
     };
     if (!activeClipKey || !selected) return empty;
-    const clip = selected.items.filter(isClipItem).find(
-      (c) => c.matchId === activeClipKey.matchId && c.eventId === activeClipKey.eventId
-    );
+    const clip = findItem(selected.items, activeClipKey);
     const m = matchLookup.get(activeClipKey.matchId);
-    const event = eventByKey.get(`${activeClipKey.matchId}:${activeClipKey.eventId}`);
     let start: number | null = null;
     let end: number | null = null;
+    if (activeClipKey.kind === "custom") {
+      const own = customClipById.get(activeClipKey.clipId);
+      if (own && clip?.type === "custom") ({ start, end } = customItemWindow(clip, own, m?.events ?? [], m?.syncPoint));
+      return { keyframes: clip?.cropKeyframes, drawings: clip?.drawings, slowMotion: clip?.slowMotion, start, end };
+    }
+    const event = eventByKey.get(`${activeClipKey.matchId}:${activeClipKey.eventId}`);
     if (m?.syncPoint && event) {
       const t = computeVideoTime(event, m.syncPoint);
       if (t !== null) {
@@ -2108,22 +2228,21 @@ export function PlaylistsPage() {
       }
     }
     return { keyframes: clip?.cropKeyframes, drawings: clip?.drawings, slowMotion: clip?.slowMotion, start, end };
-  }, [activeClipKey, selected, matchLookup, eventByKey, preRoll, postRoll]);
+  }, [activeClipKey, selected, matchLookup, eventByKey, preRoll, postRoll, customClipById]);
 
   /** Persist the active clip's crop pan — same optimistic shape as adjustActiveClip. */
   function setActiveClipCropKeyframes(kfs: CropKeyframe[] | null) {
     if (!selected || !activeClipKey) return;
-    const newItems = selected.items.map((c) =>
-      isClipItem(c) && c.matchId === activeClipKey.matchId && c.eventId === activeClipKey.eventId
-        ? { ...c, cropKeyframes: kfs ?? undefined }
-        : c
-    );
+    const newItems = selected.items.map((c) => (isItemOf(c, activeClipKey) ? { ...c, cropKeyframes: kfs ?? undefined } : c));
     const updatedPlaylist = { ...selected, items: newItems };
     setSelected(updatedPlaylist);
     selectedRef.current = updatedPlaylist;
     setPlaylists((prev) => prev.map((p) => (p.id === selected.id ? updatedPlaylist : p)));
-    updateClip(selected.id, activeClipKey.matchId, activeClipKey.eventId, { cropKeyframes: kfs }).catch(() => {});
+    updateItem(selected.id, activeClipKey, { cropKeyframes: kfs }).catch(() => {});
   }
+
+  // The play a drawing's names come from: the clip's own, or the one a coach's own clip follows.
+  const drawEventId = activeClipKey?.kind === "play" ? activeClipKey.eventId : activeClipKey ? (customClipById.get(activeClipKey.clipId)?.anchorEventId ?? null) : null;
 
   // The active clip's drawings as the editor plays them: frozen on their frames, in the source video's time.
   const effectDrawings = useMemo<EffectDrawing[]>(() => {
@@ -2145,29 +2264,20 @@ export function PlaylistsPage() {
     !!activeClipKey && !draw.session && !activeTextCard && !trim && !cropMode,
   );
 
-  function clipDrawingsOf(target: { playlistId: string; matchId: string; eventId: number }): ClipDrawing[] | undefined {
+  function clipDrawingsOf(target: { playlistId: string; ref: ClipRef }): ClipDrawing[] | undefined {
     const pl = playlistsRef.current.find((p) => p.id === target.playlistId) ?? selectedRef.current;
-    return pl?.items.filter(isClipItem).find((c) => c.matchId === target.matchId && c.eventId === target.eventId)?.drawings;
+    return pl ? findItem(pl.items, target.ref)?.drawings : undefined;
   }
 
   /** Saves a clip's drawings and shows every copy of that playlist the change. */
-  function saveClipDrawings(target: { playlistId: string; matchId: string; eventId: number; drawings: ClipDrawing[] }) {
-    const { playlistId, matchId, eventId, drawings } = target;
+  function saveClipDrawings(target: { playlistId: string; ref: ClipRef; drawings: ClipDrawing[] }) {
+    const { playlistId, ref, drawings } = target;
     const patch = (pl: Playlist): Playlist =>
-      pl.id !== playlistId
-        ? pl
-        : {
-            ...pl,
-            items: pl.items.map((c) =>
-              isClipItem(c) && c.matchId === matchId && c.eventId === eventId
-                ? { ...c, drawings: drawings.length ? drawings : undefined }
-                : c,
-            ),
-          };
+      pl.id !== playlistId ? pl : { ...pl, items: pl.items.map((c) => (isItemOf(c, ref) ? { ...c, drawings: drawings.length ? drawings : undefined } : c)) };
     if (selectedRef.current) selectedRef.current = patch(selectedRef.current);
     setSelected((prev) => (prev ? patch(prev) : prev));
     setPlaylists((prev) => prev.map(patch));
-    updateClip(playlistId, matchId, eventId, { drawings }).catch((e) => {
+    updateItem(playlistId, ref, { drawings }).catch((e) => {
       Sentry.captureException(e);
       toast.error("Couldn't save the drawing");
     });
@@ -2211,10 +2321,10 @@ export function PlaylistsPage() {
     const target = existing ?? activeClipCrop.drawings?.find((d) => Math.abs(d.t - video.currentTime) <= 0.05);
     const t = target?.t ?? Math.round(clamp(video.currentTime, start + 0.1, end - 0.1) * 1000) / 1000;
     if (Math.abs(video.currentTime - t) > 0.001) video.currentTime = t;
-    drawTargetRef.current = { playlistId: selected.id, matchId: activeClipKey.matchId, eventId: activeClipKey.eventId };
+    drawTargetRef.current = { playlistId: selected.id, ref: activeClipKey };
     drawingsAtStartRef.current = activeClipCrop.drawings;
     draw.start(
-      `${activeClipKey.matchId}:${activeClipKey.eventId}`,
+      refKey(activeClipKey),
       target ?? { id: crypto.randomUUID(), t, hold: HOLD_DEFAULT, shapes: [] },
     );
   }
@@ -2263,11 +2373,7 @@ export function PlaylistsPage() {
         ? pl
         : {
             ...pl,
-            items: pl.items.map((c) =>
-              isClipItem(c) && c.matchId === target.matchId && c.eventId === target.eventId
-                ? { ...c, slowMotion: sorted.length ? sorted : undefined }
-                : c,
-            ),
+            items: pl.items.map((c) => (isItemOf(c, target.ref) ? { ...c, slowMotion: sorted.length ? sorted : undefined } : c)),
           };
     if (selectedRef.current) selectedRef.current = patch(selectedRef.current);
     setSelected((prev) => (prev ? patch(prev) : prev));
@@ -2285,24 +2391,24 @@ export function PlaylistsPage() {
     const p = pendingSlowRef.current;
     pendingSlowRef.current = null;
     if (!p) return;
-    updateClip(p.playlistId, p.matchId, p.eventId, { slowMotion: p.slowMotion }).catch((e) => {
+    updateItem(p.playlistId, p.ref, { slowMotion: p.slowMotion }).catch((e) => {
       Sentry.captureException(e);
       toast.error("Couldn't save the slow motion");
     });
   }
 
-  function clipSlowMotionOf(target: { playlistId: string; matchId: string; eventId: number }): SlowSection[] | undefined {
+  function clipSlowMotionOf(target: { playlistId: string; ref: ClipRef }): SlowSection[] | undefined {
     const pl = playlistsRef.current.find((p) => p.id === target.playlistId) ?? selectedRef.current;
-    return pl?.items.filter(isClipItem).find((c) => c.matchId === target.matchId && c.eventId === target.eventId)?.slowMotion;
+    return pl ? findItem(pl.items, target.ref)?.slowMotion : undefined;
   }
 
   /** Opens a section's bar. */
   function selectSlow(section: SlowSection) {
     if (!selected || !activeClipKey) return;
     closeSlow();
-    slowTargetRef.current = { playlistId: selected.id, matchId: activeClipKey.matchId, eventId: activeClipKey.eventId };
+    slowTargetRef.current = { playlistId: selected.id, ref: activeClipKey };
     slowAtOpenRef.current = activeClipCrop.slowMotion;
-    setSlowEdit({ clipKey: `${activeClipKey.matchId}:${activeClipKey.eventId}`, id: section.id });
+    setSlowEdit({ clipKey: refKey(activeClipKey), id: section.id });
   }
 
   /** Closes the bar: saves now, and counts the visit if anything changed. */
@@ -2339,7 +2445,7 @@ export function PlaylistsPage() {
     if (at.seekTo !== null) video.currentTime = at.seekTo;
     selectSlow(at.open);
     if (!at.created) return;
-    slowTargetRef.current = { playlistId: selected.id, matchId: activeClipKey.matchId, eventId: activeClipKey.eventId };
+    slowTargetRef.current = { playlistId: selected.id, ref: activeClipKey };
     setActiveClipSlowMotion([...sections, at.open]);
   }
 
@@ -2395,10 +2501,8 @@ export function PlaylistsPage() {
     active: framingOpen,
   });
 
-  function getClipOffsets(matchId: string, eventId: number) {
-    const clip = selectedRef.current?.items.filter(isClipItem).find(
-      (c) => c.matchId === matchId && c.eventId === eventId
-    );
+  function getClipOffsets(ref: ClipRef) {
+    const clip = selectedRef.current ? findItem(selectedRef.current.items, ref) : undefined;
     return { pre: clip?.preRollOffset ?? 0, post: clip?.postRollOffset ?? 0 };
   }
 
@@ -2408,11 +2512,17 @@ export function PlaylistsPage() {
    * with, so what plays is what goes out.
    */
   function itemWindow(item: QueueItem, preOverride?: number, postOverride?: number): { start: number; end: number } | null {
-    const sp = matchLookupRef.current.get(item.matchId)?.syncPoint;
+    const game = matchLookupRef.current.get(item.matchId);
+    const sp = game?.syncPoint;
+    if (isCustomQueue(item)) {
+      // A coach's own clip plays its own range, moved with its anchor play, with the row's trim; no sync needed.
+      const { pre, post } = getClipOffsets(refOfQueue(item));
+      return customItemWindow({ preRollOffset: preOverride ?? pre, postRollOffset: postOverride ?? post }, item.clip, game?.events ?? [], sp);
+    }
     if (!sp) return null;
     const videoTime = computeVideoTime(item.event, sp);
     if (videoTime === null) return null;
-    const { pre, post } = getClipOffsets(item.matchId, item.event.eventId);
+    const { pre, post } = getClipOffsets(refOfQueue(item));
     return clipBounds(videoTime, preRollRef.current, postRollRef.current, preOverride ?? pre, postOverride ?? post);
   }
 
@@ -2449,7 +2559,7 @@ export function PlaylistsPage() {
     seekAndPlay(video, w.start, w.end);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const isQueueActive = activeEventId !== null || activeTextCard !== null;
+  const isQueueActive = activeRef !== null || activeTextCard !== null;
 
   const handleReplay = useCallback(() => {
     const item = queueRef.current[queueIdxRef.current];
@@ -2475,7 +2585,7 @@ export function PlaylistsPage() {
         startTextCardRef.current(nextItem as PlaylistTextCard);
       } else {
         const clipItem = nextItem as QueueItem;
-        setActiveEventId(clipItem.event.eventId);
+        setActiveRef(refOfQueue(clipItem));
         const w = itemWindow(clipItem);
         if (w) {
           if (clipItem.matchId !== activeMatchIdRef.current) {
@@ -2496,7 +2606,7 @@ export function PlaylistsPage() {
 
   /** Shows a card on the stage; `hold` keeps it there until Play. */
   function startTextCard(card: PlaylistTextCard, hold = false) {
-    setActiveEventId(null);
+    setActiveRef(null);
     setActiveTextCard(card);
     activeTextCardRef.current = card;
     videoRef.current?.pause();
@@ -2567,7 +2677,7 @@ export function PlaylistsPage() {
           startTextCardRef.current(nextItem as PlaylistTextCard);
         } else {
           const clipItem = nextItem as QueueItem;
-          setActiveEventId(clipItem.event.eventId);
+          setActiveRef(refOfQueue(clipItem));
           const w = itemWindow(clipItem);
           if (w) {
             if (clipItem.matchId !== activeMatchIdRef.current) {
@@ -2581,7 +2691,7 @@ export function PlaylistsPage() {
       } else {
         video.pause();
         setIsPlaying(false);
-        setActiveEventId(null);
+        setActiveRef(null);
         queueRef.current = [];
       }
     }
@@ -2603,7 +2713,8 @@ export function PlaylistsPage() {
     }
     const clipItem = firstItem as QueueItem;
     const sp = matchLookupRef.current.get(clipItem.matchId)?.syncPoint;
-    if (!sp) return;
+    // A play needs the sync to be found in the video; a coach's own clip is in the video's own seconds.
+    if (!sp && !isCustomQueue(clipItem)) return;
     // Clear any active text card overlay and its timer
     if (textCardTimerRef.current) {
       clearTimeout(textCardTimerRef.current);
@@ -2612,7 +2723,7 @@ export function PlaylistsPage() {
     setActiveTextCard(null);
     setCardPaused(false);
     activeTextCardRef.current = null;
-    setActiveEventId(clipItem.event.eventId);
+    setActiveRef(refOfQueue(clipItem));
     if (clipItem.matchId !== activeMatchIdRef.current) {
       const w = itemWindow(clipItem);
       if (w) pendingSeekRef.current = { seekTo: w.start, clipEnd: w.end };
@@ -2777,8 +2888,8 @@ export function PlaylistsPage() {
     const after = focusAfterRemoval(visibleKeys, new Set([focusKey]), focusKey);
     setFocusKey(after);
     setAnchorKey(after);
-    if (isClipItem(item)) handleRemoveSingleClip(item);
-    else handleRemoveSingleTextCard(item as PlaylistTextCard);
+    if (isVideoItem(item)) handleRemoveSingleClip(item);
+    else handleRemoveSingleTextCard(item);
   }
 
   /**
@@ -2804,18 +2915,45 @@ export function PlaylistsPage() {
   /** T, the Trim button, or a row's "Trim clip…": the playing clip's ends on handles. */
   function startTrim() {
     if (trimActiveRef.current || !selected || !activeClipKey || activeTextCard || playerFs.active || cropMode) return;
-    const { matchId, eventId } = activeClipKey;
-    const sync = matchLookup.get(matchId)?.syncPoint;
-    const event = eventByKey.get(`${matchId}:${eventId}`);
-    const eventTime = sync && event ? computeVideoTime(event, sync) : null;
-    if (eventTime === null) return;
-    const clip = clipByKey.get(`${matchId}:${eventId}`);
-    const { start, end } = clipBounds(eventTime, preRoll, postRoll, clip?.preRollOffset, clip?.postRollOffset);
+    let eventTime: number | null = null;
+    let possession: { start: number; end: number } | null = null;
+    let start: number;
+    let end: number;
+    if (activeClipKey.kind === "custom") {
+      // A coach's own clip: its row's window, no play inside it to keep.
+      if (activeClipCrop.start === null || activeClipCrop.end === null) return;
+      start = activeClipCrop.start;
+      end = activeClipCrop.end;
+    } else {
+      const { matchId, eventId } = activeClipKey;
+      const sync = matchLookup.get(matchId)?.syncPoint;
+      const event = eventByKey.get(`${matchId}:${eventId}`);
+      eventTime = sync && event ? computeVideoTime(event, sync) : null;
+      if (eventTime === null) return;
+      const clip = clipByKey.get(`${matchId}:${eventId}`);
+      ({ start, end } = clipBounds(eventTime, preRoll, postRoll, clip?.preRollOffset, clip?.postRollOffset));
+      possession = wholePossessionOf(matchId, eventId);
+    }
     // Set now, not at the next render: a seek landing meanwhile must not play.
     trimActiveRef.current = true;
     clipEndRef.current = undefined;
     videoRef.current?.pause();
-    setTrim({ key: `${matchId}:${eventId}`, matchId, eventId, eventTime, start, end });
+    setTrim({ key: refKey(activeClipKey), ref: activeClipKey, eventTime, start, end, possession });
+  }
+
+  /**
+   * The stretch of play around a play, as the game view's Clip proposes it (possession.ts): from where play last
+   * started to the whistle. Null when the game can't say (no sync, a feed that can't split possessions).
+   */
+  function wholePossessionOf(matchId: string, eventId: number): { start: number; end: number } | null {
+    const m = matchLookup.get(matchId);
+    if (!m?.syncPoint) return null;
+    const timeline = buildGameTimeline({ matchId, events: m.events ?? [], sync: m.syncPoint, marks: m.gameMarks ?? null, durationSeconds: null, preRoll });
+    const play = timeline.plays.find((p) => p.event.eventId === eventId);
+    if (!play) return null;
+    const tl = { ...timeline, timeouts: placeTimeouts(m.gameMarks?.timeouts, timeline.timeOf), whistles: placeWhistles(m.gameMarks?.whistles, timeline.timeOf) };
+    const w = possessionAround(tl, { play });
+    return w.kind === "possession" ? { start: w.start, end: w.end } : null;
   }
 
   /** Something else took over (another clip, Stop, full screen): trim mode just closes. */
@@ -2839,9 +2977,19 @@ export function PlaylistsPage() {
     const inChanged = !!result && Math.abs(result.start - tr.start) >= 0.05;
     const outChanged = !!result && Math.abs(result.end - tr.end) >= 0.05;
     if (result && (inChanged || outChanged)) {
-      const offsets = offsetsForTrim({ eventTime: tr.eventTime, start: result.start, end: result.end, preRoll, postRoll });
-      void commitClipOffsets(tr.matchId, tr.eventId, offsets.preRollOffset, offsets.postRollOffset);
-      window = clipBounds(tr.eventTime, preRoll, postRoll, offsets.preRollOffset, offsets.postRollOffset);
+      const own = tr.ref.kind === "custom" ? customClipById.get(tr.ref.clipId) : undefined;
+      if (tr.ref.kind === "custom" || tr.eventTime === null) {
+        // A coach's own clip: offsets from its own ends (customItemOffsets), the window as trimmed.
+        const m = matchLookup.get(tr.ref.matchId);
+        if (!own) return;
+        const offsets = customItemOffsets(own, result, m?.events ?? [], m?.syncPoint);
+        void commitClipOffsets(tr.ref, offsets.preRollOffset, offsets.postRollOffset);
+        window = { start: result.start, end: result.end };
+      } else {
+        const offsets = offsetsForTrim({ eventTime: tr.eventTime, start: result.start, end: result.end, preRoll, postRoll });
+        void commitClipOffsets(tr.ref, offsets.preRollOffset, offsets.postRollOffset);
+        window = clipBounds(tr.eventTime, preRoll, postRoll, offsets.preRollOffset, offsets.postRollOffset);
+      }
       trackEvent("clip_trimmed", {
         playlist_id: selected?.id,
         in_changed: inChanged,
@@ -2866,6 +3014,8 @@ export function PlaylistsPage() {
     videoRef.current?.pause();
     trackEvent("sync_fix_opened", { entry });
     markSyncTipSeen("fix_sync");
+    // A coach's own clip follows its anchor play: there is nothing of its own to find.
+    if (isCustomQueue(item)) return;
     setSyncFix({ matchId: item.matchId, eventId: item.event.eventId, preset });
   }
 
@@ -2910,9 +3060,10 @@ export function PlaylistsPage() {
       toast(`The ${what} changed since, so nothing was undone`, { id: SYNC_FIX_TOAST, action: undefined });
 
     if (scope === "clip" || !next) {
-      const was = getClipOffsets(fix.matchId, fix.eventId);
+      const fixRef: ClipRef = { kind: "play", matchId: fix.matchId, eventId: fix.eventId };
+      const was = getClipOffsets(fixRef);
       const fixed = shiftedClipOffsets(was, delta);
-      if (!(await commitClipOffsets(fix.matchId, fix.eventId, fixed.pre, fixed.post))) return;
+      if (!(await commitClipOffsets(fixRef, fixed.pre, fixed.post))) return;
       lastSyncFixRef.current.set(fix.matchId, token);
       toast.success(`This clip moved ${describeShift(delta)}`, {
         id: SYNC_FIX_TOAST,
@@ -2920,10 +3071,10 @@ export function PlaylistsPage() {
           label: "Undo",
           onClick: (e) => {
             e.preventDefault();
-            const now = getClipOffsets(fix.matchId, fix.eventId);
+            const now = getClipOffsets(fixRef);
             if (!isLatest() || now.pre !== fixed.pre || now.post !== fixed.post) return changedSince("clip");
             lastSyncFixRef.current.delete(fix.matchId);
-            void commitClipOffsets(fix.matchId, fix.eventId, was.pre, was.post).then((undone) => {
+            void commitClipOffsets(fixRef, was.pre, was.post).then((undone) => {
               if (!undone) return;
               toast.success("This clip moved back", { id: SYNC_FIX_TOAST, action: undefined });
               trackEvent("sync_fix_undone", { scope });
@@ -3042,8 +3193,19 @@ export function PlaylistsPage() {
       toastNoLabelOnKey(slot);
       return;
     }
+    // A coach's own clip on screen, nothing selected: its own write (a selection takes the plays in it).
+    if (selectedClipKeyPairs.length === 0 && activeClipKey?.kind === "custom") {
+      const key = refKey(activeClipKey);
+      const on = !(clipAssignments.get(key)?.has(label.id) ?? false);
+      const set = (put: boolean) => handleToggleCustomLabel(activeClipKey.matchId, activeClipKey.clipId, label.id, put ? "none" : "all");
+      void set(on);
+      if (on) rememberLabelUsed(label.id);
+      toast(labelKeyMessage(label.name, on, 1), { id: LABEL_KEY_TOAST, action: { label: "Undo", onClick: () => void set(!on) } });
+      return;
+    }
     const has = (c: ClipKey) => clipAssignments.get(`${c.matchId}:${c.eventId}`)?.has(label.id) ?? false;
-    const clips = selectedClipKeyPairs.length > 0 ? selectedClipKeyPairs : activeClipKey ? [activeClipKey] : [];
+    const playOnScreen: ClipKey | null = activeClipKey?.kind === "play" ? { matchId: activeClipKey.matchId, eventId: activeClipKey.eventId } : null;
+    const clips = selectedClipKeyPairs.length > 0 ? selectedClipKeyPairs : playOnScreen ? [playOnScreen] : [];
     if (clips.length === 0) return;
     const on = !clips.every(has);
     // The clips this press changes: what Undo puts back.
@@ -3300,11 +3462,13 @@ export function PlaylistsPage() {
       selected.items.filter(isClipItem).map((c) => [`${c.matchId}:${c.eventId}`, c])
     );
     const textCardMap = new Map(
-      selected.items.filter((i) => !isClipItem(i)).map((c) => [(c as PlaylistTextCard).id, c as PlaylistTextCard])
+      selected.items.filter((i): i is PlaylistTextCard => i.type === "text").map((c) => [c.id, c])
     );
+    const customMap = new Map(selected.items.flatMap((i) => (i.type === "custom" ? [[i.clipId, i] as const] : [])));
     const shown = newDisplayItems.map((item): PlaylistItem => {
       if (isTextCard(item)) return textCardMap.get((item as PlaylistTextCard).id) ?? item as PlaylistTextCard;
       const qi = item as QueueItem;
+      if (isCustomQueue(qi)) return customMap.get(qi.clip.id) ?? qi.custom;
       return clipMap.get(`${qi.matchId}:${qi.event.eventId}`) ?? { type: 'clip' as const, matchId: qi.matchId, eventId: qi.event.eventId };
     });
     // Rows the list doesn't show (a play that can't be found, a custom clip) stay where they were: an edit of the
@@ -3573,6 +3737,24 @@ export function PlaylistsPage() {
         }
         const qi = item as QueueItem;
         const m = matchLookup.get(qi.matchId);
+        if (isCustomQueue(qi)) {
+          // A coach's own clip: its own stretch of the video (no sync needed), cut as a play's clip is.
+          if (!m?.videoUrl) return null;
+          const row = selected ? findItem(selected.items, refOfQueue(qi)) : undefined;
+          const own = row?.type === "custom" ? row : qi.custom;
+          const w = customItemWindow(own, qi.clip, m.events ?? [], m.syncPoint);
+          return {
+            kind: 'range',
+            videoPath: m.videoUrl,
+            matchId: qi.matchId,
+            start: w.start,
+            end: w.end,
+            playlist: own.note?.trim() ? { note: own.note.trim() } : {},
+            ...(own.cropKeyframes ? { cropKeyframes: own.cropKeyframes } : {}),
+            ...(own.drawings?.length ? { drawings: own.drawings } : {}),
+            ...(own.slowMotion?.length ? { slowMotion: own.slowMotion } : {}),
+          };
+        }
         if (!m?.videoUrl || !m.syncPoint) return null;
         const clip = selected?.items.filter(isClipItem).find(
           (c) => c.matchId === qi.matchId && c.eventId === qi.event.eventId
@@ -3645,6 +3827,8 @@ export function PlaylistsPage() {
     const items: PlaylistItem[] = queue.map((item): PlaylistItem => {
       if (isTextCard(item)) return item as PlaylistTextCard;
       const qi = item as QueueItem;
+      // A coach's own clip goes into a highlight from its own step on (docs/custom-clips.md); until then it is left out.
+      if (isCustomQueue(qi)) return qi.custom;
       return clipOf.get(`${qi.matchId}:${qi.event.eventId}`) ?? { type: "clip", matchId: qi.matchId, eventId: qi.event.eventId };
     });
     const games = new Map<string, PlaylistGame>();
@@ -3652,7 +3836,7 @@ export function PlaylistsPage() {
       if (isTextCard(item)) continue;
       const qi = item as QueueItem;
       const m = matchLookup.get(qi.matchId);
-      if (!m) continue;
+      if (!m || isCustomQueue(qi)) continue;
       const g = games.get(m.id) ?? { id: m.id, sourceGameId: m.sourceGameId, homeTeam: m.homeTeam, awayTeam: m.awayTeam, date: m.date, syncPoint: m.syncPoint, isDemo: m.isDemo, events: [] as PlayByPlayEvent[] };
       (g.events as PlayByPlayEvent[]).push(qi.event);
       games.set(m.id, g);
@@ -3691,12 +3875,7 @@ export function PlaylistsPage() {
       ? queueItems.filter((item) => selectedClipIds.has(itemKey(item)))
       : queueItems;
     const clips = itemsToExport.filter((i): i is QueueItem => !isTextCard(i));
-    const byKey = new Map(
-      (selected?.items.filter(isClipItem) ?? []).map((c) => [`${c.matchId}:${c.eventId}`, c])
-    );
-    const panned = clips.filter(
-      (qi) => (byKey.get(`${qi.matchId}:${qi.event.eventId}`)?.cropKeyframes?.length ?? 0) > 0
-    ).length;
+    const panned = clips.filter((qi) => ((selected ? findItem(selected.items, refOfQueue(qi)) : undefined)?.cropKeyframes?.length ?? 0) > 0).length;
     return { panned, total: clips.length };
   }, [selectedClipIds, queueItems, selected]);
 
@@ -3773,29 +3952,37 @@ export function PlaylistsPage() {
     // not kept (cleared only while it is still the stored URL, so a newer
     // upload is never wiped), and the playlist ships again with the new one.
     const current = selectedRef.current?.id === plId ? selectedRef.current : playlistsRef.current.find((p) => p.id === plId);
+    const refOfUpload = (u: ClipShipResult["uploaded"][number]): ClipRef | null =>
+      u.clipId ? { kind: "custom", matchId: u.matchId, clipId: u.clipId } : u.eventId !== undefined ? { kind: "play", matchId: u.matchId, eventId: u.eventId } : null;
     const isStale = (u: ClipShipResult["uploaded"][number]) => {
-      if (!current || u.preRollOffset === undefined || u.postRollOffset === undefined) return false;
-      const item = current.items.find(
-        (i): i is PlaylistClipItem => isClipItem(i) && i.matchId === u.matchId && i.eventId === u.eventId,
-      );
+      const ref = refOfUpload(u);
+      if (!current || !ref || u.preRollOffset === undefined || u.postRollOffset === undefined) return false;
+      const item = findItem(current.items, ref);
       return !!item && ((item.preRollOffset ?? 0) !== u.preRollOffset || (item.postRollOffset ?? 0) !== u.postRollOffset);
     };
     const stale = uploaded.filter(isStale);
     if (stale.length > 0 && current) {
-      void Promise.all(stale.map((u) => clearShippedClip(plId, u.matchId, u.eventId, u.r2Url)))
+      void Promise.all(
+        stale.map((u) => {
+          const ref = refOfUpload(u)!;
+          return ref.kind === "play" ? clearShippedClip(plId, ref.matchId, ref.eventId, u.r2Url) : updateCustomItem(plId, ref.clipId, { r2Url: null });
+        }),
+      )
         .then(() => queuePendingShip(current))
         .catch((err) => Sentry.captureException(err));
       uploaded = uploaded.filter((u) => !stale.includes(u));
       if (uploaded.length === 0) return;
     }
-    const byKey = new Map(uploaded.map((u) => [`${u.matchId}:${u.eventId}`, u.r2Url]));
+    const byKey = new Map(uploaded.flatMap((u) => {
+      const ref = refOfUpload(u);
+      return ref ? [[refKey(ref), u.r2Url] as const] : [];
+    }));
     const patch = (pl: Playlist): Playlist => ({
       ...pl,
-      items: pl.items.map((item) =>
-        item.type === "clip" && byKey.has(`${item.matchId}:${item.eventId}`)
-          ? { ...item, r2Url: byKey.get(`${item.matchId}:${item.eventId}`)! }
-          : item
-      ),
+      items: pl.items.map((item) => {
+        const url = isVideoItem(item) ? byKey.get(playlistItemKey(item)) : undefined;
+        return url !== undefined && isVideoItem(item) ? { ...item, r2Url: url } : item;
+      }),
     });
     setSelected((prev) => (prev && prev.id === plId ? patch(prev) : prev));
     setPlaylists((prev) => prev.map((p) => (p.id === plId ? patch(p) : p)));
@@ -3862,7 +4049,7 @@ export function PlaylistsPage() {
       if (!controller.signal.aborted) toast.error(PLAYS_FAILED_TOAST);
       return;
     }
-    const segments = buildShipSegments(selected, matchLookupRef.current, eventByKeyRef.current);
+    const segments = buildShipSegments(selected, matchLookupRef.current, eventByKeyRef.current, customClipById);
     let result: ClipShipResult;
     try {
       result = await clipAndShip(selected, segments, preRoll, postRoll, {
@@ -5175,7 +5362,7 @@ export function PlaylistsPage() {
     void commitItemsEdit(selected, newItems, `Remove ${noun}`, `${noun} removed`);
   }
 
-  function handleRemoveSingleClip(item: PlaylistClipItem) {
+  function handleRemoveSingleClip(item: PlaylistClipItem | PlaylistCustomItem) {
     if (!selected) return;
     void commitItemsEdit(selected, normalizeGroups(selected.items.filter((i) => i !== item)), "Remove clip", "Clip removed");
   }
@@ -5187,7 +5374,10 @@ export function PlaylistsPage() {
 
   /** A row as text for the system clipboard: "Q2 04:31 · 3PT Made · Alva Berg", or a card's text. */
   function rowText(item: PlaylistItem): string {
-    if (item.type === "custom") return "";
+    if (item.type === "custom") {
+      const clip = customClipById.get(item.clipId);
+      return clip ? customClipTitle(clip) : "";
+    }
     if (!isClipItem(item)) return item.text;
     const e = eventByKey.get(`${item.matchId}:${item.eventId}`);
     return e ? [`${periodLabel(e.period)} ${formatGameClock(e.gameClockTime)}`, eventLabel(e), playerName(e)].filter(Boolean).join(" · ") : "";
@@ -5242,10 +5432,12 @@ export function PlaylistsPage() {
 
   async function handleAddSelectedToPlaylist(target: Playlist) {
     if (!selected) return;
-    const picked: PlaylistClipItem[] = sortedEvents
-      .filter((item): item is QueueItem => !isTextCard(item) && selectedClipIds.has(`${(item as QueueItem).matchId}:${(item as QueueItem).event.eventId}`))
-      .map((item) => clipByKey.get(`${item.matchId}:${item.event.eventId}`)
-        ?? { type: 'clip' as const, matchId: item.matchId, eventId: item.event.eventId });
+    const picked: (PlaylistClipItem | PlaylistCustomItem)[] = sortedEvents
+      .filter((item): item is QueueItem => !isTextCard(item) && selectedClipIds.has(itemKey(item)))
+      .map((item) =>
+        isCustomQueue(item)
+          ? (findItem(selected.items, refOfQueue(item)) as PlaylistCustomItem | undefined) ?? item.custom
+          : clipByKey.get(`${item.matchId}:${item.event.eventId}`) ?? { type: 'clip' as const, matchId: item.matchId, eventId: item.event.eventId });
     // Clips the target already holds are skipped, and copies never carry group membership into it.
     const toAdd = await appendClips(target, picked);
     toAdd.forEach((clip) => {
@@ -5257,8 +5449,8 @@ export function PlaylistsPage() {
     // own on-conflict-do-nothing so optimistic state can't drift from the DB.
     setPlaylists((prev) => prev.map((p) => {
       if (p.id !== target.id) return p;
-      const present = new Set(p.items.filter(isClipItem).map((c) => `${c.matchId}:${c.eventId}`));
-      const fresh = toAdd.filter((c) => !present.has(`${c.matchId}:${c.eventId}`));
+      const present = new Set(p.items.filter(isVideoItem).map(playlistItemKey));
+      const fresh = toAdd.filter((c) => !present.has(playlistItemKey(c)));
       return fresh.length > 0 ? { ...p, items: [...p.items, ...fresh] } : p;
     }));
     // Clips added into an already-shared playlist must ship like any other
@@ -5288,8 +5480,40 @@ export function PlaylistsPage() {
   // ---------------------------------------------------------------------------
 
   /** Clips whose game has stats, in playlist order. */
+  // A coach's own clip in its row: the game clock it starts at (read off its game's plays), what it is called, its length.
+  const clockPlaysByGame = useMemo(() => {
+    const cache = new Map<string, ClockPlay[]>();
+    return (matchId: string): ClockPlay[] => {
+      const hit = cache.get(matchId);
+      if (hit) return hit;
+      const m = matchLookup.get(matchId);
+      const plays = m?.syncPoint
+        ? (m.events ?? []).flatMap((e) => {
+            const time = computeVideoTime(e, m.syncPoint!);
+            return time === null ? [] : [{ event: e, time }];
+          })
+        : [];
+      cache.set(matchId, plays);
+      return plays;
+    };
+  }, [matchLookup]);
+  const ownClipWords = (qi: CustomQueueItem) => {
+    const m = matchLookup.get(qi.matchId);
+    const row = selected ? findItem(selected.items, refOfQueue(qi)) : undefined;
+    const w = customItemWindow(row?.type === "custom" ? row : qi.custom, qi.clip, m?.events ?? [], m?.syncPoint);
+    const at = gameClockAt(w.start, clockPlaysByGame(qi.matchId));
+    const names = [...(clipAssignments.get(itemKey(qi)) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []).sort();
+    return {
+      clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : "",
+      title: customClipTitle(qi.clip, names),
+      titleIsLabels: !qi.clip.name?.trim() && names.length > 0,
+      length: lengthWords(w.end - w.start),
+    };
+  };
+
   const statsClips = useMemo(
-    () => sortedEvents.filter((i): i is QueueItem => !isTextCard(i) && statsKindOf(matchLookup.get((i as QueueItem).matchId)) !== null),
+    // A play's clips only: a stats card is about a player in a play (a coach's own clip names nobody for sure).
+    () => sortedEvents.filter((i): i is PlayQueueItem => !isTextCard(i) && !isCustomQueue(i) && statsKindOf(matchLookup.get(i.matchId)) !== null),
     [sortedEvents, matchLookup],
   );
   // The one-time suggestion for a player in their own space: "Show your stats in the video". A coach
@@ -5334,7 +5558,7 @@ export function PlaylistsPage() {
    * otherwise the player with the most clips, in their most-clipped game.
    * One game shows its stat line; several games show the season averages.
    */
-  async function defaultStatsCard(anchor?: QueueItem): Promise<StatsCardSpec | null> {
+  async function defaultStatsCard(anchor?: PlayQueueItem): Promise<StatsCardSpec | null> {
     const anchorOk = anchor && anchor.event.player && statsKindOf(matchLookup.get(anchor.matchId));
     const playing = statsClips.find((c) => c.matchId === activeMatchId && c.event.eventId === activeEventId);
     const personId = anchorOk
@@ -5369,7 +5593,7 @@ export function PlaylistsPage() {
     if (kind === "stats") {
       const reading = toast.loading("Reading the official stats…");
       try {
-        spec = await defaultStatsCard(anchor);
+        spec = await defaultStatsCard(anchor && !isCustomQueue(anchor) ? anchor : undefined);
       } finally {
         toast.dismiss(reading);
       }
@@ -5680,7 +5904,7 @@ export function PlaylistsPage() {
       playlist: pl,
       draft,
       eventByKey,
-      shipSegments: buildShipSegments(pl, matchLookup, eventByKey),
+      shipSegments: buildShipSegments(pl, matchLookup, eventByKey), // A coach's own clips join reports in their own step (docs/custom-clips.md).
       clipSource: (matchId) => {
         const m = matchLookup.get(matchId);
         return m?.videoUrl && m.syncPoint ? { videoPath: m.videoUrl, syncPoint: m.syncPoint } : null;
@@ -5794,8 +6018,10 @@ export function PlaylistsPage() {
   const queueClipMatchIds = [
     ...new Set(queueItems.filter((i) => !isTextCard(i)).map((i) => (i as QueueItem).matchId)),
   ];
+  // A coach's own clip is in its video's own seconds: only a play's game needs a sync.
+  const queuePlayMatchIds = [...new Set(queueItems.filter((i) => !isTextCard(i) && !isCustomQueue(i)).map((i) => (i as QueueItem).matchId))];
   const noSync =
-    selected !== null && hasAnyClips && queueClipMatchIds.some((id) => !matchLookup.get(id)?.syncPoint);
+    selected !== null && hasAnyClips && queuePlayMatchIds.some((id) => !matchLookup.get(id)?.syncPoint);
   const noVideo =
     selected !== null && hasAnyClips && queueClipMatchIds.some((id) => !matchLookup.get(id)?.videoUrl);
 
@@ -5838,6 +6064,8 @@ export function PlaylistsPage() {
     const involvedMatchIds = new Set(
       queueItems.filter((i) => !isTextCard(i)).map((i) => (i as QueueItem).matchId)
     );
+    // A coach's own clip is in its video's own seconds: only a play's game needs its tip-off.
+    const playMatchIds = new Set(queuePlayMatchIds);
     for (const mId of involvedMatchIds) {
       const m = matchLookup.get(mId);
       if (m?.isDemo)
@@ -5846,7 +6074,7 @@ export function PlaylistsPage() {
         return "All games need a local video file for export";
       if (videoStatusByMatch.get(mId) === "missing" || videoStatusByMatch.get(mId) === "unreadable")
         return "A game's video file can't be found — open the game to locate it";
-      if (!m.syncPoint)
+      if (!m.syncPoint && playMatchIds.has(mId))
         return "Every game needs its tip-off set to export";
     }
     return null;
@@ -5879,12 +6107,14 @@ export function PlaylistsPage() {
 
   const gamesInPlaylist = useMemo(() => (selected ? playlistGames(selected.items, matchLookup) : []), [selected, matchLookup]);
   const openGame = useCallback(
-    (matchId: string, eventId: number | null, via: "subtitle" | "subtitle_menu" | "clip_menu" | "clip_row" | "menu") => {
+    (matchId: string, eventId: number | null, via: "subtitle" | "subtitle_menu" | "clip_menu" | "clip_row" | "menu" | "new_clip", opts: { compose?: boolean } = {}) => {
       const pl = selectedRef.current;
       if (!pl || !matchLookup.has(matchId)) return;
       setCollectTarget(matchId, pl.id);
       trackEvent("game_opened_from_playlist", { via, at_play: eventId !== null, games: gamesInPlaylist.length });
-      navigate(`/matches/${matchId}${eventId !== null ? `?play=${eventId}` : ""}`, { state: { from: { playlistId: pl.id, title: pl.name } } });
+      // `clip=1`: the game view opens its clip composer there (docs/custom-clips.md); Save and add puts the clip here.
+      const params = [eventId !== null ? `play=${eventId}` : null, opts.compose ? "clip=1" : null].filter(Boolean).join("&");
+      navigate(`/matches/${matchId}${params ? `?${params}` : ""}`, { state: { from: { playlistId: pl.id, title: pl.name } } });
     },
     [matchLookup, navigate, gamesInPlaylist.length],
   );
@@ -5892,11 +6122,25 @@ export function PlaylistsPage() {
   const clipKeyForGame = focusKey && !focusKey.startsWith("text:") ? focusKey : activeKey && !activeKey.startsWith("text:") ? activeKey : null;
   const clipForGame = useMemo(() => {
     if (!clipKeyForGame) return null;
-    const at = clipKeyForGame.lastIndexOf(":");
-    const matchId = clipKeyForGame.slice(0, at);
-    const eventId = Number(clipKeyForGame.slice(at + 1));
-    return matchLookup.has(matchId) && Number.isFinite(eventId) ? { matchId, eventId } : null;
-  }, [clipKeyForGame, matchLookup]);
+    const ref = parseClipKey(clipKeyForGame);
+    if (!ref || !matchLookup.has(ref.matchId)) return null;
+    // A coach's own clip opens its game at the play it follows.
+    if (ref.kind === "custom") return { matchId: ref.matchId, eventId: customClipById.get(ref.clipId)?.anchorEventId ?? null };
+    return { matchId: ref.matchId, eventId: ref.eventId };
+  }, [clipKeyForGame, matchLookup, customClipById]);
+  /**
+   * "New clip from game…": the game view at the clip the keys are on (else the playlist's first game with its video),
+   * its clip composer open there and this playlist its target, so Save and add puts the new clip here.
+   */
+  const newClipTarget = useMemo(() => {
+    if (clipForGame && matchLookup.get(clipForGame.matchId)?.videoUrl) return clipForGame;
+    const first = selected?.items.find((i) => isVideoItem(i) && !!matchLookup.get(i.matchId)?.videoUrl);
+    return first && isVideoItem(first) ? { matchId: first.matchId, eventId: first.type === "clip" ? first.eventId : null } : null;
+  }, [clipForGame, selected, matchLookup]);
+  const newClipFromGame = () => {
+    if (newClipTarget) openGame(newClipTarget.matchId, newClipTarget.eventId, "new_clip", { compose: true });
+  };
+
   useEffect(() => {
     setShowClipInGameEnabled(!!selected && !reportView && clipForGame !== null);
     if (!selected || reportView || !clipForGame) return;
@@ -6045,6 +6289,7 @@ export function PlaylistsPage() {
                   video={persistentVideo}
                   eventTime={trim.eventTime}
                   initial={{ start: trim.start, end: trim.end }}
+                  wholePossession={trim.possession}
                   onCancel={() => endTrim(null)}
                   onDone={(w) => endTrim(w)}
                 />
@@ -6077,7 +6322,7 @@ export function PlaylistsPage() {
               <DrawOverlay
                 session={draw.session}
                 match={activeClipKey ? matchLookup.get(activeClipKey.matchId) : undefined}
-                eventId={activeClipKey?.eventId ?? null}
+                eventId={drawEventId}
                 leagues={leagues}
                 onAdd={draw.addShape}
                 onUpdate={draw.updateShape}
@@ -6125,7 +6370,7 @@ export function PlaylistsPage() {
               <DrawBar
                 session={draw.session}
                 match={activeClipKey ? matchLookup.get(activeClipKey.matchId) : undefined}
-                eventId={activeClipKey?.eventId ?? null}
+                eventId={drawEventId}
                 leagues={leagues}
                 canUndo={draw.canUndo}
                 canRedo={draw.canRedo}
@@ -6257,7 +6502,7 @@ export function PlaylistsPage() {
               );
             })()}
             {activeClipKey && activeOrgId && !draw.session && (() => {
-              const key = `${activeClipKey.matchId}:${activeClipKey.eventId}`;
+              const key = refKey(activeClipKey);
               const assignedIds = clipAssignments.get(key) ?? new Set<string>();
               const assigned = labels.filter((l) => assignedIds.has(l.id));
               return (
@@ -6275,7 +6520,11 @@ export function PlaylistsPage() {
                     }
                     labels={labels}
                     assignedAllIds={assignedIds}
-                    onToggle={(labelId, state) => handleToggleClipLabel(activeClipKey.matchId, activeClipKey.eventId, labelId, state)}
+                    onToggle={(labelId, state) =>
+                      activeClipKey.kind === "custom"
+                        ? handleToggleCustomLabel(activeClipKey.matchId, activeClipKey.clipId, labelId, state)
+                        : handleToggleClipLabel(activeClipKey.matchId, activeClipKey.eventId, labelId, state)
+                    }
                     onCreate={handleCreateLabel}
                     onRename={handleRenameLabel}
                     onRecolor={handleRecolorLabel}
@@ -6493,6 +6742,52 @@ export function PlaylistsPage() {
               );
             }
             const queueItem = item as QueueItem;
+            if (isCustomQueue(queueItem)) {
+              const row = selected ? findItem(selected.items, refOfQueue(queueItem)) : undefined;
+              const own = row?.type === "custom" ? row : queueItem.custom;
+              return (
+                <ClipRow
+                  key={key}
+                  domId={rowDomId(key)}
+                  index={index}
+                  ownClip={ownClipWords(queueItem)}
+                  isActive={key === activeKey}
+                  focused={focused}
+                  isMultiMatch={isMultiMatch}
+                  matchTitle={matchLookup.get(queueItem.matchId)?.title}
+                  preOffset={own.preRollOffset ?? 0}
+                  postOffset={own.postRollOffset ?? 0}
+                  note={own.note}
+                  isSelected={selectedClipIds.has(key)}
+                  anySelected={selectedClipIds.size > 0}
+                  onSelect={(e) => handleRowCheckbox(key, e)}
+                  drag={drag}
+                  onClick={(e) => handleRowPress(queueItem, e)}
+                  onInsertTextCardAbove={filtersActive ? undefined : () => void handleInsertCard("text", { at: "above", index }, "row")}
+                  onTrim={!matchLookup.get(queueItem.matchId)?.videoUrl ? undefined : () => trimRow(queueItem)}
+                  onShowInGame={matchLookup.has(queueItem.matchId) ? () => openGame(queueItem.matchId, queueItem.clip.anchorEventId, "clip_menu") : undefined}
+                  onRemove={inSelection ? handleRemoveSelected : () => handleRemoveSingleClip(own)}
+                  removeCount={inSelection ? selectedClipIds.size : 1}
+                  labelControls={activeOrgId && queueItem.clip.userId === user?.id ? {
+                    labels,
+                    assignedIds: clipAssignments.get(key) ?? new Set<string>(),
+                    onToggle: (labelId, state) => handleToggleCustomLabel(queueItem.matchId, queueItem.clip.id, labelId, state),
+                    onCreate: handleCreateLabel,
+                    onRename: handleRenameLabel,
+                    onRecolor: handleRecolorLabel,
+                    onDelete: handleDeleteLabel,
+                    onSetKey: handleSetLabelKey,
+                    onSeedDefaults: handleSeedDefaultLabels,
+                  } : undefined}
+                  groupPos={!filtersActive ? groupRuns.get(key)?.pos : undefined}
+                  groupSize={groupRuns.get(key)?.size}
+                  onUngroup={!filtersActive && groupRuns.get(key) ? () => handleUngroup(groupRuns.get(key)!.groupId) : undefined}
+                  canGroupSelection={!filtersActive && selectedClipIds.size >= 2}
+                  selectionCount={selectedClipIds.size}
+                  onGroupSelected={handleGroupSelected}
+                />
+              );
+            }
             const clip = clipByKey.get(key);
             return (
               <ClipRow
@@ -6658,6 +6953,8 @@ export function PlaylistsPage() {
         addTextCardDisabledReason={filtersActive ? "Clear filters to edit the playlist" : null}
         onAddStatsCard={() => void handleInsertCard("stats", { at: "toolbar" }, "menu")}
         addStatsCardDisabledReason={statsCardDisabledReason}
+        onNewClipFromGame={customClipsEnabled() ? newClipFromGame : undefined}
+        newClipDisabledReason={newClipTarget ? null : "Needs a clip from a game with its video"}
         onOpenReport={openReport}
         reportStatus={liveReport ? sharedStatusLabel(liveReport) : null}
         reportLabel={newReportHere ? "New report" : "Report"}
@@ -7085,7 +7382,7 @@ export function PlaylistsPage() {
                     initialScope={syncFix?.preset?.scope}
                     reason={syncFix?.preset?.reason}
                     videoDuration={videoDurations[match.videoUrl] ?? null}
-                    leadSeconds={Math.max(0, preRoll + getClipOffsets(syncFix!.matchId, syncFix!.eventId).pre)}
+                    leadSeconds={Math.max(0, preRoll + getClipOffsets({ kind: "play", matchId: syncFix!.matchId, eventId: syncFix!.eventId }).pre)}
                     onApply={applySyncFix}
                     onCancel={() => setSyncFix(null)}
                   />

@@ -9,6 +9,7 @@ import type { GameFlow, GameMoment, PeriodScore, Score, ScoringRun } from "./gam
 import { EMPTY_PLAY_FILTERS, matchesPlay, playFiltersCount, type PlayFilters } from "./play-filters";
 import type { GameTimeline, TimedPlay } from "./game-timeline";
 import { filterKeyOf, type TimedCustomClip } from "./clip-composer";
+import type { CustomClip } from "./custom-clip";
 
 export interface GameFilters {
   /** 0 = both teams, 1 = home, 2 = away. */
@@ -91,18 +92,27 @@ export function keepPlay(filters: GameFilters, ctx: GameFilterContext): (play: T
  * apply to it as to a play; Kind is Your clips lists clips alone.
  */
 export function keepCustomClip(filters: GameFilters, ctx: Pick<GameFilterContext, "labelsOf">): (clip: TimedCustomClip) => boolean {
-  const f = filters.play;
-  const playOnly = filters.picked !== null || filters.team !== 0 || f.types.size > 0 || f.shotTypes.size > 0 || f.situations.size > 0 || f.teams.size > 0 || f.moment !== null;
-  if (playOnly) return () => false;
-  return (c) => {
-    if (f.periods.size > 0 && (c.period === null || !f.periods.has(c.period))) return false;
-    if (f.players.size > 0 && !c.clip.players.some((p) => f.players.has(filterKeyOf(p)))) return false;
-    if ((f.labels?.size ?? 0) > 0) {
-      const on = ctx.labelsOf?.(c.key);
-      if (!on || ![...f.labels!].some((id) => on.has(id))) return false;
-    }
-    return true;
-  };
+  if (filters.picked !== null || filters.team !== 0) return () => false;
+  return (c) => customClipMatches(filters.play, c.clip, ctx.labelsOf?.(c.key), c.period);
+}
+
+/**
+ * Whether a coach's own clip passes a list's filters (play-filters.ts), as a
+ * play does: the quarters, the labels and the players (who is in it) apply;
+ * a filter on what only a play has (event chips, shot types, situations, a
+ * team, a moment) leaves it out.
+ */
+export function customClipMatches(
+  f: PlayFilters,
+  clip: Pick<CustomClip, "players">,
+  labels: ReadonlySet<string> | undefined,
+  period: number | null,
+): boolean {
+  if (f.types.size > 0 || f.shotTypes.size > 0 || f.situations.size > 0 || f.teams.size > 0 || f.moment !== null) return false;
+  if (f.periods.size > 0 && (period === null || !f.periods.has(period))) return false;
+  if (f.players.size > 0 && !clip.players.some((p) => f.players.has(filterKeyOf(p)))) return false;
+  if ((f.labels?.size ?? 0) > 0 && (!labels || ![...f.labels!].some((id) => labels.has(id)))) return false;
+  return true;
 }
 
 export type GameRow =

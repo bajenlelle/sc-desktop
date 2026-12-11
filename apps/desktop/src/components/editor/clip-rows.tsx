@@ -152,6 +152,7 @@ function rowClasses({ isSelected }: { isSelected: boolean }) {
 export function ClipRow({
   domId,
   event,
+  ownClip,
   index,
   isActive,
   focused,
@@ -183,7 +184,9 @@ export function ClipRow({
 }: {
   /** The row's id, for the grid's aria-activedescendant. */
   domId: string;
-  event: PlayByPlayEvent;
+  /** The play; a coach's own clip has none and gives `ownClip` (PlayRowCells) instead. */
+  event?: PlayByPlayEvent;
+  ownClip?: { clock: string; title: string; length: string; titleIsLabels?: boolean };
   index: number;
   isActive: boolean;
   /** Keyboard focus is on this row and the ring is showing. */
@@ -249,6 +252,7 @@ export function ClipRow({
           <div role="gridcell" className="relative z-10 flex h-full min-w-0 flex-1 items-center gap-1.5">
             <PlayRowCells
               event={event}
+              ownClip={ownClip}
               clock="with-period"
               now={isActive}
               strong={isActive}
@@ -256,7 +260,7 @@ export function ClipRow({
               labels={assigned}
               context={
                 isMultiMatch && matchTitle ? (
-                  gameLink ? (
+                  gameLink && event ? (
                     <GameLink gameId={gameLink.id} title={matchTitle} play={event.eventId} via={gameLink.open}>
                       {matchTitle}
                     </GameLink>

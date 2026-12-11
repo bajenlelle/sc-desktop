@@ -20,8 +20,7 @@ import {
   Timer,
   Trash2,
   Type,
-  FileText,
-} from "lucide-react";
+  FileText, Scissors } from "lucide-react";
 import { exportProgressLabel, exportProgressPercent, type ExportProgress } from "@scoutable/shared/lib/export-progress";
 import type { ExportAction } from "@/components/export-format-dialog";
 import { Toolbar, ToolbarAction, useToolbarCompact } from "@/components/shell/toolbar";
@@ -133,6 +132,9 @@ export interface EditorToolbarProps {
   addTextCardDisabledReason: string | null;
   onAddStatsCard: () => void;
   addStatsCardDisabledReason: string | null;
+  /** "New clip from game…": a clip of the coach's own, made in the game view (docs/custom-clips.md); absent: not offered. */
+  onNewClipFromGame?: () => void;
+  newClipDisabledReason?: string | null;
 
   preRoll: number;
   postRoll: number;
@@ -381,6 +383,9 @@ export function EditorToolbar(p: EditorToolbarProps) {
               <DropdownMenuContent align="end" className="w-64">
                 <CardMenuItem icon={<Type />} label="Add text card" reason={p.addTextCardDisabledReason} onSelect={p.onAddTextCard} />
                 <CardMenuItem icon={<BarChart3 />} label="Add stats card" reason={p.addStatsCardDisabledReason} onSelect={p.onAddStatsCard} />
+                {p.onNewClipFromGame && (
+                  <CardMenuItem icon={<Scissors />} label="New clip from game…" reason={p.newClipDisabledReason ?? null} onSelect={p.onNewClipFromGame} />
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
