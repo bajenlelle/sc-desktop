@@ -125,10 +125,26 @@ describe("possessionAround", () => {
     expect(possessionAround(tl, { time: 1200 })).toMatchObject({ kind: "fixed", start: 1180, end: 1200 });
   });
 
-  it("falls back when the stretch is longer than a possession runs (the feed missed plays)", () => {
+  it("falls back when the clock ran longer than a possession runs (the feed missed plays)", () => {
     const a = rebound(1100, 1, "defensive");
     const b = made(1190, 1);
     expect(possessionAround(timeline([a, b]), { play: b }).kind).toBe("fixed");
+  });
+
+  it("measures on the game clock: free throws make a possession long in the video, not on the clock", () => {
+    // Alvik–Fryshuset Q1, as the feed has it: Mogren scores at 0:54 (25:40 in the video); Alvik is fouled at 0:44,
+    // misses both free throws, keeps the ball on a team rebound and Lindahl scores at 0:40 (27:03).
+    const q1 = { period: 1 };
+    const theirs = made(1540, 2, { ...q1, gameClockTime: "00:54" });
+    const foul = play(1554, "foul", 2, { ...q1, gameClockTime: "00:44" });
+    const ft1 = play(1582, "freethrow", 1, { ...q1, gameClockTime: "00:44", subType: "1of2", isSuccessful: 0 });
+    const dead = play(1582, "rebound", 1, { ...q1, gameClockTime: "00:44", subType: "offensivedeadball" });
+    const ft2 = play(1598, "freethrow", 1, { ...q1, gameClockTime: "00:44", subType: "2of2", isSuccessful: 0 });
+    const oreb = play(1600, "rebound", 1, { ...q1, gameClockTime: "00:43", subType: "offensive" });
+    const ours = made(1623, 1, { ...q1, gameClockTime: "00:40" });
+    const tl = timeline([theirs, foul, ft1, dead, ft2, oreb, ours], [{ period: 1, start: 0, end: 1700 }]);
+    const w = possessionAround(tl, { time: 1547 });
+    expect(w).toMatchObject({ kind: "possession", from: theirs, to: ours, start: 1539, end: 1625 });
   });
 });
 
