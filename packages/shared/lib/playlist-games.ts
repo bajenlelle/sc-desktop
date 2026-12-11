@@ -5,7 +5,7 @@
  * the playlist does. A game the coach's library doesn't hold (deleted, or in
  * another space) is left out: there is nothing to open.
  */
-import { isClipItem, type PlaylistItem } from "../types/match";
+import { isVideoItem, type PlaylistItem } from "../types/match";
 
 export interface PlaylistGame {
   id: string;
@@ -20,7 +20,8 @@ export function playlistGames(
 ): PlaylistGame[] {
   const byId = new Map<string, PlaylistGame>();
   for (const item of items) {
-    if (!isClipItem(item)) continue;
+    // A coach's own clip is footage of its game as a play's clip is (docs/custom-clips.md).
+    if (!isVideoItem(item)) continue;
     const known = byId.get(item.matchId);
     if (known) {
       known.clips += 1;

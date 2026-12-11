@@ -116,7 +116,8 @@ export async function clipAndShip(
     const existing = playlist.items.find((i) => i.type === "custom" && i.clipId === clipId);
     const had = existing?.type === "custom" ? existing.r2Url : undefined;
     const cut = had ? shippedCustomWindow(had) : null;
-    const same = cut !== null && Math.abs(cut.start - seg.start) < 0.05 && Math.abs(cut.end - seg.end) < 0.05;
+    // The key keeps a tenth of a second: within that (and a hair for floating point) it is this very stretch.
+    const same = cut !== null && Math.abs(cut.start - seg.start) <= 0.051 && Math.abs(cut.end - seg.end) <= 0.051;
     if ((!opts?.replace && had && same) || uploadedKeys.has(itemKey)) {
       result.skipped++;
       return null;

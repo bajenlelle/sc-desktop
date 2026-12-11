@@ -116,7 +116,7 @@ export function TeamPlaysStage({
       {cur && cur.kind === "custom" && words ? (
         <CustomClipNowBar
           title={words.title}
-          range={`${gameTitle(cur.game)} · ${words.clock} · ${words.length}`}
+          range={`${words.clock} · ${words.length} · ${gameTitle(cur.game)}`}
           labels={labels.filter((l) => assigned.has(l.id))}
           collect={status}
           targetName={targetName}
