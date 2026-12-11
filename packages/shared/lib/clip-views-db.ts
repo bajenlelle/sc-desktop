@@ -112,3 +112,92 @@ export async function markClipWatched(
     );
   if (error) reportDbError("markClipWatched", error);
 }
+
+// ---------------------------------------------------------------------------
+// A coach's own clips (custom_clips): watched marks in custom_clip_views
+// ---------------------------------------------------------------------------
+// Their own table, because released player apps upsert clip_views on its
+// primary key (user, playlist, match, event), which a clip without a play
+// can't fill (20261215100000_custom_clips.sql). A database the migration
+// hasn't reached reads as nothing watched and takes no writes.
+
+/** PostgREST's and Postgres's "no such table". */
+const MISSING_TABLE = new Set(["PGRST205", "42P01"]);
+
+export interface CustomClipView {
+  playlistId: string;
+  clipId: string;
+  watchedAt: string;
+}
+
+interface CustomClipViewRow {
+  playlist_id: string;
+  custom_clip_id: string;
+  watched_at: string;
+}
+
+/**
+ * Stable key for a watched custom clip within a playlist, beside a play's
+ * clipViewKey ("<playlist>:<match>:<event>"): "<playlist>:c:<clip id>". The
+ * table has no match, so the key goes without one; a match id is never "c".
+ */
+export function customClipViewKey(playlistId: string, clipId: string): string {
+  return `${playlistId}:c:${clipId}`;
+}
+
+/** Every custom clip the current user has watched, across all playlists (own rows only, as listMyClipViews). */
+export async function listMyCustomClipViews(supabase: SupabaseClient): Promise<CustomClipView[]> {
+  const uid = await currentUserId(supabase);
+  if (!uid) return [];
+  const { data, error } = await supabase
+    .from("custom_clip_views")
+    .select("playlist_id, custom_clip_id, watched_at")
+    .eq("user_id", uid);
+  if (error) {
+    if (!MISSING_TABLE.has(error.code)) reportDbError("listMyCustomClipViews", error);
+    return [];
+  }
+  return ((data ?? []) as CustomClipViewRow[]).map((r) => ({
+    playlistId: r.playlist_id,
+    clipId: r.custom_clip_id,
+    watchedAt: r.watched_at,
+  }));
+}
+
+/**
+ * Record that the current user watched a custom clip in a playlist.
+ * Idempotent and quiet, as markClipWatched: a missed row never interrupts
+ * playback.
+ */
+export async function markCustomClipWatched(supabase: SupabaseClient, playlistId: string, clipId: string): Promise<void> {
+  const uid = await currentUserId(supabase);
+  if (!uid) return;
+  const { error } = await supabase
+    .from("custom_clip_views")
+    .upsert(
+      { user_id: uid, playlist_id: playlistId, custom_clip_id: clipId },
+      { onConflict: "user_id,playlist_id,custom_clip_id", ignoreDuplicates: true },
+    );
+  if (error && !MISSING_TABLE.has(error.code)) reportDbError("markCustomClipWatched", error);
+}
+
+/**
+ * Both kinds of watched marks as one set of keys (clipViewKey and
+ * customClipViewKey), with the newest watch per playlist: what a players'
+ * surface reads its NEW badges, progress and continue-watching order from.
+ */
+export function watchedState(
+  plays: readonly ClipView[],
+  custom: readonly CustomClipView[],
+): { keys: string[]; lastWatched: Map<string, string> } {
+  const keys = [
+    ...plays.map((v) => clipViewKey(v.playlistId, v.matchId, v.eventId)),
+    ...custom.map((v) => customClipViewKey(v.playlistId, v.clipId)),
+  ];
+  const lastWatched = new Map<string, string>();
+  for (const v of [...plays, ...custom]) {
+    const prev = lastWatched.get(v.playlistId);
+    if (!prev || v.watchedAt > prev) lastWatched.set(v.playlistId, v.watchedAt);
+  }
+  return { keys, lastWatched };
+}

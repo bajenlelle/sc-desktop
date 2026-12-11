@@ -3,6 +3,8 @@ import type { Copy } from "@/lib/i18n";
 /** The watch screen: the story bar, the play card, the rows, the end and what's next. */
 const sv = {
   period: (n: number) => `P${n}`,
+  /** A coach's own clip without a name: "Klipp · P2 4:31". */
+  customClip: "Klipp",
   position: (i: number, n: number) => `${i} / ${n}`,
   you: "Du",
   onCourt: "På planen",
@@ -34,6 +36,7 @@ const sv = {
 
 const en: typeof sv = {
   period: (n) => `Q${n}`,
+  customClip: "Clip",
   position: (i, n) => `${i} / ${n}`,
   you: "You",
   onCourt: "On court",

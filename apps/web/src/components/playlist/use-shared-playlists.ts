@@ -22,16 +22,32 @@ import {
 import { listMatchesLight, listEventsForMatches } from "@scoutable/shared/lib/matches-db";
 import {
   buildAggregatedTeamMap,
+  collectReferencedCustomClips,
   collectReferencedPlays,
   mergeEventsIntoMatches,
 } from "@scoutable/shared/lib/playlist-matches";
+import { listCustomClipsByIds } from "@scoutable/shared/lib/custom-clips-db";
+import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { toFeedPlaylists, type FeedPlaylist } from "@scoutable/shared/lib/playlist-feed";
 import { spaceForPlaylist } from "@scoutable/shared/lib/orgs";
-import { buildWatchItems, firstUnwatchedKey, recordOnce, watchProgress } from "@scoutable/shared/lib/watch-queue";
+import {
+  buildWatchItems,
+  firstUnwatchedKey,
+  recordOnce,
+  watchProgress,
+  watchViewKey,
+  type VideoWatchItem,
+} from "@scoutable/shared/lib/watch-queue";
 import { getOrgContext, getOrgContextForOrg } from "@/lib/profile-db";
 import { useAuth } from "@/components/auth-context";
 import type { SourceOption } from "@/components/playlist/PlaylistFeed";
-import { listMyClipViews, markClipWatched, clipViewKey } from "@/lib/clip-views-db";
+import {
+  listMyClipViews,
+  listMyCustomClipViews,
+  markClipWatched,
+  markCustomClipWatched,
+  watchedState,
+} from "@/lib/clip-views-db";
 import { trackEvent } from "@/lib/analytics";
 import { useCopy } from "@/lib/i18n";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
@@ -69,6 +85,8 @@ export function useSharedPlaylists() {
   const [directPlaylists, setDirectPlaylists] = useState<Playlist[]>([]);
   const [sharedOutPlaylists, setSharedOutPlaylists] = useState<SharedPlaylist[]>([]);
   const [matches, setMatches] = useState<StoredMatch[]>([]);
+  // The coach's own clips in the loaded playlists, by id (custom_clips; RLS lets a recipient read them).
+  const [customById, setCustomById] = useState<ReadonlyMap<string, CustomClip>>(new Map());
   const [loading, setLoading] = useState(true);
   const [clipViews, setClipViews] = useState<Set<string>>(new Set());
   // Newest watch per playlist — orders "In progress" as continue-watching.
@@ -170,25 +188,31 @@ export function useSharedPlaylists() {
       // when their event lookup misses, so light-shells-first would flash
       // every playlist empty (and break ?p= deep links mid-load).
       // Named plays: a cached game read before a newer share is read again.
-      const plays = collectReferencedPlays([...pls, ...directPls, ...sharedOutPls]);
-      const eventsByMatch = await listEventsForMatches(supabase, [...plays.keys()], { required: plays }).catch(
-        () => ({}) as Record<string, PlayByPlayEvent[]>,
-      );
+      const loaded = [...pls, ...directPls, ...sharedOutPls];
+      const plays = collectReferencedPlays(loaded);
+      // The coach's own clips are read with the plays and published with them, so a
+      // playlist's count never jumps when they land.
+      const [eventsByMatch, customClips] = await Promise.all([
+        listEventsForMatches(supabase, [...plays.keys()], { required: plays }).catch(
+          () => ({}) as Record<string, PlayByPlayEvent[]>,
+        ),
+        listCustomClipsByIds(supabase, collectReferencedCustomClips(loaded)).catch(() => [] as CustomClip[]),
+      ]);
       setMatches(mergeEventsIntoMatches(shells, eventsByMatch));
+      setCustomById(new Map(customClips.map((c) => [c.id, c])));
       setPlaylists(pls);
       setDirectPlaylists(directPls);
       setSharedOutPlaylists(sharedOutPls);
       // Watch history drives the feed's NEW badges and progress bars.
-      const views = await listMyClipViews().catch(() => []);
-      const viewKeys = views.map((v) => clipViewKey(v.playlistId, v.matchId, v.eventId));
-      for (const key of viewKeys) recordedRef.current.add(key);
-      setClipViews(new Set(viewKeys));
-      const last = new Map<string, string>();
-      for (const v of views) {
-        const prev = last.get(v.playlistId);
-        if (!prev || v.watchedAt > prev) last.set(v.playlistId, v.watchedAt);
-      }
-      setLastWatched(last);
+      // A play's marks and a custom clip's (custom_clip_views) as one set of keys.
+      const [views, customViews] = await Promise.all([
+        listMyClipViews().catch(() => []),
+        listMyCustomClipViews().catch(() => []),
+      ]);
+      const watched = watchedState(views, customViews);
+      for (const key of watched.keys) recordedRef.current.add(key);
+      setClipViews(new Set(watched.keys));
+      setLastWatched(watched.lastWatched);
     }).finally(() => {
       setLoading(false);
     });
@@ -293,22 +317,23 @@ export function useSharedPlaylists() {
   // ---------------------------------------------------------------------------
 
   const isClipWatched = useCallback(
-    (playlistId: string, matchId: string, eventId: number) =>
-      clipViews.has(clipViewKey(playlistId, matchId, eventId)),
+    (playlistId: string, item: VideoWatchItem) => clipViews.has(watchViewKey(playlistId, item)),
     [clipViews],
   );
 
   /**
    * Records a clip as watched once. Deduped against what we already know, so
-   * repeated timeupdate ticks and rewatches cost nothing.
+   * repeated timeupdate ticks and rewatches cost nothing. A coach's own clip
+   * is marked in custom_clip_views.
    */
-  const recordWatched = useCallback((playlistId: string, matchId: string, eventId: number) => {
-    const key = clipViewKey(playlistId, matchId, eventId);
+  const recordWatched = useCallback((playlistId: string, item: VideoWatchItem) => {
+    const key = watchViewKey(playlistId, item);
     if (!recordOnce(recordedRef.current, key)) return;
     setClipViews((prev) => new Set(prev).add(key));
     setLastWatched((prev) => new Map(prev).set(playlistId, new Date().toISOString()));
     trackEvent("clip_watched", { playlist_id: playlistId });
-    void markClipWatched(playlistId, matchId, eventId);
+    if (item.kind === "clip") void markClipWatched(playlistId, item.matchId, item.event.eventId);
+    else void markCustomClipWatched(playlistId, item.clip.id);
   }, []);
 
   // Cards for the landing feed, with per-playlist progress folded in.
@@ -324,8 +349,9 @@ export function useSharedPlaylists() {
         memberMap,
         teamMap,
         directPlaylistIds: new Set(directPlaylists.map((p) => p.id)),
+        customById,
       }),
-    [allPlaylists, directPlaylists, clipViews, lastWatched, memberMap, currentUserId, teamMap],
+    [allPlaylists, directPlaylists, clipViews, lastWatched, memberMap, currentUserId, teamMap, customById],
   );
 
   /**
@@ -350,12 +376,18 @@ export function useSharedPlaylists() {
    * far through it the user is, and where Play and Resume start (the first
    * uploaded clip not yet watched).
    */
-  const watchItems = useMemo(() => (selected ? buildWatchItems(selected, eventByKey) : []), [selected, eventByKey]);
-  const selectedProgress = useMemo(
-    () => (selected ? watchProgress(selected, clipViews) : { watched: 0, total: 0 }),
-    [selected, clipViews],
+  const watchItems = useMemo(
+    () => (selected ? buildWatchItems(selected, eventByKey, { byId: customById, gameFor: (id) => matchLookup.get(id) }) : []),
+    [selected, eventByKey, customById, matchLookup],
   );
-  const startKey = useMemo(() => (selected ? firstUnwatchedKey(selected, clipViews) : null), [selected, clipViews]);
+  const selectedProgress = useMemo(
+    () => (selected ? watchProgress(selected, clipViews, customById) : { watched: 0, total: 0 }),
+    [selected, clipViews, customById],
+  );
+  const startKey = useMemo(
+    () => (selected ? firstUnwatchedKey(selected, clipViews, customById) : null),
+    [selected, clipViews, customById],
+  );
 
   return {
     loading,

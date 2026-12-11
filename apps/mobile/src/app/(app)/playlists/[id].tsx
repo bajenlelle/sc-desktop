@@ -11,11 +11,20 @@ import {
   buildWatchItems,
   canScrubPlaylist,
   clipKey,
+  customFileLength,
+  customWatchPeople,
+  customWatchTitle,
   firstUnwatchedKey,
+  isMyWatchItem,
+  momentWords,
   playlistTint,
+  watchFace,
   watchProgress,
+  watchViewKey,
+  type VideoWatchItem,
+  type WatchItem,
 } from "@scoutable/shared/lib/watch-queue";
-import { clipViewKey } from "@scoutable/shared/lib/clip-views-db";
+import { lengthWords } from "@scoutable/shared/lib/clip-composer";
 import { watchGameGroups } from "@scoutable/shared/lib/watch-groups";
 import { spaceForPlaylist } from "@scoutable/shared/lib/orgs";
 import { getPlaylistOrgId } from "@scoutable/shared/lib/playlists-db";
@@ -29,9 +38,9 @@ import { DrawingLayer } from "@/components/player/DrawingLayer";
 import { PlayerStage } from "@/components/player/PlayerStage";
 import { useStageFullscreen } from "@/components/player/use-stage-fullscreen";
 import { CardStage } from "@/components/player/CardStage";
-import { ActivePill, WatchClipRow, WatchGroupHeader, WatchTextCardRow, useActivePill } from "@/components/WatchClipRow";
+import { ActivePill, WatchClipRow, WatchCustomRow, WatchGroupHeader, WatchTextCardRow, useActivePill } from "@/components/WatchClipRow";
 import { StoryBar, type StorySegment } from "@/components/watch/StoryBar";
-import { PlayCard } from "@/components/watch/PlayCard";
+import { CustomClipCard, PlayCard } from "@/components/watch/PlayCard";
 import { NextPlaylistCard } from "@/components/watch/NextPlaylistCard";
 import { ClipFrame } from "@/components/media/ClipFrame";
 import { Icon } from "@/components/ui/Icon";
@@ -73,7 +82,7 @@ export default function WatchScreen() {
   const { id, resume } = useLocalSearchParams<{ id: string; resume?: string }>();
   const { activeOrgId, activeOrgRole, user, myOrgs, isPlayerOnly, setActiveOrg } = useAuth();
   const isCoachOrAdmin = activeOrgRole === "coach" || activeOrgRole === "admin";
-  const { allPlaylists, feedItems, loading, loadedOrgId, matchLookup, clipViews, recordWatched, refresh } = usePlaylists();
+  const { allPlaylists, feedItems, loading, loadedOrgId, matchLookup, customById, clipViews, recordWatched, refresh } = usePlaylists();
   const colors = useThemeColors();
   const w = useCopy(WATCH_COPY);
   const lang = useLang();
@@ -110,8 +119,9 @@ export default function WatchScreen() {
   // After a switch, until the store holds that club's playlists.
   const switching = spaceTarget !== null && loadedOrgId !== spaceTarget;
 
-  // The plays behind the playlist's clips; clips not uploaded yet, or whose
-  // play the game data no longer has, are left out (buildWatchItems).
+  // The plays behind the playlist's clips, and the coach's own clips; clips not uploaded
+  // yet, whose play the game data no longer has, or that couldn't be read are left out
+  // (buildWatchItems).
   const items = useMemo(() => {
     if (!playlist) return [];
     const eventByKey = new Map<string, PlayByPlayEvent>();
@@ -120,8 +130,8 @@ export default function WatchScreen() {
       const event = matchLookup.get(item.matchId)?.events.find((e) => e.eventId === item.eventId);
       if (event) eventByKey.set(clipKey(item.matchId, item.eventId), event);
     }
-    return buildWatchItems(playlist, eventByKey);
-  }, [playlist, matchLookup]);
+    return buildWatchItems(playlist, eventByKey, { byId: customById, gameFor: (m) => matchLookup.get(m) });
+  }, [playlist, matchLookup, customById]);
 
   /**
    * Multi-game playlists: a heading where each game's clips start, or, when
@@ -136,9 +146,12 @@ export default function WatchScreen() {
   }, [items]);
   const teamColor = useMemo(() => playlistTint(items, (m) => matchLookup.get(m), id ?? ""), [items, matchLookup, id]);
   const feedItem = useMemo(() => feedItems.find((f) => f.id === id) ?? null, [feedItems, id]);
-  const progress = useMemo(() => (playlist ? watchProgress(playlist, clipViews) : { watched: 0, total: 0 }), [playlist, clipViews]);
+  const progress = useMemo(
+    () => (playlist ? watchProgress(playlist, clipViews, customById) : { watched: 0, total: 0 }),
+    [playlist, clipViews, customById],
+  );
   /** Where Play and Resume start: the first clip not yet watched. */
-  const startKey = useMemo(() => (playlist ? firstUnwatchedKey(playlist, clipViews) : null), [playlist, clipViews]);
+  const startKey = useMemo(() => (playlist ? firstUnwatchedKey(playlist, clipViews, customById) : null), [playlist, clipViews, customById]);
 
   const playlistId = playlist?.id ?? null;
   // The last clip watched during this visit finishes the playlist: a card and
@@ -155,11 +168,12 @@ export default function WatchScreen() {
     () => (me.player ? clipsOfPlayer(items.flatMap((i) => (i.kind === "clip" ? [i.event] : [])), me.player.personId) : 0),
     [items, me.player],
   );
-  // Every face in the list: the league portraits of the players in its plays, read once per playlist.
+  // Every face in the list: the league portraits of the players in its plays and of the first person
+  // in each of the coach's own clips, read once per playlist.
   const personIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const i of items) if (i.kind === "clip") {
-      const k = personKey(i.event);
+    for (const i of items) {
+      const k = watchFace(i)?.key;
       if (k) ids.add(k);
     }
     return [...ids].sort();
@@ -185,6 +199,25 @@ export default function WatchScreen() {
     [photoKeys],
   );
   const myId = me.player?.personId ?? null;
+  /** A row's face: the play's player, a custom clip's first person; null when it names nobody. */
+  const faceOf = useCallback(
+    (item: WatchItem) => {
+      const f = watchFace(item);
+      return f ? { name: f.name, photoUrl: playerPhotoUrl(MEDIA_BASE, photoKeys.get(f.key) ?? null, "S1") } : null;
+    },
+    [photoKeys],
+  );
+  /** How a custom clip reads: its title (never its labels), who is in it, where it starts when the title doesn't say, its length. */
+  const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => {
+    const named = !!item.clip.name?.trim();
+    const length = customFileLength(item);
+    return {
+      title: customWatchTitle(item, { clip: w.customClip, period: w.period }),
+      people: customWatchPeople(item.clip),
+      where: named ? momentWords(item.at, w.period) : null,
+      length: length !== null ? lengthWords(length) : null,
+    };
+  };
   // The text colour marks your own plays (rings, story bar), as the Me tab does: never a colour guessed from the team name.
   const mineColour = myId ? colors.foreground : null;
   const [nudge, setNudge] = useState<"hidden" | "shown" | "gone">("hidden");
@@ -199,11 +232,11 @@ export default function WatchScreen() {
   const latest = useRef({ progress, clipViews });
   latest.current = { progress, clipViews };
   const onWatched = useCallback(
-    (item: { matchId: string; event: PlayByPlayEvent }) => {
+    (item: VideoWatchItem) => {
       if (!playlistId) return;
       const { progress: p, clipViews: seen } = latest.current;
-      const isNew = !seen.has(clipViewKey(playlistId, item.matchId, item.event.eventId));
-      recordWatched(playlistId, item.matchId, item.event.eventId);
+      const isNew = !seen.has(watchViewKey(playlistId, item));
+      recordWatched(playlistId, item);
       if (isNew && p.total > 0 && p.watched + 1 >= p.total) {
         setFinished(true);
         successHaptic();
@@ -212,7 +245,8 @@ export default function WatchScreen() {
     [playlistId, recordWatched],
   );
   const queue = useClipQueue({ items, onWatched });
-  const activeClip = queue.activeItem?.kind === "clip" ? queue.activeItem : null;
+  // The playing footage: a play's clip or a coach's own.
+  const activeClip = queue.activeItem && queue.activeItem.kind !== "text" ? queue.activeItem : null;
   const activeCard = queue.activeItem?.kind === "text" ? queue.activeItem.card : null;
 
   const segments = useMemo<StorySegment[]>(
@@ -220,8 +254,9 @@ export default function WatchScreen() {
       playlist
         ? items.map((i) => ({
             key: i.key,
-            watched: i.kind === "clip" && clipViews.has(clipViewKey(playlist.id, i.matchId, i.event.eventId)),
-            mine: i.kind === "clip" && myPart(i.event, myId) === "actor",
+            watched: i.kind !== "text" && clipViews.has(watchViewKey(playlist.id, i)),
+            // Mine: a play the player made, a coach's own clip they are in.
+            mine: isMyWatchItem(i, myId),
           }))
         : [],
     [items, clipViews, playlist, myId],
@@ -338,7 +373,7 @@ export default function WatchScreen() {
   const headerAction: HeaderAction | null =
     items.length === 0 ? null : !queue.isQueueActive ? (idleLabel === w.resume ? "resume" : "play") : queuePaused ? "play" : "pause";
   const shared = relativeTimeLang(feedItem?.sharedAt ?? playlist.sharedAt, lang);
-  const cardCount = items.length - items.filter((i) => i.kind === "clip").length;
+  const cardCount = items.filter((i) => i.kind === "text").length;
   const meta = [w.clips(progress.total), cardCount > 0 ? w.cards(cardCount) : null, shared ? w.shared(shared) : null]
     .filter(Boolean)
     .join(" · ");
@@ -399,7 +434,7 @@ export default function WatchScreen() {
           }}
           drawings={activeClip?.drawings}
           slows={activeClip?.slowMotion}
-          cover={<IdleCover url={cardItem?.kind === "clip" ? cardItem.r2Url : null} label={idleLabel ?? w.play} onPlay={items.length > 0 ? playOrResume : undefined} />}
+          cover={<IdleCover url={cardItem && cardItem.kind !== "text" ? cardItem.r2Url : null} label={idleLabel ?? w.play} onPlay={items.length > 0 ? playOrResume : undefined} />}
         >
           {activeCard && <CardStage key={queue.activeKey} card={activeCard} fullscreen={fullscreen.active} />}
           {queue.shownDrawing && !activeCard && <DrawingLayer key={queue.shownDrawing.id} shapes={queue.shownDrawing.shapes} step={drawingStep(queue.shownDrawing)} />}
@@ -408,6 +443,22 @@ export default function WatchScreen() {
         <StoryBar segments={segments} activeKey={queue.activeKey} player={queue.player} duration={activeClip ? queue.duration : null} mineColour={mineColour} />
       </View>
 
+      {!fullscreen.active && cardItem?.kind === "custom" ? (
+        <CustomClipCard
+          clipKey={cardItem.key}
+          {...customWords(cardItem)}
+          face={faceOf(cardItem)}
+          frameUrl={cardItem.r2Url}
+          mine={isMyWatchItem(cardItem, myId)}
+          colour={mineColour}
+          position={cardIndex + 1}
+          total={items.length}
+          canPrev={queue.isQueueActive ? queue.canPrev : false}
+          canNext={queue.isQueueActive ? queue.canNext : cardIndex < items.length - 1}
+          onPrev={queue.prev}
+          onNext={queue.isQueueActive ? queue.next : () => playFrom(items[Math.min(items.length - 1, cardIndex + 1)].key)}
+        />
+      ) : null}
       {!fullscreen.active && cardItem?.kind === "clip" ? (
         <PlayCard
           event={cardItem.event}
@@ -513,6 +564,21 @@ export default function WatchScreen() {
                     onPlay={() => playFrom(item.key)}
                     onLayout={onRowLayout(item.key)}
                   />
+                ) : item.kind === "custom" ? (
+                  <WatchCustomRow
+                    key={item.key}
+                    {...customWords(item)}
+                    face={faceOf(item)}
+                    frameUrl={item.r2Url}
+                    game={gameGroups.mode === "inline" ? gameGroups.label.get(i) : undefined}
+                    note={item.note}
+                    drawings={item.drawings?.length ?? 0}
+                    watched={clipViews.has(watchViewKey(playlist.id, item))}
+                    active={queue.activeKey === item.key}
+                    ring={isMyWatchItem(item, myId) ? mineColour : null}
+                    onPlay={() => playFrom(item.key)}
+                    onLayout={onRowLayout(item.key)}
+                  />
                 ) : (
                   <WatchClipRow
                     key={item.key}
@@ -521,7 +587,7 @@ export default function WatchScreen() {
                     game={gameGroups.mode === "inline" ? gameGroups.label.get(i) : undefined}
                     note={item.note}
                     drawings={item.drawings?.length ?? 0}
-                    watched={clipViews.has(clipViewKey(playlist.id, item.matchId, item.event.eventId))}
+                    watched={clipViews.has(watchViewKey(playlist.id, item))}
                     active={queue.activeKey === item.key}
                     photoUrl={photoOf(item.event)}
                     ring={myPart(item.event, myId) === "actor" ? mineColour : null}

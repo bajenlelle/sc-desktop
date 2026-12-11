@@ -41,10 +41,12 @@ import { dismissWelcome, getOrgContext, getOrgContextForOrg } from "@/lib/profil
 import { useAuth } from "@/lib/auth-context";
 import { listMatchesLight, listEventsForMatches } from "@/lib/matches-db";
 import { isClipItem } from "@/types/match";
+import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
 import type { Playlist, PlayByPlayEvent, StoredMatch } from "@/types/match";
 import type { OrgTeam, UserProfile } from "@/types/org";
 
 const COACH_VIEW_KEY = "scoutable_shared_view";
+const NO_CUSTOM_CLIPS: ReadonlyMap<string, CustomClip> = new Map();
 
 type CoachView = "by-me" | "with-me";
 
@@ -259,6 +261,9 @@ export function MyPlaylistsPage() {
         memberMap,
         teamMap,
         directPlaylistIds: new Set(directPlaylists.map((p) => p.id)),
+        // This page's watch view plays a play's clips only (the web and the phone play the coach's own
+        // clips too, docs/custom-clips.md): an empty lookup leaves them out of the counts as well.
+        customById: NO_CUSTOM_CLIPS,
       }),
     [allPlaylists, currentUserId, clipViews, lastWatched, memberMap, teamMap, directPlaylists],
   );

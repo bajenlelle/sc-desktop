@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isWatchedPosition } from "@scoutable/shared/lib/clip-timing";
-import type { WatchItem } from "@scoutable/shared/lib/watch-queue";
+import type { VideoWatchItem, WatchItem } from "@scoutable/shared/lib/watch-queue";
 
 /**
  * Playback for the watch view: a queue over the playlist's items that
@@ -25,8 +25,8 @@ export function useWatchQueue({
   /** The same element, to change. */
   videoRef: RefObject<HTMLVideoElement | null>;
   items: WatchItem[];
-  /** Called once per play of a clip when it counts as watched. */
-  onWatched: (matchId: string, eventId: number) => void;
+  /** Called once per play of a clip (a play's or a custom clip) when it counts as watched. */
+  onWatched: (item: VideoWatchItem) => void;
 }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [src, setSrc] = useState<string | null>(null);
@@ -127,10 +127,10 @@ export function useWatchQueue({
     const markIfWatched = () => {
       if (watchedRef.current || !activeRef.current) return;
       const item = itemsRef.current[indexRef.current];
-      if (!item || item.kind !== "clip") return;
+      if (!item || item.kind === "text") return;
       if (!isWatchedPosition(video.currentTime, video.duration)) return;
       watchedRef.current = true;
-      onWatchedRef.current(item.matchId, item.event.eventId);
+      onWatchedRef.current(item);
     };
     const onEnded = () => {
       markIfWatched();
@@ -174,7 +174,7 @@ export function useWatchQueue({
     if (indexRef.current < 0) return;
     const item = itemsRef.current[indexRef.current];
     const video = videoRef.current;
-    if (item?.kind === "clip" && video) {
+    if (item && item.kind !== "text" && video) {
       video.currentTime = 0;
       video.play().catch(() => {});
     } else if (item) {

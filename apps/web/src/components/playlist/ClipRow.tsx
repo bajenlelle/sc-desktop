@@ -5,6 +5,7 @@ import { Check, MessageSquare, PenLine, Play, Quote } from "lucide-react";
 import { formatGameClock, playerName } from "@scoutable/shared/lib/events";
 import { scoreAfter } from "@scoutable/shared/lib/watch-story";
 import { cn } from "@/lib/utils";
+import { ClipFrame } from "./clip-frame";
 import { PlayFace } from "./play-card";
 import type { PlayByPlayEvent, PlaylistTextCard } from "@scoutable/shared/types/match";
 import { pressable } from "@/lib/pressable";
@@ -103,6 +104,95 @@ export function WatchClipRow({
             </>
           )}
         </span>
+      </span>
+      <span className="relative z-10 flex shrink-0 items-center gap-1.5">
+        {note && (
+          <MessageSquare aria-label={t.noteFromCoach} className="size-3.5 text-muted-foreground"><title>{note}</title></MessageSquare>
+        )}
+        {drawings > 0 && (
+          <PenLine aria-label={t.drawingsOnClip} className="size-3.5 text-muted-foreground"><title>{t.drawingsOnClip}</title></PenLine>
+        )}
+        {active ? (
+          <span className="flex h-3.5 items-end gap-[2px]" aria-label={t.playing}>
+            {[0, 1, 2].map((i) => (
+              <span key={i} className="eq-bar w-[3px] rounded-full bg-foreground" style={{ animationDelay: `${i * 120}ms` }} />
+            ))}
+          </span>
+        ) : watched ? (
+          <span className="flex size-5 items-center justify-center rounded-full bg-fill-2" aria-label={t.watchedMark}>
+            <Check className="size-3 stroke-[3] text-foreground" />
+          </span>
+        ) : (
+          <span className="size-5" aria-hidden />
+        )}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * A coach's own clip of a stretch of the game, as a clip's row: the first
+ * person in it as the face (a real frame of the clip when it names nobody),
+ * its name in bold (or "Klipp · P2 4:31"), and one quiet line with who is in
+ * it, where it starts when the name doesn't say, and how long it runs. Its
+ * labels are the coach's and never shown. Watched, playing and the
+ * signed-in player's ring as a play's row.
+ */
+export function WatchCustomRow({
+  rowKey,
+  title,
+  people,
+  where,
+  length,
+  face,
+  frameUrl,
+  matchTitle,
+  note,
+  drawings = 0,
+  watched,
+  active,
+  mine,
+  onPlay,
+}: {
+  rowKey: string;
+  title: string;
+  /** "Ali Kılıç, Sam Berg"; empty when it names nobody. */
+  people: string;
+  /** "P2 4:31", when the title doesn't already say it. */
+  where?: string | null;
+  /** "18 s" */
+  length?: string | null;
+  /** The first person in it; null when it names nobody. */
+  face: { name: string; photoUrl: string | null } | null;
+  /** The clip's file, for a frame when there is no face. */
+  frameUrl: string;
+  matchTitle?: string;
+  note?: string;
+  drawings?: number;
+  watched: boolean;
+  active: boolean;
+  /** The signed-in player is in it: their colour, else undefined. */
+  mine?: string;
+  onPlay: () => void;
+}) {
+  const t = useCopy(PLAYLISTS_COPY);
+  const meta = [people || null, where, length, matchTitle].filter((m): m is string => !!m);
+  return (
+    <div {...pressable(onPlay, { space: false })} data-row-key={rowKey} aria-current={active || undefined} className={cn(rowClass, "gap-3 pl-4")}>
+      {active && <ActiveRowPill />}
+      <span className={cn("relative z-10 flex items-center py-2 transition-opacity duration-200", watched && !active && "opacity-55")}>
+        {face ? (
+          <PlayFace name={face.name} photoUrl={face.photoUrl} size={40} ring={mine} />
+        ) : (
+          <ClipFrame url={frameUrl} rounded="rounded-full" className="size-10" />
+        )}
+      </span>
+      <span className={cn("relative z-10 flex min-w-0 flex-1 flex-col justify-center py-2 transition-opacity duration-200", watched && !active && "opacity-55")}>
+        <span className="truncate text-[15px] font-bold text-foreground">
+          {title}
+          {mine && <span className="sr-only"> ({t.yourPlay})</span>}
+        </span>
+        {meta.length > 0 && <span className="truncate text-subheadline text-muted-foreground nums">{meta.join(" · ")}</span>}
       </span>
       <span className="relative z-10 flex shrink-0 items-center gap-1.5">
         {note && (

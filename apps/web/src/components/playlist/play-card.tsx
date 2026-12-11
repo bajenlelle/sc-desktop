@@ -10,6 +10,7 @@ import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import { WATCH_COPY } from "@/lib/i18n/messages/watch";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { ClipFrame } from "./clip-frame";
 
 /** "Ali Kılıç" → "AK". */
 function initials(name: string): string {
@@ -191,6 +192,100 @@ export function PlayCard({
           </p>
         </div>
         {spot && <MiniCourt spot={spot} colour={mine ? accent : "var(--foreground)"} />}
+      </motion.div>
+      {(canPrev || canNext) && <span className="sr-only">{w.swipeHint}</span>}
+    </div>
+  );
+}
+
+/**
+ * A coach's own clip as the card under the footage, built like the play's:
+ * the first person in it (a frame of the clip when it names nobody), its
+ * title large, who is in it with "Du" when the signed-in player is, and
+ * where it starts, how long it runs and its place in the playlist. Its
+ * labels are the coach's and never shown.
+ */
+export function CustomClipCard({
+  clipKey,
+  title,
+  people,
+  where,
+  length,
+  face,
+  frameUrl,
+  mine,
+  colour,
+  position,
+  total,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+}: {
+  clipKey: string;
+  title: string;
+  people: string;
+  where?: string | null;
+  length?: string | null;
+  face: { name: string; photoUrl: string | null } | null;
+  frameUrl: string;
+  mine: boolean;
+  /** The signed-in player's colour. */
+  colour?: string;
+  position: number;
+  total: number;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  const w = useCopy(WATCH_COPY);
+  const reduced = useReducedMotionSafe();
+  const accent = colour ?? "var(--foreground)";
+
+  function onDragEnd(_: unknown, info: PanInfo) {
+    if (info.offset.x < -60 && canNext) onNext();
+    else if (info.offset.x > 60 && canPrev) onPrev();
+  }
+
+  return (
+    <div className="px-4 py-3">
+      <motion.div
+        key={clipKey}
+        drag={reduced ? false : "x"}
+        dragConstraints={{ left: 0, right: 0 }}
+        dragElastic={0.25}
+        onDragEnd={onDragEnd}
+        initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={springs.standard}
+        className="flex min-w-0 cursor-grab touch-pan-y items-center gap-3 active:cursor-grabbing"
+        aria-label={`${w.previous} / ${w.next}`}
+      >
+        {face ? (
+          <PlayFace name={face.name} photoUrl={face.photoUrl} size={56} ring={mine ? accent : undefined} />
+        ) : (
+          <ClipFrame url={frameUrl} rounded="rounded-full" className="size-14" />
+        )}
+        <div className="min-w-0 flex-1">
+          <span className="type-hero block truncate text-[30px] uppercase">{title}</span>
+          {(people || mine) && (
+            <p className="flex min-w-0 items-center gap-2 text-[15px] font-semibold text-foreground">
+              {people && <span className="truncate">{people}</span>}
+              {mine && (
+                <span
+                  className="inline-flex shrink-0 items-center rounded-full px-1.5 py-px text-[11px] font-bold tracking-wide uppercase"
+                  style={{ background: accent, color: "var(--background)" }}
+                >
+                  {w.you}
+                </span>
+              )}
+            </p>
+          )}
+          <p className="mt-0.5 whitespace-nowrap text-callout text-muted-foreground nums">
+            {[where, length, w.position(position, total)].filter(Boolean).join(" · ")}
+          </p>
+        </div>
       </motion.div>
       {(canPrev || canNext) && <span className="sr-only">{w.swipeHint}</span>}
     </div>

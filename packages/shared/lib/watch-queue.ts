@@ -7,15 +7,21 @@
  * Clips are identified by game and event together: event ids number the
  * plays within one game, so two games in one playlist can share them.
  */
-import type { Playlist, PlayByPlayEvent, PlaylistClipItem, PlaylistTextCard, StoredMatch } from "../types/match";
+import type { Playlist, PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistTextCard, StoredMatch } from "../types/match";
 import type { DrawingShape } from "./clip-drawing";
 import type { SlowRate } from "./clip-timeline";
-import { shippedStart, shippedTotals } from "./clip-timing";
+import { shippedCustomWindow, shippedStart, shippedTotals } from "./clip-timing";
+import { clockAt, clockWords, gameClockAt, periodAt } from "./clip-composer";
+import { customClipKey } from "./clip-key";
+import { customItemWindow, personKeyOf, type CustomClip } from "./custom-clip";
+import { personKey, playerName } from "./events";
+import { buildGameTimeline } from "./game-timeline";
+import { placeWhistles } from "./possession";
 import { isClipItem } from "../types/match";
 import type { OrgMembership } from "../types/org";
-import { clipViewKey } from "./clip-views-db";
+import { clipViewKey, customClipViewKey } from "./clip-views-db";
 import { isStaffRole } from "./orgs";
-import { playableClips } from "./playlist-feed";
+import { itemViewKey, playableItems } from "./playlist-feed";
 
 /** A drawing in the clip's uploaded file: `at` is seconds into the file. */
 export interface WatchDrawing {
@@ -35,7 +41,17 @@ export interface WatchSlow {
   rate: SlowRate;
 }
 
-/** One item a recipient can watch: a clip's own uploaded file, or a timed text card. */
+/** Where in its game a stretch of video starts: the period, and the game clock when it can be read. */
+export interface GameMoment {
+  period: number;
+  clock: number | null;
+}
+
+/**
+ * One item a recipient can watch: a play's uploaded clip, a coach's own clip
+ * of a stretch of the game (custom_clips; its labels are the coach's and are
+ * never shown here), or a timed text card.
+ */
 export type WatchItem =
   | {
       kind: "clip";
@@ -47,7 +63,23 @@ export type WatchItem =
       drawings?: WatchDrawing[];
       slowMotion?: WatchSlow[];
     }
+  | {
+      kind: "custom";
+      /** customClipKey: "<match>:c:<clip id>". */
+      key: string;
+      clip: CustomClip;
+      matchId: string;
+      r2Url: string;
+      /** Where the uploaded file starts in its game; null when the game can't tell (gameMomentAt). */
+      at: GameMoment | null;
+      note?: string;
+      drawings?: WatchDrawing[];
+      slowMotion?: WatchSlow[];
+    }
   | { kind: "text"; key: string; card: PlaylistTextCard };
+
+/** An item with footage: a play's clip or a custom clip. */
+export type VideoWatchItem = Exclude<WatchItem, { kind: "text" }>;
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
@@ -69,6 +101,30 @@ export function clipWatchEffects(
   // was too early in the video for the whole pre-roll).
   const totals = shippedTotals(r2Url);
   const end = totals ? totals.pre + totals.post : Infinity;
+  return effectsInFile(clip, start, end);
+}
+
+/**
+ * A custom clip's drawings and slow motion in its uploaded file's time, as
+ * clipWatchEffects for a play: the file runs the window its key records
+ * (customClipShipKey), so it starts at that window's start and lasts its
+ * length. A key without one carries neither.
+ */
+export function customWatchEffects(
+  item: Pick<PlaylistCustomItem, "drawings" | "slowMotion">,
+  r2Url: string,
+): { drawings?: WatchDrawing[]; slowMotion?: WatchSlow[] } {
+  const w = shippedCustomWindow(r2Url);
+  if (!w) return {};
+  return effectsInFile(item, w.start, w.end - w.start);
+}
+
+/** Drawings and slow motion from video seconds into a file that starts at `start` and runs `end` seconds. */
+function effectsInFile(
+  clip: Pick<PlaylistClipItem, "drawings" | "slowMotion">,
+  start: number,
+  end: number,
+): { drawings?: WatchDrawing[]; slowMotion?: WatchSlow[] } {
   const drawings = (clip.drawings ?? [])
     .map((d) => ({ id: d.id, at: r3(d.t - start), hold: d.hold, shapes: d.shapes, ...(d.stepped ? { stepped: true as const } : {}) }))
     .filter((d) => d.at >= 0.1 && d.at < end - 0.1)
@@ -88,13 +144,60 @@ export function clipKey(matchId: string, eventId: number): string {
   return `${matchId}:${eventId}`;
 }
 
+/** What a game needs for a custom clip's place in it: its plays, its sync and its marks. */
+export type WatchGame = Pick<StoredMatch, "id" | "events" | "syncPoint" | "gameMarks">;
+
+/** A coach's own clips for buildWatchItems: the clips read (by id), and their games. */
+export interface WatchCustomClips {
+  byId: ReadonlyMap<string, CustomClip>;
+  gameFor?: (matchId: string) => WatchGame | undefined;
+}
+
+/**
+ * How near a play has to be for the game clock to be read off the plays
+ * alone. A player reads only the plays behind the clips shared with them, so
+ * the play before a moment can be minutes away, across timeouts and
+ * free throws, and counting down from it would show a clock that is wrong.
+ */
+const CLOCK_NEAR_PLAY_SECONDS = 30;
+
+/**
+ * Where second `t` of a game's video is in the game: the period (the game's
+ * period marks, else the plays around it) and the clock, read through the
+ * clock's stops and starts where the game keeps them (game marks' whistles),
+ * else off a play of that period within CLOCK_NEAR_PLAY_SECONDS; otherwise
+ * the period alone. Null for a game without a sync, or with nothing placed.
+ */
+export function gameMomentAt(game: WatchGame | undefined, t: number): GameMoment | null {
+  return momentsOf(game)(t);
+}
+
+/** gameMomentAt for one game, its timeline laid out once (a playlist can hold many clips of one game). */
+function momentsOf(game: WatchGame | undefined): (t: number) => GameMoment | null {
+  if (!game?.syncPoint) return () => null;
+  const tl = buildGameTimeline({ matchId: game.id, events: game.events ?? [], sync: game.syncPoint, marks: game.gameMarks ?? null, durationSeconds: null, preRoll: 0 });
+  const whistles = placeWhistles(game.gameMarks?.whistles, tl.timeOf);
+  return (t) => {
+    const period = periodAt(tl.bands, t) ?? gameClockAt(t, tl.plays, whistles)?.period ?? null;
+    if (period === null) return null;
+    const readable =
+      whistles.some((w) => w.period === period) ||
+      tl.plays.some((p) => p.event.period === period && Math.abs(p.time - t) <= CLOCK_NEAR_PLAY_SECONDS);
+    return { period, clock: readable ? clockAt(t, period, tl.plays, whistles) : null };
+  };
+}
+
 /**
  * The playlist's items in order, as the recipient sees them. Clips that are
  * not uploaded yet are left out (a row they can never play only reads as
- * broken), and so are clips whose play the game data no longer has.
+ * broken), and so are clips whose play the game data no longer has. A
+ * coach's own clip joins with `custom`: one not uploaded, or that couldn't
+ * be read (not in `custom.byId`), is left out the same way; without
+ * `custom`, all of them are.
  */
-export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, PlayByPlayEvent>): WatchItem[] {
+export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, PlayByPlayEvent>, custom?: WatchCustomClips): WatchItem[] {
   const items: WatchItem[] = [];
+  const moments = new Map<string, (t: number) => GameMoment | null>();
   for (const item of playlist.items) {
     if (isClipItem(item)) {
       if (!item.r2Url) continue;
@@ -104,8 +207,25 @@ export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, Play
       items.push({ kind: "clip", key, event, matchId: item.matchId, r2Url: item.r2Url, note: item.note, ...clipWatchEffects(item, item.r2Url) });
     } else if (item.type === "text") {
       items.push({ kind: "text", key: `text:${item.id}`, card: item });
+    } else if (item.type === "custom") {
+      const clip = custom?.byId.get(item.clipId);
+      if (!item.r2Url || !clip) continue;
+      const game = custom?.gameFor?.(item.matchId);
+      // The file's own start (its key), else where the row's clip is now.
+      const start = shippedCustomWindow(item.r2Url)?.start ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).start;
+      let momentOf = moments.get(item.matchId);
+      if (!momentOf) moments.set(item.matchId, (momentOf = momentsOf(game)));
+      items.push({
+        kind: "custom",
+        key: customClipKey(item.matchId, item.clipId),
+        clip,
+        matchId: item.matchId,
+        r2Url: item.r2Url,
+        at: momentOf(start),
+        note: item.note,
+        ...customWatchEffects(item, item.r2Url),
+      });
     }
-    // A custom clip joins the watch list in step 6 of custom clips (docs/custom-clips.md); until then it is left out.
   }
   return items;
 }
@@ -113,26 +233,99 @@ export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, Play
 /** True when the clips come from more than one game, so each row names its game. */
 export function isMultiGame(items: WatchItem[]): boolean {
   const games = new Set<string>();
-  for (const item of items) if (item.kind === "clip") games.add(item.matchId);
+  for (const item of items) if (item.kind !== "text") games.add(item.matchId);
   return games.size > 1;
+}
+
+/** The key a watch list item's watched mark goes by (clipViewKey, customClipViewKey). */
+export function watchViewKey(playlistId: string, item: VideoWatchItem): string {
+  return item.kind === "clip" ? clipViewKey(playlistId, item.matchId, item.event.eventId) : customClipViewKey(playlistId, item.clip.id);
 }
 
 /**
  * Where Resume starts: the first uploaded clip not yet watched, or null when
- * every one has been (or there are none).
+ * every one has been (or there are none). A coach's own clips count as the
+ * list shows them: with `customById`, only those that could be read.
  */
-export function firstUnwatchedKey(playlist: Playlist, watched: Set<string>): string | null {
-  const clip = playableClips(playlist).find((c) => !watched.has(clipViewKey(playlist.id, c.matchId, c.eventId)));
-  return clip ? clipKey(clip.matchId, clip.eventId) : null;
+export function firstUnwatchedKey(playlist: Playlist, watched: Set<string>, customById?: ReadonlyMap<string, CustomClip>): string | null {
+  const clip = playableItems(playlist, customById).find((c) => !watched.has(itemViewKey(playlist.id, c)));
+  if (!clip) return null;
+  return clip.type === "clip" ? clipKey(clip.matchId, clip.eventId) : customClipKey(clip.matchId, clip.clipId);
 }
 
-/** Watched and total over the uploaded clips, so 100% is always reachable. */
-export function watchProgress(playlist: Playlist, watched: Set<string>): { watched: number; total: number } {
-  const clips = playableClips(playlist);
+/**
+ * Watched and total over the uploaded clips, so 100% is always reachable; a
+ * coach's own clips count as in firstUnwatchedKey.
+ */
+export function watchProgress(
+  playlist: Playlist,
+  watched: Set<string>,
+  customById?: ReadonlyMap<string, CustomClip>,
+): { watched: number; total: number } {
+  const clips = playableItems(playlist, customById);
   return {
-    watched: clips.filter((c) => watched.has(clipViewKey(playlist.id, c.matchId, c.eventId))).length,
+    watched: clips.filter((c) => watched.has(itemViewKey(playlist.id, c))).length,
     total: clips.length,
   };
+}
+
+/** The people in an item, keyed as personKey keys a play's player: the play's player, a custom clip's Who. */
+export function watchItemPeople(item: WatchItem): string[] {
+  if (item.kind === "text") return [];
+  if (item.kind === "custom") return item.clip.players.map(personKeyOf);
+  const key = personKey(item.event);
+  return key ? [key] : [];
+}
+
+/** Whether the signed-in player (`personId`, my_players' personKey) is in the item: a play they made, a custom clip they are in. */
+export function isMyWatchItem(item: WatchItem, personId: string | null | undefined): boolean {
+  return !!personId && watchItemPeople(item).includes(personId);
+}
+
+/** Whose face an item's row shows: the play's player, a custom clip's first person; null for nobody. */
+export function watchFace(item: WatchItem): { key: string; name: string } | null {
+  if (item.kind === "clip") {
+    const key = personKey(item.event);
+    return key ? { key, name: playerName(item.event) } : null;
+  }
+  if (item.kind === "custom") {
+    const first = item.clip.players[0];
+    return first ? { key: personKeyOf(first), name: first.name } : null;
+  }
+  return null;
+}
+
+/**
+ * A custom clip's title in the players' list: its name, else "Clip · Q2 4:31"
+ * (where the file starts in the game), "Clip · Q2" without a clock, "Clip"
+ * without either. Never its labels: they are the coach's own words. `words`
+ * carries the reader's language ("Klipp", "P2").
+ */
+export function customWatchTitle(
+  item: { clip: Pick<CustomClip, "name">; at: GameMoment | null },
+  words: { clip: string; period: (n: number) => string },
+): string {
+  const name = item.clip.name?.trim();
+  if (name) return name;
+  const where = momentWords(item.at, words.period);
+  return where ? `${words.clip} · ${where}` : words.clip;
+}
+
+/** A moment in the game as a row says it: "Q2 4:31", "Q2" without a clock; null when unknown. */
+export function momentWords(at: GameMoment | null, period: (n: number) => string): string | null {
+  if (!at) return null;
+  return at.clock !== null ? `${period(at.period)} ${clockWords(at.clock)}` : period(at.period);
+}
+
+/** How long a custom clip's uploaded file runs, in seconds, from its key; null for a key without a window. */
+export function customFileLength(item: { r2Url: string }): number | null {
+  const w = shippedCustomWindow(item.r2Url);
+  return w ? w.end - w.start : null;
+}
+
+/** The names of the people in a custom clip, in its order: "Ali Kılıç, Sam Berg". */
+export function customWatchPeople(clip: Pick<CustomClip, "players">): string {
+  return clip.players.map((p) => p.name.trim()).filter(Boolean).join(", ");
 }
 
 /**
@@ -213,8 +406,9 @@ export function playlistTeam(
 ): { name: string; color: string | null } | null {
   const votes = new Map<string, { n: number; name: string; color: string | null }>();
   for (const item of items) {
-    if (item.kind !== "clip") continue;
-    const side = item.event.eventTeam?.teamNumber ?? item.event.player?.teamNumber;
+    if (item.kind === "text") continue;
+    // A custom clip is its first person's team's.
+    const side = item.kind === "custom" ? item.clip.players[0]?.teamNumber : (item.event.eventTeam?.teamNumber ?? item.event.player?.teamNumber);
     const match = matchFor(item.matchId);
     if (!match || (side !== 1 && side !== 2)) continue;
     const team = side === 1 ? match.homeTeam : match.awayTeam;

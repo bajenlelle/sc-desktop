@@ -27,11 +27,20 @@ import {
 import { listMatchesLight, listEventsForMatches } from "@scoutable/shared/lib/matches-db";
 import {
   buildAggregatedTeamMap,
+  collectReferencedCustomClips,
   collectReferencedPlays,
   mergeEventsIntoMatches,
 } from "@scoutable/shared/lib/playlist-matches";
-import { clipViewKey, listMyClipViews, markClipWatched } from "@scoutable/shared/lib/clip-views-db";
-import { recordOnce } from "@scoutable/shared/lib/watch-queue";
+import {
+  listMyClipViews,
+  listMyCustomClipViews,
+  markClipWatched,
+  markCustomClipWatched,
+  watchedState,
+} from "@scoutable/shared/lib/clip-views-db";
+import { listCustomClipsByIds } from "@scoutable/shared/lib/custom-clips-db";
+import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { recordOnce, watchViewKey, type VideoWatchItem } from "@scoutable/shared/lib/watch-queue";
 import {
   playableClips,
   toFeedPlaylists,
@@ -54,6 +63,8 @@ interface PlaylistsData {
   feedItems: FeedPlaylist[];
   directPlaylistIds: Set<string>;
   matchLookup: Map<string, StoredMatch>;
+  /** The coach's own clips in the loaded playlists, by id (custom_clips; RLS lets a recipient read them). */
+  customById: ReadonlyMap<string, CustomClip>;
   teamMap: Map<string, OrgTeam>;
   memberMap: Map<string, UserProfile>;
   /**
@@ -76,7 +87,7 @@ interface PlaylistsData {
    * recordWatched): updates clipViews + lastWatched locally so the feed
    * reorders without a refetch.
    */
-  recordWatched: (playlistId: string, matchId: string, eventId: number) => void;
+  recordWatched: (playlistId: string, item: VideoWatchItem) => void;
 }
 
 const PlaylistsContext = createContext<PlaylistsData | null>(null);
@@ -96,6 +107,7 @@ export function PlaylistsProvider({ children }: { children: React.ReactNode }) {
   const [directPlaylists, setDirectPlaylists] = useState<Playlist[]>([]);
   const [sharedOutPlaylists, setSharedOutPlaylists] = useState<Playlist[]>([]);
   const [matches, setMatches] = useState<StoredMatch[]>([]);
+  const [customById, setCustomById] = useState<ReadonlyMap<string, CustomClip>>(new Map());
   const [teamMap, setTeamMap] = useState<Map<string, OrgTeam>>(new Map());
   const [memberMap, setMemberMap] = useState<Map<string, UserProfile>>(new Map());
   const [clubTeams, setClubTeams] = useState<PlaylistsData["clubTeams"]>([]);
@@ -184,33 +196,39 @@ export function PlaylistsProvider({ children }: { children: React.ReactNode }) {
     // this replacement lands.
     // The plays they stand on are named, so a game's cached play-by-play read
     // before a newer share from it is read again instead of dropping clips.
-    const plays = collectReferencedPlays([...pls, ...directPls, ...sharedOut]);
-    const eventsByMatch = await listEventsForMatches(supabase, [...plays.keys()], { required: plays }).catch(
-      () => ({}) as Record<string, PlayByPlayEvent[]>,
-    );
+    const loaded = [...pls, ...directPls, ...sharedOut];
+    const plays = collectReferencedPlays(loaded);
+    // The coach's own clips are read with the plays and published with them, so a
+    // playlist's count never jumps when they land.
+    const [eventsByMatch, customClips] = await Promise.all([
+      listEventsForMatches(supabase, [...plays.keys()], { required: plays }).catch(
+        () => ({}) as Record<string, PlayByPlayEvent[]>,
+      ),
+      listCustomClipsByIds(supabase, collectReferencedCustomClips(loaded)).catch(() => [] as CustomClip[]),
+    ]);
     if (stale()) return;
     setMatches(mergeEventsIntoMatches(shells, eventsByMatch));
+    setCustomById(new Map(customClips.map((c) => [c.id, c])));
     setTeamPlaylists(pls);
     setDirectPlaylists(directPls);
     setSharedOutPlaylists(sharedOut);
     setLoadedOrgId(scope);
 
     // Watch history drives the feed's NEW badges and progress bars.
-    const views = await listMyClipViews(supabase).catch(() => []);
+    // A play's marks and a custom clip's (custom_clip_views) as one set of keys.
+    const [views, customViews] = await Promise.all([
+      listMyClipViews(supabase).catch(() => []),
+      listMyCustomClipViews(supabase).catch(() => []),
+    ]);
     if (stale()) return;
-    const viewKeys = views.map((v) => clipViewKey(v.playlistId, v.matchId, v.eventId));
+    const watched = watchedState(views, customViews);
     if (recordedForRef.current !== userId) {
       recordedForRef.current = userId;
       recordedRef.current = new Set();
     }
-    for (const key of viewKeys) recordedRef.current.add(key);
-    setClipViews(new Set(viewKeys));
-    const last = new Map<string, string>();
-    for (const v of views) {
-      const prev = last.get(v.playlistId);
-      if (!prev || v.watchedAt > prev) last.set(v.playlistId, v.watchedAt);
-    }
-    setLastWatched(last);
+    for (const key of watched.keys) recordedRef.current.add(key);
+    setClipViews(new Set(watched.keys));
+    setLastWatched(watched.lastWatched);
     // clubOrgIdsKey stands in for clubOrgs (referentially unstable), and the
     // aggregated path ignores activeOrgId on purpose.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -258,8 +276,9 @@ export function PlaylistsProvider({ children }: { children: React.ReactNode }) {
         memberMap,
         teamMap,
         directPlaylistIds,
+        customById,
       }),
-    [allPlaylists, user?.id, clipViews, lastWatched, memberMap, teamMap, directPlaylistIds]
+    [allPlaylists, user?.id, clipViews, lastWatched, memberMap, teamMap, directPlaylistIds, customById]
   );
 
   // Foreground refresh (throttled like auth-context's): the tab/app-icon
@@ -281,8 +300,8 @@ export function PlaylistsProvider({ children }: { children: React.ReactNode }) {
 
   const matchLookup = useMemo(() => new Map(matches.map((m) => [m.id, m])), [matches]);
 
-  const recordWatched = useCallback((playlistId: string, matchId: string, eventId: number) => {
-    const key = clipViewKey(playlistId, matchId, eventId);
+  const recordWatched = useCallback((playlistId: string, item: VideoWatchItem) => {
+    const key = watchViewKey(playlistId, item);
     if (!recordOnce(recordedRef.current, key)) return;
     trackEvent("clip_watched", { playlist_id: playlistId });
     setClipViews((prev) => new Set(prev).add(key));
@@ -292,7 +311,9 @@ export function PlaylistsProvider({ children }: { children: React.ReactNode }) {
       return next;
     });
     // Fire-and-forget; errors swallowed like web.
-    markClipWatched(supabase, playlistId, matchId, eventId).catch(() => {});
+    // A coach's own clip is marked in custom_clip_views.
+    if (item.kind === "clip") markClipWatched(supabase, playlistId, item.matchId, item.event.eventId).catch(() => {});
+    else markCustomClipWatched(supabase, playlistId, item.clip.id).catch(() => {});
   }, []);
 
   const value: PlaylistsData = {
@@ -301,6 +322,7 @@ export function PlaylistsProvider({ children }: { children: React.ReactNode }) {
     feedItems,
     directPlaylistIds,
     matchLookup,
+    customById,
     teamMap,
     memberMap,
     clubTeams,

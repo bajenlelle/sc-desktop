@@ -10,10 +10,19 @@ import {
   TINT_PALETTE,
   recordOnce,
   watchProgress,
+  customWatchPeople,
+  customWatchTitle,
+  gameMomentAt,
+  isMyWatchItem,
+  watchFace,
+  watchItemPeople,
+  watchViewKey,
 } from "../watch-queue";
-import { clipViewKey } from "../clip-views-db";
-import { clipShipKey } from "../clip-timing";
-import type { Playlist, PlayByPlayEvent, PlaylistClipItem, PlaylistTextCard } from "../../types/match";
+import { clipViewKey, customClipViewKey } from "../clip-views-db";
+import { clipShipKey, customClipShipKey } from "../clip-timing";
+import { customClipKey } from "../clip-key";
+import type { CustomClip, CustomClipPerson } from "../custom-clip";
+import type { Playlist, PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistTextCard } from "../../types/match";
 import type { OrgMembership } from "../../types/org";
 
 function event(eventId: number): PlayByPlayEvent {
@@ -260,5 +269,196 @@ describe("teamTint", () => {
     expect(teamTint("  VIBY ")).toBe(teamTint("viby"));
     const items = [{ kind: "clip", key: "g:1", matchId: "g", r2Url: "u", event: { eventId: 1, type: "2pt", period: 1, gameClockTime: "", isSuccessful: 1, eventTeam: { teamCode: "V", teamName: "V", teamNumber: 1 } } }] as never;
     expect(playlistTint(items, () => ({ homeTeam: { name: "Viby", color: "" }, awayTeam: { name: "X", color: "" } }), "p")).toBe(teamTint("Viby"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A coach's own clips (custom_clips) in the players' watch list
+// ---------------------------------------------------------------------------
+
+const C1 = "11111111-1111-4111-8111-111111111111";
+const C2 = "22222222-2222-4222-8222-222222222222";
+
+function customClip(id: string, partial: Partial<CustomClip> = {}): CustomClip {
+  return {
+    id,
+    userId: "coach",
+    orgId: "org",
+    matchId: "m1",
+    start: 112,
+    end: 130,
+    anchorEventId: null,
+    anchorAt: null,
+    name: null,
+    players: [],
+    createdAt: "2026-12-10T10:00:00Z",
+    updatedAt: "2026-12-10T10:00:00Z",
+    ...partial,
+  };
+}
+
+function customItem(clipId: string, partial: Partial<PlaylistCustomItem> = {}): PlaylistCustomItem {
+  return { type: "custom", matchId: "m1", clipId, r2Url: `https://r2.example/${customClipShipKey("m1", clipId, 110, 130)}`, ...partial };
+}
+
+const ali: CustomClipPerson = { teamNumber: 2, playerId: 41, pno: 7, name: "Ali Kılıç" };
+const sam: CustomClipPerson = { teamNumber: 1, playerId: 9, pno: 4, name: "Sam Berg", source: "profixio" };
+
+describe("buildWatchItems with custom clips", () => {
+  const byId = new Map([
+    [C1, customClip(C1, { name: "Box out", players: [ali] })],
+    [C2, customClip(C2)],
+  ]);
+
+  it("leaves every custom clip out without them, as before", () => {
+    const items = buildWatchItems(playlist([clip("m1", 1), customItem(C1)]), events);
+    expect(items.map((i) => i.key)).toEqual(["m1:1"]);
+  });
+
+  it("puts them in the playlist's order under their own key", () => {
+    const items = buildWatchItems(playlist([clip("m1", 1), customItem(C1), card("t1"), customItem(C2)]), events, { byId });
+    expect(items.map((i) => i.key)).toEqual(["m1:1", customClipKey("m1", C1), "text:t1", customClipKey("m1", C2)]);
+    expect(items[1]).toMatchObject({ kind: "custom", matchId: "m1", clip: { id: C1, name: "Box out" } });
+  });
+
+  it("leaves out one not uploaded, and one that couldn't be read", () => {
+    const items = buildWatchItems(
+      playlist([customItem(C1, { r2Url: undefined }), customItem(C2), customItem("33333333-3333-4333-8333-333333333333")]),
+      events,
+      { byId },
+    );
+    expect(items.map((i) => i.key)).toEqual([customClipKey("m1", C2)]);
+  });
+
+  it("maps drawings and slow motion into the file, which starts at its key's window", () => {
+    const items = buildWatchItems(
+      playlist([
+        customItem(C1, {
+          drawings: [{ id: "d1", t: 115, hold: 2, shapes: [] }, { id: "d2", t: 140, hold: 2, shapes: [] }],
+          slowMotion: [{ id: "s1", t: 125, length: 10, rate: 0.5 }],
+        }),
+      ]),
+      events,
+      { byId },
+    );
+    const item = items[0];
+    expect(item.kind).toBe("custom");
+    if (item.kind !== "custom") return;
+    // The file is 110 → 130: the drawing past its end is dropped and the section is cut to it.
+    expect(item.drawings).toEqual([{ id: "d1", at: 5, hold: 2, shapes: [] }]);
+    expect(item.slowMotion).toEqual([{ id: "s1", at: 15, length: 5, rate: 0.5 }]);
+  });
+
+  it("places the clip in its game where its plays and sync tell", () => {
+    const sync = { syncVideoTime: 100, syncRealWorldTime: "2026-09-20T17:00:00Z" };
+    // A play 10 s into the video's game: Q1 9:50.
+    const near: PlayByPlayEvent = { ...event(5), gameClockTime: "09:50", realWorldTime: "2026-09-20T17:00:10Z" };
+    const game = { id: "m1", events: [near], syncPoint: sync, gameMarks: undefined };
+    const items = buildWatchItems(playlist([customItem(C1)]), events, { byId, gameFor: () => game });
+    // The file starts at 110, right on the play.
+    expect(items[0]).toMatchObject({ kind: "custom", at: { period: 1, clock: 590 } });
+  });
+
+  it("has no place without a game, or a game without a sync", () => {
+    const noGame = buildWatchItems(playlist([customItem(C1)]), events, { byId });
+    const noSync = buildWatchItems(playlist([customItem(C1)]), events, { byId, gameFor: () => ({ id: "m1", events: [], syncPoint: undefined, gameMarks: undefined }) });
+    expect(noGame[0]).toMatchObject({ at: null });
+    expect(noSync[0]).toMatchObject({ at: null });
+  });
+});
+
+describe("gameMomentAt", () => {
+  const sync = { syncVideoTime: 100, syncRealWorldTime: "2026-09-20T17:00:00Z" };
+  const play: PlayByPlayEvent = { ...event(5), gameClockTime: "09:50", realWorldTime: "2026-09-20T17:00:10Z" };
+  const game = { id: "m1", events: [play], syncPoint: sync, gameMarks: undefined };
+
+  it("reads the clock off a play near it", () => {
+    expect(gameMomentAt(game, 120)).toEqual({ period: 1, clock: 580 });
+  });
+
+  it("gives the period alone when the nearest play is far (a player sees few plays)", () => {
+    expect(gameMomentAt(game, 400)).toEqual({ period: 1, clock: null });
+  });
+});
+
+describe("custom clips in progress and Resume", () => {
+  const byId = new Map([
+    [C1, customClip(C1)],
+    [C2, customClip(C2)],
+  ]);
+  const pl = playlist([clip("m1", 1), customItem(C1), customItem(C2, { r2Url: undefined }), clip("m1", 2)]);
+
+  it("counts the shipped custom clips with the plays", () => {
+    const watched = new Set([clipViewKey("pl1", "m1", 1), customClipViewKey("pl1", C1)]);
+    expect(watchProgress(pl, watched, byId)).toEqual({ watched: 2, total: 3 });
+  });
+
+  it("counts only the ones the list shows when it knows which were read", () => {
+    expect(watchProgress(pl, new Set(), new Map())).toEqual({ watched: 0, total: 2 });
+    expect(watchProgress(pl, new Set())).toEqual({ watched: 0, total: 3 });
+  });
+
+  it("resumes at a custom clip not yet watched, under its list key", () => {
+    expect(firstUnwatchedKey(pl, new Set([clipViewKey("pl1", "m1", 1)]), byId)).toBe(customClipKey("m1", C1));
+    expect(firstUnwatchedKey(pl, new Set([clipViewKey("pl1", "m1", 1), customClipViewKey("pl1", C1)]), byId)).toBe("m1:2");
+  });
+
+  it("a play's watched mark never counts for a custom clip, nor the other way", () => {
+    const watched = new Set([customClipViewKey("pl1", C1)]);
+    expect(watchProgress(playlist([clip("m1", 1)]), watched)).toEqual({ watched: 0, total: 1 });
+  });
+
+  it("is a game of its own for isMultiGame", () => {
+    const items = buildWatchItems(playlist([clip("m2", 1), customItem(C1)]), events, { byId });
+    expect(isMultiGame(items)).toBe(true);
+  });
+
+  it("keys a custom clip's watched mark apart from a play's", () => {
+    const items = buildWatchItems(playlist([clip("m1", 1), customItem(C1)]), events, { byId });
+    expect(items.map((i) => (i.kind === "text" ? null : watchViewKey("pl1", i)))).toEqual([clipViewKey("pl1", "m1", 1), customClipViewKey("pl1", C1)]);
+  });
+});
+
+describe("who is in a custom clip", () => {
+  const item = (players: CustomClipPerson[]) =>
+    buildWatchItems(playlist([customItem(C1)]), events, { byId: new Map([[C1, customClip(C1, { players })]]) })[0];
+
+  it("is mine when I am anywhere in Who, keyed as plays key their player", () => {
+    expect(isMyWatchItem(item([ali, sam]), "41")).toBe(true);
+    expect(isMyWatchItem(item([ali, sam]), "px:9")).toBe(true);
+    expect(isMyWatchItem(item([ali, sam]), "9")).toBe(false);
+    expect(isMyWatchItem(item([]), "41")).toBe(false);
+    expect(isMyWatchItem(item([ali]), null)).toBe(false);
+  });
+
+  it("shows the first person's face, or nobody's", () => {
+    expect(watchFace(item([sam, ali]))).toEqual({ key: "px:9", name: "Sam Berg" });
+    expect(watchFace(item([]))).toBeNull();
+  });
+
+  it("a play is mine and shows its player as before", () => {
+    const play = buildWatchItems(playlist([clip("m1", 1)]), new Map([["m1:1", { ...event(1), player: { playerId: 41, teamNumber: 1, firstName: "Ali", familyName: "Kılıç" } as PlayByPlayEvent["player"] }]]))[0];
+    expect(isMyWatchItem(play, "41")).toBe(true);
+    expect(watchFace(play)).toMatchObject({ key: "41" });
+    expect(watchItemPeople(play)).toEqual(["41"]);
+  });
+});
+
+describe("customWatchTitle", () => {
+  const words = { clip: "Clip", period: (n: number) => `Q${n}` };
+
+  it("is the clip's name when it has one", () => {
+    expect(customWatchTitle({ clip: { name: "  Box out " }, at: { period: 2, clock: 271 } }, words)).toBe("Box out");
+  });
+
+  it("is the word and where it starts in the game, as far as known", () => {
+    expect(customWatchTitle({ clip: { name: null }, at: { period: 2, clock: 271 } }, words)).toBe("Clip · Q2 4:31");
+    expect(customWatchTitle({ clip: { name: "" }, at: { period: 5, clock: null } }, { clip: "Klipp", period: (n) => `P${n}` })).toBe("Klipp · P5");
+    expect(customWatchTitle({ clip: { name: null }, at: null }, words)).toBe("Clip");
+  });
+
+  it("names the people in order", () => {
+    expect(customWatchPeople({ players: [ali, sam] })).toBe("Ali Kılıç, Sam Berg");
+    expect(customWatchPeople({ players: [] })).toBe("");
   });
 });

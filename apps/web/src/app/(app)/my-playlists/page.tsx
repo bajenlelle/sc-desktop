@@ -5,7 +5,7 @@ import { AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { sharerFilterOptions } from "@scoutable/shared/lib/playlist-feed";
 import { canScrubPlaylist, isMultiGame } from "@scoutable/shared/lib/watch-queue";
-import { isClipItem, type Playlist } from "@scoutable/shared/types/match";
+import { isVideoItem, type Playlist } from "@scoutable/shared/types/match";
 import { choiceFor } from "@scoutable/shared/lib/league-teams";
 import type { FeedPlaylist } from "@scoutable/shared/lib/playlist-feed";
 import type { LeagueTeam } from "@scoutable/shared/types/league-team";
@@ -151,7 +151,7 @@ export default function MyPlaylistsPage() {
   }
 
   // This page can't upload (no footage on the web); the desktop app can.
-  const unshipped = shareTarget?.items.filter((i) => isClipItem(i) && !i.r2Url).length ?? 0;
+  const unshipped = shareTarget?.items.filter((i) => isVideoItem(i) && !i.r2Url).length ?? 0;
   const hasRecipients = (shareTarget?.teamIds?.length ?? 0) > 0 || (shareTarget?.userIds?.length ?? 0) > 0;
   const shareDialog = (
     <Dialog open={shareTarget !== null} onOpenChange={(open) => !open && !sharing && setShareTarget(null)}>
@@ -218,8 +218,8 @@ export default function MyPlaylistsPage() {
           title={selected.name}
           items={watchItems}
           matchTitleFor={(id) => (multiGame ? matchLookup.get(id)?.title : undefined)}
-          isWatched={(m, e) => isClipWatched(selected.id, m, e)}
-          onWatched={(m, e) => recordWatched(selected.id, m, e)}
+          isWatched={(item) => isClipWatched(selected.id, item)}
+          onWatched={(item) => recordWatched(selected.id, item)}
           progress={selectedProgress}
           startKey={startKey}
           autoplay={autoplay}

@@ -2,8 +2,6 @@
 
 import { motion } from "framer-motion";
 import { Check, RotateCcw, X } from "lucide-react";
-import { playerName } from "@scoutable/shared/lib/events";
-import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import { useCopy } from "@/lib/i18n";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
 import { WATCH_COPY } from "@/lib/i18n/messages/watch";
@@ -20,16 +18,14 @@ export function WatchEnd({
   total,
   mine,
   colour,
-  photoFor,
   onRewatchMine,
   onRestart,
   onClose,
 }: {
   total: number;
-  /** The signed-in player's own clips, in playlist order. */
-  mine: { key: string; event: PlayByPlayEvent }[];
+  /** The signed-in player's own clips, in playlist order, each with the player's face in it. */
+  mine: { key: string; name: string; photoUrl: string | null }[];
   colour?: string;
-  photoFor: (event: PlayByPlayEvent) => string | null;
   onRewatchMine: () => void;
   onRestart: () => void;
   onClose: () => void;
@@ -68,7 +64,7 @@ export function WatchEnd({
         <div className="flex items-center gap-2">
           <span className="flex -space-x-2">
             {mine.slice(0, 5).map((m) => (
-              <PlayFace key={m.key} name={playerName(m.event)} photoUrl={photoFor(m.event)} size={30} className="ring-2 ring-black" />
+              <PlayFace key={m.key} name={m.name} photoUrl={m.photoUrl} size={30} className="ring-2 ring-black" />
             ))}
           </span>
           <span className="text-callout text-white/75">

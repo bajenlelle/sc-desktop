@@ -43,6 +43,22 @@ export function collectReferencedPlays(playlists: Playlist[]): Map<string, Set<n
 }
 
 /**
+ * The coach's own clips (custom_clips) a set of playlists can play: the ids
+ * of the shipped ones, each once. What a consumption surface reads with
+ * listCustomClipsByIds; RLS lets a recipient read a clip in a playlist they
+ * can read.
+ */
+export function collectReferencedCustomClips(playlists: Playlist[]): string[] {
+  const ids = new Set<string>();
+  for (const pl of playlists) {
+    for (const item of pl.items) {
+      if (item.type === 'custom' && item.r2Url) ids.add(item.clipId);
+    }
+  }
+  return [...ids];
+}
+
+/**
  * Every matchId referenced by a clip, shipped or not — the editing surface's
  * counterpart to `collectReferencedMatchIds`.
  *
