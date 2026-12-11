@@ -291,9 +291,40 @@ export interface PlaylistTextCard {
   card?: StatsCardSpec;
 }
 
-export type PlaylistItem = PlaylistClipItem | PlaylistTextCard;
+/**
+ * A coach's own clip in a playlist (custom_clips; lib/custom-clip.ts): a
+ * stretch of a game, not a play. Its range is the clip's own; the offsets
+ * trim it in this playlist as a play's trim its clip. The fields a text card
+ * has (`id`, `text`) are not here on purpose: code that reads anything that
+ * isn't a play as a text card stops compiling instead of going wrong.
+ */
+export interface PlaylistCustomItem {
+  type: 'custom';
+  matchId: string;
+  /** custom_clips.id */
+  clipId: string;
+  /** Seconds added before the clip's own start in this playlist (signed). */
+  preRollOffset?: number;
+  /** Seconds added after the clip's own end in this playlist (signed). */
+  postRollOffset?: number;
+  note?: string;
+  r2Url?: string;
+  groupId?: string;
+  cropKeyframes?: CropKeyframe[];
+  drawings?: ClipDrawing[];
+  slowMotion?: SlowSection[];
+}
 
+export type PlaylistItem = PlaylistClipItem | PlaylistTextCard | PlaylistCustomItem;
+
+/** A play's clip (not a custom clip, not a card). */
 export const isClipItem = (i: PlaylistItem): i is PlaylistClipItem => i.type === 'clip';
+/** A coach's own clip. */
+export const isCustomItem = (i: PlaylistItem): i is PlaylistCustomItem => i.type === 'custom';
+/** Footage: a play's clip or a custom clip. */
+export const isVideoItem = (i: PlaylistItem): i is PlaylistClipItem | PlaylistCustomItem => i.type === 'clip' || i.type === 'custom';
+/** A text card. */
+export const isTextItem = (i: PlaylistItem): i is PlaylistTextCard => i.type === 'text';
 
 // Legacy alias kept for backward compatibility during migration
 export type PlaylistClip = PlaylistClipItem;

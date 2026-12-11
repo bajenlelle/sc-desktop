@@ -5,13 +5,16 @@
  * undo) join it from the cloud-videos branch.
  */
 import type { PlaylistItem, PlaylistTextCard } from "../types/match";
+import { customClipKey } from "./clip-key";
 import { isClipItem } from "../types/match";
 import { moveBlock, normalizeGroups } from "./clip-groups";
 import { fallbackText, type StatsCardSpec } from "./stats-card";
 
 /** The key an item goes by in the editor: `<matchId>:<eventId>` for a clip, `text:<id>` for a card. */
 export function itemKey(item: PlaylistItem): string {
-  return isClipItem(item) ? `${item.matchId}:${item.eventId}` : `text:${item.id}`;
+  if (isClipItem(item)) return `${item.matchId}:${item.eventId}`;
+  if (item.type === "custom") return customClipKey(item.matchId, item.clipId);
+  return `text:${item.id}`;
 }
 
 /**

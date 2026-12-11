@@ -1,0 +1,246 @@
+import { describe, expect, it } from "vitest";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, PlaylistTextCard, SyncPoint } from "../../types/match";
+import { customClipKey, isCustomClipKey, parseClipKey } from "../clip-key";
+import { anchorFor, customClipWindow, normalizePeople } from "../custom-clip";
+import { rowToCustomClip } from "../custom-clips-db";
+import { itemKey } from "../playlist-edits";
+import { unsendableClips, withUploadedFiles } from "../held-clips";
+import { customClipShipKey, shippedCustomWindow, shippedStart, shippedTotals } from "../clip-timing";
+import { REPORT_CLIP_KEY } from "../scouting-report";
+import { itemsDiff, pasteItems } from "../playlist-history";
+import { addCustomClips, removeClips, reorderItems, rowToPlaylist, type PlaylistClipRow, type PlaylistRow } from "../playlists-db";
+
+// node:fs by a specifier TypeScript doesn't resolve, as help-articles-files.test.ts: the mobile app typechecks every
+// shared file without Node's types.
+type Fs = { readFileSync(path: URL, encoding: "utf8"): string };
+const { readFileSync } = (await import(/* @vite-ignore */ `node:${"fs"}`)) as Fs;
+
+const CLIP = "0b6f1a52-3c3a-4d55-9a1f-2f8c1d3e4a5b";
+const OTHER = "9d1c0e77-1111-4c2b-8d4e-5f6a7b8c9d0e";
+
+const ev = (eventId: number, realWorldTime: string, period = 1): PlayByPlayEvent => ({
+  eventId,
+  type: "2pt",
+  subType: "",
+  period,
+  gameClockTime: "05:00",
+  realWorldTime,
+  isSuccessful: 1,
+  qualifiers: [],
+});
+const sync = (videoTime: number): SyncPoint => ({ syncVideoTime: videoTime, syncRealWorldTime: "2026-10-10T13:00:00Z" }) as SyncPoint;
+
+const play = (eventId: number): PlaylistClipItem => ({ type: "clip", matchId: "m1", eventId });
+const custom = (clipId: string, over: Partial<PlaylistCustomItem> = {}): PlaylistCustomItem => ({ type: "custom", matchId: "m1", clipId, ...over });
+const card = (id: string): PlaylistTextCard => ({ type: "text", id, text: id, durationSeconds: 3 });
+
+describe("clip keys", () => {
+  it("keys a custom clip beside a play and reads both back", () => {
+    expect(customClipKey("m1", CLIP)).toBe(`m1:c:${CLIP}`);
+    expect(parseClipKey(`m1:c:${CLIP}`)).toEqual({ kind: "custom", matchId: "m1", clipId: CLIP });
+    expect(parseClipKey("m1:42")).toEqual({ kind: "play", matchId: "m1", eventId: 42 });
+    // Match ids carry dashes (a gameUuid, "demo-<uuid>"): the key still parses.
+    expect(parseClipKey("demo-1234:7")).toEqual({ kind: "play", matchId: "demo-1234", eventId: 7 });
+    expect(parseClipKey("text:abc")).toBeNull();
+    expect(isCustomClipKey(`m1:c:${CLIP}`)).toBe(true);
+    expect(isCustomClipKey("m1:42")).toBe(false);
+    expect(itemKey(custom(CLIP))).toBe(`m1:c:${CLIP}`);
+  });
+});
+
+describe("customClipWindow", () => {
+  const events = [ev(10, "2026-10-10T13:01:00Z"), ev(11, "2026-10-10T13:02:00Z")];
+  const clip = { start: 150, end: 170, anchorEventId: 10, anchorAt: 160 };
+
+  it("stays where it was saved while its anchor play hasn't moved", () => {
+    expect(customClipWindow(clip, events, sync(100))).toEqual({ start: 150, end: 170 });
+  });
+
+  it("moves with its anchor play when the sync changes", () => {
+    expect(customClipWindow(clip, events, sync(104.5))).toEqual({ start: 154.5, end: 174.5 });
+    // The play given a place of its own (Fix sync): the clip follows that too.
+    expect(customClipWindow(clip, events, { ...sync(100), playTimes: { "10": 150 } })).toEqual({ start: 140, end: 160 });
+  });
+
+  it("stays put without an anchor, or when the anchor can't be placed", () => {
+    expect(customClipWindow({ ...clip, anchorEventId: null, anchorAt: null }, events, sync(130))).toEqual({ start: 150, end: 170 });
+    expect(customClipWindow({ ...clip, anchorEventId: 99 }, events, sync(130))).toEqual({ start: 150, end: 170 });
+    expect(customClipWindow(clip, events, null)).toEqual({ start: 150, end: 170 });
+  });
+
+  it("anchors a new clip on the play nearest its middle", () => {
+    expect(anchorFor(200, 240, events, sync(100))).toEqual({ anchorEventId: 11, anchorAt: 220 });
+    expect(anchorFor(150, 170, events, sync(100))).toEqual({ anchorEventId: 10, anchorAt: 160 });
+    expect(anchorFor(150, 170, events, null)).toEqual({ anchorEventId: null, anchorAt: null });
+  });
+});
+
+describe("rows", () => {
+  it("reads a stored clip, its numbers as Postgres sends them and its people cleaned", () => {
+    const clip = rowToCustomClip({
+      id: CLIP,
+      user_id: "u1",
+      org_id: "o1",
+      match_id: "m1",
+      start_s: "150.500",
+      end_s: "171.000",
+      anchor_event_id: "10",
+      anchor_at: "160.000",
+      name: "Press break",
+      players: [{ teamNumber: 1, playerId: 7, pno: 4, name: "Ida" }, { teamNumber: 3, playerId: 1 }, "x"],
+      created_at: "t",
+      updated_at: "t",
+    });
+    expect(clip).toMatchObject({ start: 150.5, end: 171, anchorEventId: 10, anchorAt: 160, name: "Press break" });
+    expect(clip?.players).toEqual([{ teamNumber: 1, playerId: 7, pno: 4, name: "Ida" }]);
+  });
+
+  it("keeps a Profixio player's source", () => {
+    expect(normalizePeople([{ teamNumber: 2, playerId: 5, pno: null, name: "A", source: "profixio" }])).toEqual([
+      { teamNumber: 2, playerId: 5, pno: null, name: "A", source: "profixio" },
+    ]);
+  });
+});
+
+describe("in a playlist", () => {
+  const base: PlaylistClipRow = {
+    item_type: "clip",
+    item_id: null,
+    match_id: "m1",
+    event_id: 1,
+    position: 0,
+    pre_roll_offset: 0,
+    post_roll_offset: 0,
+    note: null,
+    text_content: null,
+    duration_seconds: null,
+    r2_url: null,
+    group_id: null,
+    crop_keyframes: null,
+  };
+  const playlistRow = (rows: PlaylistClipRow[]): PlaylistRow =>
+    ({ id: "pl1", user_id: "u1", name: "P", folder_id: null, team_id: null, org_id: "o1", created_at: "", updated_at: "", playlist_clips: rows, playlist_shares: [], playlist_user_shares: [] }) as PlaylistRow;
+
+  it("reads a custom row by its item_id, in order among plays and cards", () => {
+    const rows: PlaylistClipRow[] = [
+      { ...base, event_id: 2, position: 2 },
+      { ...base, item_type: "custom", item_id: CLIP, event_id: null, position: 1, note: "Watch the trap", pre_roll_offset: -1.5, r2_url: "https://m/c.mp4" },
+      { ...base, position: 0 },
+    ];
+    expect(rowToPlaylist(playlistRow(rows)).items).toEqual([
+      play(1),
+      { type: "custom", matchId: "m1", clipId: CLIP, note: "Watch the trap", preRollOffset: -1.5, r2Url: "https://m/c.mp4" },
+      play(2),
+    ]);
+  });
+
+  it("leaves out a custom row it can't read", () => {
+    const rows: PlaylistClipRow[] = [{ ...base, item_type: "custom", item_id: null, event_id: null }];
+    expect(rowToPlaylist(playlistRow(rows)).items).toEqual([]);
+  });
+
+  it("diffs custom clips apart from plays and cards", () => {
+    const d = itemsDiff([play(1), custom(CLIP), card("a")], [play(1), custom(OTHER), card("a")]);
+    expect(d).toMatchObject({ removedCustomIds: [CLIP], addedCustom: [custom(OTHER)], removedClips: [], removedTextIds: [], addedClips: [], addedText: [] });
+  });
+
+  it("pastes a custom clip once, without its hosted file, never as a card", () => {
+    const items: PlaylistItem[] = [custom(CLIP)];
+    const { pasted } = pasteItems(items, [custom(CLIP), custom(OTHER, { r2Url: "https://m/x.mp4", groupId: "g" })], 1, () => "new");
+    expect(pasted).toEqual([custom(OTHER)]);
+  });
+});
+
+/** A client that records what each table call asked for, and answers selects with `present`. */
+function recorder(present: { item_id: string }[] = []) {
+  const calls: { table?: string; op: string; args: unknown[] }[] = [];
+  const chain = (table: string): unknown => {
+    const q: Record<string, unknown> = {};
+    for (const op of ["select", "insert", "update", "delete", "eq", "in"]) {
+      q[op] = (...args: unknown[]) => {
+        calls.push({ table, op, args });
+        return q;
+      };
+    }
+    q.then = (resolve: (v: unknown) => void) => resolve({ data: present, error: null });
+    return q;
+  };
+  const client = {
+    from: (table: string) => chain(table),
+    rpc: (name: string, args: unknown) => {
+      calls.push({ op: "rpc", args: [name, args] });
+      return Promise.resolve({ error: null });
+    },
+  } as unknown as SupabaseClient;
+  return { client, calls };
+}
+
+describe("writes", () => {
+  it("inserts a custom row the released builds skip: event_id null, item_id the clip's id", async () => {
+    const { client, calls } = recorder([{ item_id: OTHER }]);
+    await addCustomClips(client, "pl1", [custom(CLIP, { note: "n" }), custom(OTHER), custom(CLIP)], 4);
+    const insert = calls.find((c) => c.op === "insert");
+    expect(insert?.args[0]).toEqual([
+      expect.objectContaining({ playlist_id: "pl1", item_type: "custom", item_id: CLIP, custom_clip_id: CLIP, match_id: "m1", event_id: null, position: 4, note: "n" }),
+    ]);
+    expect(insert?.args[0]).toEqual([expect.not.objectContaining({ r2_url: expect.anything() })]);
+  });
+
+  it("finds a custom row by item_id to reorder and remove it", async () => {
+    const r = recorder();
+    await reorderItems(r.client, "pl1", [custom(CLIP, { groupId: "g" }), play(1)]);
+    expect(r.calls.find((c) => c.op === "rpc")?.args[1]).toEqual({
+      p_playlist_id: "pl1",
+      p_items: [
+        { item_type: "custom", item_id: CLIP, position: 0, group_id: "g" },
+        { item_type: "clip", match_id: "m1", event_id: 1, position: 1, group_id: null },
+      ],
+    });
+    const d = recorder();
+    await removeClips(d.client, "pl1", [], ["card1"], [CLIP]);
+    expect(d.calls.filter((c) => c.op === "in")).toEqual([{ table: "playlist_clips", op: "in", args: ["item_id", ["card1", CLIP]] }]);
+  });
+});
+
+describe("held clips", () => {
+  it("puts a custom clip's uploaded file on it, keyed apart from plays", () => {
+    const items: PlaylistItem[] = [play(1), custom(CLIP)];
+    const out = withUploadedFiles(items, [{ matchId: "m1", clipId: CLIP, r2Url: "https://m/c.mp4" }, { matchId: "m1", eventId: 1, r2Url: "https://m/1.mp4" }]);
+    expect(out).toEqual([{ ...play(1), r2Url: "https://m/1.mp4" }, custom(CLIP, { r2Url: "https://m/c.mp4" })]);
+  });
+
+  it("needs the video and the clip itself to cut a custom clip, not a sync", () => {
+    const games = new Map([["m1", { videoUrl: "/v.mp4" }]]);
+    expect(unsendableClips([custom(CLIP)], games, () => true)).toEqual({ count: 0, reason: null });
+    expect(unsendableClips([custom(CLIP)], games, () => false)).toEqual({ count: 1, reason: "play" });
+    expect(unsendableClips([custom(CLIP)], new Map([["m1", {}]]), () => true)).toEqual({ count: 1, reason: "video" });
+  });
+});
+
+describe("ship key", () => {
+  it("pins the custom clip's key: its window, not a pre/post from a play", () => {
+    const key = customClipShipKey("m1", CLIP, 754.21, 781);
+    expect(key).toBe(`clips/m1/c-${CLIP}_s754.2_e781.0.mp4`);
+    expect(shippedCustomWindow(`https://media.example.com/${key}`)).toEqual({ start: 754.2, end: 781 });
+    // A play's readers don't take it for theirs.
+    expect(shippedTotals(`https://media.example.com/${key}`)).toBeNull();
+    expect(shippedStart(`https://media.example.com/${key}`)).toBeNull();
+    expect(shippedCustomWindow("https://media.example.com/clips/m1/42_pre5.0_post3.0_s754.2.mp4")).toBeNull();
+  });
+
+  it("is a key a report may play, and the presign function's pattern is the same", () => {
+    expect(REPORT_CLIP_KEY.test(customClipShipKey("m1", CLIP, 1, 2))).toBe(true);
+    expect(REPORT_CLIP_KEY.test("clips/m1/42_pre5.0_post3.0_s754.2.mp4")).toBe(true);
+    expect(REPORT_CLIP_KEY.test(`clips/m1/c-${CLIP}_s1.0.mp4`)).toBe(false);
+    expect(REPORT_CLIP_KEY.test(`clips/m1/c-not-a-uuid_s1.0_e2.0.mp4`)).toBe(false);
+    // The upload function signs the same shapes (supabase/functions/presign-upload).
+    const source = readFileSync(new URL("../../../../supabase/functions/presign-upload/index.ts", import.meta.url), "utf8");
+    const literal = /const CLIP_KEY =\s*\/(.+)\/;/.exec(source)?.[1];
+    expect(literal).toBeTruthy();
+    const presign = new RegExp(literal!);
+    expect(presign.exec(customClipShipKey("m1", CLIP, 1, 2))?.[1]).toBe("m1");
+    expect(presign.test("clips/m1/42_pre5.0_post3.0_s754.2.mp4")).toBe(true);
+    expect(presign.test(`clips/m1/c-${CLIP}_s1.0.mp4`)).toBe(false);
+  });
+});

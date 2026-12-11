@@ -102,9 +102,10 @@ export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, Play
       const event = eventByKey.get(key);
       if (!event) continue;
       items.push({ kind: "clip", key, event, matchId: item.matchId, r2Url: item.r2Url, note: item.note, ...clipWatchEffects(item, item.r2Url) });
-    } else {
+    } else if (item.type === "text") {
       items.push({ kind: "text", key: `text:${item.id}`, card: item });
     }
+    // A custom clip joins the watch list in step 6 of custom clips (docs/custom-clips.md); until then it is left out.
   }
   return items;
 }

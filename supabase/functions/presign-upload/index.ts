@@ -54,8 +54,10 @@ const EXPIRES_SECONDS = 900;
 // 0). The `_s<start>` segment (computed in-video start, sync-dependent) is
 // OPTIONAL: desktop builds released before sync-point invalidation still
 // mint keys without it — accept both, forever.
+// A coach's own clip (custom_clips): customClipShipKey →
+//   "clips/m1/c-<uuid>_s754.2_e781.0.mp4", the window it was cut with.
 const CLIP_KEY =
-  /^clips\/([A-Za-z0-9-]{1,64})\/\d{1,12}_pre-?\d{1,4}\.\d_post-?\d{1,4}\.\d(?:_s\d{1,6}\.\d)?\.mp4$/;
+  /^clips\/([A-Za-z0-9-]{1,64})\/(?:\d{1,12}_pre-?\d{1,4}\.\d_post-?\d{1,4}\.\d(?:_s\d{1,6}\.\d)?|c-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_s\d{1,6}\.\d_e\d{1,6}\.\d)\.mp4$/;
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const HIGHLIGHT_KEY = new RegExp(`^highlights/(${UUID})/${UUID}\\.(mp4|jpg)$`);
 

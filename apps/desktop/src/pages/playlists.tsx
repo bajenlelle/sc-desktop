@@ -68,7 +68,8 @@ import { getMyScoutingReport, type MyScoutingReport } from "@/lib/scouting-repor
 import { isLiveReport, sharedStatusLabel } from "@scoutable/shared/lib/scouting-reports-db";
 import { defaultOpponent, type ReportDraft } from "@scoutable/shared/lib/report-draft";
 import { addClipsGames } from "@scoutable/shared/lib/archived-games";
-import { dropFuture, emptyHistory, itemsDiff, materialize, pasteIndexAfter, pasteItems, recordEdit, takeRedo, takeUndo, type History, type ItemsEdit } from "@scoutable/shared/lib/playlist-history";
+import { dropFuture, emptyHistory, itemsDiff, materialize, pasteIndexAfter, pasteItems, recordEdit, restoreItems, takeRedo, takeUndo, type History, type ItemsEdit } from "@scoutable/shared/lib/playlist-history";
+import { customClipKey } from "@scoutable/shared/lib/clip-key";
 import { failedSidebarStep, nextHistoryStep, recordSidebarEdit, takeSidebarStep, type SidebarEdit } from "@scoutable/shared/lib/sidebar-history";
 import { cardInsertKey, groupItems, insertBefore, newTextCard, ungroupItems, type CardPlace } from "@scoutable/shared/lib/playlist-edits";
 import { IS_MACOS } from "@/lib/platform";
@@ -238,7 +239,9 @@ function itemKey(i: PlaybackItem): string {
 
 /** items-space twin of itemKey (display-space). */
 function playlistItemKey(i: PlaylistItem): string {
-  return isClipItem(i) ? `${i.matchId}:${i.eventId}` : `text:${i.id}`;
+  if (isClipItem(i)) return `${i.matchId}:${i.eventId}`;
+  if (i.type === "custom") return customClipKey(i.matchId, i.clipId);
+  return `text:${i.id}`;
 }
 
 /** A row's DOM id, for the grid's aria-activedescendant. */
@@ -1754,9 +1757,11 @@ export function PlaylistsPage() {
       if (isClipItem(item)) {
         const event = eventByKey.get(`${item.matchId}:${item.eventId}`);
         if (event) items.push({ event, matchId: item.matchId });
-      } else {
+      } else if (item.type === "text") {
         items.push(item);
       }
+      // A custom clip shows in the editor from step 4 of custom clips (docs/custom-clips.md); until then
+      // mapDisplayToItems keeps it where it is.
     }
     return items;
   }, [selected, eventByKey, openPlays]);
@@ -3297,11 +3302,16 @@ export function PlaylistsPage() {
     const textCardMap = new Map(
       selected.items.filter((i) => !isClipItem(i)).map((c) => [(c as PlaylistTextCard).id, c as PlaylistTextCard])
     );
-    return newDisplayItems.map((item) => {
+    const shown = newDisplayItems.map((item): PlaylistItem => {
       if (isTextCard(item)) return textCardMap.get((item as PlaylistTextCard).id) ?? item as PlaylistTextCard;
       const qi = item as QueueItem;
       return clipMap.get(`${qi.matchId}:${qi.event.eventId}`) ?? { type: 'clip' as const, matchId: qi.matchId, eventId: qi.event.eventId };
     });
+    // Rows the list doesn't show (a play that can't be found, a custom clip) stay where they were: an edit of the
+    // rows on screen never deletes one (writePlaylistItems deletes what is missing from the new list).
+    const shownKeys = new Set(shown.map(playlistItemKey));
+    const hidden = selected.items.filter((i) => !shownKeys.has(playlistItemKey(i)));
+    return hidden.length > 0 ? restoreItems(shown, hidden, selected.items) : shown;
   }
 
   /** A new order or new groups (a move, Group, Ungroup): shown at once, saved in order, undoable. */
@@ -5177,6 +5187,7 @@ export function PlaylistsPage() {
 
   /** A row as text for the system clipboard: "Q2 04:31 · 3PT Made · Alva Berg", or a card's text. */
   function rowText(item: PlaylistItem): string {
+    if (item.type === "custom") return "";
     if (!isClipItem(item)) return item.text;
     const e = eventByKey.get(`${item.matchId}:${item.eventId}`);
     return e ? [`${periodLabel(e.period)} ${formatGameClock(e.gameClockTime)}`, eventLabel(e), playerName(e)].filter(Boolean).join(" · ") : "";

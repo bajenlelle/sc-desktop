@@ -13,8 +13,8 @@
  * scouting report keeps one of its own (recordReportEdit in report-draft.ts).
  * The sidebar keeps its own too, renames and moves (sidebar-history.ts).
  */
-import type { PlaylistClipItem, PlaylistItem, PlaylistTextCard } from "../types/match";
-import { isClipItem } from "../types/match";
+import type { PlaylistClipItem, PlaylistItem, PlaylistTextCard, PlaylistCustomItem } from "../types/match";
+import { isClipItem, isVideoItem } from "../types/match";
 import { itemKey } from "./playlist-edits";
 
 export const HISTORY_LIMIT = 50;
@@ -90,23 +90,28 @@ export function materialize(snapshot: readonly PlaylistItem[], now: readonly Pla
 export interface ItemsDiff {
   removedClips: { matchId: string; eventId: number }[];
   removedTextIds: string[];
+  /** Custom clips taken out of the playlist (their ids): the clips themselves stay. */
+  removedCustomIds: string[];
   addedClips: PlaylistClipItem[];
   addedText: PlaylistTextCard[];
+  addedCustom: PlaylistCustomItem[];
 }
 
 /** What the server must delete and put back to go from `from` to `to` (the order is saved after). */
 export function itemsDiff(from: readonly PlaylistItem[], to: readonly PlaylistItem[]): ItemsDiff {
   const fromKeys = new Set(from.map(itemKey));
   const toKeys = new Set(to.map(itemKey));
-  const diff: ItemsDiff = { removedClips: [], removedTextIds: [], addedClips: [], addedText: [] };
+  const diff: ItemsDiff = { removedClips: [], removedTextIds: [], removedCustomIds: [], addedClips: [], addedText: [], addedCustom: [] };
   for (const i of from) {
     if (toKeys.has(itemKey(i))) continue;
     if (isClipItem(i)) diff.removedClips.push({ matchId: i.matchId, eventId: i.eventId });
+    else if (i.type === "custom") diff.removedCustomIds.push(i.clipId);
     else diff.removedTextIds.push(i.id);
   }
   for (const i of to) {
     if (fromKeys.has(itemKey(i))) continue;
     if (isClipItem(i)) diff.addedClips.push(i);
+    else if (i.type === "custom") diff.addedCustom.push(i);
     else diff.addedText.push(i);
   }
   return diff;
@@ -155,18 +160,19 @@ export function pasteItems(
   index: number,
   newId: () => string = () => crypto.randomUUID(),
 ): { items: PlaylistItem[]; pasted: PlaylistItem[] } {
-  const present = new Set(items.filter(isClipItem).map(itemKey));
+  // A play or a custom clip is in a playlist once; a text card is pasted as a new one.
+  const present = new Set(items.filter(isVideoItem).map(itemKey));
   const pasted: PlaylistItem[] = [];
   for (const c of clipboard) {
-    const { groupId: _g, ...rest } = c;
-    if (isClipItem(c)) {
+    if (isVideoItem(c)) {
       const key = itemKey(c);
       if (present.has(key)) continue;
       present.add(key);
-      const { r2Url: _f, ...clipRest } = rest as PlaylistClipItem;
-      pasted.push(clipRest as PlaylistClipItem);
+      const { groupId: _g, r2Url: _f, ...clipRest } = c;
+      pasted.push(clipRest as PlaylistItem);
     } else {
-      pasted.push({ ...(rest as PlaylistTextCard), id: newId() });
+      const { groupId: _g, ...rest } = c;
+      pasted.push({ ...rest, id: newId() });
     }
   }
   if (pasted.length === 0) return { items: items as PlaylistItem[], pasted };

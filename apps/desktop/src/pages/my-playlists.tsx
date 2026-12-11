@@ -316,7 +316,7 @@ export function MyPlaylistsPage() {
         if (event) {
           out.push({ kind: "clip", key: `${item.matchId}:${item.eventId}`, event, matchId: item.matchId, r2Url: item.r2Url, note: item.note, ...clipWatchEffects(item, item.r2Url) });
         }
-      } else {
+      } else if (item.type === "text") {
         out.push({ kind: "text", key: `text:${item.id}`, card: item });
       }
     }
