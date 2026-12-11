@@ -571,6 +571,25 @@ export function useCollect({
     return [...out.values()].sort((a, b) => Number(b.playlist.id === targetId) - Number(a.playlist.id === targetId) || b.count - a.count);
   }, [playlists, gameIdsKey, targetId]);
 
+  /**
+   * A coach's own clip changed its range (docs/custom-clips.md): its files in these playlists were let go on the
+   * server (they showed the old stretch). This visit's copies forget them too, and the shared ones are sent again,
+   * cut from the new stretch.
+   */
+  const resendCustomClip = useCallback(
+    (clipId: string, playlistIds: readonly string[]) => {
+      const forget = (items: PlaylistItem[]) => items.map((i) => (i.type === "custom" && i.clipId === clipId ? { ...i, r2Url: undefined } : i));
+      for (const id of playlistIds) {
+        const base = saved.current.get(id);
+        if (base) saved.current.set(id, forget(base));
+        mutate(id, forget);
+        const playlist = playlists?.find((p) => p.id === id);
+        if (playlist) scheduleShip({ ...playlist, items: forget(playlist.items) });
+      }
+    },
+    [mutate, playlists, scheduleShip],
+  );
+
   /** Opens a playlist in the editor; its Back comes back here (lib/nav-history.ts). */
   const openPlaylist = useCallback(
     (playlistId: string) => {
@@ -633,6 +652,7 @@ export function useCollect({
     send,
     openPlaylist,
     openTarget,
+    resendCustomClip,
     /** How many clips this visit added (net of undos), for the closing event. */
     addedTotal,
     suggestedName: scope.title,

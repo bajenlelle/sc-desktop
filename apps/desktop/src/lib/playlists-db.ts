@@ -30,6 +30,7 @@ export const reorderItems = (playlistId: string, items: PlaylistItem[]) => db.re
 export const updateClip = (playlistId: string, matchId: string, eventId: number, patch: { preRollOffset?: number; postRollOffset?: number; note?: string | null; cropKeyframes?: import("@scoutable/shared/lib/crop-path").CropKeyframe[] | null; drawings?: import("@scoutable/shared/lib/clip-drawing").ClipDrawing[] | null; slowMotion?: import("@scoutable/shared/lib/clip-timeline").SlowSection[] | null }) => db.updateClip(c(), playlistId, matchId, eventId, patch);
 /** A custom clip's row (custom_clips; docs/custom-clips.md): its trim, note, pans, drawings, slow motion and shipped file. */
 export const updateCustomItem = (playlistId: string, clipId: string, patch: Parameters<typeof db.updateCustomItem>[3]) => db.updateCustomItem(c(), playlistId, clipId, patch);
+export const clearShippedCustomClip = (clipId: string) => db.clearShippedCustomClip(c(), clipId);
 /** One row's footage, a play's or a custom clip's (lib/clip-ref.ts): the write each needs. */
 export const updateItem = (playlistId: string, ref: ClipRef, patch: Parameters<typeof db.updateClip>[4]) =>
   ref.kind === "play" ? db.updateClip(c(), playlistId, ref.matchId, ref.eventId, patch) : db.updateCustomItem(c(), playlistId, ref.clipId, patch);

@@ -257,7 +257,10 @@ export function GameWatchView({
     bands: timeline.bands,
     enabled: clipsOn,
     labels: labels.custom,
+    // Its shared files showed the old stretch: sent again (collect is made below; read when the change lands).
+    onRangeChanged: (clipId, ids) => resendRef.current(clipId, ids),
   });
+  const resendRef = useRef<(clipId: string, ids: string[]) => void>(() => {});
   // The game on the axis with its timeouts and whistles: what a stretch of play is read from, and the clock.
   const whistles = useMemo(() => placeWhistles(marks?.whistles, timeline.timeOf), [marks, timeline]);
   const possessionTimeline = useMemo(
@@ -294,6 +297,7 @@ export function GameWatchView({
     [match],
   );
   const collect = useCollect({ scope: collectScope, orgId: activeOrgId, includeUnscoped: activeOrgIsPersonal });
+  resendRef.current = collect.resendCustomClip;
   // A play's team, from its row's menu: "Go to {team}" (docs/navigation.md), once the season says where its page is.
   const navigate = useNavigate();
   const gameTeams = useGameTeams(match, useLeagues());

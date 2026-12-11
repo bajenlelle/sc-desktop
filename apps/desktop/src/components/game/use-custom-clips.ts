@@ -5,6 +5,7 @@ import { timeCustomClips, type ClipBand, type ClipDraft, type TimedCustomClip } 
 import type { PlayByPlayEvent, SyncPoint } from "@/types/match";
 import { trackEvent } from "@/lib/analytics";
 import { createCustomClip, deleteCustomClip, listCustomClips, updateCustomClip } from "@/lib/custom-clips-db";
+import { clearShippedCustomClip } from "@/lib/playlists-db";
 import { Sentry } from "@/lib/sentry";
 import type { CustomLabelTarget } from "@/lib/use-clip-labels";
 
@@ -43,7 +44,13 @@ export function useCustomClips({
   bands,
   enabled,
   labels,
+  onRangeChanged,
 }: {
+  /**
+   * A saved clip's range changed: the playlists whose shared file of it was let go (cut from the old stretch), for
+   * the host to send again. Called after the change is saved.
+   */
+  onRangeChanged?: (clipId: string, playlistIds: string[]) => void;
   orgId: string | null;
   matchId: string;
   events: readonly PlayByPlayEvent[];
@@ -59,6 +66,8 @@ export function useCustomClips({
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const labelsRef = useRef(labels);
   labelsRef.current = labels;
+  const onRangeChangedRef = useRef(onRangeChanged);
+  onRangeChangedRef.current = onRangeChanged;
 
   useEffect(() => {
     if (!enabled || !orgId) {
@@ -188,6 +197,14 @@ export function useCustomClips({
       try {
         const saved = await updateCustomClip(before, change);
         setClips((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
+        // Files players have show the old stretch: let them go, and have them sent again (cut from the new one).
+        if (rangeChanged) {
+          void clearShippedCustomClip(saved.id)
+            .then((ids) => {
+              if (ids.length > 0) onRangeChangedRef.current?.(saved.id, ids);
+            })
+            .catch((e) => Sentry.captureException(e));
+        }
         if (labelsChanged) await labelsRef.current.set(target, draft.labelIds);
         trackEvent("custom_clip_edited", {
           length_s: Math.round(draft.end - draft.start),
