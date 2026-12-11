@@ -12,7 +12,7 @@ import {
   type DownloadProgress,
 } from "@scoutable/shared/lib/update-progress";
 import { releaseNoteLines, whatsNewUrl, type ReleaseNoteLine } from "@scoutable/shared/lib/release-notes";
-import { shouldOfferFoundUpdate, UPDATE_RECHECK_MS } from "@scoutable/shared/lib/update-offer";
+import { shouldOfferFoundUpdate, updateCheckDue, UPDATE_TICK_MS } from "@scoutable/shared/lib/update-offer";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/ui/progress-bar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -177,28 +177,63 @@ function showUpdate(update: Update, via: UpdateCheckVia) {
   });
 }
 
+// The silent looks' schedule (updateCheckDue): wall-clock times, so a
+// computer that slept past the interval looks soon after it wakes, and a look
+// that didn't reach the server (often the first one after waking, before the
+// network is back) tries again in minutes, not hours.
+let lastAttemptAt: number | null = null;
+let lastOkAt: number | null = null;
+let failuresInRow = 0;
+let checking = false;
+
+/** One silent look; the startup look shows whatever it finds, later ones mind a dismissed version. */
+async function runSilentCheck(via: "startup" | "recheck" | "retry") {
+  checking = true;
+  lastAttemptAt = Date.now();
+  try {
+    const result = await silentUpdateCheck(via, failuresInRow);
+    if (!result.ok) {
+      failuresInRow += 1;
+      return;
+    }
+    lastOkAt = Date.now();
+    failuresInRow = 0;
+    const u = result.update;
+    if (!u) return;
+    if (via === "startup") {
+      showUpdate(u, via);
+    } else if (shouldOfferFoundUpdate({ found: u.version, showing: state.update !== null || busy, dismissed: dismissedVersion })) {
+      showUpdate(u, via);
+    } else {
+      u.close().catch(() => {});
+    }
+  } finally {
+    checking = false;
+  }
+}
+
+/** Looks when one is due; `force` skips the wait after a failure (the network just came back). */
+function lookIfDue(force = false) {
+  // Nothing to ask while the card is up, an install is running or a look is under way.
+  if (state.update || busy || checking) return;
+  const due = (force && failuresInRow > 0) || updateCheckDue({ now: Date.now(), lastAttemptAt, lastOkAt, failuresInRow });
+  if (due) void runSilentCheck(failuresInRow > 0 ? "retry" : "recheck");
+}
+
 /**
  * Runs the startup check, then looks again every few hours so a coach who
  * keeps the app open hears about a release (or one newer than they
- * dismissed). Listens for interactive checks too. Renders nothing.
+ * dismissed), and again within minutes after a look that failed. Listens for
+ * interactive checks too. Renders nothing.
  */
 export function UpdateChecker() {
   useEffect(() => {
-    silentUpdateCheck("startup").then((u) => {
-      if (u) showUpdate(u, "startup");
-    });
-    const recheck = window.setInterval(() => {
-      // Nothing to ask while the card is up or an install is running.
-      if (state.update || busy) return;
-      silentUpdateCheck("recheck").then((u) => {
-        if (!u) return;
-        if (shouldOfferFoundUpdate({ found: u.version, showing: state.update !== null || busy, dismissed: dismissedVersion })) {
-          showUpdate(u, "recheck");
-        } else {
-          u.close().catch(() => {});
-        }
-      });
-    }, UPDATE_RECHECK_MS);
+    if (lastAttemptAt === null && !checking) void runSilentCheck("startup");
+    const tick = window.setInterval(() => lookIfDue(), UPDATE_TICK_MS);
+    const onOnline = () => lookIfDue(true);
+    const onFocus = () => lookIfDue();
+    window.addEventListener("online", onOnline);
+    window.addEventListener("focus", onFocus);
     // Interactive checks (settings button, menu item) surface here too, so
     // the install affordance is always the sidebar card. The coach asked, so
     // a dismissed version shows again; an install already running keeps its
@@ -213,7 +248,9 @@ export function UpdateChecker() {
     };
     window.addEventListener(UPDATE_FOUND_EVENT, onFound);
     return () => {
-      window.clearInterval(recheck);
+      window.clearInterval(tick);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("focus", onFocus);
       window.removeEventListener(UPDATE_FOUND_EVENT, onFound);
     };
   }, []);

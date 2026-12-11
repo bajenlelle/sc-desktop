@@ -21,8 +21,11 @@ import { Sentry } from "@/lib/sentry";
 /** Fired when any interactive check finds an update; UpdateChecker shows the sidebar card. */
 export const UPDATE_FOUND_EVENT = "update-found";
 
-/** What looked for the release: the app starting, its periodic look, or the coach asking. */
-export type UpdateCheckVia = "startup" | "recheck" | "manual";
+/**
+ * What looked for the release: the app starting, its periodic look, a try
+ * again after a look that didn't reach the server, or the coach asking.
+ */
+export type UpdateCheckVia = "startup" | "recheck" | "retry" | "manual";
 
 type UpdateEvent = Extract<AnalyticsEvent, `update_${string}`>;
 
@@ -103,23 +106,30 @@ export function reportPendingUpdate(currentVersion: string) {
   }
 }
 
+/** What a silent check found: whether it reached the update server, and the release if there is one. */
+export type SilentCheckResult = { ok: true; update: Update | null } | { ok: false };
+
 /**
- * Silent check (app start, and the periodic look): no toasts, breadcrumb on
- * failure (offline checks are routine). Returns the update when one is
- * available, else null.
+ * Silent check (app start, the periodic look and its tries again): no toasts,
+ * breadcrumb on failure (offline checks are routine). `failuresInRow` is how
+ * many looks in a row failed before this one: only the first failure of a run
+ * is reported, so a computer offline for hours sends one event, not one per try.
  */
-export async function silentUpdateCheck(via: Exclude<UpdateCheckVia, "manual"> = "startup"): Promise<Update | null> {
+export async function silentUpdateCheck(
+  via: Exclude<UpdateCheckVia, "manual"> = "startup",
+  failuresInRow = 0,
+): Promise<SilentCheckResult> {
   try {
     const update = await check();
-    return update?.available ? update : null;
+    return { ok: true, update: update?.available ? update : null };
   } catch (e) {
     Sentry.addBreadcrumb({
       category: "updater",
       message: `update check failed: ${e instanceof Error ? e.message : String(e)}`,
       level: "warning",
     });
-    trackUpdate("update_check_failed", { via, error: shortError(e) });
-    return null;
+    if (failuresInRow === 0) trackUpdate("update_check_failed", { via, error: shortError(e) });
+    return { ok: false };
   }
 }
 
