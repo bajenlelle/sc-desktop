@@ -65,6 +65,8 @@ test("Clip proposes the stretch of play, and its edges, name and Save make a cli
   // The footage plays the clip at once.
   await expect.poll(() => page.evaluate(() => document.querySelector("video")?.paused)).toBe(false);
   await shot(page, "composer-open");
+  // Named by the play it is about until the coach names it (its key play: a possession is named by how it ended).
+  await expect(page.getByLabel("Clip name"), "the name field shows the key play's kind").not.toHaveAttribute("placeholder", "Name (optional)");
 
   // The end handle, dragged right with Option held (past the plays' snap): the clip grows.
   const end = composerStrip(page).getByRole("slider", { name: "Clip end" });
@@ -100,12 +102,15 @@ test("Clip proposes the stretch of play, and its edges, name and Save make a cli
   await shot(page, "composer-saved");
 
   // Saved on the server, in the video's seconds.
-  const saved = await withAppModule<string, { start_s: number; end_s: number }[]>(page, "/src/lib/supabase/client.ts", `
-    const { data } = await mod.createClient().from("custom_clips").select("start_s, end_s").eq("name", arg);
+  const saved = await withAppModule<string, { start_s: number; end_s: number; anchor_at: number | null }[]>(page, "/src/lib/supabase/client.ts", `
+    const { data } = await mod.createClient().from("custom_clips").select("start_s, end_s, anchor_at").eq("name", arg);
     return data ?? [];
   `, NAME);
   expect(saved).toHaveLength(1);
   expect(Number(saved[0].end_s) - Number(saved[0].start_s)).toBeGreaterThanOrEqual(1);
+  // Anchored to its key play, inside it: the play that names it.
+  expect(Number(saved[0].anchor_at)).toBeGreaterThanOrEqual(Number(saved[0].start_s));
+  expect(Number(saved[0].anchor_at)).toBeLessThanOrEqual(Number(saved[0].end_s));
 
   // Kind is Your clips lists the clips alone.
   await page.getByRole("button", { name: /^Filters/ }).click();

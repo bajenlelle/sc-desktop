@@ -121,7 +121,8 @@ import { usePageTitle } from "@/lib/nav-history";
 import { getExportWatermarkDisabled, getHighlightView, setHighlightView, type HighlightView } from "@/lib/prefs";
 import { customClipsEnabled, highlightFramingEnabled } from "@/lib/release-flags";
 import { createCustomClip } from "@/lib/custom-clips-db";
-import { anchorFor, CUSTOM_CLIP_MAX_SECONDS, CUSTOM_CLIP_MIN_SECONDS } from "@scoutable/shared/lib/custom-clip";
+import { anchorFor, CUSTOM_CLIP_MAX_SECONDS, CUSTOM_CLIP_MIN_SECONDS, keyPlayOf } from "@scoutable/shared/lib/custom-clip";
+import { personOf } from "@scoutable/shared/lib/clip-composer";
 import { Sentry } from "@/lib/sentry";
 import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
@@ -555,7 +556,10 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
     if (length < CUSTOM_CLIP_MIN_SECONDS || length > CUSTOM_CLIP_MAX_SECONDS) return null;
     const id = crypto.randomUUID();
     const { matchId, anchorEventId, anchorAt } = cut.source;
-    createCustomClip({ id, orgId: activeOrgId, matchId, start: cut.in, end: cut.out, anchorEventId, anchorAt })
+    // Who is in it: its key play's player (the anchor, when inside the cut), as the game view's composer starts it.
+    const key = keyPlayOf({ start: cut.in, end: cut.out, anchorEventId, anchorAt }, match.events);
+    const who = key ? personOf(key) : null;
+    createCustomClip({ id, orgId: activeOrgId, matchId, start: cut.in, end: cut.out, anchorEventId, anchorAt, players: who ? [who] : [] })
       .then(() => trackEvent("custom_clip_created", { via: "highlight_cut", length_s: Math.round(length) }))
       .catch((err) => {
         Sentry.captureException(err, { tags: { feature: "highlights", step: "save_cut_clip" } });

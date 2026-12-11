@@ -457,6 +457,14 @@ describe("customWatchTitle", () => {
     expect(customWatchTitle({ clip: { name: "  " } }, { clip: "Klipp" })).toBe("Klipp");
   });
 
+  it("is its key play's kind without a name, as that play's row reads", () => {
+    const three = { type: "3pt", isSuccessful: 1 } as PlayByPlayEvent;
+    const play = (e: PlayByPlayEvent) => (e.type === "3pt" ? "Trea i" : "?");
+    expect(customWatchTitle({ clip: { name: null }, keyPlay: three }, { clip: "Klipp", play })).toBe("Trea i");
+    expect(customWatchTitle({ clip: { name: "Box out" }, keyPlay: three }, { clip: "Klipp", play })).toBe("Box out");
+    expect(customWatchTitle({ clip: { name: null }, keyPlay: null }, { clip: "Klipp", play })).toBe("Klipp");
+  });
+
   it("says where it starts as a play's row does: the period, and the clock as MM:SS", () => {
     expect(customWatchWhen({ period: 2, clock: 115 }, words.period)).toEqual({ period: "Q2", clock: "01:55" });
     expect(customWatchWhen({ period: 1, clock: 600 }, words.period)).toEqual({ period: "Q1", clock: "10:00" });

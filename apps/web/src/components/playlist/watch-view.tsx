@@ -156,11 +156,11 @@ export function WatchView({
     [photoOf],
   );
   /**
-   * How a custom clip reads, in a play's places: its title where a play's kind goes (its name, else "Klipp"; never
+   * How a custom clip reads, in a play's places: its title where a play's kind goes (its name, else its key play's kind, else "Klipp"; never
    * its labels), who is in it where a play's player goes, and the period and clock on the line under it.
    */
   const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => ({
-    title: customWatchTitle(item, { clip: t.customClip }),
+    title: customWatchTitle(item, { clip: t.customClip, play: t.eventLabel }),
     people: customWatchPeople(item.clip),
     when: customWatchWhen(item.at, t.period),
   });

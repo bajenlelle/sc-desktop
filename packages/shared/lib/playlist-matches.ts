@@ -6,6 +6,7 @@
  */
 import { isClipItem, isVideoItem, type Playlist, type PlaylistItem, type PlayByPlayEvent, type StoredMatch } from '../types/match';
 import type { OrgTeam } from '../types/org';
+import { keyPlayId, type CustomClip } from './custom-clip';
 
 /**
  * The matches a set of playlists can actually play: unique matchIds from
@@ -40,6 +41,53 @@ export function collectReferencedPlays(playlists: Playlist[]): Map<string, Set<n
     }
   }
   return plays;
+}
+
+/**
+ * The games of the coach's own clips the playlists can play: read with the
+ * plays, for the plays each clip is named by and the clock it starts at.
+ */
+export function collectReferencedCustomGames(playlists: Playlist[]): string[] {
+  const ids = new Set<string>();
+  for (const pl of playlists) {
+    for (const item of pl.items) {
+      if (item.type === 'custom' && item.r2Url) ids.add(item.matchId);
+    }
+  }
+  return [...ids];
+}
+
+/**
+ * The plays the coach's own clips are named by (custom-clip.ts keyPlayId), by
+ * match: read with the plays behind the clips, so a row says "Trea i" and
+ * not "Klipp". A player may read them (current_user_visible_clip_keys).
+ */
+export function customClipKeyPlays(clips: readonly Pick<CustomClip, 'matchId' | 'start' | 'end' | 'anchorEventId' | 'anchorAt'>[]): Map<string, Set<number>> {
+  const plays = new Map<string, Set<number>>();
+  for (const clip of clips) {
+    const id = keyPlayId(clip);
+    if (id === null) continue;
+    let set = plays.get(clip.matchId);
+    if (!set) plays.set(clip.matchId, (set = new Set()));
+    set.add(id);
+  }
+  return plays;
+}
+
+/** Whether every play in `needed` is among the games' plays read. */
+export function holdsPlays(byMatch: Readonly<Record<string, readonly PlayByPlayEvent[]>>, needed: ReadonlyMap<string, ReadonlySet<number>>): boolean {
+  for (const [matchId, ids] of needed) {
+    const have = new Set((byMatch[matchId] ?? []).map((e) => e.eventId));
+    for (const id of ids) if (!have.has(id)) return false;
+  }
+  return true;
+}
+
+/** Two sets of plays by match, as one. */
+export function mergePlays(a: ReadonlyMap<string, ReadonlySet<number>>, b: ReadonlyMap<string, ReadonlySet<number>>): Map<string, Set<number>> {
+  const out = new Map<string, Set<number>>();
+  for (const m of [a, b]) for (const [k, ids] of m) out.set(k, new Set([...(out.get(k) ?? []), ...ids]));
+  return out;
 }
 
 /**

@@ -73,7 +73,7 @@ import { customClipKey, parseClipKey } from "@scoutable/shared/lib/clip-key";
 import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
 import { placeTimeouts, placeWhistles, possessionAround } from "@scoutable/shared/lib/possession";
 import { findItem, isItemOf, refKey, type ClipRef } from "@scoutable/shared/lib/clip-ref";
-import { customItemOffsets, customItemWindow, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { customItemOffsets, customItemWindow, keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { clockWords, customClipTitle, gameClockAt, lengthWords, type ClockPlay, type ClockWhistle } from "@scoutable/shared/lib/clip-composer";
 import { customClipMatches } from "@scoutable/shared/lib/game-list";
 import { listCustomClipsByIds } from "@/lib/custom-clips-db";
@@ -5383,7 +5383,9 @@ export function PlaylistsPage() {
   function rowText(item: PlaylistItem): string {
     if (item.type === "custom") {
       const clip = customClipById.get(item.clipId);
-      return clip ? customClipTitle(clip) : "";
+      if (!clip) return "";
+      const key = keyPlayOf(clip, matchLookup.get(item.matchId)?.events);
+      return customClipTitle(clip, key ? eventLabel(key) : null);
     }
     if (!isClipItem(item)) return item.text;
     const e = eventByKey.get(`${item.matchId}:${item.eventId}`);
@@ -5512,11 +5514,12 @@ export function PlaylistsPage() {
     const at = gameClockAt(w.start, game.plays, game.whistles);
     const names = [...(clipAssignments.get(itemKey(qi)) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []).sort();
     const anchorPeriod = qi.clip.anchorEventId !== null ? m?.events?.find((e) => e.eventId === qi.clip.anchorEventId)?.period : undefined;
+    const key = keyPlayOf(qi.clip, m?.events);
     return {
       // As the other lists say it: the quarter alone (its anchor play's) where the game's clock can't be read there.
       clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : anchorPeriod ? periodLabel(anchorPeriod) : "",
-      title: customClipTitle(qi.clip, names),
-      titleIsLabels: !qi.clip.name?.trim() && names.length > 0,
+      title: customClipTitle(qi.clip, key ? eventLabel(key) : null, names),
+      titleIsLabels: !qi.clip.name?.trim() && !key && names.length > 0,
       length: lengthWords(w.end - w.start),
       people: qi.clip.players.map((p) => p.name).join(", "),
     };

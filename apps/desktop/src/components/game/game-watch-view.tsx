@@ -14,6 +14,7 @@ import {
   clockWords,
   customClipTitle,
   lengthWords,
+  draftWho,
   newDraft,
   periodAt,
   personOf,
@@ -22,7 +23,7 @@ import {
   type ClipPrefill,
   type TimedCustomClip,
 } from "@scoutable/shared/lib/clip-composer";
-import { personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
+import { keyPlayAmong, keyPlayOf, personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
 import { customClipsEnabled } from "@/lib/release-flags";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepCustomClip, keepPlay, type GameFilters } from "@scoutable/shared/lib/game-list";
@@ -794,6 +795,13 @@ export function GameWatchView({
   /** An edge is held: the footage follows the handle, and the loop rests. */
   const edgeHeld = useRef(false);
   const composing = draft !== null;
+  // The play the clip being made is about: it names the clip until the coach does, and its player is Who until
+  // the coach says who (draftWho).
+  const draftKey = useMemo(() => (draft ? keyPlayAmong(timeline.plays, draft.start, draft.end) : null), [draft, timeline.plays]);
+  const shownDraft = useMemo(() => (draft && !draft.whoSet ? { ...draft, players: draftWho(draft, draftKey?.event ?? null) } : draft), [draft, draftKey]);
+  const shownDraftRef = useRef(shownDraft);
+  shownDraftRef.current = shownDraft;
+
 
   const openComposer = useCallback(
     (prefill: ClipPrefill, range: { start: number; end: number }, via: string, fields: Partial<Pick<ClipDraft, "clipId" | "name" | "players" | "labelIds">> = {}) => {
@@ -944,7 +952,7 @@ export function GameWatchView({
       }
       // A new clip is shown at once: the composer closes and its row is there, and the server's answer follows.
       closeComposer();
-      const saved = await customClips.create(d, { via: composerMeta.current.via, andAdd });
+      const saved = await customClips.create(d.whoSet ? d : { ...d, players: shownDraftRef.current?.players ?? [] }, { via: composerMeta.current.via, andAdd });
       if (!saved) return;
       setCustomNowKey(saved.key);
       if (andAdd) {
@@ -966,17 +974,18 @@ export function GameWatchView({
   const customWords = useCallback(
     (c: TimedCustomClip) => {
       const names = [...(labels.assignments.get(c.key) ?? [])].flatMap((id) => labelNameById.get(id) ?? []).sort();
+      const key = keyPlayOf(c.clip, match.events);
       const period = c.period;
       const startClock = period === null ? null : where.clockAt(c.start, period);
       return {
         // As the plays' clocks read ("06:41"), so the column lines up.
         clock: startClock !== null ? clockWords(startClock).padStart(5, "0") : period !== null ? periodLabel(period) : "",
-        title: customClipTitle(c.clip, names),
-        titleIsLabels: !c.clip.name?.trim() && names.length > 0,
+        title: customClipTitle(c.clip, key ? eventLabel(key) : null, names),
+        titleIsLabels: !c.clip.name?.trim() && !key && names.length > 0,
         length: lengthWords(c.end - c.start),
       };
     },
-    [labels.assignments, labelNameById, where],
+    [labels.assignments, labelNameById, where, match.events],
   );
 
   // Who can be in a clip: everyone the plays name, once each; the ones in the clip's own plays first.
@@ -1000,11 +1009,14 @@ export function GameWatchView({
     return out;
   }, [draft, timeline.plays]);
   const toggleDraftPerson = useCallback((person: CustomClipPerson) => {
+    // From who it shows (its key play's player until now): the coach has said who from here on.
+    const shown = shownDraftRef.current?.players ?? [];
     setDraft((d) => {
       if (!d) return d;
+      const players = d.whoSet ? d.players : shown;
       const key = personKeyOf(person);
-      const on = d.players.some((p) => personKeyOf(p) === key);
-      return { ...d, players: on ? d.players.filter((p) => personKeyOf(p) !== key) : [...d.players, person] };
+      const on = players.some((p) => personKeyOf(p) === key);
+      return { ...d, whoSet: true, players: on ? players.filter((p) => personKeyOf(p) !== key) : [...players, person] };
     });
   }, []);
   const toggleDraftLabel = useCallback((labelId: string) => {
@@ -1831,9 +1843,9 @@ export function GameWatchView({
                     </PlayerStage>
                   </div>
                 </div>
-                {!sync.active && draft && (
+                {!sync.active && shownDraft && (
                   <ClipComposerBar
-                    draft={draft}
+                    draft={shownDraft}
                     range={draftRange}
                     labels={labels.labels}
                     labelButton={(trigger) => (
@@ -1844,7 +1856,7 @@ export function GameWatchView({
                         side="top"
                         align="end"
                         labels={labels.labels}
-                        assignedAllIds={new Set(draft.labelIds)}
+                        assignedAllIds={new Set(shownDraft.labelIds)}
                         onToggle={async (labelId) => toggleDraftLabel(labelId)}
                         onCreate={labels.handlers.onCreate}
                         onRename={labels.handlers.onRename}
@@ -1859,7 +1871,7 @@ export function GameWatchView({
                         trigger={trigger}
                         options={personOptions}
                         inClip={inDraft}
-                        chosen={draft.players}
+                        chosen={shownDraft.players}
                         onToggle={toggleDraftPerson}
                         open={whoOpen}
                         onOpenChange={setWhoOpen}
@@ -1941,6 +1953,7 @@ export function GameWatchView({
                     onRange={(range) => setDraft((d) => (d ? { ...d, ...range } : d))}
                     onSeek={(t) => playback.seekTo(t)}
                     onEdgeDrag={onEdgeDrag}
+                    autoName={draftKey ? eventLabel(draftKey.event) : null}
                     onName={(name) => setDraft((d) => (d ? { ...d, name } : d))}
                     onSubmit={() => void saveDraft(false)}
                   />

@@ -13,7 +13,7 @@ import type { SlowRate } from "./clip-timeline";
 import { shippedCustomWindow, shippedStart, shippedTotals } from "./clip-timing";
 import { clockAt, clockWords, gameClockAt, periodAt } from "./clip-composer";
 import { customClipKey } from "./clip-key";
-import { customItemWindow, personKeyOf, type CustomClip } from "./custom-clip";
+import { customItemWindow, keyPlayId, personKeyOf, type CustomClip } from "./custom-clip";
 import { personKey, playerName } from "./events";
 import { buildGameTimeline } from "./game-timeline";
 import { placeWhistles } from "./possession";
@@ -72,6 +72,8 @@ export type WatchItem =
       r2Url: string;
       /** Where the uploaded file starts in its game; null when the game can't tell (gameMomentAt). */
       at: GameMoment | null;
+      /** The play it is about, which names it when it has no name (custom-clip.ts keyPlayId); null without one, or unread. */
+      keyPlay: PlayByPlayEvent | null;
       note?: string;
       drawings?: WatchDrawing[];
       slowMotion?: WatchSlow[];
@@ -211,6 +213,7 @@ export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, Play
       const clip = custom?.byId.get(item.clipId);
       if (!item.r2Url || !clip) continue;
       const game = custom?.gameFor?.(item.matchId);
+      const keyId = keyPlayId(clip);
       // The file's own start (its key), else where the row's clip is now.
       const start = shippedCustomWindow(item.r2Url)?.start ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).start;
       let momentOf = moments.get(item.matchId);
@@ -222,6 +225,7 @@ export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, Play
         matchId: item.matchId,
         r2Url: item.r2Url,
         at: momentOf(start),
+        keyPlay: keyId === null ? null : (eventByKey.get(clipKey(item.matchId, keyId)) ?? null),
         note: item.note,
         ...customWatchEffects(item, item.r2Url),
       });
@@ -296,12 +300,17 @@ export function watchFace(item: WatchItem): { key: string; name: string } | null
 }
 
 /**
- * A custom clip's title for players: its name, else just the word ("Klipp"), as a play's title is its kind
- * ("Trea i"). Where it is in the game goes on the line under it, as a play's does (customWatchWhen): a player
- * reads a coach's own clip as any other clip. Never its labels: they are the coach's own words.
+ * A custom clip's title for players, where a play's kind goes: its name; else
+ * its key play's kind ("Trea i"), as that play's own row reads; else just the
+ * word ("Klipp"). Where it is in the game goes on the line under it, as a
+ * play's does (customWatchWhen): a player reads a coach's own clip as any
+ * other clip. Never its labels: they are the coach's own words.
  */
-export function customWatchTitle(item: { clip: Pick<CustomClip, "name"> }, words: { clip: string }): string {
-  return item.clip.name?.trim() || words.clip;
+export function customWatchTitle(
+  item: { clip: Pick<CustomClip, "name">; keyPlay?: PlayByPlayEvent | null },
+  words: { clip: string; play?: (e: PlayByPlayEvent) => string },
+): string {
+  return item.clip.name?.trim() || (item.keyPlay && words.play ? words.play(item.keyPlay) : "") || words.clip;
 }
 
 /**

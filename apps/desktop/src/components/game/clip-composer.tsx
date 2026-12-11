@@ -259,6 +259,7 @@ export function ClipComposerStrip({
   onRange,
   onSeek,
   onEdgeDrag,
+  autoName,
   onName,
   onSubmit,
   nameRef,
@@ -276,6 +277,8 @@ export function ClipComposerStrip({
   onSeek: (t: number) => void;
   /** An edge was taken hold of (`edge`), or let go (null, with the edge it was). */
   onEdgeDrag: (edge: ClipEdge | null, released?: ClipEdge) => void;
+  /** What it is called without a name: its key play's kind ("3PT made"); null when no play is inside it. */
+  autoName?: string | null;
   onName: (name: string) => void;
   /** Return in the name: Save. */
   onSubmit: () => void;
@@ -509,7 +512,8 @@ export function ClipComposerStrip({
               e.currentTarget.blur();
             }
           }}
-          placeholder="Name (optional)"
+          // Its name until the coach types one: the play it is about, else just a clip.
+          placeholder={autoName ?? "Name (optional)"}
           aria-label="Clip name"
           className="h-6 min-w-0 flex-1 rounded-md bg-fill-1 px-2 text-callout outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-selection"
         />

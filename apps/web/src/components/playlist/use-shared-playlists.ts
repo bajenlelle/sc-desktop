@@ -24,6 +24,10 @@ import {
   buildAggregatedTeamMap,
   collectReferencedCustomClips,
   collectReferencedPlays,
+  collectReferencedCustomGames,
+  customClipKeyPlays,
+  holdsPlays,
+  mergePlays,
   mergeEventsIntoMatches,
 } from "@scoutable/shared/lib/playlist-matches";
 import { listCustomClipsByIds } from "@scoutable/shared/lib/custom-clips-db";
@@ -193,11 +197,20 @@ export function useSharedPlaylists() {
       // The coach's own clips are read with the plays and published with them, so a
       // playlist's count never jumps when they land.
       const [eventsByMatch, customClips] = await Promise.all([
-        listEventsForMatches(supabase, [...plays.keys()], { required: plays }).catch(
+        listEventsForMatches(supabase, [...new Set([...plays.keys(), ...collectReferencedCustomGames(loaded)])], { required: plays }).catch(
           () => ({}) as Record<string, PlayByPlayEvent[]>,
         ),
         listCustomClipsByIds(supabase, collectReferencedCustomClips(loaded)).catch(() => [] as CustomClip[]),
       ]);
+      // The plays the coach's own clips are named by ("Trea i") come with their games; a game read before
+      // one of them was saved is read again, once.
+      const keyPlays = customClipKeyPlays(customClips);
+      if (!holdsPlays(eventsByMatch, keyPlays)) {
+        Object.assign(
+          eventsByMatch,
+          await listEventsForMatches(supabase, [...keyPlays.keys()], { required: mergePlays(plays, keyPlays) }).catch(() => ({})),
+        );
+      }
       setMatches(mergeEventsIntoMatches(shells, eventsByMatch));
       setCustomById(new Map(customClips.map((c) => [c.id, c])));
       setPlaylists(pls);
