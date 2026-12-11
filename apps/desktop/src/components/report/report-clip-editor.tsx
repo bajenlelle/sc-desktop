@@ -3,6 +3,9 @@ import { PenLine, Scissors, Snail, Tag } from "lucide-react";
 import { drawingStep, HOLD_DEFAULT, withDrawing, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { SLOW_MAX_LENGTH, clampSlowLength, slowAtPlayhead, slowRoom, slowStartingAt, type SlowSection } from "@scoutable/shared/lib/clip-timeline";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
+import { customItemOffsets, customItemWindow, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { itemKey } from "@scoutable/shared/lib/playlist-edits";
+import type { ReportItem } from "@scoutable/shared/lib/report-draft";
 import { eventLabel, playClock, playerName } from "@scoutable/shared/lib/events";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import { offsetsForTrim } from "@scoutable/shared/lib/trim-math";
@@ -29,13 +32,17 @@ import { streamFileSrc } from "@/lib/stream";
 import { useClipEffects, type EffectDrawing } from "@/lib/use-clip-effects";
 import type { useClipEdit } from "@/lib/use-clip-edit";
 import type { League } from "@scoutable/shared/types/league";
-import type { PlayByPlayEvent, PlaylistClipItem, StoredMatch } from "@/types/match";
+import type { PlayByPlayEvent, StoredMatch } from "@/types/match";
 
 export interface ReportClipEditorProps {
   /** The report's playlist (its clips' container). */
   playlistId: string;
-  clip: PlaylistClipItem;
+  /** A play's clip, or a coach's own clip's row (docs/custom-clips.md). */
+  clip: ReportItem;
+  /** A play's clip: its play. */
   event: PlayByPlayEvent | undefined;
+  /** A coach's own clip: the clip as read, and how it reads ("Box out", "Q2 · 4:31"); undefined while it isn't read. */
+  own?: { clip: CustomClip; title: string; when: string };
   match: StoredMatch | undefined;
   /** For a name plate's players (the game's box score). */
   leagues: League[];
@@ -68,20 +75,23 @@ export interface ReportClipEditorProps {
  * (use-clip-edit.ts). ‹ and › step through the report's clips in reading order.
  */
 export function ReportClipEditor(props: ReportClipEditorProps) {
-  const { clip, event, match, videoPath, preRoll, postRoll, edit } = props;
-  const key = `${clip.matchId}:${clip.eventId}`;
+  const { clip, event, own, match, videoPath, preRoll, postRoll, edit } = props;
+  const key = itemKey(clip);
+  const isOwn = clip.type === "custom";
   const video = usePersistentVideo();
   const stageRef = useRef<PlayerStageHandle | null>(null);
   const [speed, setSpeed] = useState(1);
 
-  // Where the clip runs in the game's video, with its own trim.
-  const eventTime = useMemo(() => (event && match?.syncPoint ? computeVideoTime(event, match.syncPoint) : null), [event, match?.syncPoint]);
-  const span = useMemo(
-    () => (eventTime === null ? null : clipBounds(eventTime, preRoll, postRoll, clip.preRollOffset, clip.postRollOffset)),
-    [eventTime, preRoll, postRoll, clip.preRollOffset, clip.postRollOffset],
-  );
+  // Where the clip runs in the game's video, with its own trim: a play's around its moment; a coach's own clip over its
+  // own stretch (customItemWindow: it follows its anchor play, no sync needed).
+  const eventTime = useMemo(() => (!isOwn && event && match?.syncPoint ? computeVideoTime(event, match.syncPoint) : null), [isOwn, event, match?.syncPoint]);
+  const ownClip = own?.clip;
+  const span = useMemo(() => {
+    if (isOwn) return ownClip ? customItemWindow(clip, ownClip, match?.events ?? [], match?.syncPoint) : null;
+    return eventTime === null ? null : clipBounds(eventTime, preRoll, postRoll, clip.preRollOffset, clip.postRollOffset);
+  }, [isOwn, ownClip, clip, match?.events, match?.syncPoint, eventTime, preRoll, postRoll]);
   const src = videoPath && span ? streamFileSrc(videoPath) : null;
-  const why = !videoPath ? "The game’s video isn’t on this computer." : eventTime === null ? "This game isn’t synced to its video yet." : null;
+  const why = !videoPath ? "The game’s video isn’t on this computer." : isOwn ? null : eventTime === null ? "This game isn’t synced to its video yet." : null;
 
   const draw = useDrawSession();
   const [trim, setTrim] = useState<{ start: number; end: number } | null>(null);
@@ -235,14 +245,22 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
   function endTrim(result: TrimWindow | null) {
     const was = trim;
     setTrim(null);
-    if (!was || eventTime === null) return;
+    if (!was || (eventTime === null && !(isOwn && ownClip))) return;
     const inChanged = !!result && Math.abs(result.start - was.start) >= 0.05;
     const outChanged = !!result && Math.abs(result.end - was.end) >= 0.05;
     let start = was.start;
     if (result && (inChanged || outChanged)) {
-      const offsets = offsetsForTrim({ eventTime, start: result.start, end: result.end, preRoll, postRoll });
-      void edit.saveLength(clip, offsets.preRollOffset, offsets.postRollOffset);
-      const w = clipBounds(eventTime, preRoll, postRoll, offsets.preRollOffset, offsets.postRollOffset);
+      let w: { start: number; end: number };
+      if (isOwn && ownClip) {
+        // A coach's own clip: offsets from its own ends, the window as trimmed (as the editor's trim).
+        const offsets = customItemOffsets(ownClip, result, match?.events ?? [], match?.syncPoint);
+        void edit.saveLength(clip, offsets.preRollOffset, offsets.postRollOffset);
+        w = { start: result.start, end: result.end };
+      } else {
+        const offsets = offsetsForTrim({ eventTime: eventTime!, start: result.start, end: result.end, preRoll, postRoll });
+        void edit.saveLength(clip, offsets.preRollOffset, offsets.postRollOffset);
+        w = clipBounds(eventTime!, preRoll, postRoll, offsets.preRollOffset, offsets.postRollOffset);
+      }
       start = w.start;
       trackEvent("clip_trimmed", { playlist_id: props.playlistId, via: "report", in_changed: inChanged, out_changed: outChanged, length_seconds: Math.round((w.end - w.start) * 10) / 10 });
     }
@@ -308,13 +326,24 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
   });
 
   const assignedLabels = props.labels.filter((l) => props.assigned.has(l.id));
-  const where = event ? `${playClock(event)}${props.sectionLabel ? ` · In ${props.sectionLabel}` : ""}` : props.sectionLabel ? `In ${props.sectionLabel}` : "";
+  const moment = isOwn ? (own?.when ?? "") : event ? playClock(event) : "";
+  const where = [moment, props.sectionLabel ? `In ${props.sectionLabel}` : ""].filter(Boolean).join(" · ");
+  const heading = isOwn ? (own?.title ?? "Edit clip") : event ? `${eventLabel(event)} · ${playerName(event)}` : "Edit clip";
+  const stageTitle = isOwn ? own?.title : event ? eventLabel(event) : undefined;
+  // The drawing's name plates offer the people of the play (a coach's own clip: of its anchor play).
+  const drawEventId = clip.type === "clip" ? clip.eventId : (ownClip?.anchorEventId ?? null);
+  const toggleLabel =
+    clip.type === "clip"
+      ? (labelId: string, state: Parameters<ReportClipEditorProps["labelHandlers"]["onToggleClip"]>[3]) => props.labelHandlers.onToggleClip(clip.matchId, clip.eventId, labelId, state)
+      : props.labelHandlers.onToggleCustom
+        ? (labelId: string, state: Parameters<ReportClipEditorProps["labelHandlers"]["onToggleClip"]>[3]) => props.labelHandlers.onToggleCustom!(clip.matchId, clip.clipId, labelId, state)
+        : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-start justify-between gap-4 px-5 pt-4 pb-3">
         <div className="min-w-0">
-          <SheetTitle className="truncate">{event ? `${eventLabel(event)} · ${playerName(event)}` : "Edit clip"}</SheetTitle>
+          <SheetTitle className="truncate">{heading}</SheetTitle>
           <SheetDescription className="truncate">{where}</SheetDescription>
         </div>
         <Button size="sm" onClick={props.onDone}>
@@ -330,7 +359,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
               handleRef={stageRef}
               video={video}
               src={src}
-              title={event ? eventLabel(event) : undefined}
+              title={stageTitle}
               position={props.position}
               clipWindow={span}
               onSeek={(t) => {
@@ -368,7 +397,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
                 setSlowId(s.id);
               }}
               trimBar={
-                trim && eventTime !== null ? (
+                trim && (eventTime !== null || isOwn) ? (
                   <ClipTrimmer key={key} video={video} eventTime={eventTime} initial={trim} onCancel={() => endTrim(null)} onDone={(w) => endTrim(w)} />
                 ) : undefined
               }
@@ -377,7 +406,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
                 <DrawOverlay
                   session={draw.session}
                   match={match}
-                  eventId={clip.eventId}
+                  eventId={drawEventId}
                   leagues={props.leagues}
                   onAdd={draw.addShape}
                   onUpdate={draw.updateShape}
@@ -405,7 +434,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
           <DrawBar
             session={draw.session}
             match={match}
-            eventId={clip.eventId}
+            eventId={drawEventId}
             leagues={props.leagues}
             canUndo={draw.canUndo}
             canRedo={draw.canRedo}
@@ -481,12 +510,12 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
                     Reset trim
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>{`Back to the report’s clip length (${preRoll} s before, ${postRoll} s after)`}</TooltipContent>
+                <TooltipContent>{isOwn ? "Back to the clip’s own length" : `Back to the report’s clip length (${preRoll} s before, ${postRoll} s after)`}</TooltipContent>
               </Tooltip>
             )}
           </div>
         )}
-        {!draw.session && (
+        {!draw.session && toggleLabel && (
           <div className="flex flex-wrap items-center gap-1.5 px-1">
             <LabelPickerPopover
               trigger={
@@ -501,7 +530,7 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
               }
               labels={[...props.labels]}
               assignedAllIds={new Set(props.assigned)}
-              onToggle={(labelId, state) => props.labelHandlers.onToggleClip(clip.matchId, clip.eventId, labelId, state)}
+              onToggle={toggleLabel}
               onCreate={props.labelHandlers.onCreate}
               onRename={props.labelHandlers.onRename}
               onRecolor={props.labelHandlers.onRecolor}

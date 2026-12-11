@@ -327,7 +327,7 @@ describe("placeClips", () => {
   it("reads a new clip last in its section", () => {
     const draft = placeClips({ ...two(), order: ["m1:2", "m1:1"] }, ["m1:3"], "s1", events);
     const layout = deriveReportLayout(draft, [clip("m1", 3), clip("m1", 1), clip("m1", 2)], events);
-    expect(layout.sections.find((s) => s.id === "s1")!.clips.map((c) => c.eventId)).toEqual([2, 1, 3]);
+    expect(layout.sections.find((s) => s.id === "s1")!.clips.map((c) => (c as PlaylistClipItem).eventId)).toEqual([2, 1, 3]);
   });
 });
 
@@ -336,7 +336,7 @@ describe("deriveReportLayout", () => {
 
   it("sorts the clips under their players in playlist order and the rest to the team, cards ignored", () => {
     const { sections, missing } = deriveReportLayout(two(), items, events);
-    expect(sections.map((s) => [s.id, s.section?.player.name ?? null, s.clips.map((c) => `${c.matchId}:${c.eventId}`)])).toEqual([
+    expect(sections.map((s) => [s.id, s.section?.player.name ?? null, s.clips.map((c) => `${c.matchId}:${(c as PlaylistClipItem).eventId}`)])).toEqual([
       [TEAM_SECTION, null, ["m1:4", "m2:1"]],
       ["s1", "Alva Berg", ["m1:1", "m1:2"]],
       ["s2", "Ola Nilsson", ["m1:3"]],
@@ -360,7 +360,7 @@ describe("deriveReportLayout", () => {
   it("honours placements, including one that sends a player's clip to the team", () => {
     const draft = moveClip(moveClip(two(), "m1:1", TEAM_SECTION), "m1:4", "s2");
     const { sections } = deriveReportLayout(draft, items, events);
-    expect(sections.map((s) => [s.id, s.clips.map((c) => c.eventId)])).toEqual([
+    expect(sections.map((s) => [s.id, s.clips.map((c) => (c as PlaylistClipItem).eventId)])).toEqual([
       [TEAM_SECTION, [1, 1]],
       ["s1", [2]],
       ["s2", [3, 4]],
@@ -666,7 +666,7 @@ describe("reportAsPlaylistClips", () => {
       { type: "clip", matchId: "m1", eventId: 2 },
     ]);
     // Hiding Keys leaves its clip out.
-    expect(reportAsPlaylistClips(setBlockHidden(draft, "keys", true), items, events).map((c) => c.eventId)).toEqual([1, 2]);
+    expect(reportAsPlaylistClips(setBlockHidden(draft, "keys", true), items, events).map((c) => (c as PlaylistClipItem).eventId)).toEqual([1, 2]);
   });
 });
 

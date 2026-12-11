@@ -16,7 +16,6 @@ import { useListDrag } from "@/components/editor/use-list-drag";
 import { PLAYS_DRAG_TYPE, readPlaysDrag } from "@/components/editor/clip-browser-panel";
 import { AddSectionItems } from "@/components/report/add-section-items";
 import { cn } from "@/lib/utils";
-import { eventColors, eventLabel, formatGameClock, periodLabel, playerName } from "@scoutable/shared/lib/events";
 import { clickSelection, extendSelection } from "@scoutable/shared/lib/list-selection";
 import { LEFT_OUT, canRemoveBlock, type Placement, type ReportBlock, type ReportBlockKind, type ReportDraft, type ReportLayout } from "@scoutable/shared/lib/report-draft";
 import {
@@ -30,7 +29,7 @@ import {
   snapClipGap,
   type OutlineRowRef,
 } from "@scoutable/shared/lib/report-outline";
-import type { PlayByPlayEvent, PlaylistClipItem } from "@/types/match";
+import type { ReportItem } from "@scoutable/shared/lib/report-draft";
 
 export interface OutlineSectionInfo {
   /** "Alva Berg", "Team", "Keys", "Not in report". */
@@ -41,9 +40,17 @@ export interface OutlineSectionInfo {
   block?: ReportBlock;
 }
 
+/** A clip's row in the side panel: a play's, or a coach's own clip's (docs/custom-clips.md), in words. */
 export interface OutlineClipInfo {
-  item: PlaylistClipItem;
-  event: PlayByPlayEvent;
+  item: ReportItem;
+  /** "3PT made"; a coach's own clip's name (else its labels, else "Clip"). */
+  title: string;
+  /** "Q2 4:31", "Q2" without a clock; "" where it isn't known. */
+  clock: string;
+  /** The colour strip's class: the play's kind; a neutral one for a coach's own clip. */
+  strip: string;
+  /** Who is in it, for the hover: the play's player (or team), a coach's own clip's people. */
+  who: string | null;
   /** The play's player's family name where the section doesn't already say who (the team, another player's play). */
   actor: string | null;
   /** The game's title, for the hover. */
@@ -100,7 +107,6 @@ export interface ReportOutlineProps {
   /** A section of the coach's own: its name, edited in the document. */
   onRename?: (id: string) => void;
 }
-const clock = (e: PlayByPlayEvent) => `${periodLabel(e.period)} ${formatGameClock(e.gameClockTime).replace(/^0/, "")}`;
 const clipsNoun = (n: number) => (n === 1 ? "clip" : `${n} clips`);
 
 /**
@@ -629,11 +635,10 @@ function ClipRow({
   onDelete?: (keys: string[]) => void;
 }) {
   if (!info) return null;
-  const { event, item } = info;
+  const { item, title, clock, who } = info;
   const leftOut = row.id === LEFT_OUT;
   const note = item.note?.trim();
   const n = keys.length;
-  const who = event.player ? playerName(event) : (event.eventTeam?.teamName ?? null);
   return (
     <ContextMenu>
       <Tooltip delayDuration={700}>
@@ -644,7 +649,7 @@ function ClipRow({
               role="treeitem"
               aria-level={2}
               aria-selected={selected}
-              aria-label={`${eventLabel(event)}${info.actor ? `, ${info.actor}` : ""}, ${clock(event)}${note ? ", has a note" : ""}`}
+              aria-label={`${title}${info.actor ? `, ${info.actor}` : ""}${clock ? `, ${clock}` : ""}${note ? ", has a note" : ""}`}
               tabIndex={tabStop ? 0 : -1}
               onPointerDown={onPointerDown}
               onClick={onClick}
@@ -658,24 +663,23 @@ function ClipRow({
                 leftOut && !selected && "text-muted-foreground",
               )}
             >
-              <span aria-hidden className={cn("h-3.5 w-[3px] shrink-0 rounded-full", eventColors(event).strip, leftOut && "opacity-50")} />
+              <span aria-hidden className={cn("h-3.5 w-[3px] shrink-0 rounded-full", info.strip, leftOut && "opacity-50")} />
               <span className="min-w-0 flex-1 truncate">
                 {info.actor && <span className={"text-muted-foreground"}>{info.actor} · </span>}
-                {eventLabel(event)}
+                {title}
               </span>
               {note && <StickyNote aria-hidden className={cn("size-3 shrink-0", "text-muted-foreground")} />}
-              <span className={cn("shrink-0 text-caption nums", "text-muted-foreground")}>{clock(event)}</span>
+              {clock && <span className={cn("shrink-0 text-caption nums", "text-muted-foreground")}>{clock}</span>}
             </div>
           </TooltipTrigger>
         </ContextMenuTrigger>
         <TooltipContent side="right" align="start" className="flex max-w-72 flex-col gap-0.5">
           <span className="font-medium">
-            {eventLabel(event)}
+            {title}
             {who ? ` · ${who}` : ""}
           </span>
           <span className="nums">
-            {clock(event)}
-            {info.game ? ` · ${info.game}` : ""}
+            {[clock, info.game].filter(Boolean).join(" · ")}
           </span>
           {info.labels.length > 0 && <span>{info.labels.join(", ")}</span>}
           {note && <span className="line-clamp-4 whitespace-pre-line">{note}</span>}

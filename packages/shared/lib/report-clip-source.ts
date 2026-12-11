@@ -1,11 +1,14 @@
 /**
- * What a clip in the desktop's scouting report plays, and from where.
+ * What a clip in the desktop's scouting report plays, and from where: a
+ * play's clip, or a coach's own clip (docs/custom-clips.md), whose stretch is
+ * its own and whose uploaded file says where it starts in its key.
  */
 
-import type { PlaylistClipItem, SyncPoint } from "../types/match";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, SyncPoint } from "../types/match";
 import type { DrawingShape } from "./clip-drawing";
-import { clipBounds, computeVideoTime } from "./clip-timing";
-import { clipWatchEffects, type WatchDrawing, type WatchSlow } from "./watch-queue";
+import { clipBounds, computeVideoTime, shippedCustomWindow } from "./clip-timing";
+import { customItemWindow, type CustomClip } from "./custom-clip";
+import { clipWatchEffects, customWatchEffects, type WatchDrawing, type WatchSlow } from "./watch-queue";
 
 export type ReportClipSource =
   /** The game's video on this computer, from `start` to `end` (seconds into the file). */
@@ -48,6 +51,34 @@ export function reportClipSource(args: {
   return { kind: "none", reason: videoPath ? "no_sync" : "no_video" };
 }
 
+/**
+ * Where a coach's own clip in the report plays from: the game's video on this
+ * computer, over the clip's stretch now with the row's trim (customItemWindow:
+ * no sync needed, it moves with its anchor play when there is one); else its
+ * uploaded copy (cleared whenever the row's trim changes); else nothing, the
+ * video not being here.
+ */
+export function reportCustomClipSource(args: {
+  item: Pick<PlaylistCustomItem, "preRollOffset" | "postRollOffset" | "r2Url">;
+  clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt">;
+  events: readonly PlayByPlayEvent[];
+  videoPath: string | null;
+  syncPoint: SyncPoint | null;
+}): ReportClipSource {
+  const { item, clip, events, videoPath, syncPoint } = args;
+  if (videoPath) {
+    const { start, end } = customItemWindow(item, clip, events, syncPoint);
+    return { kind: "local", path: videoPath, start, end };
+  }
+  if (item.r2Url) return { kind: "shared", url: item.r2Url };
+  return { kind: "none", reason: "no_video" };
+}
+
+/** A file's drawings and slow motion as the players get them: a coach's own clip's file says its own window. */
+function fileEffects(item: Pick<PlaylistClipItem, "drawings" | "slowMotion">, url: string): { drawings?: WatchDrawing[]; slowMotion?: WatchSlow[] } {
+  return shippedCustomWindow(url) ? customWatchEffects(item, url) : clipWatchEffects(item, url);
+}
+
 /** A report clip's drawings and slow motion, in the time of what it plays. */
 export interface ReportClipEffects {
   drawings: WatchDrawing[];
@@ -69,7 +100,7 @@ const MIN_SLOW_SECONDS = 0.1;
 export function reportClipEffects(item: Pick<PlaylistClipItem, "drawings" | "slowMotion">, source: ReportClipSource): ReportClipEffects {
   if (source.kind === "none") return { drawings: [], slows: [] };
   if (source.kind === "shared") {
-    const fx = clipWatchEffects(item, source.url);
+    const fx = fileEffects(item, source.url);
     return { drawings: fx.drawings ?? [], slows: fx.slowMotion ?? [] };
   }
   return clipEffectsInWindow(item, source.start, source.end);
@@ -139,7 +170,7 @@ export function reportFrameKey(request: ReportFrameRequest): string {
  */
 export function reportPosterDrawing(item: Pick<PlaylistClipItem, "drawings" | "r2Url">): { t: number; shapes: DrawingShape[] } | null {
   if (!item.r2Url) return null;
-  const first = clipWatchEffects(item, item.r2Url).drawings?.[0];
+  const first = fileEffects(item, item.r2Url).drawings?.[0];
   const drawing = first ? item.drawings?.find((d) => d.id === first.id) : undefined;
   return drawing ? { t: drawing.t, shapes: drawing.shapes } : null;
 }

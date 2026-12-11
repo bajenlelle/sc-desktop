@@ -34,6 +34,19 @@ and tells the coach who read it ("On players' phones" below).
   re-keys `placements` but not `order` (`move_to_club`), so that game's clips
   keep their sections and move to the end of them; and a 1.4.0 app that saves
   a draft drops `order` and the left-out placements (it reads neither).
+- **A coach's own clip** (docs/custom-clips.md, step 7) is a report clip like a
+  play's, keyed `"<match>:c:<clip id>"` in `placements` and `order`: its
+  placement, else the section of the **first** person in its Who (`personKeyOf`,
+  as a play's player), else Their actions. The layout, the outline, Save as
+  playlist and the builder take the clips read (`customClips`, by id); without
+  them a coach's own clip isn't part of the report (as before), with them one
+  not read is `missing` (`no_clip`). Published, it is a `kind: "clip"` block with
+  `type: "custom"` (`isCustomReportClip`), its name for `label` ("Clip" without
+  one, never its labels), and `period`/`clock` where its file starts in the game
+  (`gameMomentAt`; "" where not known); its file is
+  `clips/<match>/c-<uuid>_s<n.n>_e<n.n>.mp4`, which the database accepts from
+  `20261217100000_custom_clips_reports.sql`. Edit clip in a report that owns its
+  clips edits its row (trim from its own ends, note, drawings, slow motion).
 - **The playlist's text and stats cards are video cards**, not part of the
   report. The report has its own intro and notes.
 - **Shirt numbers** (2026-12-10). A section's `number` is the coach's number

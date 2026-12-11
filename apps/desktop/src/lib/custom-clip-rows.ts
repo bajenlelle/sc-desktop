@@ -39,6 +39,12 @@ export function timedClipsOf(m: Game, clips: readonly CustomClip[]): TimedCustom
   return timeCustomClips(clips.filter((c) => c.matchId === m.id), m.events ?? [], m.syncPoint, axisOf(m).bands);
 }
 
+/** Where second `t` of a game's video is in the game, read off its plays and the clock's whistles: the period and the clock (null where none is kept). */
+export function ownClipMoment(m: Game | undefined, t: number): { period: number; clock: number | null } | null {
+  const axis = m ? axisOf(m) : null;
+  return axis ? gameClockAt(t, axis.plays, axis.whistles) : null;
+}
+
 export interface OwnClipWords {
   /** "Q2 04:52": the quarter and the game clock it starts at. */
   clock: string;

@@ -6,7 +6,8 @@
  * there in the playlists' player (report-player.tsx), with the coach's
  * drawings and slow motion. One clip plays at a time, and a tile that isn't
  * playing holds no video, so a long report loads nothing up front. In print
- * the poster stands in for the video (a video doesn't print).
+ * the poster stands in for the video (a video doesn't print). A coach's own
+ * clip (not a play) is named in words, without a play's coloured badge.
  */
 import { useRef, type KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
@@ -14,7 +15,7 @@ import { Play } from "lucide-react";
 import { eventColors } from "@scoutable/shared/lib/events";
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
-import type { ReportClip } from "@scoutable/shared/lib/scouting-report";
+import { isCustomReportClip, type ReportClip } from "@scoutable/shared/lib/scouting-report";
 import { useMediaElement } from "@/components/player/use-media";
 import { useCopy } from "@/lib/i18n";
 import { PUBLIC_COPY } from "@/lib/i18n/messages/public";
@@ -27,8 +28,9 @@ export function ClipTile({ clip, src, poster, first }: { clip: ReportClip; src: 
   const { element: video, ref: videoRef, attach: attachVideo } = useMediaElement<HTMLVideoElement>();
   const boxRef = useRef<HTMLDivElement | null>(null);
   const player = useRef<ReportClipPlayerHandle | null>(null);
-  // The badge colours are the apps': the play's type and result decide them.
-  const badge = eventColors({ type: clip.type, subType: clip.subType, isSuccessful: clip.made ? 1 : 0 } as PlayByPlayEvent).badge;
+  // The badge colours are the apps': the play's type and result decide them. A coach's own clip has none.
+  const own = isCustomReportClip(clip);
+  const badge = own ? null : eventColors({ type: clip.type, subType: clip.subType, isSuccessful: clip.made ? 1 : 0 } as PlayByPlayEvent).badge;
   const when = [clip.period, clip.clock.replace(/^0/, "")].filter(Boolean).join(" · ");
 
   // All in the tap: the player mounts at once (flushSync), and its video gets
@@ -133,7 +135,11 @@ export function ClipTile({ clip, src, poster, first }: { clip: ReportClip; src: 
       </div>
       <figcaption className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className={cn("report-badge rounded-full px-2 py-0.5 text-caption", badge)}>{clip.label}</span>
+          {badge ? (
+            <span className={cn("report-badge rounded-full px-2 py-0.5 text-caption", badge)}>{clip.label}</span>
+          ) : (
+            <span className="min-w-0 text-callout font-medium text-foreground">{clip.label}</span>
+          )}
           {when && <span className="text-callout text-muted-foreground nums">{when}</span>}
           {clip.game && <span className="text-callout text-muted-foreground">· {clip.game}</span>}
         </div>

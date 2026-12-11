@@ -20,6 +20,9 @@
 # rows a week past their end (20261104100000: the Reports list keeps them) and
 # deletes them once their playlist is gone. (Which files the purge may delete,
 # _media_key_referenced, comes with the purge on feat/cloud-game-videos.)
+# A coach's own clip (20261217100000): its file key, clips/<m>/c-<uuid>_s<n.n>_e<n.n>.mp4,
+# is published, queued for the purge and stored in media_deletions as a play's is;
+# anything near it is refused.
 #
 # Every statement runs inside BEGIN … ROLLBACK, so nothing is committed.
 #
@@ -103,6 +106,7 @@ PL=00000000-0000-4000-8000-00000c5c0d01   # a throwaway playlist owned by U
 R=00000000-0000-4000-8000-00000c5c0e01    # a throwaway report
 CK1=clips/probe-m/1_pre10.0_post3.0_s100.0.mp4
 CK2=clips/probe-m/2_pre10.0_post3.0_s100.0.mp4
+CKC=clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110.0_e130.0.mp4   # a coach's own clip's file
 POSTER="highlights/$U/00000000-0000-4000-8000-00000c5a0001.jpg"
 OTHER_POSTER="highlights/$V/00000000-0000-4000-8000-00000c5a0002.jpg"
 
@@ -293,6 +297,29 @@ ROLE=service_role run "…and sets a fresh 30 days"                     "ALLOWED
 ROLE=service_role run "keeping a stopped report answers already_off"  "ALLOWED rows=1" "SELECT (_keep_scouting_report($(d $R), true) = 'already_off')::int AS n" "$MAKE_PLAYLIST $(report_row "now() + interval '10 days'" 'now()')"
 ROLE=service_role run "an unknown id answers not_found"               "ALLOWED rows=1" "SELECT (_keep_scouting_report(gen_random_uuid(), true) = 'not_found')::int AS n" ""
 run "keeping isn't the user's to call"                                "DENIED"         "SELECT _keep_scouting_report($(d $R), true)" "$MAKE_PLAYLIST $LIVE"
+
+echo "== a coach's own clip (20261217100000)"
+custom_block() { printf '{"kind":"clip","id":"c1","clipKey":"%s","posterKey":null,"label":"Box out","type":"custom","subType":"","made":false,"period":"Q1","clock":"09:50","game":null,"note":null,"labels":[]}' "$1"; }
+CUSTOM_GOOD="$(content "$(custom_block "$CKC"),$(block "$CK1" null)")"
+run "a report with a coach's own clip publishes"  "ALLOWED rows=1" "SELECT (($(publish "$CUSTOM_GOOD"))->>'created')::boolean::int AS n" "$PRO"
+run "…its file is among the report's clip keys"   "ALLOWED rows=1" "SELECT $(publish "$CUSTOM_GOOD"); SELECT count(*) AS n FROM scouting_reports WHERE playlist_id = $(d $PL) AND clip_keys @> ARRAY[$(d $CKC), $(d $CK1)]" "$PRO"
+for key in \
+  clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110_e130.0.mp4 \
+  clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c0_s110.0_e130.0.mp4 \
+  clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110.0.mp4 \
+  clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s-1.0_e130.0.mp4 \
+  clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110.0_e130.0.mov \
+  clips/probe-m/1_pre10.0_post3.0_e100.0.mp4; do
+  bad "a key near it: ${key#clips/probe-m/}" "$(d "$(content "$(custom_block "$key")")")::jsonb"
+done
+run "revoking queues its file for the purge"      "ALLOWED rows=1" "SELECT revoke_scouting_report($(d $R)); RESET ROLE; SELECT count(*) AS n FROM media_deletions WHERE storage_key = $(d $CKC)" "$MAKE_PLAYLIST $(report_row "now() + interval '10 days'" NULL "ARRAY[$(d $CKC), $(d $CK1)]")"
+ROLE=service_role run "…so does a takedown"       "ALLOWED rows=1" "SELECT _take_down_scouting_report($(d $R)); SELECT count(*) AS n FROM media_deletions WHERE storage_key = $(d $CKC)" "$MAKE_PLAYLIST $(report_row "now() + interval '10 days'" NULL "ARRAY[$(d $CKC)]")"
+ROLE=service_role run "…and the sweep"            "ALLOWED rows=1" "SELECT run_scouting_report_sweep(); SELECT count(*) AS n FROM media_deletions WHERE storage_key = $(d $CKC)" "$MAKE_PLAYLIST $(report_row "now() - interval '8 days'" NULL "ARRAY[$(d $CKC)]")"
+run "the queue takes its key, and a play's still" "ALLOWED rows=2" "RESET ROLE; SELECT _queue_media_deletion($(d $CKC), 'cleared'), _queue_media_deletion($(d $CK2), 'cleared'); SELECT count(*) AS n FROM media_deletions WHERE storage_key IN ($(d $CKC), $(d $CK2))" ""
+run "…and ignores a key near it"                  "ALLOWED rows=0" "RESET ROLE; SELECT _queue_media_deletion($(d clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110_e130.mp4)); SELECT count(*) AS n FROM media_deletions WHERE storage_key = $(d clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110_e130.mp4)" ""
+run "the table's check takes its key"             "ALLOWED rows=1" "RESET ROLE; INSERT INTO media_deletions (storage_key, reason) VALUES ($(d $CKC), 'cleared') ON CONFLICT DO NOTHING; SELECT count(*) AS n FROM media_deletions WHERE storage_key = $(d $CKC)" ""
+run "…and refuses one near it"                    "ERR"            "RESET ROLE; INSERT INTO media_deletions (storage_key, reason) VALUES ($(d clips/probe-m/c-00000000-0000-4000-8000-00000c5c0c01_s110.0.mp4), 'cleared')" ""
+run "the queue isn't the user's to call"          "DENIED"         "SELECT _queue_media_deletion($(d $CKC))" ""
 
 echo
 if [[ $FAILED -eq 0 ]]; then echo "All probes passed."; else echo "Some probes FAILED."; exit 1; fi

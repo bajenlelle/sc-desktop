@@ -135,6 +135,7 @@ export function ReportPage() {
         onEditClips={() => editClips()}
         playlist={ws.playlist}
         eventByKey={ws.eventByKey}
+        customClips={ws.customClips}
         matchLookup={ws.matchLookup}
         leagues={leagues}
         isMultiMatch={ws.isMultiMatch}
