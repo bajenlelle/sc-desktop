@@ -7,7 +7,7 @@ import { useLeagues } from "@/lib/use-leagues";
 import { useGameTeams } from "./use-game-teams";
 import { Check, Play, Tag, VideoOff } from "lucide-react";
 import { eventLabel, formatGameClock, hasGameClock, periodLabel, playClock } from "@scoutable/shared/lib/events";
-import { possessionAround, type PossessionWindow } from "@scoutable/shared/lib/possession";
+import { clipAnchor, possessionAround, type PossessionWindow } from "@scoutable/shared/lib/possession";
 import { possessionLabEnabled } from "@/lib/release-flags";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepPlay, type GameFilters, type GameRow } from "@scoutable/shared/lib/game-list";
@@ -654,7 +654,23 @@ export function GameWatchView({
   // The possession around the play on screen, as a band on the timeline and a line under it; P plays it and stops at
   // its end. While it plays, the band stays on the possession asked for (the play on screen moves on under it).
   const lab = useMemo(() => possessionLabEnabled(), []);
-  const labAround = useMemo(() => (lab && current ? possessionAround(timeline, { play: current }) : null), [lab, current, timeline]);
+  const [labPlayhead, setLabPlayhead] = useState<number | null>(null);
+  useEffect(() => {
+    if (!lab || !footage) return setLabPlayhead(null);
+    const onTime = () => setLabPlayhead(video.currentTime);
+    onTime();
+    video.addEventListener("timeupdate", onTime);
+    video.addEventListener("seeked", onTime);
+    return () => {
+      video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("seeked", onTime);
+    };
+  }, [lab, footage, video]);
+  const labAround = useMemo(() => {
+    if (!lab) return null;
+    const at = clipAnchor(current, timeline.axis === "video" ? labPlayhead : null);
+    return at ? possessionAround(timeline, at) : null;
+  }, [lab, current, labPlayhead, timeline]);
   const [labPinned, setLabPinned] = useState<PossessionWindow | null>(null);
   const labWindow = labPinned ?? labAround;
   useEffect(() => {

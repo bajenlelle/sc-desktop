@@ -4,6 +4,7 @@ import {
   FIXED_CLIP_SECONDS,
   POSSESSION_LEAD_SECONDS,
   POSSESSION_TAIL_SECONDS,
+  clipAnchor,
   feedSplitsPossessions,
   possessionAround,
   type PossessionPlay,
@@ -128,5 +129,26 @@ describe("possessionAround", () => {
     const a = rebound(1100, 1, "defensive");
     const b = made(1190, 1);
     expect(possessionAround(timeline([a, b]), { play: b }).kind).toBe("fixed");
+  });
+});
+
+describe("clipAnchor", () => {
+  it("past a basket, the playhead is in the next possession, not the one the basket ended", () => {
+    // Alvik–Fryshuset: Alvik's layup, Fryshuset scores at 25:40, Alvik brings it in and is mid-play at 25:47.
+    const layup = made(1526, 1);
+    const theirs = made(1540, 2);
+    const next = rebound(1580, 2, "defensive");
+    const tl = timeline([layup, theirs, next]);
+    const at = clipAnchor(theirs, 1547);
+    expect(at).toEqual({ time: 1547 });
+    expect(possessionAround(tl, at!)).toMatchObject({ from: theirs, to: next });
+  });
+
+  it("keeps the play on screen while the playhead is before it or just past it", () => {
+    const p = made(1540, 2);
+    expect(clipAnchor(p, 1530)).toEqual({ play: p }); // a row just clicked: its pre-roll
+    expect(clipAnchor(p, 1541)).toEqual({ play: p }); // the basket just scored
+    expect(clipAnchor(p, null)).toEqual({ play: p }); // no footage
+    expect(clipAnchor(null, null)).toBeNull();
   });
 });
