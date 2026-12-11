@@ -27,6 +27,8 @@ declare global {
     __headlessCuts?: number[];
     /** What the updater finds (the plugin's metadata: rid, version, body…): a spec sets it to show the update card. */
     __headlessUpdate?: Record<string, unknown>;
+    /** While set, the updater's check fails with this error, as it does offline; a spec clears it to bring the network back. */
+    __headlessUpdateCheckError?: string;
     /** Where the app runs (Tauri's resourceDir); Applications unless a spec says otherwise. */
     __headlessResourceDir?: string;
     /** The error an install ends with, when a spec wants one; else the install works. */
@@ -106,7 +108,10 @@ const commands: Record<string, (args: Args) => unknown> = {
   cancel_export: none,
 
   "plugin:app|version": () => __APP_VERSION__,
-  "plugin:updater|check": () => window.__headlessUpdate ?? null,
+  "plugin:updater|check": () => {
+    if (window.__headlessUpdateCheckError) throw window.__headlessUpdateCheckError;
+    return window.__headlessUpdate ?? null;
+  },
   "plugin:updater|download": () => 2,
   "plugin:updater|install": () => {
     if (window.__headlessInstallError) throw window.__headlessInstallError;

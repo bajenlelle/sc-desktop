@@ -247,7 +247,7 @@ export type AnalyticsEvent =
   | "update_install_started" // version, retry (Try again after a failure)
   | "update_install_failed" // version, stage (download | install | relaunch | after_restart: the next start still ran the old version), error; after_restart also seconds
   | "update_installed" // version (the one now running), seconds (from the install to this start)
-  | "update_check_failed" // via (startup | recheck | manual), error: a check didn't reach the update server
+  | "update_check_failed" // via (startup | recheck | retry | manual), error: a check didn't reach the update server; a silent check reports only the first failure in a row (its tries again, 2/10/30 min apart, send none)
   // Monetization funnel
   | "upgrade_gate_hit"
   | "upgrade_clicked"
