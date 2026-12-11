@@ -6,14 +6,16 @@
  * stops:
  *
  * - It ends at a made field goal (an and-one too: at the basket, not at its
- *   free throw), a foul that gives free throws, a turnover, a defensive
- *   rebound, or the period's end.
- * - It starts where play starts again: at that basket, turnover or rebound,
- *   and after free throws at the trip's last free throw. Free throws are in no
- *   stretch: a missed last free throw and its rebound start the next one.
- * - An offensive rebound off a missed shot and a foul that gives a side-out
- *   keep it going (a press break that is fouled and inbounded again is one
- *   stretch).
+ *   free throw), a foul (with free throws or not: a side-out to the same team
+ *   starts a new stretch, and a coach who wants both keeps both), a turnover,
+ *   a defensive rebound, or the period's end.
+ * - It starts where play starts again: at that basket, foul, turnover or
+ *   rebound, and after free throws at the trip's last free throw. Free throws
+ *   are in no stretch: a missed last free throw and its rebound start the
+ *   next one.
+ * - An offensive rebound off a missed shot keeps it going. So does a ball out
+ *   of bounds that the same team keeps: the feed doesn't record it, so the
+ *   coach splits that one.
  *
  * A feed that records no rebounds and no turnovers (Profixio's district
  * protocol) can't say where play changes hands, and neither can a stretch the
@@ -103,6 +105,11 @@ function tripAfter(order: readonly PossessionPlay[], i: number, team: number | n
   return last;
 }
 
+/** Two plays of one moment: on the same clock and within a second of each other. */
+function sameMoment(a: PossessionPlay, b: PossessionPlay): boolean {
+  return a.event.gameClockTime === b.event.gameClockTime && Math.abs(a.time - b.time) <= 1;
+}
+
 /** Where the action stops in a period's plays, in order. */
 function stopsOf(order: readonly PossessionPlay[]): Stop[] {
   const stops: Stop[] = [];
@@ -117,15 +124,21 @@ function stopsOf(order: readonly PossessionPlay[]): Stop[] {
       const trip = tripAfter(order, i, team);
       stop = { end: i, restart: trip >= 0 ? trip : i };
     } else if (e.type === "foul") {
-      // A foul that sends the other team to the line; one with no free throws is a side-out and play goes on.
+      // The whistle: play starts again after the other team's free throws, or at once from the side.
       const other = team === 1 ? 2 : team === 2 ? 1 : null;
       const trip = tripAfter(order, i, other);
-      if (trip >= 0) stop = { end: i, restart: trip };
+      stop = { end: i, restart: trip >= 0 ? trip : i };
     } else if (e.type === "turnover" || (e.type === "rebound" && sub.includes("def"))) {
       stop = { end: i, restart: i };
     }
     if (!stop) continue;
-    stops.push(stop);
+    // One whistle the feed writes as two plays (an offensive foul and its turnover): one stop.
+    const prev = stops.at(-1);
+    if (prev && sameMoment(order[prev.restart], order[stop.end])) {
+      prev.restart = Math.max(prev.restart, stop.restart);
+    } else {
+      stops.push(stop);
+    }
     // The free throws are in no stretch, and the rebound of a missed last one starts the next stretch: it is no stop.
     if (stop.restart > stop.end) {
       i = stop.restart;
