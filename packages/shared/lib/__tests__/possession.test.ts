@@ -179,7 +179,7 @@ describe("timeouts", () => {
     const ours = made(1130, 1, { gameClockTime: "05:50" });
     const tl = { ...timeline([start, foul, ours]), timeouts: [{ period: 2, at: 1025, resume: 1110, clock: "06:00" }] };
     expect(possessionAround(tl, { play: foul })).toMatchObject({ from: start, to: foul, toKind: "play" });
-    expect(possessionAround(tl, { play: ours })).toMatchObject({ from: null, fromKind: "timeout", to: ours, start: 1109, end: 1132 });
+    expect(possessionAround(tl, { play: ours })).toMatchObject({ from: null, fromKind: "timeout", to: ours, start: 1107, end: 1132 });
     expect(possessionAround(tl, { time: 1060 }), "during the timeout: the stretch that led to it").toMatchObject({ to: foul });
   });
 
@@ -188,7 +188,7 @@ describe("timeouts", () => {
     const ours = made(1130, 1, { gameClockTime: "06:05" });
     const tl = { ...timeline([start, ours]), timeouts: [{ period: 2, at: 1012, resume: 1100, clock: "06:30" }] };
     expect(possessionAround(tl, { time: 1008 })).toMatchObject({ from: start, to: null, toKind: "timeout", end: 1014 });
-    expect(possessionAround(tl, { play: ours })).toMatchObject({ fromKind: "timeout", start: 1099, to: ours });
+    expect(possessionAround(tl, { play: ours })).toMatchObject({ fromKind: "timeout", start: 1097, to: ours });
   });
 
   it("places the game's timeouts on the axis", () => {
@@ -253,12 +253,19 @@ describe("whistles", () => {
         { period: 1, stop: 1131, start: 1215, clock: "04:59" }, // out, then a timeout
       ],
     };
-    expect(possessionAround(t2, { play: ato })).toMatchObject({ fromKind: "whistle", start: 1214, to: ato });
+    expect(possessionAround(t2, { play: ato })).toMatchObject({ fromKind: "whistle", start: 1212, to: ato });
   });
 
   it("stops at a whistle no play explains, and goes on from its restart", () => {
     expect(possessionAround(tl, { time: 1630 })).toMatchObject({ from: lindahl, to: null, toKind: "whistle", start: 1622, end: 1642 });
-    expect(possessionAround(tl, { play: late })).toMatchObject({ fromKind: "whistle", start: 1651, to: late, end: 1663 });
+    expect(possessionAround(tl, { play: late })).toMatchObject({ fromKind: "whistle", start: 1649, to: late, end: 1663 });
+  });
+
+  it("starts a few seconds before the clock does, for the inbound, but never before the whistle", () => {
+    const before = rebound(1000, 2, "defensive");
+    const ours = made(1030, 1, q1("01:20"));
+    const short = { ...timeline([before, ours], [{ period: 1, start: 0, end: 1700 }]), whistles: [{ period: 1, stop: 1010, start: 1011.5, clock: "01:30" }] };
+    expect(possessionAround(short, { play: ours })).toMatchObject({ fromKind: "whistle", start: 1010 });
   });
 
   it("ends at a basket the clock stopped after (the last two minutes)", () => {
@@ -266,7 +273,7 @@ describe("whistles", () => {
     const next = made(1030, 2, q1("01:10"));
     const t2 = { ...timeline([made(980, 2, q1("01:45")), shot, next], [{ period: 1, start: 0, end: 1700 }]), whistles: [{ period: 1, stop: 1001, start: 1012, clock: "01:30" }] };
     expect(possessionAround(t2, { play: shot })).toMatchObject({ to: shot, toKind: "play", end: 1002 });
-    expect(possessionAround(t2, { play: next })).toMatchObject({ fromKind: "whistle", start: 1011 });
+    expect(possessionAround(t2, { play: next })).toMatchObject({ fromKind: "whistle", start: 1009 });
   });
 });
 
