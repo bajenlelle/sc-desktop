@@ -50,17 +50,26 @@ function timeline(given: PossessionPlay[], bands = [{ period: 2, start: 1000, en
 }
 
 describe("possessionAround", () => {
-  it("takes a press break whole: from the other team's basket to the score, past a side-out", () => {
+  it("splits at a side-out foul: the press break, then the play after the inbound", () => {
     const theirs = made(1100, 2);
-    const sideOut = play(1112, "foul", 2); // a reach on the press: side-out, same possession
+    const sideOut = play(1112, "foul", 2); // a reach on the press: side-out to the same team
     const ours = made(1131, 1);
     const tl = timeline([theirs, sideOut, ours]);
-    const w = possessionAround(tl, { play: ours });
-    expect(w).toMatchObject({ kind: "possession", from: theirs, to: ours, period: 2 });
-    expect(w.start).toBe(1100 - POSSESSION_LEAD_SECONDS);
-    expect(w.end).toBe(1131 + POSSESSION_TAIL_SECONDS);
-    // From the foul in the middle of it too.
-    expect(possessionAround(tl, { play: sideOut })).toMatchObject({ from: theirs, to: ours });
+    const press = possessionAround(tl, { play: sideOut });
+    expect(press).toMatchObject({ kind: "possession", from: theirs, to: sideOut, period: 2 });
+    expect(press.start).toBe(1100 - POSSESSION_LEAD_SECONDS);
+    expect(press.end).toBe(1112 + POSSESSION_TAIL_SECONDS);
+    expect(possessionAround(tl, { play: ours })).toMatchObject({ from: sideOut, to: ours, start: 1111, end: 1133 });
+  });
+
+  it("takes an offensive foul and its turnover as one whistle", () => {
+    const start = rebound(1200, 1, "defensive");
+    const charge = play(1215, "foul", 1, { gameClockTime: "06:00", subType: "offensive" });
+    const turnover = play(1215.4, "turnover", 1, { gameClockTime: "06:00" });
+    const theirs = made(1240, 2, { gameClockTime: "05:40" });
+    const tl = timeline([start, charge, turnover, theirs]);
+    expect(possessionAround(tl, { play: charge })).toMatchObject({ from: start, to: charge });
+    expect(possessionAround(tl, { play: theirs })).toMatchObject({ from: turnover, to: theirs });
   });
 
   it("keeps going through an offensive rebound and ends at a defensive one", () => {
