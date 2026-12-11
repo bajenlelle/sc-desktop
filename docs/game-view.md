@@ -1168,12 +1168,22 @@ with (Hudl, Synergy) open clips from a stat, and one game is a small sample.
   `game_stats_season_shown`; `game_view_filtered` gains `picked`.
 - **Spec**: `headless/specs/O-game-stats.spec.ts`.
 
+## The coach's own clips
+
+A clip of any stretch of the game, not tied to a play (docs/custom-clips.md,
+behind `customClipsEnabled()`, off in release builds). **C** or the Now bar's
+Clip proposes the whole possession around the play on screen
+(`possessionAround`), I and O set an edge at the playhead, X takes the play's
+own clip, and a play's menu has "Clip whole possession". The composer takes the
+Now bar's and the timeline's place: the clip with 30 s on each side, handles
+that snap to plays, labels and Who on its bar, Return saves, A saves and adds.
+Saved clips are rows among the plays in time order (Kind is Your clips lists
+them alone), with Edit (E), Label (G), Add (A) and Delete with Undo.
+
 ## Not built
 
 "Show in game"
-from an editor clip (the view already accepts `?play=`); marking in and out
-around a play; substitution rows; an opponent page across games (part 3 of
-the Stats design); the footage
-from a game's cloud copy; free time-range clips with no play (a schema change
-across all three apps). The web game view on `feat/cloud-game-videos` can
+from an editor clip (the view already accepts `?play=`); substitution rows; an
+opponent page across games (part 3 of the Stats design); the footage
+from a game's cloud copy. The web game view on `feat/cloud-game-videos` can
 reuse the shared modules after the merge.

@@ -106,6 +106,11 @@ playlists, and share them with teams; players watch on web/mobile.
   `set_label_hotkey` so one key has one label): Option or Alt with the digit
   toggles it on the clip on screen in the game view, the editor and Add clips
   (`packages/shared/lib/label-keys.ts`, `docs/game-view.md`).
+- **Custom clips**: a coach's own stretch of a game (`custom_clips`, `lib/custom-clip.ts`) is a
+  playlist row of its own `item_type 'custom'` (`event_id NULL`, `custom_clip_id`), never a fake
+  event id: released desktops delete a row whose play they can't find. Keyed `<match>:c:<uuid>`,
+  shipped as `clips/<match>/c-<uuid>_s<start>_e<end>.mp4`. Making them is behind
+  `customClipsEnabled()`, off in release builds (`docs/custom-clips.md`).
 - **Game marks**: a game's timeouts and period bounds live in
   `matches.game_marks` (`packages/shared/lib/game-marks.ts`), not in
   `play_by_play_events`, where every released app lists each row as a clip.
@@ -182,8 +187,10 @@ playlists, and share them with teams; players watch on web/mobile.
 - Feature rules live in `.claude/rules/` and load on their own when a feature's files are
   read or edited (`paths:` in each rule): a short list of invariants and gotchas that points
   into the feature's doc. Put durable "how it works" knowledge there, not in personal memory.
-  So far: `scouting-reports.md`, `lineups.md`.
+  So far: `scouting-reports.md`, `lineups.md`, `custom-clips.md`.
 - `docs/scouting-reports.md`: the scouting report: its draft, the desktop view and the public page.
+- `docs/custom-clips.md`: a coach's own clips of any stretch of a game: the model and its anchor,
+  playlist rows and keys, the game view's composer, the editor, players, reports and highlights.
 - `docs/cloud-games.md`: the cloud games pilot: a league group's BasketTV replays copied to the
   private bucket and put into chosen coaches' libraries (`cloud:<key>` videos), the job, the function, the config.
 - `docs/game-view.md`: the desktop game page: the whole game on one timeline, what it
