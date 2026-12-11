@@ -1,0 +1,134 @@
+/**
+ * A coach's own clips in the game view (custom clips, step 3; docs/custom-clips.md): Clip (C) proposes the stretch
+ * of play around the play on screen, the composer takes the Now bar's and the timeline's places, its edges move
+ * (a handle, I and O at the playhead), a name and Return save it, and it is a row of its own in the list, under
+ * Kind is Your clips too, with Edit and Delete (Undo) in its menu. It writes custom clips on the sample game,
+ * named after this worker, and deletes them again.
+ */
+import type { Page } from "@playwright/test";
+import { closeFilters, expect, openSampleGame, owned, playRows, shot, test, videoTime, withAppModule } from "../helpers";
+
+const NAME = owned("press break");
+
+/** This worker's clips on the account, deleted (labels and playlist rows go with them). */
+async function deleteOwnClips(page: Page): Promise<number> {
+  return withAppModule(page, "/src/lib/supabase/client.ts", `
+    const sb = mod.createClient();
+    const { data: u } = await sb.auth.getUser();
+    if (!u.user) throw new Error("headless: not signed in");
+    const { data, error } = await sb.from("custom_clips").delete().eq("user_id", u.user.id).like("name", arg + "%").select("id");
+    if (error) throw new Error("headless: " + error.message);
+    return (data ?? []).length;
+  `, owned(""));
+}
+
+const composerBar = (page: Page) => page.locator('[data-composer="bar"]');
+const composerStrip = (page: Page) => page.getByRole("region", { name: "Clip edges" });
+const customRows = (page: Page) => page.getByRole("list", { name: "Plays" }).locator('[data-row-kind="custom"]');
+/** "Q2 4:52 → 4:09 · 31 s" → 31. */
+const lengthOf = async (page: Page) => {
+  const words = (await composerBar(page).locator('[data-composer="range"]').innerText()).trim();
+  const m = /(?:(\d+):(\d\d)|(\d+) s)$/.exec(words);
+  expect(m, `the composer says how long the clip is ("${words}")`).not.toBeNull();
+  return m![3] !== undefined ? Number(m![3]) : Number(m![1]) * 60 + Number(m![2]);
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    (globalThis as { __headlessCustomClips?: boolean }).__headlessCustomClips = true;
+  });
+});
+
+test.afterEach(async ({ page }) => {
+  if (page.url() !== "about:blank") await deleteOwnClips(page).catch(() => 0);
+});
+
+test("Clip proposes the stretch of play, and its edges, name and Save make a clip of the coach's own", async ({ page }) => {
+  await openSampleGame(page);
+  await deleteOwnClips(page);
+
+  // A play a third of the way in: the stretch around it has plays on both sides.
+  const rows = playRows(page);
+  const count = await rows.count();
+  await rows.nth(Math.floor(count / 3)).click();
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")?.paused)).toBe(true);
+
+  await page.keyboard.press("c");
+  await expect(composerBar(page), "the composer takes the Now bar's place").toBeVisible();
+  await expect(composerStrip(page), "and its strip the timeline's").toBeVisible();
+  await expect(page.getByRole("region", { name: "Game timeline" })).toHaveCount(0);
+  await expect(composerBar(page)).toContainText(/Whole possession|New clip/);
+  const proposed = await lengthOf(page);
+  expect(proposed, "a stretch of play, not the whole game").toBeGreaterThanOrEqual(3);
+  expect(proposed).toBeLessThanOrEqual(240);
+  // The footage plays the clip at once.
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")?.paused)).toBe(false);
+  await shot(page, "composer-open");
+
+  // The end handle, dragged right with Option held (past the plays' snap): the clip grows.
+  const end = composerStrip(page).getByRole("slider", { name: "Clip end" });
+  const box = (await end.boundingBox())!;
+  await page.keyboard.down("Alt");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  await expect.poll(() => lengthOf(page), { message: "a drag of the end lengthens the clip" }).toBeGreaterThan(proposed);
+
+  // The start, a second later from its own control; then O at the playhead.
+  const before = await lengthOf(page);
+  await page.getByRole("button", { name: "Start a second later" }).click();
+  await expect.poll(() => lengthOf(page)).toBe(before - 1);
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")?.paused)).toBe(true);
+  const playhead = await videoTime(page);
+  await page.keyboard.press("o");
+  const endValue = Number(await end.getAttribute("aria-valuenow"));
+  expect(Math.abs(endValue - playhead), "O puts the end at the playhead").toBeLessThanOrEqual(1);
+
+  // A name, and Return saves.
+  await page.getByLabel("Clip name").fill(NAME);
+  await page.getByLabel("Clip name").press("Enter");
+  await expect(composerBar(page), "saving closes the composer").toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Game timeline" })).toBeVisible();
+  const row = customRows(page).filter({ hasText: NAME });
+  await expect(row, "the clip is a row of its own in the list").toHaveCount(1);
+  await expect(page.getByText("Clip saved")).toBeVisible();
+  await expect(page.locator('[data-now="custom"]'), "the Now bar names the clip while it plays").toContainText(NAME);
+  await shot(page, "composer-saved");
+
+  // Saved on the server, in the video's seconds.
+  const saved = await withAppModule<string, { start_s: number; end_s: number }[]>(page, "/src/lib/supabase/client.ts", `
+    const { data } = await mod.createClient().from("custom_clips").select("start_s, end_s").eq("name", arg);
+    return data ?? [];
+  `, NAME);
+  expect(saved).toHaveLength(1);
+  expect(Number(saved[0].end_s) - Number(saved[0].start_s)).toBeGreaterThanOrEqual(1);
+
+  // Kind is Your clips lists the clips alone.
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await page.getByRole("option", { name: /Kind/ }).click();
+  await page.getByRole("option", { name: /Your clips/ }).click();
+  await closeFilters(page);
+  await expect(page.getByRole("group", { name: "Kind filter" })).toContainText("Your clips");
+  await expect(page.getByRole("list", { name: "Plays" }).locator('[data-row-key]:not([data-row-kind="custom"]):not([data-row-key^="period:"]):not([data-row-key^="end:"]):not([data-row-key^="timeout:"]):not([data-row-key^="run:"])')).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+  await page.getByRole("button", { name: "Show every play" }).click();
+
+  // Its menu changes it: Edit opens the composer on it, and Escape leaves it as it was.
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Edit clip…" }).click();
+  await expect(composerBar(page)).toContainText("Edit clip");
+  await expect(page.getByLabel("Clip name")).toHaveValue(NAME);
+  await page.keyboard.press("Escape");
+  await expect(composerBar(page)).toHaveCount(0);
+
+  // Delete, with Undo: gone at once, back with Undo.
+  await row.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Delete clip" }).click();
+  await expect(row, "a deleted clip leaves the list at once").toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(row, "Undo brings it back").toHaveCount(1);
+});

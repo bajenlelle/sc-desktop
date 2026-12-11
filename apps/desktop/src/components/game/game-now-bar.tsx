@@ -1,5 +1,5 @@
 import type { ReactElement, ReactNode, Ref } from "react";
-import { Check, Plus, Tag, Timer } from "lucide-react";
+import { Check, Plus, Scissors, Tag, Timer } from "lucide-react";
 import { eventColors, eventLabel, formatGameClock, periodLabel, playerName } from "@scoutable/shared/lib/events";
 import type { Score } from "@scoutable/shared/lib/game-flow";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
@@ -77,6 +77,7 @@ export function GameNowBar({
   addCount = 0,
   onSkip,
   onFixSync,
+  onClip,
 }: {
   play: TimedPlay | null;
   /** Footage is playing: the play is "now". Without it, the play is only selected. */
@@ -109,6 +110,8 @@ export function GameNowBar({
   onSkip: (() => void) | null;
   /** Fix sync on the play on screen: find where it really happens. Absent when the play can't be found here (no footage, or it is outside the video). */
   onFixSync?: () => void;
+  /** Clip (C): a clip of the coach's own from the stretch of play here (docs/custom-clips.md). Absent where there is none to make. */
+  onClip?: () => void;
 }) {
   const scoreText = (s: Score | null) => (s ? `${s.home}–${s.away}` : null);
 
@@ -187,6 +190,18 @@ export function GameNowBar({
               </Button>
             </TooltipTrigger>
             <TooltipContent>Is this play in the wrong place? Find where it happens.</TooltipContent>
+          </Tooltip>
+        )}
+        {onClip && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="sm" className="px-2" onClick={onClip} aria-label="Clip the whole possession">
+                <Scissors />
+                <span className="hidden @min-[560px]/now:inline">Clip</span>
+                <Kbd className="ml-0.5 hidden h-4 min-w-4 text-caption @min-[640px]/now:inline-flex">C</Kbd>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Clip the whole possession, then adjust its edges</TooltipContent>
           </Tooltip>
         )}
         {labelButton(

@@ -33,3 +33,9 @@ export const bulkAssign = (
   labelId: string,
   mode: "add" | "remove",
 ) => db.bulkAssign(c(), orgId, clips, labelId, mode);
+
+export const listCustomClipAssignments = (orgId: string, matchIds: string[]) => db.listCustomClipAssignments(c(), orgId, matchIds);
+export const setCustomClipAssignments = (orgId: string, matchId: string, clipId: string, labelIds: string[]) =>
+  db.setCustomClipAssignments(c(), orgId, matchId, clipId, labelIds);
+export const bulkAssignCustom = (orgId: string, clips: { matchId: string; clipId: string }[], labelId: string, mode: "add" | "remove") =>
+  db.bulkAssignCustom(c(), orgId, clips, labelId, mode);

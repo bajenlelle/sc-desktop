@@ -7,8 +7,9 @@ import { toast } from "sonner";
 import { itemKey } from "@scoutable/shared/lib/playlist-edits";
 import { heldForPlayers, playlistIsShared, type HeldPlaylist } from "@scoutable/shared/lib/playlist-sharing";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
+import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import { mergeEventsIntoMatches } from "@scoutable/shared/lib/playlist-matches";
-import { isClipItem, isReportClips, type Playlist, type PlaylistClipItem, type PlaylistItem, type StoredMatch } from "@/types/match";
+import { isClipItem, isReportClips, isVideoItem, type Playlist, type PlaylistClipItem, type PlaylistCustomItem, type PlaylistItem, type StoredMatch } from "@/types/match";
 import { trackEvent } from "@/lib/analytics";
 import { announcePlaylistsChanged } from "@/lib/playlist-events";
 import { allPlaylistWritesSettled, enqueuePlaylistWrite, forgetPlaylistWrites, playlistWritesSettled } from "@/lib/playlist-write-queue";
@@ -22,8 +23,17 @@ import { emitUploaded, onUploaded, shipScheduler, useShipStatuses } from "@/lib/
 import { unsendableClips, withUploadedFiles, type UnsendableReason } from "@scoutable/shared/lib/held-clips";
 import type { ShipJob } from "@scoutable/shared/lib/ship-scheduler";
 
-/** Where an add came from: a row's plus, the Now bar (or A), "Add all", a row's menu, or the selected plays. */
-export type CollectVia = "row" | "now_bar" | "bulk" | "menu" | "selection";
+/** Where an add came from: a row's plus, the Now bar (or A), "Add all", a row's menu, the selected plays, or the clip composer's "Save and add". */
+export type CollectVia = "row" | "now_bar" | "bulk" | "menu" | "selection" | "composer";
+
+/** What can be collected: a play, or one of the coach's own clips (docs/custom-clips.md). Both are keyed as their playlist rows are. */
+export type Collectable = TimedPlay | TimedCustomClip;
+export const isCustomCollectable = (c: Collectable): c is TimedCustomClip => "clip" in c;
+
+/** The playlist row a collectable becomes. */
+function itemOf(c: Collectable): PlaylistClipItem | PlaylistCustomItem {
+  return isCustomCollectable(c) ? { type: "custom", matchId: c.clip.matchId, clipId: c.clip.id } : { type: "clip", matchId: matchOfKey(c.key), eventId: c.event.eventId };
+}
 
 /** Why clips can't be sent from here, and what the coach does about it. */
 const UNSENDABLE: Record<UnsendableReason, string> = {
@@ -128,7 +138,7 @@ export function useCollect({
   const [addedTotal, setAddedTotal] = useState(0);
   /** Shared playlists this visit scheduled a send for: they go out at once when the visit ends. */
   const scheduledHere = useRef(new Set<string>());
-  const pendingRef = useRef<{ plays: readonly TimedPlay[]; via: CollectVia; moment: string | null; onAdded?: () => void } | null>(null);
+  const pendingRef = useRef<{ plays: readonly Collectable[]; via: CollectVia; moment: string | null; onAdded?: () => void } | null>(null);
   /** What the server holds for each playlist: the base every write goes from. */
   const saved = useRef(new Map<string, PlaylistItem[]>());
   const saidHeld = useRef(false);
@@ -232,7 +242,7 @@ export function useCollect({
   const undo = useCallback(
     (playlist: Pick<Playlist, "id" | "name">, keys: readonly string[], via: "toast" | "row") => {
       const gone = new Set(keys);
-      const isGone = (i: PlaylistItem) => isClipItem(i) && gone.has(itemKey(i));
+      const isGone = (i: PlaylistItem) => isVideoItem(i) && gone.has(itemKey(i));
       let removed: PlaylistItem[] = [];
       mutate(playlist.id, (items) => {
         removed = items.filter(isGone);
@@ -293,7 +303,9 @@ export function useCollect({
           }
           const eventByKey = eventLookup(games);
           // Clips no cut here can make (no sync, no video, no play) would be left behind in silence: said, and the send counts as failed.
-          const stuck = unsendableClips(items, matchLookup, (k) => eventByKey.has(k));
+          // A coach's own clips go out from the playlists step on (docs/custom-clips.md): until then a send leaves them
+          // for later in silence, and says nothing of them.
+          const stuck = unsendableClips(items.filter((i) => i.type !== "custom"), matchLookup, (k) => eventByKey.has(k));
           const result = await shipPlaylistClips(toShip, {
             matchLookup,
             eventByKey,
@@ -340,14 +352,14 @@ export function useCollect({
    * `toTarget` says which, from the caller: the add that sets the target runs before `targetId` has caught up.
    */
   const addToPlaylist = useCallback(
-    (playlist: Playlist, plays: readonly TimedPlay[], via: CollectVia, moment: string | null, toTarget = false, toName?: string) => {
+    (playlist: Playlist, plays: readonly Collectable[], via: CollectVia, moment: string | null, toTarget = false, toName?: string) => {
       const name = toName ?? playlist.name;
-      const present = new Set(playlist.items.filter(isClipItem).map(itemKey));
-      const fresh: PlaylistClipItem[] = [];
+      const present = new Set(playlist.items.filter(isVideoItem).map(itemKey));
+      const fresh: (PlaylistClipItem | PlaylistCustomItem)[] = [];
       for (const p of plays) {
         if (present.has(p.key)) continue;
         present.add(p.key);
-        fresh.push({ type: "clip", matchId: matchOfKey(p.key), eventId: p.event.eventId });
+        fresh.push(itemOf(p));
       }
       if (fresh.length === 0) {
         toast(plays.length === 1 ? `Already in ${name}` : `All ${plays.length} are already in ${name}`, {
@@ -359,7 +371,7 @@ export function useCollect({
       const keys = fresh.map(itemKey);
       // Made again on the fresh list, which may already hold a clip added elsewhere meanwhile.
       mutate(playlist.id, (items) => {
-        const there = new Set(items.filter(isClipItem).map(itemKey));
+        const there = new Set(items.filter(isVideoItem).map(itemKey));
         return [...items, ...fresh.filter((c) => !there.has(itemKey(c)))];
       });
       setAddedHere((prev) => new Set([...prev, ...keys.map((k) => `${playlist.id}|${k}`)]));
@@ -377,6 +389,7 @@ export function useCollect({
             trackEvent("clip_added_to_playlist", {
               playlist_id: playlist.id,
               match_id: clip.matchId,
+              custom: clip.type === "custom",
               surface: scopeRef.current.surface,
               via,
               moment,
@@ -389,7 +402,7 @@ export function useCollect({
         } catch (e) {
           if (!gone) Sentry.captureException(e);
           const failed = new Set(keys);
-          mutate(playlist.id, (items) => items.filter((i) => !(isClipItem(i) && failed.has(itemKey(i)))));
+          mutate(playlist.id, (items) => items.filter((i) => !(isVideoItem(i) && failed.has(itemKey(i)))));
           setAddedHere((prev) => new Set([...prev].filter((k) => !failed.has(k.slice(playlist.id.length + 1)))));
           if (gone) {
             toast.error("That playlist is gone", { id: COLLECT_TOAST, description: "It was deleted or moved elsewhere." });
@@ -435,10 +448,13 @@ export function useCollect({
    * `section` null lets each clip go to its player, as the target's add does.
    */
   const addToReport = useCallback(
-    (report: Playlist, plays: readonly TimedPlay[], section: { id: string; label: string } | null, moment: string | null) => {
-      if (plays.length === 0) return;
-      addToPlaylist(report, plays, "menu", moment, false, section ? `${report.name} · ${section.label}` : report.name);
-      if (!section) return;
+    (report: Playlist, items: readonly Collectable[], section: { id: string; label: string } | null, moment: string | null) => {
+      if (items.length === 0) return;
+      addToPlaylist(report, items, "menu", moment, false, section ? `${report.name} · ${section.label}` : report.name);
+      // A coach's own clip is placed in a report's section from the reports step on (docs/custom-clips.md); until then
+      // it goes where the report puts clips nobody placed.
+      const plays = items.filter((c): c is TimedPlay => !isCustomCollectable(c));
+      if (!section || plays.length === 0) return;
       const keys = plays.map((p) => p.key);
       const events = new Map(plays.map((p) => [p.key, p.event] as const));
       void patchDraft(report.id, (d) => placeClips(d, keys, section.id, events)).then((ok) => {
@@ -457,7 +473,7 @@ export function useCollect({
    * dismissed (a selection they came from stays).
    */
   const add = useCallback(
-    (plays: readonly TimedPlay[], via: CollectVia, moment: string | null = null, anchor: HTMLElement | null = null, onAdded?: () => void) => {
+    (plays: readonly Collectable[], via: CollectVia, moment: string | null = null, anchor: HTMLElement | null = null, onAdded?: () => void) => {
       if (plays.length === 0) return;
       if (target) {
         addToPlaylist(target, plays, via, moment, true);
@@ -510,7 +526,7 @@ export function useCollect({
 
   /** A new playlist with these plays in it, once: the target stays as it is. Throws when the create fails. */
   const createAndAddTo = useCallback(
-    async (name: string, plays: readonly TimedPlay[], via: CollectVia, moment: string | null) => {
+    async (name: string, plays: readonly Collectable[], via: CollectVia, moment: string | null) => {
       const created = await createPlaylist(name, undefined, orgId ?? undefined);
       trackEvent("playlist_created", { playlist_id: created.id, in_folder: false, surface: scopeRef.current.surface });
       announcePlaylistsChanged();
@@ -523,7 +539,7 @@ export function useCollect({
 
   /** The clip keys in the target, for the rows' checks. */
   const inTarget = useMemo(
-    () => new Set((target?.items ?? []).filter(isClipItem).map(itemKey)),
+    () => new Set((target?.items ?? []).filter(isVideoItem).map(itemKey)),
     [target],
   );
 
@@ -537,7 +553,7 @@ export function useCollect({
   );
 
   const removeAdded = useCallback(
-    (play: TimedPlay) => {
+    (play: Collectable) => {
       if (target && addedHere.has(`${target.id}|${play.key}`)) undo(target, [play.key], "row");
     },
     [target, addedHere, undo],

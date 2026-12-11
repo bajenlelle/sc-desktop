@@ -6,12 +6,14 @@ import { teamCode } from "@scoutable/shared/lib/play-row";
 import type { GameFlow, ScorePoint } from "@scoutable/shared/lib/game-flow";
 import type { GameRow } from "@scoutable/shared/lib/game-list";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
+import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import type { Label } from "@scoutable/shared/types/labels";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { riseVariants, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import { GamePlayRow, type CollectStatus } from "./game-play-row";
+import { GameCustomRow } from "./game-custom-row";
 import { LIST_GROUP, listSelecting } from "@/components/plays/play-row";
 
 const NO_LABELS: readonly Label[] = [];
@@ -71,6 +73,8 @@ export function GamePlayList({
   onClearFilters,
   rowMenu,
   selecting,
+  custom,
+  yoursOnly = false,
 }: {
   rows: readonly GameRow[];
   /** The game has plays at all (an empty list is then the filters' doing). */
@@ -103,12 +107,24 @@ export function GamePlayList({
   onAdd: (play: TimedPlay, anchor: HTMLElement) => void;
   onRemove: (play: TimedPlay) => void;
   onLabel: (play: TimedPlay) => void;
-  onMarker: (row: Exclude<GameRow, { kind: "play" } | { kind: "period" }>) => void;
+  onMarker: (row: MarkerRow) => void;
   onClearFilters: () => void;
   /** A play's menu (right-click), as `ContextMenuContent`; `anchor` is its row. Without it, no menu. */
   rowMenu?: (play: TimedPlay, anchor: HTMLElement) => ReactNode;
   /** Something is selected: every row shows its check. */
   selecting: boolean;
+  /** The coach's own clips among the plays (docs/custom-clips.md): how each reads, and what its row does. */
+  custom?: {
+    words: (clip: TimedCustomClip) => { clock: string; title: string; titleIsLabels: boolean; length: string };
+    onPress: (clip: TimedCustomClip, mods: { shift: boolean; toggle: boolean }) => void;
+    onAdd: (clip: TimedCustomClip, anchor: HTMLElement) => void;
+    onRemove: (clip: TimedCustomClip) => void;
+    onLabel: (clip: TimedCustomClip) => void;
+    renderLabelPicker: (clip: TimedCustomClip) => ReactNode;
+    menu: (clip: TimedCustomClip, anchor: HTMLElement) => ReactNode;
+  };
+  /** The list is filtered to the coach's own clips (Kind is Your clips): an empty one says so. */
+  yoursOnly?: boolean;
 }) {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [following, setFollowing] = useState(restoreScroll ? restoreScroll.following : true);
@@ -119,24 +135,36 @@ export function GamePlayList({
   const onLeaveRef = useRef(onLeave);
   onLeaveRef.current = onLeave;
   const reduced = useReducedMotionSafe();
-  /** The play the menu is open on, and its row. */
-  const [menuFor, setMenuFor] = useState<{ play: TimedPlay; anchor: HTMLElement } | null>(null);
+  /** The play (or clip) the menu is open on, and its row. */
+  const [menuFor, setMenuFor] = useState<{ play: TimedPlay; anchor: HTMLElement } | { clip: TimedCustomClip; anchor: HTMLElement } | null>(null);
+  const menuKey = menuFor ? ("play" in menuFor ? menuFor.play.key : menuFor.clip.key) : null;
 
   const playByKey = useMemo(() => {
     const out = new Map<string, TimedPlay>();
     for (const row of rows) if (row.kind === "play") out.set(row.key, row.play);
     return out;
   }, [rows]);
+  const clipByKey = useMemo(() => {
+    const out = new Map<string, TimedCustomClip>();
+    for (const row of rows) if (row.kind === "custom") out.set(row.key, row.clip);
+    return out;
+  }, [rows]);
 
-  /** A right-click on a play opens its menu; anywhere else in the list (a marker, a header, empty space) none opens. */
+  /** A right-click on a play or a clip opens its menu; anywhere else in the list (a marker, a header, empty space) none opens. */
   function onContextMenu(e: MouseEvent) {
     const el = (e.target as Element).closest<HTMLElement>("[data-row-key]");
-    const play = el ? playByKey.get(el.dataset.rowKey ?? "") : undefined;
-    if (!el || !play || !rowMenu) {
-      e.preventDefault();
+    const key = el?.dataset.rowKey ?? "";
+    const play = el ? playByKey.get(key) : undefined;
+    const clip = el && !play ? clipByKey.get(key) : undefined;
+    if (el && play && rowMenu) {
+      setMenuFor({ play, anchor: el });
       return;
     }
-    setMenuFor({ play, anchor: el });
+    if (el && clip && custom) {
+      setMenuFor({ clip, anchor: el });
+      return;
+    }
+    e.preventDefault();
   }
 
   // The listed teams' codes, which size the rows' team column alike.
@@ -268,7 +296,15 @@ export function GamePlayList({
   if (rows.length === 0) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 py-10 text-center">
-        {hasPlays ? (
+        {yoursOnly ? (
+          <>
+            <p className="text-headline">No clips of your own yet</p>
+            <p className="text-callout text-muted-foreground">Press C on any stretch of the game to clip it, then Save.</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={onClearFilters}>
+              Clear filters
+            </Button>
+          </>
+        ) : hasPlays ? (
           <>
             <p className="text-headline">No plays match</p>
             <p className="text-callout text-muted-foreground">Try another moment, or clear the filters.</p>
@@ -330,12 +366,39 @@ export function GamePlayList({
                     labels={labelsByKey.get(row.key) ?? NO_LABELS}
                     collect={statusOf(row.key)}
                     targetName={targetName}
-                    menuOpen={menuFor?.play.key === row.key}
+                    menuOpen={menuKey === row.key}
                     labelPicker={labelPickerFor === row.key ? renderLabelPicker(row.play) : null}
                     onPress={onPress}
                     onAdd={onAdd}
                     onRemove={onRemove}
                     onLabel={onLabel}
+                  />
+                );
+              }
+              if (row.kind === "custom") {
+                if (!custom) return null;
+                const active = row.key === activeKey;
+                const words = custom.words(row.clip);
+                return (
+                  <GameCustomRow
+                    key={row.key}
+                    clip={row.clip}
+                    clock={words.clock}
+                    title={words.title}
+                    titleIsLabels={words.titleIsLabels}
+                    length={words.length}
+                    active={active}
+                    selected={selected.has(row.key)}
+                    playing={active && playing}
+                    labels={labelsByKey.get(row.key) ?? NO_LABELS}
+                    collect={statusOf(row.key)}
+                    targetName={targetName}
+                    menuOpen={menuKey === row.key}
+                    labelPicker={labelPickerFor === row.key ? custom.renderLabelPicker(row.clip) : null}
+                    onPress={custom.onPress}
+                    onAdd={custom.onAdd}
+                    onRemove={custom.onRemove}
+                    onLabel={custom.onLabel}
                   />
                 );
               }
@@ -353,7 +416,12 @@ export function GamePlayList({
                       </span>
                     )}
                     <span className="ml-auto nums text-muted-foreground">
-                      {row.plays} {row.plays === 1 ? "play" : "plays"}
+                      {[
+                        row.plays > 0 || row.clips === 0 ? `${row.plays} ${row.plays === 1 ? "play" : "plays"}` : null,
+                        row.clips > 0 ? `${row.clips} ${row.clips === 1 ? "clip" : "clips"}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   </div>
                 );
@@ -377,7 +445,7 @@ export function GamePlayList({
             })}
           </div>
         </ContextMenuTrigger>
-        {menuFor && rowMenu?.(menuFor.play, menuFor.anchor)}
+        {menuFor && ("play" in menuFor ? rowMenu?.(menuFor.play, menuFor.anchor) : custom?.menu(menuFor.clip, menuFor.anchor))}
       </ContextMenu>
       <AnimatePresence>
         {!following && away && (
@@ -407,8 +475,11 @@ export function GamePlayList({
   );
 }
 
+/** A row between the plays that marks a moment of the game: a timeout, a run, a period's end. */
+export type MarkerRow = Exclude<GameRow, { kind: "play" } | { kind: "period" } | { kind: "custom" }>;
+
 /** A marker row in words: "Timeout · AIK · 03:58 · 54–51", "Run · AIK 10–0", "Half-time · 41–38". */
-export function markerText(row: Exclude<GameRow, { kind: "play" } | { kind: "period" }>, teams: { home: string; away: string }): string {
+export function markerText(row: MarkerRow, teams: { home: string; away: string }): string {
   const teamName = (n: 1 | 2 | null) => (n === 1 ? teams.home : n === 2 ? teams.away : null);
   if (row.kind === "timeout") {
     const t = row.timeout;

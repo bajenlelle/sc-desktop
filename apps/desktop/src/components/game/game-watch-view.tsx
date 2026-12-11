@@ -5,18 +5,34 @@ import { sideOf } from "@scoutable/shared/lib/team-video";
 import { teamPath } from "@/components/entity-link";
 import { useLeagues } from "@/lib/use-leagues";
 import { useGameTeams } from "./use-game-teams";
-import { Check, Play, Tag, VideoOff } from "lucide-react";
+import { Check, Pencil, Play, Tag, Trash2, VideoOff } from "lucide-react";
 import { eventLabel, formatGameClock, hasGameClock, periodLabel, playClock } from "@scoutable/shared/lib/events";
-import { clipAnchor, placeTimeouts, placeWhistles, possessionAround, type PossessionWindow } from "@scoutable/shared/lib/possession";
-import { possessionLabEnabled } from "@/lib/release-flags";
+import { clipAnchor, FIXED_CLIP_TAIL_SECONDS, placeTimeouts, placeWhistles, possessionAround } from "@scoutable/shared/lib/possession";
+import {
+  clipRangeWords,
+  clockAt,
+  clockWords,
+  customClipTitle,
+  lengthWords,
+  newDraft,
+  periodAt,
+  personOf,
+  setEdgeAt,
+  type ClipDraft,
+  type ClipPrefill,
+  type TimedCustomClip,
+} from "@scoutable/shared/lib/clip-composer";
+import { personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
+import { customClipsEnabled } from "@/lib/release-flags";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
-import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepPlay, type GameFilters, type GameRow } from "@scoutable/shared/lib/game-list";
+import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepCustomClip, keepPlay, type GameFilters } from "@scoutable/shared/lib/game-list";
 import { playerKey, playersByTeam } from "@scoutable/shared/lib/clip-filters";
 import { activeGroups } from "@scoutable/shared/lib/play-filters";
 import { buildGameTimeline, momentAt, PERIOD_LEAD_SECONDS, visibleOrder, type TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import { videoLooksCut } from "@scoutable/shared/lib/period-sync";
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, nextShuttleRate, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
-import { labelKeySlot } from "@scoutable/shared/lib/label-keys";
+import { labelForKey, labelKeySlot } from "@scoutable/shared/lib/label-keys";
+import { toastNoLabelOnKey } from "@/lib/label-keys";
 import { clickSelection, extendSelection, moveFocus, pruneSelection, selectAll, selectAllState, toggleKey, type FocusMove } from "@scoutable/shared/lib/list-selection";
 import { defaultPreRoll } from "@scoutable/shared/lib/provider";
 import { cutShiftSeconds, partChecked, partOf } from "@scoutable/shared/lib/sync-check";
@@ -35,6 +51,7 @@ import { Button } from "@/components/ui/button";
 import { quietControl } from "@/components/ui/filter-button";
 import { Callout } from "@/components/ui/group";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
 import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
@@ -58,14 +75,16 @@ import { GameFilterBar, type GamePerson } from "./game-filters";
 import { GameLabelKeys } from "./game-label-keys";
 import { GameNowBar, betweenPlays } from "./game-now-bar";
 import { GameSyncBar } from "./game-sync-bar";
-import { GamePlayList } from "./game-play-list";
+import { GamePlayList, type MarkerRow } from "./game-play-list";
+import { ClipComposerBar, ClipComposerStrip, CustomClipNowBar, WhoPicker, type ClipPersonOption } from "./clip-composer";
+import { CUSTOM_CLIP_TOAST, useCustomClips } from "./use-custom-clips";
 import { playDetails } from "./game-play-row";
 import { GamePlayMenuContent } from "./game-play-menu";
 import { GAME_SYNC_ROW_HEIGHT, GAME_TIMELINE_HEIGHT, GameTimelineStrip, type GameTimelineHandle, type StripLandmark, type StripSyncPart } from "./game-timeline-strip";
 import { SyncCue } from "./sync-cue";
 import { SyncFindStrip } from "./sync-find-strip";
 import { SyncFixesMenu } from "./sync-fixes-menu";
-import { useCollect, type CollectScope } from "./use-collect";
+import { isCustomCollectable, useCollect, type Collectable, type CollectScope } from "./use-collect";
 import { useGamePlayback } from "./use-game-playback";
 import { useGameSync } from "./use-game-sync";
 import { useWheelScrub } from "./use-wheel-scrub";
@@ -161,7 +180,7 @@ export function GameWatchView({
   useEffect(() => rememberGameView(match.id, { filters, zoomPeriod }), [match.id, filters, zoomPeriod]);
   const [labelPickerFor, setLabelPickerFor] = useState<string | null>(null);
   // The play the Now bar's label picker was opened for: it stays that play however long the choosing takes.
-  const [nowLabelFor, setNowLabelFor] = useState<TimedPlay | null>(null);
+  const [nowLabelFor, setNowLabelFor] = useState<Collectable | null>(null);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [followSignal, setFollowSignal] = useState(0);
   const [reveal, setReveal] = useState<{ key: string; nonce: number } | null>(null);
@@ -223,6 +242,40 @@ export function GameWatchView({
   // ---- Labels, the playlist, the filters ------------------------------------
   const labelGames = useMemo(() => [match.id], [match.id]);
   const labels = useClipLabels(activeOrgId, labelGames, "game_view");
+
+  // ---- The coach's own clips (docs/custom-clips.md) ---------------------------------
+  // Made from the footage and kept in its seconds: with no footage here there is nothing to clip, or to play one from.
+  const clipsOn = useMemo(() => customClipsEnabled(), []) && !!activeOrgId && footage && timeline.axis === "video";
+  const customClips = useCustomClips({
+    orgId: activeOrgId,
+    matchId: match.id,
+    events: match.events,
+    sync: match.syncPoint,
+    bands: timeline.bands,
+    enabled: clipsOn,
+    labels: labels.custom,
+  });
+  // The game on the axis with its timeouts and whistles: what a stretch of play is read from, and the clock.
+  const whistles = useMemo(() => placeWhistles(marks?.whistles, timeline.timeOf), [marks, timeline]);
+  const possessionTimeline = useMemo(
+    () => ({ ...timeline, timeouts: placeTimeouts(marks?.timeouts, timeline.timeOf), whistles }),
+    [timeline, marks, whistles],
+  );
+  const where = useMemo(
+    () => ({
+      periodAt: (t: number) => periodAt(timeline.bands, t),
+      clockAt: (t: number, period: number) => clockAt(t, period, timeline.plays, whistles),
+    }),
+    [timeline, whistles],
+  );
+  const clockWordsAt = useCallback(
+    (t: number) => {
+      const period = where.periodAt(t);
+      const c = period === null ? null : where.clockAt(t, period);
+      return c === null ? null : clockWords(c);
+    },
+    [where],
+  );
   // Presets are shared with Add clips. One keeps plays, shot types, situations and labels, never the
   // team or players (lib/filter-presets.ts): applying it leaves the Both/home/away control, the chosen
   // players, "on court", the search, the moment and the quarters as they are.
@@ -264,10 +317,19 @@ export function GameWatchView({
   }, [filters.onCourt, stints, flow]);
 
   const keep = useMemo(() => keepPlay(filters, { moments, labelsOf: labels.labelsOf, onCourtIds }), [filters, moments, labels.labelsOf, onCourtIds]);
+  const keepCustom = useMemo(() => keepCustomClip(filters, { labelsOf: labels.labelsOf }), [filters, labels.labelsOf]);
   const order = useMemo(() => visibleOrder(timeline, keep), [timeline, keep]);
-  const rows = useMemo(() => gameRows({ timeline, keep, filters, flow, marks }), [timeline, keep, filters, flow, marks]);
+  const rows = useMemo(
+    () => gameRows({ timeline, keep, filters, flow, marks, customs: customClips.clips, keepCustom }),
+    [timeline, keep, filters, flow, marks, customClips.clips, keepCustom],
+  );
   const filtered = gameFiltersActive(filters);
-  const addable = useMemo(() => order.filter((i) => collect.statusOf(timeline.plays[i].key) === "none").length, [order, timeline, collect]);
+  /** What the list holds that can be picked and added: its plays and the coach's own clips, in list order. */
+  const listed = useMemo(
+    () => rows.flatMap((r): Collectable[] => (r.kind === "play" ? [r.play] : r.kind === "custom" ? [r.clip] : [])),
+    [rows],
+  );
+  const addable = useMemo(() => listed.filter((c) => collect.statusOf(c.key) === "none").length, [listed, collect]);
 
   // ---- Playback --------------------------------------------------------------
   const trackSeek = useCallback((via: string, kind: string, period: number | null) => {
@@ -296,6 +358,40 @@ export function GameWatchView({
     [playback, trackSeek, refollow],
   );
 
+  // ---- The coach's own clip on screen ------------------------------------------------
+  // Where the video is, for the clip on screen and the composer: read on each time update and seek.
+  const [playhead, setPlayhead] = useState<number | null>(null);
+  useEffect(() => {
+    if (!clipsOn) return setPlayhead(null);
+    const onTime = () => setPlayhead(video.currentTime);
+    onTime();
+    video.addEventListener("timeupdate", onTime);
+    video.addEventListener("seeked", onTime);
+    return () => {
+      video.removeEventListener("timeupdate", onTime);
+      video.removeEventListener("seeked", onTime);
+    };
+  }, [clipsOn, video]);
+  // A clip started from its row (or just saved) is the one on screen while the video is inside it: the Now bar names
+  // it, its row is current, and A, G, E and the label keys act on it. It lets go once the video leaves it.
+  const [customNowKey, setCustomNowKey] = useState<string | null>(null);
+  const customNow = useMemo(() => (customNowKey ? (customClips.clips.find((c) => c.key === customNowKey) ?? null) : null), [customNowKey, customClips.clips]);
+  useEffect(() => {
+    if (!customNow || playhead === null || video.seeking) return;
+    if (playhead < customNow.start - 1 || playhead > customNow.end + 0.25) setCustomNowKey(null);
+  }, [customNow, playhead, video]);
+  const playCustom = useCallback(
+    (clip: TimedCustomClip) => {
+      setCustomNowKey(clip.key);
+      trackSeek("row", "custom", clip.period);
+      playback.seekTo(clip.start, { play: true, jump: true });
+      refollow();
+    },
+    [playback, trackSeek, refollow],
+  );
+  /** The list's current row: the clip on screen, else the play. */
+  const listActiveKey = customNow?.key ?? playback.activeKey;
+
   // ---- The sync, checked and fixed on this video (docs/game-view.md, "Sync") -----------------
   const syncSeek = useCallback(
     (t: number, play: boolean) => {
@@ -315,21 +411,29 @@ export function GameWatchView({
   // The anchor is where Shift ranges grow from, the focus where the last Shift move landed; a plain arrow lets go of both.
   const anchorRef = useRef<string | null>(null);
   const extendFocusRef = useRef<string | null>(null);
-  const orderKeys = useMemo(() => order.map((i) => timeline.plays[i].key), [order, timeline]);
-  const playByKey = useMemo(() => new Map(timeline.plays.map((p) => [p.key, p])), [timeline]);
-  /** The selected plays in list order. */
-  const selectedPlays = useMemo(() => orderKeys.filter((k) => selected.has(k)).map((k) => playByKey.get(k)!), [orderKeys, selected, playByKey]);
+  const orderKeys = useMemo(() => listed.map((c) => c.key), [listed]);
+  /** Every play and clip of the game by key, listed or not. */
+  const itemByKey = useMemo(() => {
+    const out = new Map<string, Collectable>(timeline.plays.map((p) => [p.key, p]));
+    for (const c of customClips.clips) out.set(c.key, c);
+    return out;
+  }, [timeline, customClips.clips]);
+  /** The selected plays and clips in list order. */
+  const selectedPlays = useMemo(
+    () => orderKeys.filter((k) => selected.has(k)).flatMap((k) => itemByKey.get(k) ?? []),
+    [orderKeys, selected, itemByKey],
+  );
   /** The listed plays the target has already: select all leaves them out. */
   const blockedKeys = useMemo(() => new Set(orderKeys.filter((k) => collect.statusOf(k) !== "none")), [orderKeys, collect]);
   // A filter that hides a play takes it out of the selection: what is picked is always what is listed.
   useEffect(() => setSelected((prev) => pruneSelection(prev, orderKeys)), [orderKeys]);
 
   /** A click on a row: plain plays it (the selection stays), ⌘ toggles, Shift ranges. */
-  function onPress(play: TimedPlay, { shift, toggle }: { shift: boolean; toggle: boolean }) {
+  function onPress(play: Collectable, { shift, toggle }: { shift: boolean; toggle: boolean }) {
     const next = clickSelection({
       order: orderKeys,
       selected,
-      anchor: anchorRef.current ?? playback.activeKey,
+      anchor: anchorRef.current ?? listActiveKey,
       focus: extendFocusRef.current,
       key: play.key,
       shift,
@@ -340,11 +444,14 @@ export function GameWatchView({
     setSelected(next.selected);
     anchorRef.current = next.anchor;
     extendFocusRef.current = next.focus;
-    if (!shift && !toggle) playPlay(play);
+    if (!shift && !toggle) {
+      if (isCustomCollectable(play)) playCustom(play);
+      else playPlay(play);
+    }
   }
   /** Shift+arrows: select from the anchor to the play there, and play it. */
   function extendTo(move: FocusMove) {
-    const from = extendFocusRef.current ?? playback.activeKey;
+    const from = extendFocusRef.current ?? listActiveKey;
     const to = moveFocus(orderKeys, from, move);
     if (to === null) return;
     const shown = (key: string | null): key is string => key !== null && orderKeys.includes(key);
@@ -352,7 +459,11 @@ export function GameWatchView({
     setSelected((prev) => extendSelection({ order: orderKeys, selected: prev, anchor, previousFocus: shown(from) ? from : null, focus: to }));
     anchorRef.current = anchor;
     extendFocusRef.current = to;
-    if (to !== playback.activeKey) playPlay(playByKey.get(to)!, "key");
+    const item = itemByKey.get(to);
+    if (item && to !== listActiveKey) {
+      if (isCustomCollectable(item)) playCustom(item);
+      else playPlay(item, "key");
+    }
   }
   function clearSelection() {
     setSelected(new Set());
@@ -362,11 +473,11 @@ export function GameWatchView({
   // Playback drives the current row: once it moves on (playing through, a marker, a quarter, the timeline), Shift+arrows
   // extend from the play it reached, not from where the last click or Shift move left off.
   useEffect(() => {
-    if (playback.activeKey !== extendFocusRef.current) {
+    if (listActiveKey !== extendFocusRef.current) {
       anchorRef.current = null;
       extendFocusRef.current = null;
     }
-  }, [playback.activeKey]);
+  }, [listActiveKey]);
 
   const setSpeed = useCallback((next: number) => {
     setSpeedState(next);
@@ -598,7 +709,7 @@ export function GameWatchView({
   );
 
   const onMarker = useCallback(
-    (row: Exclude<GameRow, { kind: "play" } | { kind: "period" }>) => {
+    (row: MarkerRow) => {
       if (row.kind === "run") {
         const first = playByEvent.get(row.run.fromEventId);
         if (first) playPlay(first, "marker");
@@ -650,108 +761,292 @@ export function GameWatchView({
     footage && nowPlay !== null && nowPlay.reach === "in" && playback.moment?.phase === "live" && playback.moment.period !== null && nowPlay.event.period < playback.moment.period;
   const current = between || stale ? null : nowPlay;
 
-  // ---- The possession lab (custom clips, step 1; dev app only) ----------------------
-  // The possession around the play on screen, as a band on the timeline and a line under it; P plays it and stops at
-  // its end. While it plays, the band stays on the possession asked for (the play on screen moves on under it).
-  const lab = useMemo(() => possessionLabEnabled(), []);
-  const [labPlayhead, setLabPlayhead] = useState<number | null>(null);
-  useEffect(() => {
-    if (!lab || !footage) return setLabPlayhead(null);
-    const onTime = () => setLabPlayhead(video.currentTime);
-    onTime();
-    video.addEventListener("timeupdate", onTime);
-    video.addEventListener("seeked", onTime);
-    return () => {
-      video.removeEventListener("timeupdate", onTime);
-      video.removeEventListener("seeked", onTime);
-    };
-  }, [lab, footage, video]);
-  const labTimeline = useMemo(
-    () => (lab ? { ...timeline, timeouts: placeTimeouts(marks?.timeouts, timeline.timeOf), whistles: placeWhistles(marks?.whistles, timeline.timeOf) } : null),
-    [lab, timeline, marks],
+  // ---- The clip composer (docs/custom-clips.md) ----------------------------------------
+  // A clip being made or changed: the Now bar and the timeline make way for its line and its strip, and the footage
+  // loops over it. Opened by Clip (C), a play's "Clip whole possession", I or O (that edge at the playhead), X (the
+  // play's own clip), or a saved clip's Edit (E).
+  const [draft, setDraft] = useState<ClipDraft | null>(null);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const composerMeta = useRef<{ via: string; since: number; labelsBefore: readonly string[] }>({ via: "key", since: 0, labelsBefore: [] });
+  const [saving, setSaving] = useState(false);
+  const [draftLabelsOpen, setDraftLabelsOpen] = useState(false);
+  const [whoOpen, setWhoOpen] = useState(false);
+  /** An edge is held: the footage follows the handle, and the loop rests. */
+  const edgeHeld = useRef(false);
+  const composing = draft !== null;
+
+  const openComposer = useCallback(
+    (prefill: ClipPrefill, range: { start: number; end: number }, via: string, fields: Partial<Pick<ClipDraft, "clipId" | "name" | "players" | "labelIds">> = {}) => {
+      if (!clipsOn || sync.active) return;
+      const max = duration ?? Infinity;
+      const start = Math.max(0, Math.min(range.start, max - 1));
+      const end = Math.max(start + 1, Math.min(range.end, max));
+      setDraft(newDraft(prefill, { start, end }, fields));
+      composerMeta.current = { via, since: performance.now(), labelsBefore: fields.labelIds ?? [] };
+      setNowLabelFor(null);
+      setLabelPickerFor(null);
+      // The clip plays at once, from its start, and loops while it is made.
+      playback.seekTo(start, { play: true, jump: true });
+    },
+    // `sync.active` and the setters are read as they are now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [clipsOn, sync.active, duration, playback],
   );
-  const labAround = useMemo(() => {
-    if (!labTimeline) return null;
-    const at = clipAnchor(current, timeline.axis === "video" ? labPlayhead : null);
-    return at ? possessionAround(labTimeline, at) : null;
-  }, [labTimeline, current, labPlayhead, timeline.axis]);
-  const [labPinned, setLabPinned] = useState<PossessionWindow | null>(null);
-  const labWindow = labPinned ?? labAround;
-  useEffect(() => {
-    if (!labPinned) return;
-    const onTime = () => {
+  /** Clip (C): the stretch of play around the play on screen, or around the playhead once it is well past it. */
+  const clipHere = useCallback(
+    (via: string) => {
+      const at = clipAnchor(current, video.currentTime);
+      if (!at) return;
+      const w = possessionAround(possessionTimeline, at);
+      openComposer(w.kind === "fixed" ? "fixed" : "possession", w, via);
+    },
+    [current, video, possessionTimeline, openComposer],
+  );
+  const clipPlay = useCallback(
+    (play: TimedPlay, via: string) => {
+      const w = possessionAround(possessionTimeline, { play });
+      openComposer(w.kind === "fixed" ? "fixed" : "possession", w, via);
+    },
+    [possessionTimeline, openComposer],
+  );
+  /** I or O with no clip being made: the stretch around the playhead, with that edge at the playhead. */
+  const clipFromEdge = useCallback(
+    (edge: "start" | "end") => {
       const t = video.currentTime;
-      if (t >= labPinned.end) video.pause();
-      if (t >= labPinned.end || t < labPinned.start - 1) setLabPinned(null);
+      const w = possessionAround(possessionTimeline, { time: t });
+      openComposer("io", setEdgeAt(w, edge, t, duration), "io");
+    },
+    [video, possessionTimeline, openComposer, duration],
+  );
+  /** X: the play on screen's own clip, its pre-roll to a moment after it. */
+  const clipAroundPlay = useCallback(() => {
+    if (!current || current.reach !== "in") return;
+    openComposer("play", { start: current.start, end: current.time + FIXED_CLIP_TAIL_SECONDS }, "play");
+  }, [current, openComposer]);
+  const editClip = useCallback(
+    (clip: TimedCustomClip) => {
+      const labelIds = [...(labels.assignments.get(clip.key) ?? [])];
+      openComposer("edit", clip, "edit", { clipId: clip.clip.id, name: clip.clip.name ?? "", players: clip.clip.players, labelIds });
+    },
+    [labels.assignments, openComposer],
+  );
+  const closeComposer = useCallback(() => {
+    setDraft(null);
+    setDraftLabelsOpen(false);
+    setWhoOpen(false);
+    edgeHeld.current = false;
+  }, []);
+  const cancelComposer = useCallback(() => {
+    const d = draftRef.current;
+    if (!d) return;
+    trackEvent("custom_clip_cancelled", { prefill: d.prefill, seconds_open: Math.round((performance.now() - composerMeta.current.since) / 1000) });
+    closeComposer();
+  }, [closeComposer]);
+
+  // The footage loops over the clip being made: past its end it starts again from its start. Read every frame while
+  // it plays, so the loop lands on the end and not a quarter of a second past it.
+  useEffect(() => {
+    if (!composing || !footage) return;
+    let raf = 0;
+    let last = video.currentTime;
+    const tick = () => {
+      const d = draftRef.current;
+      const t = video.currentTime;
+      if (d && !edgeHeld.current && !video.seeking && last < d.end && t >= d.end) video.currentTime = d.start;
+      last = video.currentTime;
+      raf = requestAnimationFrame(tick);
     };
-    video.addEventListener("timeupdate", onTime);
-    return () => video.removeEventListener("timeupdate", onTime);
-  }, [labPinned, video]);
-  const playPossession = useCallback(() => {
-    if (!labAround || !footage) return;
-    setLabPinned(labAround);
-    playback.seekTo(labAround.start, { play: true, jump: true });
-  }, [labAround, footage, playback]);
-  const labHint = useMemo(() => {
-    if (!labWindow) return null;
-    const length = `${Math.round(labWindow.end - labWindow.start)} s`;
-    if (labWindow.kind === "fixed") return `Possession lab · fixed ${length}: the feed can't say where this possession starts · P plays it`;
-    const side = (p: TimedPlay) => (p.event.eventTeam?.teamNumber === 2 ? teams.away : teams.home);
-    const said = (p: TimedPlay) => `${playClock(p.event)} ${eventLabel(p.event)} (${side(p)})`;
-    const from = labWindow.from
-      ? said(labWindow.from as TimedPlay)
-      : labWindow.fromKind === "whistle"
-        ? "the clock starting"
-        : labWindow.fromKind === "timeout"
-          ? "the timeout"
-          : "the period's start";
-    const to =
-      labWindow.toKind === "whistle"
-        ? `the whistle${labWindow.to ? ` (${said(labWindow.to as TimedPlay)})` : ""}`
-        : labWindow.to
-          ? said(labWindow.to as TimedPlay)
-          : labWindow.toKind === "timeout"
-            ? "a timeout"
-            : "the period's end";
-    return `Possession lab · ${length} · from ${from} to ${to} · P plays it`;
-  }, [labWindow, teams]);
+    const sync = () => {
+      last = video.currentTime;
+      if (!video.paused && !raf) raf = requestAnimationFrame(tick);
+      if (video.paused && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    sync();
+    video.addEventListener("play", sync);
+    video.addEventListener("pause", sync);
+    video.addEventListener("seeked", sync);
+    return () => {
+      video.removeEventListener("play", sync);
+      video.removeEventListener("pause", sync);
+      video.removeEventListener("seeked", sync);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [composing, footage, video]);
+
+  /** A handle taken or let go: held, the footage waits on the frame under it; let go, it plays the edge it was. */
+  const wasPlayingAtGrab = useRef(false);
+  const onEdgeDrag = useCallback(
+    (edge: "start" | "end" | null, released?: "start" | "end") => {
+      if (edge) {
+        edgeHeld.current = true;
+        wasPlayingAtGrab.current = !video.paused;
+        video.pause();
+        return;
+      }
+      edgeHeld.current = false;
+      const d = draftRef.current;
+      if (!d || !wasPlayingAtGrab.current) return;
+      // The start plays from itself; the end from a moment before it, so the clip is seen to end there.
+      playback.seekTo(released === "end" ? Math.max(d.start, d.end - 3) : d.start, { play: true });
+    },
+    [video, playback],
+  );
+
+  const saveDraft = useCallback(
+    async (andAdd: boolean) => {
+      const d = draftRef.current;
+      if (!d || saving) return;
+      if (d.clipId) {
+        setSaving(true);
+        const ok = await customClips.update(d, composerMeta.current.labelsBefore);
+        setSaving(false);
+        if (ok) {
+          closeComposer();
+          setCustomNowKey(customClips.clips.find((c) => c.clip.id === d.clipId)?.key ?? null);
+          if (andAdd) {
+            const clip = customClips.clips.find((c) => c.clip.id === d.clipId);
+            if (clip) collect.add([{ ...clip, start: d.start, end: d.end }], "composer", filters.play.moment, addButtonRef.current);
+          }
+        }
+        return;
+      }
+      // A new clip is shown at once: the composer closes and its row is there, and the server's answer follows.
+      closeComposer();
+      const saved = await customClips.create(d, { via: composerMeta.current.via, andAdd });
+      if (!saved) return;
+      setCustomNowKey(saved.key);
+      if (andAdd) {
+        collect.add([saved], "composer", filters.play.moment, addButtonRef.current);
+        return;
+      }
+      toast("Clip saved", {
+        id: CUSTOM_CLIP_TOAST,
+        duration: 4000,
+        action: { label: "Undo", onClick: () => void customClips.unsave(saved.clip) },
+      });
+    },
+    [saving, customClips, closeComposer, collect, filters.play.moment],
+  );
+
+  // What the composer and the clips' rows say.
+  const draftRange = useMemo(() => (draft ? clipRangeWords(draft, where) : ""), [draft, where]);
+  const labelNameById = useMemo(() => new Map(labels.labels.map((l) => [l.id, l.name])), [labels.labels]);
+  const customWords = useCallback(
+    (c: TimedCustomClip) => {
+      const names = [...(labels.assignments.get(c.key) ?? [])].flatMap((id) => labelNameById.get(id) ?? []).sort();
+      const period = c.period;
+      const startClock = period === null ? null : where.clockAt(c.start, period);
+      return {
+        // As the plays' clocks read ("06:41"), so the column lines up.
+        clock: startClock !== null ? clockWords(startClock).padStart(5, "0") : period !== null ? periodLabel(period) : "",
+        title: customClipTitle(c.clip, names),
+        titleIsLabels: !c.clip.name?.trim() && names.length > 0,
+        length: lengthWords(c.end - c.start),
+      };
+    },
+    [labels.assignments, labelNameById, where],
+  );
+
+  // Who can be in a clip: everyone the plays name, once each; the ones in the clip's own plays first.
+  const personOptions = useMemo<ClipPersonOption[]>(() => {
+    const byKey = new Map<string, ClipPersonOption>();
+    for (const e of match.events) {
+      const person = personOf(e);
+      if (!person || byKey.has(personKeyOf(person))) continue;
+      byKey.set(personKeyOf(person), { person, team: person.teamNumber === 2 ? teams.away : teams.home });
+    }
+    return [...byKey.values()].sort((a, b) => a.person.teamNumber - b.person.teamNumber || (a.person.pno ?? 999) - (b.person.pno ?? 999));
+  }, [match.events, teams]);
+  const inDraft = useMemo(() => {
+    const out = new Set<string>();
+    if (!draft) return out;
+    for (const p of timeline.plays) {
+      if (p.time < draft.start || p.time > draft.end) continue;
+      const person = personOf(p.event);
+      if (person) out.add(personKeyOf(person));
+    }
+    return out;
+  }, [draft, timeline.plays]);
+  const toggleDraftPerson = useCallback((person: CustomClipPerson) => {
+    setDraft((d) => {
+      if (!d) return d;
+      const key = personKeyOf(person);
+      const on = d.players.some((p) => personKeyOf(p) === key);
+      return { ...d, players: on ? d.players.filter((p) => personKeyOf(p) !== key) : [...d.players, person] };
+    });
+  }, []);
+  const toggleDraftLabel = useCallback((labelId: string) => {
+    setDraft((d) => (d ? { ...d, labelIds: d.labelIds.includes(labelId) ? d.labelIds.filter((id) => id !== labelId) : [...d.labelIds, labelId] } : d));
+  }, []);
+
+  /** Deletes a clip, with Undo; says how many playlists it leaves. */
+  const deleteClip = useCallback(
+    (clip: TimedCustomClip, via: string) => {
+      const inPlaylists = collect.candidates.filter((p) => p.items.some((i) => i.type === "custom" && i.clipId === clip.clip.id)).length;
+      if (customNowKey === clip.key) setCustomNowKey(null);
+      setSelected((prev) => {
+        if (!prev.has(clip.key)) return prev;
+        const next = new Set(prev);
+        next.delete(clip.key);
+        return next;
+      });
+      customClips.remove(clip.clip, via, inPlaylists);
+    },
+    [collect.candidates, customNowKey, customClips],
+  );
+
   // A picker that has to open (no playlist chosen yet) grows from the control that asked: the Now bar's Add
   // (for the A key too), the "Add all" button, a row's plus.
   // A and the Now bar's Add: the selection when plays are selected, else the play on screen.
+  // What is on screen for A, G and the label keys: the coach's own clip while it plays, else the play.
+  const nowItem: Collectable | null = customNow ?? current;
   const addCurrent = useCallback(() => {
     if (selectedPlays.length > 0) {
       collect.add(selectedPlays, "selection", filters.play.moment, addButtonRef.current, clearSelection);
       return;
     }
-    if (current && collect.statusOf(current.key) === "none") collect.add([current], "now_bar", filters.play.moment, addButtonRef.current);
+    if (nowItem && collect.statusOf(nowItem.key) === "none") collect.add([nowItem], "now_bar", filters.play.moment, addButtonRef.current);
     // clearSelection is a plain function of this render; the selection it clears is the one read here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, collect, filters.play.moment, selectedPlays]);
+  }, [nowItem, collect, filters.play.moment, selectedPlays]);
   const addAll = useCallback(
     (anchor: HTMLElement) => {
-      const plays = order.map((i) => timeline.plays[i]).filter((p) => collect.statusOf(p.key) === "none");
-      collect.add(plays, "bulk", filters.play.moment, anchor);
+      collect.add(
+        listed.filter((c) => collect.statusOf(c.key) === "none"),
+        "bulk",
+        filters.play.moment,
+        anchor,
+      );
     },
-    [order, timeline, collect, filters.play.moment],
+    [listed, collect, filters.play.moment],
   );
   // A row's +: the selection when the row is in it (Finder's rule, as the row's menu), else that play.
   const addOne = useCallback(
-    (play: TimedPlay, anchor: HTMLElement) => {
+    (play: Collectable, anchor: HTMLElement) => {
       if (selected.has(play.key) && selectedPlays.length > 1) collect.add(selectedPlays, "selection", filters.play.moment, anchor, clearSelection);
       else collect.add([play], "row", filters.play.moment, anchor);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [collect, filters.play.moment, selected, selectedPlays],
   );
-  const openRowLabels = useCallback((play: TimedPlay) => setLabelPickerFor(play.key), []);
+  const openRowLabels = useCallback((play: Collectable) => setLabelPickerFor(play.key), []);
 
-  // The label keys (⌥1–⌥9, ⇧G, Option held) act on the play on screen, as on Teams' Plays.
+  // The label keys (⌥1–⌥9, ⇧G, Option held) act on the play on screen (or the clip), as on Teams' Plays.
   const labelTargets = useCallback(
-    () => (current ? [{ key: current.key, matchId: match.id, eventId: current.event.eventId }] : []),
-    [current, match.id],
+    () =>
+      customNow
+        ? [{ key: customNow.key, matchId: customNow.clip.matchId, clipId: customNow.clip.id }]
+        : current
+          ? [{ key: current.key, matchId: match.id, eventId: current.event.eventId }]
+          : [],
+    [customNow, current, match.id],
   );
   const labelsOfPlay = useCallback((key: string) => labels.assignments.get(key), [labels.assignments]);
-  const openNowPicker = useCallback(() => setNowLabelFor(current), [current]);
+  const openNowPicker = useCallback(() => setNowLabelFor(nowItem), [nowItem]);
   const {
     lastLabel,
     labelAgain,
@@ -763,6 +1058,7 @@ export function GameWatchView({
     labelsOf: labelsOfPlay,
     targets: labelTargets,
     handlers: labels.handlers,
+    custom: labels.custom,
     openPicker: openNowPicker,
   });
 
@@ -785,7 +1081,7 @@ export function GameWatchView({
     }
   }, [labelling, footage, video]);
 
-  const labelPicker = (play: TimedPlay, trigger: ReactElement, open: boolean, onOpenChange: (open: boolean) => void, side: "top" | "bottom") => (
+  const labelPicker = (play: Collectable, trigger: ReactElement, open: boolean, onOpenChange: (open: boolean) => void, side: "top" | "bottom") => (
     <LabelPickerPopover
       open={open}
       onOpenChange={onOpenChange}
@@ -794,7 +1090,11 @@ export function GameWatchView({
       align="end"
       labels={labels.labels}
       assignedAllIds={new Set(labels.assignments.get(play.key) ?? [])}
-      onToggle={(labelId, state) => labels.handlers.onToggleClip(match.id, play.event.eventId, labelId, state)}
+      onToggle={(labelId, state) =>
+        isCustomCollectable(play)
+          ? labels.custom.toggle({ matchId: play.clip.matchId, clipId: play.clip.id }, labelId, state)
+          : labels.handlers.onToggleClip(match.id, play.event.eventId, labelId, state)
+      }
       onCreate={labels.handlers.onCreate}
       onRename={labels.handlers.onRename}
       onRecolor={labels.handlers.onRecolor}
@@ -803,12 +1103,12 @@ export function GameWatchView({
       onSeedDefaults={labels.handlers.onSeedDefaults}
     />
   );
-  const renderRowLabelPicker = (play: TimedPlay) =>
+  const renderRowLabelPicker = (play: Collectable) =>
     labelPicker(
       play,
       <button
         type="button"
-        aria-label="Label this play"
+        aria-label={isCustomCollectable(play) ? "Label this clip" : "Label this play"}
         className="flex size-6 shrink-0 items-center justify-center rounded-md bg-fill-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-selection [&_svg]:size-3.5"
       >
         <Tag />
@@ -861,8 +1161,58 @@ export function GameWatchView({
       const stays = moving !== null && (moving === "toggle-play" || moving === "toggle-mute" || moving === "fullscreen" || moving === "escape" || moving.startsWith("nudge-") || moving.startsWith("shuttle-"));
       if (!stays) return;
     }
-    // The view's own keys: add, label, the markers, the quarters, the player search.
-    if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+    // While a clip is made, Return saves it, A saves and adds it, Escape (or ⌥X) leaves it, I and O set its edges at
+    // the playhead, G and the label keys label it; the keys that move the footage work as ever, and the ones that
+    // would leave the clip (another play, a quarter, a marker) rest.
+    if (draft) {
+      const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+      const onControl = e.target instanceof HTMLElement && !!e.target.closest("button, a");
+      if (plain && (e.code === "Enter" || e.code === "NumpadEnter") && !onControl) {
+        e.preventDefault();
+        void saveDraft(false);
+        return;
+      }
+      if (plain && e.code === "Escape" && !playerFs.active) {
+        e.preventDefault();
+        cancelComposer();
+        return;
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyX") {
+        e.preventDefault();
+        cancelComposer();
+        return;
+      }
+      if (plain && e.code === "KeyA") {
+        e.preventDefault();
+        void saveDraft(true);
+        return;
+      }
+      if (plain && (e.code === "KeyI" || e.code === "KeyO")) {
+        e.preventDefault();
+        const t = video.currentTime;
+        setDraft((d) => (d ? { ...d, ...setEdgeAt(d, e.code === "KeyI" ? "start" : "end", t, duration) } : d));
+        return;
+      }
+      if (plain && e.code === "KeyG") {
+        e.preventDefault();
+        setDraftLabelsOpen(true);
+        return;
+      }
+      const slot = labelKeySlot(e);
+      if (slot !== null) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const label = labelForKey(labels.labels, slot);
+        if (label) toggleDraftLabel(label.id);
+        else toastNoLabelOnKey(slot);
+        return;
+      }
+      const moving = resolvePlayerKey(e);
+      const stays = moving !== null && (moving === "toggle-play" || moving === "toggle-mute" || moving === "fullscreen" || moving === "escape" || moving.startsWith("nudge-") || moving.startsWith("shuttle-"));
+      if (!stays) return;
+    }
+    // The view's own keys: add, label, clip, the markers, the quarters, the player search.
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && !draft) {
       if (e.code === "KeyA") {
         e.preventDefault();
         addCurrent();
@@ -870,19 +1220,39 @@ export function GameWatchView({
       }
       if (e.code === "KeyG") {
         e.preventDefault();
-        if (current) setNowLabelFor(current);
+        if (nowItem) setNowLabelFor(nowItem);
         return;
       }
-      if (lab && e.code === "KeyP") {
+      if (clipsOn && e.code === "KeyC") {
         e.preventDefault();
-        playPossession();
+        clipHere("key");
         return;
       }
-      // Return picks the play on screen, or lets it go, as in Add clips.
-      if (e.key === "Enter" && current && collect.statusOf(current.key) === "none" && !(e.target instanceof HTMLElement && e.target.closest("button, a, input, textarea"))) {
+      if (clipsOn && (e.code === "KeyI" || e.code === "KeyO")) {
         e.preventDefault();
-        setSelected((prev) => toggleKey(prev, current.key));
-        anchorRef.current = current.key;
+        clipFromEdge(e.code === "KeyI" ? "start" : "end");
+        return;
+      }
+      if (clipsOn && e.code === "KeyX") {
+        e.preventDefault();
+        clipAroundPlay();
+        return;
+      }
+      if (customNow && e.code === "KeyE") {
+        e.preventDefault();
+        editClip(customNow);
+        return;
+      }
+      if (customNow && (e.code === "Backspace" || e.code === "Delete")) {
+        e.preventDefault();
+        deleteClip(customNow, "key");
+        return;
+      }
+      // Return picks the play on screen (or the clip), or lets it go, as in Add clips.
+      if (e.key === "Enter" && nowItem && collect.statusOf(nowItem.key) === "none" && !(e.target instanceof HTMLElement && e.target.closest("button, a, input, textarea"))) {
+        e.preventDefault();
+        setSelected((prev) => toggleKey(prev, nowItem.key));
+        anchorRef.current = nowItem.key;
         return;
       }
       if (e.code === "PageDown" || e.code === "PageUp") {
@@ -1229,8 +1599,9 @@ export function GameWatchView({
               periods={timeline.bands.map((b) => b.period)}
               players={playerGroups}
               labels={labels.labels}
-              visible={order.length}
-              total={timeline.byTime.length}
+              visible={listed.length}
+              total={timeline.byTime.length + customClips.clips.length}
+              clips={clipsOn ? customClips.clips.length : undefined}
               filtered={filtered}
               addable={addable}
               targetName={collect.target?.name ?? null}
@@ -1263,7 +1634,7 @@ export function GameWatchView({
             <GamePlayList
               rows={rows}
               hasPlays={timeline.plays.length > 0}
-              activeKey={playback.activeKey}
+              activeKey={listActiveKey}
               selected={selected}
               playing={footage}
               showTeam={filters.team === 0}
@@ -1294,6 +1665,7 @@ export function GameWatchView({
                   anchor={anchor}
                   onDone={selected.has(play.key) ? clearSelection : undefined}
                   onFixSync={footage && play.reach === "in" && !selected.has(play.key) ? () => sync.fixPlay(play.event, "menu") : undefined}
+                  onClip={clipsOn && play.reach === "in" && !selected.has(play.key) ? () => clipPlay(play, "row") : undefined}
                   onPutBack={
                     play.own && !selected.has(play.key)
                       ? () => void sync.removeFix({ kind: "own", period: play.event.period, realWorldTime: play.event.realWorldTime, eventId: play.event.eventId })
@@ -1303,6 +1675,42 @@ export function GameWatchView({
                 />
               )}
               selecting={selected.size > 0}
+              yoursOnly={filters.kind === "custom"}
+              custom={
+                clipsOn
+                  ? {
+                      words: customWords,
+                      onPress,
+                      onAdd: addOne,
+                      onRemove: collect.removeAdded,
+                      onLabel: openRowLabels,
+                      renderLabelPicker: renderRowLabelPicker,
+                      menu: (clip, anchor) => (
+                        <GamePlayMenuContent
+                          plays={selected.has(clip.key) ? selectedPlays : [clip]}
+                          noun={selected.has(clip.key) && selectedPlays.some((c) => !isCustomCollectable(c)) ? "items" : "clips"}
+                          collect={collect}
+                          moment={filters.play.moment}
+                          anchor={anchor}
+                          onDone={selected.has(clip.key) ? clearSelection : undefined}
+                          extra={
+                            <>
+                              <ContextMenuSeparator />
+                              <ContextMenuItem onSelect={() => editClip(clip)}>
+                                <Pencil />
+                                Edit clip…
+                              </ContextMenuItem>
+                              <ContextMenuItem className="text-destructive focus:bg-destructive/10 focus:text-destructive" onSelect={() => deleteClip(clip, "menu")}>
+                                <Trash2 />
+                                Delete clip
+                              </ContextMenuItem>
+                            </>
+                          }
+                        />
+                      ),
+                    }
+                  : undefined
+              }
             />
           </div>
           </div>
@@ -1338,8 +1746,9 @@ export function GameWatchView({
                       readout={playerFs.active ? readout : undefined}
                       // The game's timeline under the Now bar is this player's scrubber; the controls say the video's time.
                       // While a play is checked, they get that play's clip as a scrubber, with the moment the sync has it at marked.
-                      clipWindow={sync.clip ? { start: sync.clip.start, end: sync.clip.end } : null}
-                      timeReadout={!sync.clip}
+                      // While a clip is made, the scrubber is the clip's.
+                      clipWindow={sync.clip ? { start: sync.clip.start, end: sync.clip.end } : draft ? { start: draft.start, end: draft.end } : null}
+                      timeReadout={!sync.clip && !draft}
                       scrubLabel="Position in the clip"
                       ticks={sync.clip ? [sync.clip.mark] : undefined}
                       // A drag seeks once a frame; it is reported once, when it is let go.
@@ -1394,7 +1803,64 @@ export function GameWatchView({
                     </PlayerStage>
                   </div>
                 </div>
-                {!sync.active && (
+                {!sync.active && draft && (
+                  <ClipComposerBar
+                    draft={draft}
+                    range={draftRange}
+                    labels={labels.labels}
+                    labelButton={(trigger) => (
+                      <LabelPickerPopover
+                        open={draftLabelsOpen}
+                        onOpenChange={setDraftLabelsOpen}
+                        trigger={trigger}
+                        side="top"
+                        align="end"
+                        labels={labels.labels}
+                        assignedAllIds={new Set(draft.labelIds)}
+                        onToggle={async (labelId) => toggleDraftLabel(labelId)}
+                        onCreate={labels.handlers.onCreate}
+                        onRename={labels.handlers.onRename}
+                        onRecolor={labels.handlers.onRecolor}
+                        onDelete={labels.handlers.onDelete}
+                        onSetKey={labels.handlers.onSetKey}
+                        onSeedDefaults={labels.handlers.onSeedDefaults}
+                      />
+                    )}
+                    whoButton={(trigger) => (
+                      <WhoPicker
+                        trigger={trigger}
+                        options={personOptions}
+                        inClip={inDraft}
+                        chosen={draft.players}
+                        onToggle={toggleDraftPerson}
+                        open={whoOpen}
+                        onOpenChange={setWhoOpen}
+                      />
+                    )}
+                    targetName={collect.target?.name ?? null}
+                    saving={saving}
+                    onSave={() => void saveDraft(false)}
+                    onSaveAndAdd={() => void saveDraft(true)}
+                    onCancel={cancelComposer}
+                  />
+                )}
+                {!sync.active && !draft && customNow && (
+                  <CustomClipNowBar
+                    title={customWords(customNow).title}
+                    range={clipRangeWords(customNow, where)}
+                    labels={[...(labels.assignments.get(customNow.key) ?? [])].flatMap((id) => labels.labels.filter((l) => l.id === id))}
+                    collect={collect.statusOf(customNow.key)}
+                    targetName={collect.target?.name ?? null}
+                    labelButton={(trigger) => {
+                      const target = nowLabelFor ?? customNow;
+                      return labelPicker(target, trigger, nowLabelFor !== null, (open) => setNowLabelFor(open ? customNow : null), "top");
+                    }}
+                    addRef={addButtonRef}
+                    onAdd={addCurrent}
+                    onEdit={() => editClip(customNow)}
+                  />
+                )}
+                {!sync.active && !draft && !customNow && (
                 <GameNowBar
                   play={current}
                   footage={footage}
@@ -1416,6 +1882,7 @@ export function GameWatchView({
                   addCount={selected.size}
                   onSkip={skip}
                   onFixSync={footage && current && current.reach === "in" ? () => sync.fixPlay(current.event, "now_bar") : undefined}
+                  onClip={clipsOn ? () => clipHere("button") : undefined}
                 />
                 )}
                 {/* The game's timeline belongs to the player: right under it, as wide as the footage. While a play is
@@ -1434,6 +1901,20 @@ export function GameWatchView({
                       refollow();
                     }}
                     hint={null}
+                  />
+                ) : draft ? (
+                  <ClipComposerStrip
+                    video={video}
+                    file={match.videoUrl && isLocalPath(match.videoUrl) ? match.videoUrl : null}
+                    draft={draft}
+                    duration={duration}
+                    plays={timeline.plays}
+                    clockWordsAt={clockWordsAt}
+                    onRange={(range) => setDraft((d) => (d ? { ...d, ...range } : d))}
+                    onSeek={(t) => playback.seekTo(t)}
+                    onEdgeDrag={onEdgeDrag}
+                    onName={(name) => setDraft((d) => (d ? { ...d, name } : d))}
+                    onSubmit={() => void saveDraft(false)}
                   />
                 ) : (
                 <GameTimelineStrip
@@ -1468,13 +1949,11 @@ export function GameWatchView({
                   onScrubEnd={(via) => trackSeek(via, "time", null)}
                   handleRef={timelineHandle}
                   hint={
-                    !sync.active && labHint
-                      ? labHint
-                      : sync.active || tipSeen || timeline.plays.length === 0
-                        ? null
-                        : "Drag the timeline to move through the game. Double-click a quarter to zoom in."
+                    sync.active || tipSeen || timeline.plays.length === 0
+                      ? null
+                      : "Drag the timeline to move through the game. Double-click a quarter to zoom in."
                   }
-                  band={!sync.active && labWindow ? { from: labWindow.start, to: labWindow.end } : null}
+                  band={!sync.active && customNow ? { from: customNow.start, to: customNow.end } : null}
                   // The sync row is for checking and fixing: it is there while that goes on, and out of the way otherwise.
                   syncParts={sync.active ? stripSyncParts : undefined}
                   onCheckPart={sync.mode.kind === "ask" && sync.mode.purpose === "check" ? (index) => sync.startCheck("lane", index) : undefined}

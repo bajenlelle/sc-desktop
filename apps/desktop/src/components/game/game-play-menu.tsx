@@ -1,12 +1,11 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { emptyDraft } from "@scoutable/shared/lib/report-draft";
 import { reportClipTargets, type ReportClipTarget } from "@scoutable/shared/lib/scouting-report";
 import { getReportDraft } from "@/lib/report-drafts-db";
 import { isReportClips, type Playlist } from "@/types/match";
-import { Plus, Timer, Undo2 } from "lucide-react";
+import { Plus, Scissors, Timer, Undo2 } from "lucide-react";
 import { toast } from "sonner";
 import { playlistIsShared } from "@scoutable/shared/lib/playlist-sharing";
-import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import {
   ContextMenuContent,
   ContextMenuItem,
@@ -16,7 +15,7 @@ import {
   ContextMenuSubTrigger,
 } from "@/components/ui/context-menu";
 import { Sentry } from "@/lib/sentry";
-import type { Collect } from "./use-collect";
+import type { Collect, Collectable } from "./use-collect";
 
 /**
  * The menu for one or more plays (a row's right-click): add them to the
@@ -32,14 +31,18 @@ export function GamePlayMenuContent({
   onDone,
   onFixSync,
   onPutBack,
+  onClip,
   goTo,
+  extra,
+  noun = "plays",
 }: {
   /**
    * Where the one play the menu is about leads (docs/navigation.md), last in the menu as Music's Go to Album:
    * its game at the play ("Show in Game"), its team ("Go to {team}"). Absent for a selection.
    */
   goTo?: readonly { label: string; onSelect: () => void }[];
-  plays: readonly TimedPlay[];
+  /** The plays, or the coach's own clips (docs/custom-clips.md), the menu is about. */
+  plays: readonly Collectable[];
   collect: Collect;
   moment: string | null;
   /** The row the menu is about: a picker the add has to open grows from there. */
@@ -50,6 +53,12 @@ export function GamePlayMenuContent({
   onFixSync?: () => void;
   /** Takes back the play's own place ("Only this play"): it follows the sync again. Only for a play placed by hand. */
   onPutBack?: () => void;
+  /** "Clip whole possession": a clip of the coach's own from the stretch of play around the one play (docs/custom-clips.md). */
+  onClip?: () => void;
+  /** Last in the menu: what only this kind of row has (a clip's Edit and Delete). */
+  extra?: ReactNode;
+  /** What several of them are called: "Add 3 plays to …", "Add 3 clips to …". */
+  noun?: string;
 }): ReactElement {
   const n = plays.length;
   const { target, candidates, loading, suggestedName } = collect;
@@ -84,7 +93,7 @@ export function GamePlayMenuContent({
                 : `All in ${target.name}`
               : n === 1
                 ? `Add to ${target.name}`
-                : `Add ${n} plays to ${target.name}`}
+                : `Add ${n} ${noun} to ${target.name}`}
           </span>
         </ContextMenuItem>
       )}
@@ -136,7 +145,13 @@ export function GamePlayMenuContent({
           </ContextMenuSubContent>
         </ContextMenuSub>
       )}
-      {(onFixSync || onPutBack) && <ContextMenuSeparator />}
+      {(onClip || onFixSync || onPutBack) && <ContextMenuSeparator />}
+      {onClip && (
+        <ContextMenuItem onSelect={onClip}>
+          <Scissors />
+          Clip whole possession
+        </ContextMenuItem>
+      )}
       {onFixSync && (
         <ContextMenuItem onSelect={onFixSync}>
           <Timer />
@@ -159,6 +174,7 @@ export function GamePlayMenuContent({
           ))}
         </>
       )}
+      {extra}
     </ContextMenuContent>
   );
 }

@@ -385,6 +385,7 @@ export function PlaysFilterBar({
   picks,
   onClearAll,
   modal = false,
+  leadFields,
   className,
 }: {
   filters: PlayFilters;
@@ -413,11 +414,13 @@ export function PlaysFilterBar({
   onClearAll?: () => void;
   /** Inside a sheet (Add clips): the popover takes the focus trap over, as the sheet's other menus do. */
   modal?: boolean;
+  /** Fields of the view's own, first in the menu (the game view's Kind); their tokens are the view's `picks`. */
+  leadFields?: readonly MenuField[];
   className?: string;
 }) {
   // The Filter menu's open page: a field's values, or null for the fields.
   const [page, setPage] = React.useState<string | null>(null);
-  const { fields, tokens, menuCount } = usePlayFilterFields({ filters, onChange, players, labels, periods, moments, teams, playerExtra });
+  const { fields, tokens, menuCount } = usePlayFilterFields({ filters, onChange, players, labels, periods, moments, teams, playerExtra, leadFields });
   const clearPopover = onClearAll ?? (() => onChange({ ...EMPTY_PLAY_FILTERS, types: filters.types }));
 
   const filterControls = (

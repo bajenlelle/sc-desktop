@@ -1,6 +1,6 @@
 import { NO_CLOCK_MOMENTS } from "@scoutable/shared/lib/events";
 import * as React from "react";
-import { Check, Plus } from "lucide-react";
+import { Check, Plus, Scissors } from "lucide-react";
 import type { PlayerGroup } from "@scoutable/shared/lib/clip-filters";
 import type { GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, type GameFilters } from "@scoutable/shared/lib/game-list";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { FilterToken, PlaysFilterBar } from "@/components/plays/plays-filter-bar";
+import type { MenuField } from "@/components/plays/filter-menu";
 import { PlaysCountLine, type CountLineSelection } from "@/components/plays/plays-count-line";
 
 export interface GamePerson {
@@ -47,6 +48,7 @@ export function GameFilterBar({
   onSheetOpenChange,
   presetsMenu,
   selection,
+  clips,
 }: {
   filters: GameFilters;
   onChange: (next: GameFilters) => void;
@@ -77,6 +79,8 @@ export function GameFilterBar({
   presetsMenu?: React.ReactNode;
   /** The list's select-all check, and the selection's buttons while plays are selected (PlaysCountLine). */
   selection?: CountLineSelection;
+  /** How many of the coach's own clips the game has, for the Kind field (docs/custom-clips.md); absent: no such field. */
+  clips?: number;
 }) {
   const play = filters.play;
   const onePlayer = play.players.size === 1 ? [...play.players][0] : null;
@@ -84,6 +88,25 @@ export function GameFilterBar({
   const why: Partial<Record<GameMoment, string>> = {};
   if (timeouts !== "ready") why.after_timeout = timeouts === "reading" ? "Reading the game's timeouts…" : "This game has no timeouts on record.";
   if (!clock) for (const m of NO_CLOCK_MOMENTS) why[m] = "This game has no game clock on record.";
+
+  const yours = filters.kind === "custom";
+  // Kind: the coach's own clips alone. A field of the game view's own, first in the menu, its token among the picks.
+  const kindField: MenuField[] =
+    clips !== undefined
+      ? [
+          {
+            id: "kind",
+            name: "Kind",
+            icon: Scissors,
+            values: [{ value: "custom", label: "Your clips", disabledReason: !yours && clips === 0 ? "None yet: press C to clip a stretch" : null }],
+            isOn: () => yours,
+            toggle: () => onChange({ ...filters, kind: yours ? null : "custom" }),
+            clear: () => onChange({ ...filters, kind: null }),
+            count: yours ? 1 : 0,
+            summary: yours ? "Your clips" : undefined,
+          },
+        ]
+      : [];
 
   return (
     <div className="flex shrink-0 flex-col gap-2 border-b border-separator px-3 pt-3 pb-1">
@@ -123,15 +146,23 @@ export function GameFilterBar({
         open={sheetOpen}
         onOpenChange={onSheetOpenChange}
         searchRef={searchRef}
+        leadFields={kindField}
         picks={
-          filters.picked && (
-            // The plays behind a number in Stats: a token of their own, cleared on its own; the rest of the filters stay.
-            <FilterToken
-              name="Stats"
-              values={filters.picked.name}
-              removeLabel={`Clear ${filters.picked.name}`}
-              onRemove={() => onChange({ ...filters, picked: null })}
-            />
+          (yours || filters.picked) && (
+            <>
+              {yours && (
+                <FilterToken name="Kind" op="is" values="Your clips" removeLabel="Show every play" onRemove={() => onChange({ ...filters, kind: null })} />
+              )}
+              {filters.picked && (
+                // The plays behind a number in Stats: a token of their own, cleared on its own; the rest of the filters stay.
+                <FilterToken
+                  name="Stats"
+                  values={filters.picked.name}
+                  removeLabel={`Clear ${filters.picked.name}`}
+                  onRemove={() => onChange({ ...filters, picked: null })}
+                />
+              )}
+            </>
           )
         }
         onClearAll={() => onChange({ ...EMPTY_GAME_FILTERS, team: filters.team, play: { ...EMPTY_GAME_FILTERS.play, types: play.types } })}

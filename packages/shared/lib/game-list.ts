@@ -8,6 +8,7 @@ import type { PlayByPlayEvent } from "../types/match";
 import type { GameFlow, GameMoment, PeriodScore, Score, ScoringRun } from "./game-flow";
 import { EMPTY_PLAY_FILTERS, matchesPlay, playFiltersCount, type PlayFilters } from "./play-filters";
 import type { GameTimeline, TimedPlay } from "./game-timeline";
+import { filterKeyOf, type TimedCustomClip } from "./clip-composer";
 
 export interface GameFilters {
   /** 0 = both teams, 1 = home, 2 = away. */
@@ -18,6 +19,11 @@ export interface GameFilters {
   onCourt: boolean;
   /** The plays behind a number in the Stats view, by name ("Lind: three-point attempts"); combines with the rest. */
   picked: PickedPlays | null;
+  /**
+   * "custom": the coach's own clips only (Kind is Your clips; docs/custom-clips.md). Absent in a view
+   * remembered before clips existed, which reads as null.
+   */
+  kind?: "custom" | null;
 }
 
 /** A named set of plays: what a number in the Stats view stands for. */
@@ -31,6 +37,7 @@ export const EMPTY_GAME_FILTERS: GameFilters = {
   play: EMPTY_PLAY_FILTERS,
   onCourt: false,
   picked: null,
+  kind: null,
 };
 
 /** How many of the filter popover's fields are narrowing the list (the count on its button). The moment counts too. */
@@ -40,7 +47,7 @@ export function gameFilterCount(f: GameFilters): number {
 
 /** Whether anything narrows the list: a filtered list offers "Add all", and heads a run only when it is filtered to runs. */
 export function gameFiltersActive(f: GameFilters): boolean {
-  return f.team !== 0 || f.picked !== null || gameFilterCount(f) > 0;
+  return f.team !== 0 || f.picked !== null || f.kind === "custom" || gameFilterCount(f) > 0;
 }
 
 function teamOf(e: PlayByPlayEvent): number | null {
@@ -66,6 +73,7 @@ export interface GameFilterContext {
 export function keepPlay(filters: GameFilters, ctx: GameFilterContext): (play: TimedPlay) => boolean {
   const whileOnCourt = filters.onCourt && filters.play.players.size > 0 && !!ctx.onCourtIds;
   const play: PlayFilters = whileOnCourt ? { ...filters.play, players: new Set() } : filters.play;
+  if (filters.kind === "custom") return () => false;
   return (p) => {
     const e = p.event;
     if (filters.picked && !filters.picked.eventIds.has(e.eventId)) return false;
@@ -75,9 +83,33 @@ export function keepPlay(filters: GameFilters, ctx: GameFilterContext): (play: T
   };
 }
 
+/**
+ * The test a coach's own clip passes to be listed beside the plays. A clip is
+ * no play: it has no event, team or shot, so a filter on any of those (the
+ * event chips, shot types, situations, moments, a team, Stats' picks) leaves
+ * clips out. The quarters, the labels and the players (who is in the clip)
+ * apply to it as to a play; Kind is Your clips lists clips alone.
+ */
+export function keepCustomClip(filters: GameFilters, ctx: Pick<GameFilterContext, "labelsOf">): (clip: TimedCustomClip) => boolean {
+  const f = filters.play;
+  const playOnly = filters.picked !== null || filters.team !== 0 || f.types.size > 0 || f.shotTypes.size > 0 || f.situations.size > 0 || f.teams.size > 0 || f.moment !== null;
+  if (playOnly) return () => false;
+  return (c) => {
+    if (f.periods.size > 0 && (c.period === null || !f.periods.has(c.period))) return false;
+    if (f.players.size > 0 && !c.clip.players.some((p) => f.players.has(filterKeyOf(p)))) return false;
+    if ((f.labels?.size ?? 0) > 0) {
+      const on = ctx.labelsOf?.(c.key);
+      if (!on || ![...f.labels!].some((id) => on.has(id))) return false;
+    }
+    return true;
+  };
+}
+
 export type GameRow =
-  /** A period's header: its own score and how many plays are listed under it. */
-  | { kind: "period"; key: string; period: number; score: PeriodScore | null; plays: number }
+  /** A period's header: its own score and how many plays (and the coach's own clips) are listed under it. */
+  | { kind: "period"; key: string; period: number; score: PeriodScore | null; plays: number; clips: number }
+  /** One of the coach's own clips, where it starts among the plays. */
+  | { kind: "custom"; key: string; clip: TimedCustomClip }
   /** A timeout, where it fell among the plays. */
   | { kind: "timeout"; key: string; timeout: GameTimeout }
   /** A scoring run, above its first basket. */
@@ -104,8 +136,11 @@ export function gameRows(input: {
   filters: GameFilters;
   flow: GameFlow;
   marks?: GameMarks | null;
+  /** The coach's own clips (by start), listed where each starts among the plays; `keepCustom` says which. */
+  customs?: readonly TimedCustomClip[];
+  keepCustom?: (clip: TimedCustomClip) => boolean;
 }): GameRow[] {
-  const { timeline, keep, filters, flow, marks } = input;
+  const { timeline, keep, filters, flow, marks, customs = [], keepCustom = () => true } = input;
   const filtered = gameFiltersActive(filters);
   const rows: GameRow[] = [];
 
@@ -119,7 +154,15 @@ export function gameRows(input: {
     list.push(play);
     byPeriod.set(play.event.period, list);
   }
-  if (byPeriod.size === 0) return rows;
+  const clipsByPeriod = new Map<number, TimedCustomClip[]>();
+  for (const c of customs) {
+    if (c.period === null || !keepCustom(c)) continue;
+    played.add(c.period);
+    const list = clipsByPeriod.get(c.period) ?? [];
+    list.push(c);
+    clipsByPeriod.set(c.period, list);
+  }
+  if (byPeriod.size === 0 && clipsByPeriod.size === 0) return rows;
   const periods = [...played].filter((p) => filters.play.periods.size === 0 || filters.play.periods.has(p)).sort((a, b) => a - b);
   const lastPeriod = flow.order.length > 0 ? Math.max(...flow.order.map((e) => e.period)) : 0;
 
@@ -129,12 +172,14 @@ export function gameRows(input: {
 
   for (const period of periods) {
     const plays = byPeriod.get(period) ?? [];
+    const clips = [...(clipsByPeriod.get(period) ?? [])].sort((a, b) => a.start - b.start);
     rows.push({
       kind: "period",
       key: `period:${period}`,
       period,
       score: flow.periods.find((p) => p.period === period) ?? null,
       plays: plays.length,
+      clips: clips.length,
     });
 
     // Every timeout of the period sits before the first listed play after it, filtered or not: under
@@ -143,21 +188,38 @@ export function gameRows(input: {
       .filter((t) => t.period === period)
       .map((timeout) => ({ timeout, time: timeline.timeOf(timeout.realWorldTime, period) }));
     let nextTimeout = 0;
+    let nextClip = 0;
     const isBefore = (t: { timeout: GameTimeout; time: number | null }, play: TimedPlay) =>
       t.time !== null ? t.time <= play.time : t.timeout.eventId < play.event.eventId;
+    // A clip and a timeout waiting for the same play go in the order they happened; a timeout with no place first.
+    const timeoutFirst = (clip: TimedCustomClip) => {
+      const t = timeouts[nextTimeout];
+      return t.time === null || t.time <= clip.start;
+    };
+    const pushTimeout = () => {
+      const { timeout } = timeouts[nextTimeout++];
+      rows.push({ kind: "timeout", key: `timeout:${timeout.eventId}`, timeout });
+    };
+    const pushClip = () => {
+      const clip = clips[nextClip++];
+      rows.push({ kind: "custom", key: clip.key, clip });
+    };
 
     for (const play of plays) {
-      while (nextTimeout < timeouts.length && isBefore(timeouts[nextTimeout], play)) {
-        const { timeout } = timeouts[nextTimeout++];
-        rows.push({ kind: "timeout", key: `timeout:${timeout.eventId}`, timeout });
+      for (;;) {
+        const timeoutDue = nextTimeout < timeouts.length && isBefore(timeouts[nextTimeout], play);
+        const clipDue = nextClip < clips.length && clips[nextClip].start <= play.time;
+        if (timeoutDue && (!clipDue || timeoutFirst(clips[nextClip]))) pushTimeout();
+        else if (clipDue) pushClip();
+        else break;
       }
       const run = runStarts.get(play.event.eventId);
       if (run) rows.push({ kind: "run", key: `run:${run.fromEventId}`, run });
       rows.push({ kind: "play", key: play.key, play });
     }
-    while (nextTimeout < timeouts.length) {
-      const { timeout } = timeouts[nextTimeout++];
-      rows.push({ kind: "timeout", key: `timeout:${timeout.eventId}`, timeout });
+    while (nextTimeout < timeouts.length || nextClip < clips.length) {
+      if (nextTimeout < timeouts.length && (nextClip >= clips.length || timeoutFirst(clips[nextClip]))) pushTimeout();
+      else pushClip();
     }
 
     const total = flow.periods.find((p) => p.period === period);

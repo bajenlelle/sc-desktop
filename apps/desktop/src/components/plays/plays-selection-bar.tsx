@@ -1,5 +1,5 @@
 import { ChevronDown, ListPlus } from "lucide-react";
-import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
+import type { Collectable } from "@/components/game/use-collect";
 import { AddToPopover } from "@/components/editor/add-to-popover";
 import { BarAddButton, BarButton } from "@/components/plays/plays-count-line";
 import type { Collect } from "@/components/game/use-collect";
@@ -20,7 +20,7 @@ export function PlaysSelectionActions({
 }: {
   count: number;
   collect: Collect;
-  plays: () => readonly TimedPlay[];
+  plays: () => readonly Collectable[];
   /** The game view's moment, which the analytics of an add carry. */
   moment?: string | null;
   onClear: () => void;
