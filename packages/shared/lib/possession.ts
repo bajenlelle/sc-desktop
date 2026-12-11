@@ -13,9 +13,12 @@
  *   rebound, and after free throws at the trip's last free throw. Free throws
  *   are in no stretch: a missed last free throw and its rebound start the
  *   next one.
+ * - A timeout ends it too, and play starts again when the clock does after it
+ *   (the game's marks, lib/game-marks.ts): the play out of a timeout is a
+ *   stretch of its own. A timeout right after a whistle is that whistle's.
  * - An offensive rebound off a missed shot keeps it going. So does a ball out
  *   of bounds that the same team keeps: the feed doesn't record it, so the
- *   coach splits that one.
+ *   coach splits that one (unless a timeout was called at it).
  *
  * A feed that records no rebounds and no turnovers (Profixio's district
  * protocol) can't say where play changes hands, and neither can a stretch the
@@ -24,6 +27,7 @@
  * video, not on the clock. Pure; times are on the game timeline's axis
  * (lib/game-timeline.ts).
  */
+import type { GameTimeout } from "../types/game-marks";
 import type { PlayByPlayEvent } from "../types/match";
 import { isBookkeepingEvent } from "./events";
 import { clockSeconds } from "./game-flow";
@@ -57,12 +61,37 @@ export interface PossessionBand {
   end: number;
 }
 
-/** What it reads: the game timeline (lib/game-timeline.ts) is one. */
+/** A timeout on the axis: when it was called, when the clock started again (null when the feed doesn't say), and its clock. */
+export interface PossessionTimeout {
+  period: number;
+  at: number;
+  resume: number | null;
+  /** "MM:SS" when it was called. */
+  clock: string;
+}
+
+/** What it reads: the game timeline (lib/game-timeline.ts) is one, with the game's timeouts placed on it. */
 export interface PossessionTimeline {
   plays: readonly PossessionPlay[];
   /** Indices into `plays` by time, then eventId. */
   byTime: readonly number[];
   bands: readonly PossessionBand[];
+  timeouts?: readonly PossessionTimeout[];
+}
+
+/** The game's timeouts (GameMarks.timeouts) on the timeline's axis; one that can't be placed is left out. */
+export function placeTimeouts(
+  timeouts: readonly GameTimeout[] | undefined,
+  timeOf: (realWorldTime: string | undefined | null, period: number) => number | null,
+): PossessionTimeout[] {
+  const out: PossessionTimeout[] = [];
+  for (const t of timeouts ?? []) {
+    const at = timeOf(t.realWorldTime, t.period);
+    if (at === null) continue;
+    const resume = t.resumeRealWorldTime ? timeOf(t.resumeRealWorldTime, t.period) : null;
+    out.push({ period: t.period, at, resume: resume !== null && resume >= at ? resume : null, clock: t.clock });
+  }
+  return out.sort((a, b) => a.at - b.at);
 }
 
 export interface PossessionWindow {
@@ -70,10 +99,13 @@ export interface PossessionWindow {
   end: number;
   /** "possession": a stretch of play read off the feed. "fixed": a fixed length, the feed couldn't say. */
   kind: "possession" | "fixed";
-  /** The play it starts from (a basket, a rebound, a turnover, a last free throw); null at a period's start or for a fixed clip. */
+  /** The play it starts from (a basket, a rebound, a turnover, a last free throw); null after a timeout, at a period's start or for a fixed clip. */
   from: PossessionPlay | null;
-  /** The play that ends it; null at a period's end or for a fixed clip. */
+  /** The play that ends it; null at a timeout, at a period's end or for a fixed clip. */
   to: PossessionPlay | null;
+  /** What it starts at and ends at; null for a fixed clip. */
+  fromKind: "play" | "timeout" | "period" | null;
+  toKind: "play" | "timeout" | "period" | null;
   period: number | null;
 }
 
@@ -84,6 +116,72 @@ export type PossessionAt = { play: PossessionPlay } | { time: number };
 interface Stop {
   end: number;
   restart: number;
+}
+
+/**
+ * A stop placed in time: a play's, or a timeout's. `pos` is a place among the
+ * period's plays in order (a play's index; between two plays, x.5).
+ */
+interface Placed {
+  endAt: number;
+  endPos: number;
+  endPlay: PossessionPlay | null;
+  endKind: "play" | "timeout";
+  restartAt: number;
+  restartPos: number;
+  restartPlay: PossessionPlay | null;
+  restartKind: "play" | "timeout";
+  /** The game clock at the restart, in seconds left; −1 unknown. */
+  restartClock: number;
+  /** The game clock at the end. */
+  endClock: number;
+}
+
+/**
+ * Whether the ball stays dead after a stop until someone restarts it: a
+ * whistle (a foul, its free throws, a timeout) or a made basket. A turnover or
+ * a defensive rebound is live: a timeout after one, with no play between,
+ * stopped something the feed didn't record.
+ */
+function deadAfter(s: Placed): boolean {
+  if (s.restartKind === "timeout") return true;
+  const e = s.endPlay?.event;
+  const r = s.restartPlay?.event;
+  return !!e && (e.type === "foul" || e.type === "2pt" || e.type === "3pt" || r?.type === "freethrow");
+}
+
+/** The plays' stops with the period's timeouts folded in. */
+function placeStops(order: readonly PossessionPlay[], timeouts: readonly PossessionTimeout[]): Placed[] {
+  const placed: Placed[] = stopsOf(order).map((s) => ({
+    endAt: order[s.end].time,
+    endPos: s.end,
+    endPlay: order[s.end],
+    endKind: "play",
+    restartAt: order[s.restart].time,
+    restartPos: s.restart,
+    restartPlay: order[s.restart],
+    restartKind: "play",
+    restartClock: clockSeconds(order[s.restart].event),
+    endClock: clockSeconds(order[s.end].event),
+  }));
+  const posOf = (t: number) => order.filter((p) => p.time <= t).length - 0.5;
+  for (const t of timeouts) {
+    const callPos = posOf(t.at);
+    const resume = t.resume ?? t.at;
+    const clock = clockSeconds({ gameClockTime: t.clock });
+    // Called during a trip to the line: play starts again at the last free throw all the same.
+    if (placed.some((s) => s.endPos < callPos && callPos < s.restartPos)) continue;
+    const before = placed.filter((s) => s.restartPos < callPos).at(-1);
+    if (before && Math.floor(callPos) === before.restartPos && deadAfter(before)) {
+      // Right after a whistle, with no play between: that whistle's timeout. Play starts again out of it.
+      Object.assign(before, { restartAt: Math.max(before.restartAt, resume), restartPos: Math.max(callPos, posOf(resume)), restartPlay: null, restartKind: "timeout", restartClock: clock });
+      continue;
+    }
+    // A stop the feed didn't record (a ball out of bounds): the timeout ends the stretch.
+    placed.push({ endAt: t.at, endPos: callPos, endPlay: null, endKind: "timeout", restartAt: resume, restartPos: Math.max(callPos, posOf(resume)), restartPlay: null, restartKind: "timeout", restartClock: clock, endClock: clock });
+    placed.sort((a, b) => a.endPos - b.endPos);
+  }
+  return placed;
 }
 
 const teamOf = (e: PlayByPlayEvent) => e.eventTeam?.teamNumber ?? e.player?.teamNumber ?? null;
@@ -170,7 +268,7 @@ function bandAt(bands: readonly PossessionBand[], t: number): PossessionBand | n
 
 function fixed(at: PossessionAt, period: number | null): PossessionWindow {
   const end = "play" in at ? at.play.time + FIXED_CLIP_TAIL_SECONDS : at.time;
-  return { start: Math.max(0, end - FIXED_CLIP_SECONDS), end, kind: "fixed", from: null, to: null, period };
+  return { start: Math.max(0, end - FIXED_CLIP_SECONDS), end, kind: "fixed", from: null, to: null, fromKind: null, toKind: null, period };
 }
 
 /**
@@ -200,39 +298,47 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
   if (!feedSplitsPossessions(tl)) return fixed(at, period);
 
   const order = tl.byTime.map((i) => tl.plays[i]).filter((p) => period === null || p.event.period === period);
-  const stops = stopsOf(order);
+  const stops = placeStops(order, (tl.timeouts ?? []).filter((x) => period === null || x.period === period));
 
   // The stop the stretch ends at: the first whose restart isn't before the anchor (a play up to its free throws).
   let k: number;
   if ("play" in at) {
     const self = order.findIndex((p) => p.key === at.play.key);
     if (self < 0) return fixed(at, period);
-    k = stops.findIndex((s) => s.restart >= self);
+    k = stops.findIndex((s) => s.restartPos >= self);
   } else {
-    k = stops.findIndex((s) => t <= Math.max(order[s.end].time + POSSESSION_TAIL_SECONDS, order[s.restart].time));
+    k = stops.findIndex((s) => t <= Math.max(s.endAt + POSSESSION_TAIL_SECONDS, s.restartAt));
   }
-  const from = k === 0 || (k < 0 && stops.length === 0) ? null : order[stops[(k < 0 ? stops.length : k) - 1].restart];
-  const to = k >= 0 ? order[stops[k].end] : null;
+  const fromStop = k === 0 || stops.length === 0 ? null : stops[(k < 0 ? stops.length : k) - 1];
+  const toStop = k >= 0 ? stops[k] : null;
 
   // With no stop before it, the period's start; with none after it, the period's end.
-  const start = from ? from.time - POSSESSION_LEAD_SECONDS : band?.start;
-  const end = to ? to.time + POSSESSION_TAIL_SECONDS : band?.end;
+  const start = fromStop ? fromStop.restartAt - POSSESSION_LEAD_SECONDS : band?.start;
+  const end = toStop ? toStop.endAt + POSSESSION_TAIL_SECONDS : band?.end;
   if (start === undefined || end === undefined) return fixed(at, period);
   const length = end - start;
   if (length < POSSESSION_MIN_SECONDS || length > POSSESSION_MAX_VIDEO_SECONDS) return fixed(at, period);
-  if (tooLong(from, to, length)) return fixed(at, period);
-  return { start: Math.max(0, start), end, kind: "possession", from, to, period };
+  const clocked = order.length > 0 && order.every((p) => clockSeconds(p.event) >= 0);
+  if (tooLong(fromStop?.restartClock ?? null, toStop?.endClock ?? null, length, clocked)) return fixed(at, period);
+  return {
+    start: Math.max(0, start),
+    end,
+    kind: "possession",
+    from: fromStop?.restartPlay ?? null,
+    to: toStop?.endPlay ?? null,
+    fromKind: fromStop ? fromStop.restartKind : "period",
+    toKind: toStop ? toStop.endKind : "period",
+    period,
+  };
 }
 
 /**
  * Whether the stretch ran longer than one does: on the game clock between its
- * two plays when both have one, else in the video (a period's edge has no
- * play, so its clock isn't known here).
+ * two ends when both are known, else in the video (a period's edge has no
+ * clock here; a feed without a clock has none anywhere).
  */
-function tooLong(from: PossessionPlay | null, to: PossessionPlay | null, videoLength: number): boolean {
-  const a = from ? clockSeconds(from.event) : -1;
-  const b = to ? clockSeconds(to.event) : -1;
-  if (from && to && a >= 0 && b >= 0) return a - b > POSSESSION_MAX_CLOCK_SECONDS;
-  if ((from && a < 0) || (to && b < 0) || (!from && !to)) return videoLength > POSSESSION_MAX_UNCLOCKED_SECONDS;
+function tooLong(fromClock: number | null, toClock: number | null, videoLength: number, clocked: boolean): boolean {
+  if (fromClock !== null && toClock !== null && fromClock >= 0 && toClock >= 0) return fromClock - toClock > POSSESSION_MAX_CLOCK_SECONDS;
+  if (!clocked) return videoLength > POSSESSION_MAX_UNCLOCKED_SECONDS;
   return videoLength > POSSESSION_MAX_VIDEO_SECONDS / 2;
 }
