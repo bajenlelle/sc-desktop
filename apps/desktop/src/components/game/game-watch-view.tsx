@@ -7,7 +7,7 @@ import { useLeagues } from "@/lib/use-leagues";
 import { useGameTeams } from "./use-game-teams";
 import { Check, Play, Tag, VideoOff } from "lucide-react";
 import { eventLabel, formatGameClock, hasGameClock, periodLabel, playClock } from "@scoutable/shared/lib/events";
-import { clipAnchor, placeTimeouts, possessionAround, type PossessionWindow } from "@scoutable/shared/lib/possession";
+import { clipAnchor, placeTimeouts, placeWhistles, possessionAround, type PossessionWindow } from "@scoutable/shared/lib/possession";
 import { possessionLabEnabled } from "@/lib/release-flags";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepPlay, type GameFilters, type GameRow } from "@scoutable/shared/lib/game-list";
@@ -666,7 +666,10 @@ export function GameWatchView({
       video.removeEventListener("seeked", onTime);
     };
   }, [lab, footage, video]);
-  const labTimeline = useMemo(() => (lab ? { ...timeline, timeouts: placeTimeouts(marks?.timeouts, timeline.timeOf) } : null), [lab, timeline, marks]);
+  const labTimeline = useMemo(
+    () => (lab ? { ...timeline, timeouts: placeTimeouts(marks?.timeouts, timeline.timeOf), whistles: placeWhistles(marks?.whistles, timeline.timeOf) } : null),
+    [lab, timeline, marks],
+  );
   const labAround = useMemo(() => {
     if (!labTimeline) return null;
     const at = clipAnchor(current, timeline.axis === "video" ? labPlayhead : null);
@@ -694,8 +697,22 @@ export function GameWatchView({
     const length = `${Math.round(labWindow.end - labWindow.start)} s`;
     if (labWindow.kind === "fixed") return `Possession lab · fixed ${length}: the feed can't say where this possession starts · P plays it`;
     const side = (p: TimedPlay) => (p.event.eventTeam?.teamNumber === 2 ? teams.away : teams.home);
-    const from = labWindow.from ? `${playClock(labWindow.from.event)} ${eventLabel(labWindow.from.event)} (${side(labWindow.from as TimedPlay)})` : labWindow.fromKind === "timeout" ? "the timeout" : "the period's start";
-    const to = labWindow.to ? `${playClock(labWindow.to.event)} ${eventLabel(labWindow.to.event)} (${side(labWindow.to as TimedPlay)})` : labWindow.toKind === "timeout" ? "a timeout" : "the period's end";
+    const said = (p: TimedPlay) => `${playClock(p.event)} ${eventLabel(p.event)} (${side(p)})`;
+    const from = labWindow.from
+      ? said(labWindow.from as TimedPlay)
+      : labWindow.fromKind === "whistle"
+        ? "the clock starting"
+        : labWindow.fromKind === "timeout"
+          ? "the timeout"
+          : "the period's start";
+    const to =
+      labWindow.toKind === "whistle"
+        ? `the whistle${labWindow.to ? ` (${said(labWindow.to as TimedPlay)})` : ""}`
+        : labWindow.to
+          ? said(labWindow.to as TimedPlay)
+          : labWindow.toKind === "timeout"
+            ? "a timeout"
+            : "the period's end";
     return `Possession lab · ${length} · from ${from} to ${to} · P plays it`;
   }, [labWindow, teams]);
   // A picker that has to open (no playlist chosen yet) grows from the control that asked: the Now bar's Add

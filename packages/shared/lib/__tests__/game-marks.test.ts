@@ -137,6 +137,35 @@ describe("findGeniusGameMarks", () => {
   });
 });
 
+describe("whistles", () => {
+  it("keeps each clock stop with the start that follows it, by action number, per period", () => {
+    const marks = findGeniusGameMarks(
+      [
+        action({ actionNumber: 204, subType: "stop", clock: "00:44:60", timeActual: "2026-10-10 13:19:48" }),
+        action({ actionNumber: 205, actionType: "foul", subType: "personal", clock: "00:44:60", timeActual: "2026-10-10 13:19:54" }),
+        action({ actionNumber: 214, subType: "start", clock: "00:44:60", timeActual: "2026-10-10 13:20:38" }),
+        action({ actionNumber: 215, subType: "stop", clock: "00:43:40", timeActual: "2026-10-10 13:20:39" }),
+        action({ actionNumber: 217, subType: "start", clock: "00:43:40", timeActual: "2026-10-10 13:20:59" }),
+        // The period ends on a stop with no start after it in the same period.
+        action({ actionNumber: 300, subType: "stop", clock: "00:00:00", timeActual: "2026-10-10 13:22:50" }),
+        action({ actionNumber: 301, subType: "start", period: 2, clock: "10:00:00", timeActual: "2026-10-10 13:25:00" }),
+      ],
+      HOME,
+    );
+    expect(marks.whistles).toEqual({
+      "1": [
+        ["2026-10-10T13:19:48Z", "2026-10-10T13:20:38Z", "00:44"],
+        ["2026-10-10T13:20:39Z", "2026-10-10T13:20:59Z", "00:43"],
+        ["2026-10-10T13:22:50Z", "", "00:00"],
+      ],
+    });
+  });
+
+  it("are an empty set for a feed with none, so the game isn't read again for them", () => {
+    expect(findGeniusGameMarks([], HOME).whistles).toEqual({});
+  });
+});
+
 describe("gameMarksFromEvents", () => {
   it("reads timeout rows a feed keeps among its plays", () => {
     const marks = gameMarksFromEvents([
@@ -175,12 +204,35 @@ describe("basis and staleness", () => {
     expect(gameMarksStale(marks, plays.slice(0, 2))).toBe(true);
     expect(gameMarksStale(marks, [...plays.slice(0, 2), ev({ eventId: 3, realWorldTime: "2026-01-10T18:41:00Z" })])).toBe(true);
   });
+
+  it("is stale for a genius game's marks read before the clock's stops were kept", () => {
+    const { whistles: _w, ...older } = { ...findGeniusGameMarks([], HOME), basis: gameMarksBasis(plays) };
+    expect(gameMarksStale(older, plays)).toBe(true);
+    // A feed that keeps its timeouts among its plays has no clock to read.
+    expect(gameMarksStale({ v: 1, source: "events", periods: {}, timeouts: [], basis: gameMarksBasis(plays) }, plays)).toBe(false);
+  });
 });
 
 describe("normalizeGameMarks", () => {
   it("gives back what findGeniusGameMarks made", () => {
     const marks = { ...findGeniusGameMarks(actions, HOME), basis: { plays: 12, first: "2025-09-19T17:06:30Z", last: "2025-09-19T17:20:00Z" } };
     expect(normalizeGameMarks(JSON.parse(JSON.stringify(marks)))).toEqual(marks);
+  });
+
+  it("drops malformed whistles and keeps the rest", () => {
+    const raw = {
+      v: 1,
+      source: "genius",
+      periods: {},
+      timeouts: [],
+      whistles: { "1": [["2026-10-10T13:19:48Z", "2026-10-10T13:20:38Z", "00:44"], ["nope", "", ""], "x", ["2026-10-10T13:22:50Z", 7, null]], x: [] },
+    };
+    expect(normalizeGameMarks(raw)?.whistles).toEqual({
+      "1": [
+        ["2026-10-10T13:19:48Z", "2026-10-10T13:20:38Z", "00:44"],
+        ["2026-10-10T13:22:50Z", "", ""],
+      ],
+    });
   });
 
   it("is undefined for anything that isn't marks", () => {

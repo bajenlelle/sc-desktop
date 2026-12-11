@@ -9,13 +9,15 @@
  * action-number order, while their wall-clock times step back now and then
  * (late entries), so "next" always means by action number.
  */
-import type { GameMarks, GameMarksBasis, GamePeriodBounds, GameTimeout } from "../types/game-marks";
+import type { GameMarks, GameMarksBasis, GamePeriodBounds, GameTimeout, GameWhistle } from "../types/game-marks";
 import type { PlayByPlayEvent } from "../types/match";
 import { gameClock, globalPeriod, toIsoUtc, type GeniusAction } from "./genius";
 
 /** More than any game has; a guard on what is stored, not a rule of the sport. */
 const MAX_TIMEOUTS = 60;
 const MAX_PERIODS = 20;
+/** A game has about a hundred; this keeps the column well inside its 32 KB check (about 60 bytes a whistle). */
+const MAX_WHISTLES = 300;
 
 const msOf = (iso: string | undefined | null) => (iso ? new Date(iso).getTime() : Number.NaN);
 
@@ -34,8 +36,28 @@ export function findGeniusGameMarks(actions: readonly GeniusAction[], homeTeamId
   const ordered = [...actions].sort((a, b) => a.actionNumber - b.actionNumber);
   const periods: Record<string, GamePeriodBounds> = {};
   const timeouts: GameTimeout[] = [];
+  const whistles: Record<string, GameWhistle[]> = {};
+  let whistleCount = 0;
   for (let i = 0; i < ordered.length; i++) {
     const a = ordered[i];
+    if (a.actionType === "clock" && a.subType === "stop" && a.timeActual && whistleCount < MAX_WHISTLES) {
+      const period = globalPeriod(a.period, a.periodType ?? "");
+      const stop = toIsoUtc(a.timeActual);
+      if (!Number.isInteger(period) || period < 1 || !Number.isFinite(msOf(stop))) continue;
+      // Play goes on at the next start of the same period, by action number (wall-clock times step back at times).
+      let start = "";
+      for (let j = i + 1; j < ordered.length; j++) {
+        const next = ordered[j];
+        if (globalPeriod(next.period, next.periodType ?? "") !== period) break;
+        if (next.actionType !== "clock" || next.subType !== "start" || !next.timeActual) continue;
+        const t = toIsoUtc(next.timeActual);
+        start = msOf(t) >= msOf(stop) ? t : stop;
+        break;
+      }
+      (whistles[String(period)] ??= []).push([stop, start, gameClock(a.clock ?? "")]);
+      whistleCount++;
+      continue;
+    }
     if (a.actionType !== "period" && a.actionType !== "timeout") continue;
     const period = globalPeriod(a.period, a.periodType ?? "");
     if (!Number.isInteger(period) || period < 1 || !a.timeActual) continue;
@@ -74,7 +96,7 @@ export function findGeniusGameMarks(actions: readonly GeniusAction[], homeTeamId
       scoreAway: scoreOf(a.score2),
     });
   }
-  return { v: 1, source: "genius", periods, timeouts };
+  return { v: 1, source: "genius", periods, timeouts, whistles };
 }
 
 /**
@@ -125,11 +147,14 @@ export function gameMarksBasis(events: readonly PlayByPlayEvent[]): GameMarksBas
 }
 
 /**
- * Whether stored marks should be read again: none yet, or the plays they were
- * read against have changed (a re-import). Marks without a basis are stale.
+ * Whether stored marks should be read again: none yet, the plays they were
+ * read against have changed (a re-import), or a genius game's marks were read
+ * before its clock's stops were kept. Marks without a basis are stale.
  */
 export function gameMarksStale(marks: GameMarks | undefined | null, events: readonly PlayByPlayEvent[]): boolean {
   if (!marks?.basis) return true;
+  // Read before the clock's stops were kept: the feed has them (custom clips start and end at them).
+  if (marks.source === "genius" && !marks.whistles) return true;
   const now = gameMarksBasis(events);
   return marks.basis.plays !== now.plays || marks.basis.first !== now.first || marks.basis.last !== now.last;
 }
@@ -191,7 +216,27 @@ export function normalizeGameMarks(raw: unknown): GameMarks | undefined {
       ? { plays: raw.basis.plays, first: raw.basis.first, last: raw.basis.last }
       : undefined;
 
-  return { v: 1, source: raw.source, periods, timeouts, ...(basis ? { basis } : {}) };
+  let whistles: Record<string, GameWhistle[]> | undefined;
+  if (isRecord(raw.whistles)) {
+    whistles = {};
+    let count = 0;
+    for (const [key, list] of Object.entries(raw.whistles).slice(0, MAX_PERIODS)) {
+      const p = Number(key);
+      if (!Number.isInteger(p) || p < 1 || !Array.isArray(list)) continue;
+      const kept: GameWhistle[] = [];
+      for (const w of list) {
+        if (count >= MAX_WHISTLES) break;
+        if (!Array.isArray(w) || w.length !== 3) continue;
+        const stop = isoOrUndefined(w[0]);
+        if (!stop) continue;
+        kept.push([stop, isoOrUndefined(w[1]) ?? "", typeof w[2] === "string" ? w[2] : ""]);
+        count++;
+      }
+      if (kept.length > 0) whistles[String(p)] = kept;
+    }
+  }
+
+  return { v: 1, source: raw.source, periods, timeouts, ...(whistles ? { whistles } : {}), ...(basis ? { basis } : {}) };
 }
 
 /** A game's marks: the stored ones, else those its own plays carry. Null when it has neither. */
