@@ -48,6 +48,7 @@ import { shipScheduler } from "@/lib/background-ship";
 import { listMatchesByIds } from "@/lib/matches-db";
 import { createClient } from "@/lib/supabase/client";
 import { forgetLabelsRead } from "@/lib/use-clip-labels";
+import { forgetCustomClipsRead } from "@/components/game/use-custom-clips";
 import type { VideoFileStatus } from "@/lib/video-probe";
 import type { StoredMatch } from "@/types/match";
 
@@ -183,6 +184,7 @@ function onAuthChanged(userId: string | null) {
     closedTabs.clear();
     forgetPlaylistsRead();
     forgetLabelsRead();
+    forgetCustomClipsRead();
     // Clips still waiting to go out belong to the user who added them: nothing is sent under the next one.
     shipScheduler.cancelAll();
   }

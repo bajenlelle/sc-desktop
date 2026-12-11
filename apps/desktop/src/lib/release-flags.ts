@@ -18,13 +18,13 @@ export function highlightFramingEnabled(): boolean {
 }
 
 /**
- * The possession lab (custom clips, step 1): the game view draws the possession around the play on screen as a band
- * on the timeline, says where it runs under the track, and P plays it. On in the dev app (`tauri dev`) unless
- * VITE_POSSESSION_LAB=off; never in release builds. Headless runs have it off; a spec turns it on with
- * `__headlessPossessionLab`.
+ * A coach's own clips (docs/custom-clips.md): the game view's Clip (C), I, O and X, the clip composer, and the
+ * clips in its list. On in the dev app (`tauri dev`) unless VITE_CUSTOM_CLIPS=off; never in release builds until
+ * the playlist editor shows custom clips too (custom clips, step 4). Headless runs have it off; a spec turns it on
+ * with `__headlessCustomClips`.
  */
-export function possessionLabEnabled(): boolean {
-  if (import.meta.env.VITE_POSSESSION_LAB === "on") return true;
-  if (import.meta.env.MODE === "headless") return (globalThis as { __headlessPossessionLab?: boolean }).__headlessPossessionLab === true;
-  return import.meta.env.DEV && import.meta.env.VITE_POSSESSION_LAB !== "off";
+export function customClipsEnabled(): boolean {
+  if (import.meta.env.VITE_CUSTOM_CLIPS === "on") return true;
+  if (import.meta.env.MODE === "headless") return (globalThis as { __headlessCustomClips?: boolean }).__headlessCustomClips === true;
+  return import.meta.env.DEV && import.meta.env.VITE_CUSTOM_CLIPS !== "off";
 }

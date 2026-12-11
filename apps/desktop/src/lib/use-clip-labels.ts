@@ -6,15 +6,25 @@ import type { LabelTriState } from "@/components/labels/LabelPickerPopover";
 import { trackEvent } from "@/lib/analytics";
 import {
   bulkAssign,
+  bulkAssignCustom,
   createLabel,
   deleteLabel,
   listAssignmentsForMatches,
+  listCustomClipAssignments,
   listLabels,
   seedDefaultLabels,
+  setCustomClipAssignments,
   setLabelHotkey,
   updateLabel,
 } from "@/lib/labels-db";
+import { customClipKey } from "@scoutable/shared/lib/clip-key";
 import { withLabelKey } from "@scoutable/shared/lib/label-keys";
+
+/** A coach's own clip, as its labels are written (custom_clip_id beside a play's event_id). */
+export interface CustomLabelTarget {
+  matchId: string;
+  clipId: string;
+}
 
 const clipKey = (matchId: string, eventId: number) => `${matchId}:${eventId}`;
 const byName = (a: Label, b: Label) => a.name.localeCompare(b.name);
@@ -77,14 +87,22 @@ export function useClipLabels(orgId: string | null, matchIds: readonly string[],
     early.current = orgId ? [] : null;
     if (!orgId) return;
     let cancelled = false;
-    void Promise.all([listLabels(orgId), listAssignmentsForMatches(orgId, gamesKey ? gamesKey.split(",") : [])])
-      .then(([vocabulary, rows]) => {
+    const games = gamesKey ? gamesKey.split(",") : [];
+    void Promise.all([listLabels(orgId), listAssignmentsForMatches(orgId, games), listCustomClipAssignments(orgId, games)])
+      .then(([vocabulary, rows, customRows]) => {
         if (cancelled) return;
         shownKey.current = cacheKey;
         setLabels([...vocabulary].sort(byName));
         const next = new Map<string, Set<string>>();
         for (const row of rows) {
           const key = clipKey(row.matchId, row.eventId);
+          const set = next.get(key) ?? new Set<string>();
+          set.add(row.labelId);
+          next.set(key, set);
+        }
+        // A coach's own clips share the map, under their own keys ("<match>:c:<clip id>").
+        for (const row of customRows) {
+          const key = customClipKey(row.matchId, row.clipId);
           const set = next.get(key) ?? new Set<string>();
           set.add(row.labelId);
           next.set(key, set);
@@ -205,6 +223,72 @@ export function useClipLabels(orgId: string | null, matchIds: readonly string[],
     [orgId, patch, surface],
   );
 
+  /**
+   * The labels of the coach's own clips (docs/custom-clips.md), in the same map as the plays' under their own keys:
+   * one label on or off (`toggle`, `bulk`, as the plays' handlers), or a clip's whole set as the composer saves it.
+   */
+  const custom = useMemo(
+    () => ({
+      toggle: async (target: CustomLabelTarget, labelId: string, state: LabelTriState) => {
+        if (!orgId) return;
+        const on = state !== "all";
+        const key = customClipKey(target.matchId, target.clipId);
+        patch([key], labelId, on);
+        try {
+          await bulkAssignCustom(orgId, [target], labelId, on ? "add" : "remove");
+          if (on) {
+            setApplied((n) => n + 1);
+            trackEvent("label_applied", { bulk: false, surface, custom: true });
+          }
+        } catch {
+          patch([key], labelId, !on);
+          toast.error("Couldn't update the label", { description: "Check the connection and try again." });
+        }
+      },
+      bulk: async (targets: CustomLabelTarget[], labelId: string, state: LabelTriState) => {
+        if (!orgId || targets.length === 0) return;
+        const on = state !== "all";
+        const before = new Map(targets.map((t) => [customClipKey(t.matchId, t.clipId), assignmentsRef.current.get(customClipKey(t.matchId, t.clipId))?.has(labelId) ?? false]));
+        patch([...before.keys()], labelId, on);
+        try {
+          await bulkAssignCustom(orgId, targets, labelId, on ? "add" : "remove");
+          if (on) {
+            setApplied((n) => n + targets.length);
+            trackEvent("label_applied", { bulk: true, surface, custom: true });
+          }
+        } catch {
+          for (const [key, had] of before) patch([key], labelId, had);
+          toast.error("Couldn't update the labels", { description: "Check the connection and try again." });
+        }
+      },
+      /**
+       * The clip's labels as shown now; written behind unless `write` is false (a clip not saved yet shows them
+       * first). Throws when the write fails (the caller says so).
+       */
+      set: async (target: CustomLabelTarget, labelIds: readonly string[], write = true) => {
+        const key = customClipKey(target.matchId, target.clipId);
+        const want = new Set(labelIds);
+        setAssignments((prev) => {
+          const next = new Map(prev);
+          next.set(key, want);
+          return next;
+        });
+        if (!orgId || !write) return;
+        await setCustomClipAssignments(orgId, target.matchId, target.clipId, [...want]);
+      },
+      /** A deleted clip's labels leave with it (the database cascades them). */
+      forget: (target: CustomLabelTarget) =>
+        setAssignments((prev) => {
+          const key = customClipKey(target.matchId, target.clipId);
+          if (!prev.has(key)) return prev;
+          const next = new Map(prev);
+          next.delete(key);
+          return next;
+        }),
+    }),
+    [orgId, patch, surface],
+  );
+
   const labelsOf = useCallback((key: string): ReadonlySet<string> | undefined => assignments.get(key), [assignments]);
 
   /**
@@ -242,5 +326,5 @@ export function useClipLabels(orgId: string | null, matchIds: readonly string[],
     [orgId, cacheKey, gamesKey],
   );
 
-  return { labels, assignments, labelsOf, handlers, applied, ensure };
+  return { labels, assignments, labelsOf, handlers, custom, applied, ensure };
 }

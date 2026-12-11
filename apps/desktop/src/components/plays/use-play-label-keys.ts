@@ -7,11 +7,13 @@ import { trackEvent } from "@/lib/analytics";
 import { LABEL_KEY_TOAST, labelKeyMessage, toastNoLabelOnKey, useOptionHeld } from "@/lib/label-keys";
 import { rememberLabelUsed, useRecentLabelIds } from "@/lib/recent-labels";
 
-/** A play a label key acts on: its row's key, and the clip it is in the label tables. */
-export interface LabelTarget {
-  key: string;
-  matchId: string;
-  eventId: number;
+/** A play a label key acts on: its row's key, and the clip it is in the label tables. A coach's own clip has its id instead of a play's. */
+export type LabelTarget = { key: string; matchId: string; eventId: number } | { key: string; matchId: string; clipId: string };
+
+/** The writes for a coach's own clips (useClipLabels' `custom`). */
+export interface CustomLabelWrites {
+  toggle: (target: { matchId: string; clipId: string }, labelId: string, state: "all" | "none") => Promise<void>;
+  bulk: (targets: { matchId: string; clipId: string }[], labelId: string, state: "all" | "none") => Promise<void>;
 }
 
 /**
@@ -26,6 +28,7 @@ export function usePlayLabelKeys({
   labelsOf,
   targets,
   handlers,
+  custom,
   openPicker,
 }: {
   /** The key scope the page's keys are in: Option held elsewhere shows nothing. */
@@ -36,6 +39,8 @@ export function usePlayLabelKeys({
   /** What a key acts on now: the play on screen, or the selection. */
   targets: () => LabelTarget[];
   handlers: Pick<ClipBrowserLabelHandlers, "onToggleClip" | "onBulkToggle">;
+  /** For the coach's own clips among the targets; without it they are left alone. */
+  custom?: CustomLabelWrites;
   /** ⇧G before any label has been used: the picker, on the play on screen. */
   openPicker: () => void;
 }) {
@@ -53,22 +58,26 @@ export function usePlayLabelKeys({
   /** Puts `label` on (on) or takes it off the plays in `changed`, with a toast whose Undo names those plays. */
   const apply = useCallback(
     (label: Label, on: boolean, changed: LabelTarget[]) => {
+      const plays = changed.flatMap((t) => ("eventId" in t ? [t] : []));
+      const clips = custom ? changed.flatMap((t) => ("clipId" in t ? [{ matchId: t.matchId, clipId: t.clipId }] : [])) : [];
       const set = (put: boolean) => {
         // The state handed over is the one the plays are in: "none" puts the label on, "all" takes it off.
-        if (changed.length === 1) return handlers.onToggleClip(changed[0].matchId, changed[0].eventId, label.id, put ? "none" : "all");
-        return handlers.onBulkToggle(
-          changed.map((t) => ({ matchId: t.matchId, eventId: t.eventId })),
-          label.id,
-          put ? "none" : "all",
-        );
+        const state = put ? "none" : "all";
+        const writes: Promise<void>[] = [];
+        if (plays.length === 1) writes.push(handlers.onToggleClip(plays[0].matchId, plays[0].eventId, label.id, state));
+        else if (plays.length > 1) writes.push(handlers.onBulkToggle(plays.map((t) => ({ matchId: t.matchId, eventId: t.eventId })), label.id, state));
+        if (clips.length === 1) writes.push(custom!.toggle(clips[0], label.id, state));
+        else if (clips.length > 1) writes.push(custom!.bulk(clips, label.id, state));
+        return Promise.all(writes);
       };
+      if (plays.length + clips.length === 0) return;
       void set(on);
       toast(labelKeyMessage(label.name, on, changed.length), {
         id: LABEL_KEY_TOAST,
         action: { label: "Undo", onClick: () => void set(!on) },
       });
     },
-    [handlers],
+    [handlers, custom],
   );
 
   /**

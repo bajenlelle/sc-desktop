@@ -1,0 +1,266 @@
+/**
+ * What the game view's clip composer works with (docs/custom-clips.md): a
+ * coach's own clips placed on the game's axis beside its plays, the range
+ * being made and how its edges move, the game clock at a second of the video,
+ * and the words a clip is shown with. Pure; the composer is
+ * apps/desktop/src/components/game/clip-composer.tsx.
+ */
+import type { PlayByPlayEvent, SyncPoint } from "../types/match";
+import { periodLabel } from "./events";
+import { clockSeconds } from "./game-flow";
+import {
+  CUSTOM_CLIP_MAX_SECONDS,
+  CUSTOM_CLIP_MIN_SECONDS,
+  customClipKey,
+  customClipWindow,
+  type CustomClip,
+  type CustomClipPerson,
+} from "./custom-clip";
+
+/** A coach's own clip where it is in the video now, beside the plays in a game's list. */
+export interface TimedCustomClip {
+  kind: "custom";
+  /** "<match>:c:<clip id>" (clip-key.ts). */
+  key: string;
+  clip: CustomClip;
+  /** Seconds in the video now: where it was saved, moved with its anchor play (customClipWindow). */
+  start: number;
+  end: number;
+  /** The period it starts in (or the last one before it, in a break); null for a game with no periods placed. */
+  period: number | null;
+}
+
+/** A period's place on the axis (the game timeline's PeriodBand is one). */
+export interface ClipBand {
+  period: number;
+  start: number;
+  end: number;
+}
+
+/** The period a second belongs to: the one it is in, else the last one that started before it, else the first. */
+export function periodAt(bands: readonly ClipBand[], t: number): number | null {
+  if (bands.length === 0) return null;
+  let last: ClipBand | null = null;
+  for (const b of bands) {
+    if (t >= b.start && t <= b.end) return b.period;
+    if (b.start <= t) last = b;
+  }
+  return (last ?? bands[0]).period;
+}
+
+/** The game's clips where they are now, by start. */
+export function timeCustomClips(
+  clips: readonly CustomClip[],
+  events: readonly PlayByPlayEvent[],
+  sync: SyncPoint | null | undefined,
+  bands: readonly ClipBand[],
+): TimedCustomClip[] {
+  return clips
+    .map((clip) => {
+      const { start, end } = customClipWindow(clip, events, sync);
+      return { kind: "custom" as const, key: customClipKey(clip.matchId, clip.id), clip, start, end, period: periodAt(bands, start) };
+    })
+    .sort((a, b) => a.start - b.start || a.clip.createdAt.localeCompare(b.clip.createdAt));
+}
+
+/** How a clip being made started: the stretch around a play or a second, a fixed length, I or O, a play's own clip, or a saved clip opened again. */
+export type ClipPrefill = "possession" | "fixed" | "io" | "play" | "edit";
+
+/** A clip being made or changed in the composer. */
+export interface ClipDraft {
+  /** The clip being changed; null for a new one. */
+  clipId: string | null;
+  prefill: ClipPrefill;
+  start: number;
+  end: number;
+  /** What the composer proposed, to tell afterwards which edges the coach moved. */
+  proposed: { start: number; end: number };
+  name: string;
+  players: readonly CustomClipPerson[];
+  labelIds: readonly string[];
+}
+
+export function newDraft(prefill: ClipPrefill, range: { start: number; end: number }, fields: Partial<Pick<ClipDraft, "clipId" | "name" | "players" | "labelIds">> = {}): ClipDraft {
+  return {
+    clipId: fields.clipId ?? null,
+    prefill,
+    start: range.start,
+    end: range.end,
+    proposed: { start: range.start, end: range.end },
+    name: fields.name ?? "",
+    players: fields.players ?? [],
+    labelIds: fields.labelIds ?? [],
+  };
+}
+
+export type ClipEdge = "start" | "end";
+
+/**
+ * One edge dragged to `t`, the other where it is: never before the video's
+ * start or past its end, never shorter than a clip may be (the edge stops
+ * there, it doesn't push the other), never longer (likewise).
+ */
+export function moveEdge(range: { start: number; end: number }, edge: ClipEdge, t: number, duration: number | null): { start: number; end: number } {
+  const max = duration ?? Infinity;
+  if (edge === "start") {
+    const lo = Math.max(0, range.end - CUSTOM_CLIP_MAX_SECONDS);
+    const hi = range.end - CUSTOM_CLIP_MIN_SECONDS;
+    return { start: Math.min(hi, Math.max(lo, t)), end: range.end };
+  }
+  const lo = range.start + CUSTOM_CLIP_MIN_SECONDS;
+  const hi = Math.min(max, range.start + CUSTOM_CLIP_MAX_SECONDS);
+  return { start: range.start, end: Math.max(lo, Math.min(hi, t)) };
+}
+
+/**
+ * An edge set at the playhead (I, O): where the playhead is past the other
+ * edge (I after the end, O before the start), the clip moves there whole,
+ * its length kept, instead of turning inside out.
+ */
+export function setEdgeAt(range: { start: number; end: number }, edge: ClipEdge, t: number, duration: number | null): { start: number; end: number } {
+  const length = range.end - range.start;
+  const max = duration ?? Infinity;
+  if (edge === "start" && t > range.end - CUSTOM_CLIP_MIN_SECONDS) {
+    const start = Math.max(0, Math.min(t, max - CUSTOM_CLIP_MIN_SECONDS));
+    return { start, end: Math.min(max, start + length) };
+  }
+  if (edge === "end" && t < range.start + CUSTOM_CLIP_MIN_SECONDS) {
+    const end = Math.min(max, Math.max(t, CUSTOM_CLIP_MIN_SECONDS));
+    return { start: Math.max(0, end - length), end };
+  }
+  return moveEdge(range, edge, t, duration);
+}
+
+/** The nearest of `candidates` within `tolerance` of `t`, else `t` itself. */
+export function snapTo(t: number, candidates: readonly number[], tolerance: number): number {
+  let best = t;
+  let distance = tolerance;
+  for (const c of candidates) {
+    const d = Math.abs(c - t);
+    if (d <= distance) {
+      best = c;
+      distance = d;
+    }
+  }
+  return best;
+}
+
+/** How far the composer's strip reaches on each side of the clip. */
+export const COMPOSER_PAD_SECONDS = 30;
+
+/** The stretch of video the composer's strip shows: the clip with half a minute on each side, inside the video. */
+export function composerWindow(range: { start: number; end: number }, duration: number | null, pad = COMPOSER_PAD_SECONDS): { from: number; to: number } {
+  const from = Math.max(0, range.start - pad);
+  const to = duration !== null ? Math.min(duration, range.end + pad) : range.end + pad;
+  return { from, to: Math.max(to, from + 1) };
+}
+
+/** A play on the axis, as far as the clock needs it. */
+export interface ClockPlay {
+  event: Pick<PlayByPlayEvent, "period" | "gameClockTime">;
+  time: number;
+}
+
+/** A whistle on the axis (possession.ts PossessionWhistle): the clock stopped, its reading then, and when it started again. */
+export interface ClockWhistle {
+  period: number;
+  stop: number;
+  start: number | null;
+  clock: string;
+}
+
+const clockOf = (raw: string): number => clockSeconds({ gameClockTime: raw });
+
+/**
+ * The game clock, in seconds left in `period`, at second `t` of the video;
+ * null when the feed keeps no clock there. Where the feed keeps the clock's
+ * stops and starts it reads them (a stopped clock stands still, a running one
+ * counts down from where it started); otherwise it counts down from the play
+ * before, never below the play after.
+ */
+export function clockAt(t: number, period: number, plays: readonly ClockPlay[], whistles: readonly ClockWhistle[] = []): number | null {
+  const ws = whistles.filter((w) => w.period === period && clockOf(w.clock) >= 0).sort((a, b) => a.stop - b.stop);
+  if (ws.length > 0) {
+    const stopped = ws.find((w) => w.stop <= t && (w.start === null || t <= w.start));
+    if (stopped) return clockOf(stopped.clock);
+    const running = [...ws].reverse().find((w) => w.start !== null && w.start <= t);
+    const next = ws.find((w) => w.stop > t);
+    if (running) {
+      const c = clockOf(running.clock) - (t - running.start!);
+      return Math.max(next ? clockOf(next.clock) : 0, Math.round(c));
+    }
+    // Before the period's first whistle: counting down to it.
+    if (next) return Math.max(0, Math.round(clockOf(next.clock) + (next.stop - t)));
+  }
+  const clocked = plays.filter((p) => p.event.period === period && clockSeconds(p.event) >= 0).sort((a, b) => a.time - b.time);
+  if (clocked.length === 0) return null;
+  let before: ClockPlay | null = null;
+  let after: ClockPlay | null = null;
+  for (const p of clocked) {
+    if (p.time <= t) before = p;
+    else {
+      after = p;
+      break;
+    }
+  }
+  if (before) {
+    const from = clockSeconds(before.event);
+    const c = from - (t - before.time);
+    return Math.round(Math.min(from, Math.max(after ? clockSeconds(after.event) : 0, c)));
+  }
+  return Math.max(0, Math.round(clockSeconds(after!.event) + (after!.time - t)));
+}
+
+/** A clock reading the way a broadcast shows it: "4:52", "0:07". */
+export function clockWords(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** A clip's length: "31 s" under a minute, "1:05" from there. */
+export function lengthWords(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return s < 60 ? `${s} s` : clockWords(s);
+}
+
+/**
+ * Where a clip runs, in the game's own terms: "Q2 4:52 → 4:09 · 31 s"; the
+ * period at each end when it crosses one ("Q1 0:12 → Q2 9:48 · 50 s"); the
+ * period and the length where the feed keeps no clock ("Q2 · 31 s").
+ */
+export function clipRangeWords(
+  range: { start: number; end: number },
+  where: { periodAt: (t: number) => number | null; clockAt: (t: number, period: number) => number | null },
+): string {
+  const length = lengthWords(range.end - range.start);
+  const p1 = where.periodAt(range.start);
+  const p2 = where.periodAt(range.end);
+  if (p1 === null) return length;
+  const c1 = where.clockAt(range.start, p1);
+  const c2 = p2 === null ? null : where.clockAt(range.end, p2);
+  if (c1 === null || c2 === null) return `${periodLabel(p1)} · ${length}`;
+  const to = p2 !== p1 && p2 !== null ? `${periodLabel(p2)} ${clockWords(c2)}` : clockWords(c2);
+  return `${periodLabel(p1)} ${clockWords(c1)} → ${to} · ${length}`;
+}
+
+/** What a clip is called in a list: its name, else its labels, else "Clip". */
+export function customClipTitle(clip: Pick<CustomClip, "name">, labelNames: readonly string[] = []): string {
+  const name = clip.name?.trim();
+  if (name) return name;
+  if (labelNames.length > 0) return labelNames.join(", ");
+  return "Clip";
+}
+
+/** Someone in a clip under the key the filters know players by (clip-filters.ts playerKey). */
+export function filterKeyOf(p: CustomClipPerson): string {
+  return p.source === "profixio" ? `px:${p.playerId}` : `id:${p.playerId}`;
+}
+
+/** The people of a play, in a clip's own form (lib/events.ts personKey's ids). */
+export function personOf(e: Pick<PlayByPlayEvent, "player">): CustomClipPerson | null {
+  const p = e.player;
+  if (!p || !Number.isFinite(p.playerId) || p.playerId <= 0) return null;
+  const name = `${p.firstName ?? ""} ${p.familyName ?? ""}`.trim();
+  const team = p.teamNumber === 2 ? 2 : 1;
+  return { teamNumber: team, playerId: p.playerId, pno: p.pno ? Number(p.pno) || null : null, name, ...(p.source === "profixio" ? { source: "profixio" as const } : {}) };
+}

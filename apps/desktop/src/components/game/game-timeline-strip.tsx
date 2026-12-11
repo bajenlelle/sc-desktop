@@ -706,7 +706,7 @@ export function GameTimelineStrip({
   onCheckPart?: (index: number) => void;
   /** At the end of the line under the track: the sync's state, its fixes and the way to check it. */
   syncControl?: ReactNode;
-  /** A stretch of the game drawn over the track: a clip being made (docs/custom-clips.md). On the axis's seconds. */
+  /** A stretch of the game drawn over the track: the coach's own clip on screen (docs/custom-clips.md). On the axis's seconds. */
   band?: { from: number; to: number } | null;
   className?: string;
   handleRef?: Ref<GameTimelineHandle>;
@@ -1278,7 +1278,7 @@ export function GameTimelineStrip({
           />
         )}
 
-        {/* A stretch of the game being made into a clip: a quiet fill between two firm edges, under the pointer's line and the playhead. */}
+        {/* The coach's own clip on screen: a quiet fill between two firm edges, under the pointer's line and the playhead. */}
         {band && width > 0 && scale.xOf(band.to) > scale.xOf(band.from) && (
           <div
             aria-hidden
