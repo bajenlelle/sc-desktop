@@ -6,7 +6,10 @@
  * few likely picks first, the whole list under them) and can be searched.
  * Pure: the sheet and the tests share it.
  */
-import type { PlayByPlayEvent, PlaylistClipItem, PlaylistItem, StoredMatch } from "../types/match";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, StoredMatch } from "../types/match";
+import { withClipsByAnchor } from "./clip-composer";
+import { parseClipKey } from "./clip-key";
+import type { CustomClip } from "./custom-clip";
 import { isClipItem } from "../types/match";
 import { foldForSearch } from "./league-teams";
 import { playerKey } from "./clip-filters";
@@ -83,16 +86,27 @@ export function gameGroups(
 }
 
 /**
- * The ticked clips (`matchId:eventId`) as playlist items in game order: the
- * games as listed, each game's plays in their order. Keys that aren't a play
- * of a listed game are dropped.
+ * The ticked clips (`matchId:eventId`, and a coach's own clips' `matchId:c:<id>`) as playlist items in game order:
+ * the games as listed, each game's plays in their order with its own clips among them (withClipsByAnchor). Keys
+ * that aren't a play or a clip (`customs`) of a listed game are dropped.
  */
-export function orderForAdd(keys: readonly string[], matches: readonly BrowserGame[]): PlaylistClipItem[] {
+export function orderForAdd(
+  keys: readonly string[],
+  matches: readonly BrowserGame[],
+  customs: readonly Pick<CustomClip, "id" | "matchId" | "anchorEventId">[] = [],
+): (PlaylistClipItem | PlaylistCustomItem)[] {
   const wanted = new Set(keys);
-  const out: PlaylistClipItem[] = [];
+  const wantedClips = new Set(keys.flatMap((k) => {
+    const ref = parseClipKey(k);
+    return ref?.kind === "custom" ? [ref.clipId] : [];
+  }));
+  const out: (PlaylistClipItem | PlaylistCustomItem)[] = [];
   for (const m of matches) {
-    for (const e of sortPlaysChronologically(m.events)) {
-      if (wanted.has(`${m.id}:${e.eventId}`)) out.push({ type: "clip", matchId: m.id, eventId: e.eventId });
+    const plays = sortPlaysChronologically(m.events);
+    const picked = plays.filter((e) => wanted.has(`${m.id}:${e.eventId}`));
+    const clips = customs.filter((c) => c.matchId === m.id && wantedClips.has(c.id)).map((c) => ({ clip: c }));
+    for (const x of withClipsByAnchor(plays.map((e) => e.eventId), picked, (e) => e.eventId, clips)) {
+      out.push("clip" in x ? { type: "custom", matchId: m.id, clipId: x.clip.id } : { type: "clip", matchId: m.id, eventId: x.eventId });
     }
   }
   return out;

@@ -12,6 +12,8 @@
 import type { PlayByPlayEvent } from "../types/match";
 import type { GameMoment } from "./game-flow";
 import { applyPlayFilters, type PlayFilters } from "./play-filters";
+import { withClipsByAnchor, type TimedCustomClip } from "./clip-composer";
+import { customClipMatches } from "./game-list";
 import { isBookkeepingEvent, sortPlaysChronologically } from "./events";
 import { gameBox, type BoxStat } from "./game-box";
 import { lineupKey } from "./game-lineups";
@@ -256,7 +258,9 @@ export function teamVideo(games: readonly GamePlays[]): TeamVideo {
 /** A row of the Plays list: a game's header, or one of its plays. */
 export type TeamPlayRow =
   | { kind: "game"; game: TeamGame; plays: number }
-  | { kind: "play"; key: string; game: TeamGame; event: PlayByPlayEvent };
+  | { kind: "play"; key: string; game: TeamGame; event: PlayByPlayEvent }
+  /** One of the coach's own clips of the game (docs/custom-clips.md), among its plays. */
+  | { kind: "custom"; key: string; game: TeamGame; clip: TimedCustomClip };
 
 /**
  * The Plays list: newest game first, each game's plays in game order, only the
@@ -272,6 +276,12 @@ export function teamPlayRows(
   filters: PlayFilters,
   labelsOf?: (key: string) => ReadonlySet<string> | undefined,
   momentsOf?: (gameId: string, eventId: number) => ReadonlySet<GameMoment> | undefined,
+  /**
+   * The coach's own clips of a game. Listed among its plays (withClipsByAnchor) under the filters a clip can pass
+   * (customClipMatches); on one side only when someone of that side is in it (a clip that names no one is either
+   * side's); never among picked plays.
+   */
+  customsOf?: (gameId: string) => readonly TimedCustomClip[],
 ): TeamPlayRow[] {
   const out: TeamPlayRow[] = [];
   for (const g of [...games].sort((a, b) => newestFirst(a.game, b.game))) {
@@ -286,19 +296,30 @@ export function teamPlayRows(
       labelsOf ? (x) => labelsOf(x.key) : undefined,
       momentsOf ? (x) => momentsOf(g.game.gameId, x.event.eventId) : undefined,
     );
-    if (kept.length === 0) continue;
-    out.push({ kind: "game", game: g.game, plays: kept.length });
-    for (const x of kept) out.push({ kind: "play", key: x.key, game: g.game, event: x.event });
+    const clips = picked
+      ? []
+      : (customsOf?.(g.game.gameId) ?? []).filter(
+          (c) =>
+            (n === null || c.clip.players.length === 0 || c.clip.players.some((p) => p.teamNumber === n)) &&
+            customClipMatches(filters, c.clip, labelsOf?.(c.key), c.period),
+        );
+    if (kept.length + clips.length === 0) continue;
+    out.push({ kind: "game", game: g.game, plays: kept.length + clips.length });
+    const all = sortPlaysChronologically(g.events).map((e) => e.eventId);
+    for (const x of withClipsByAnchor(all, kept, (p) => p.event.eventId, clips)) {
+      if ("clip" in x) out.push({ kind: "custom", key: x.key, game: g.game, clip: x });
+      else out.push({ kind: "play", key: x.key, game: g.game, event: x.event });
+    }
   }
   return out;
 }
 
 function stepPlayable(rows: readonly TeamPlayRow[], fromKey: string | null, playable: (gameId: string) => boolean, dir: 1 | -1): string | null {
-  const from = fromKey === null ? -1 : rows.findIndex((r) => r.kind === "play" && r.key === fromKey);
+  const from = fromKey === null ? -1 : rows.findIndex((r) => r.kind !== "game" && r.key === fromKey);
   if (from < 0 && dir === -1) return null;
   for (let i = from < 0 ? 0 : from + dir; i >= 0 && i < rows.length; i += dir) {
     const r = rows[i];
-    if (r.kind === "play" && playable(r.game.gameId)) return r.key;
+    if (r.kind !== "game" && playable(r.game.gameId)) return r.key;
   }
   return null;
 }

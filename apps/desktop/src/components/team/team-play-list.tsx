@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import type { OwnClipWords } from "@/lib/custom-clip-rows";
 import type { Label } from "@scoutable/shared/types/labels";
 import type { TeamGame, TeamPlayRow } from "@scoutable/shared/lib/team-video";
 import type { CollectStatus } from "@/components/game/game-play-row";
@@ -93,6 +94,7 @@ function GameHeader({
 
 const PlayRow = memo(function PlayRow({
   row,
+  ownClip,
   lit,
   selected,
   dim,
@@ -106,7 +108,9 @@ const PlayRow = memo(function PlayRow({
   onRemove,
   onLabel,
 }: {
-  row: Extract<TeamPlayRow, { kind: "play" }>;
+  row: Extract<TeamPlayRow, { kind: "play" | "custom" }>;
+  /** A coach's own clip's row (docs/custom-clips.md): how it reads. */
+  ownClip?: OwnClipWords;
   lit: boolean;
   selected: boolean;
   dim: boolean;
@@ -141,7 +145,8 @@ const PlayRow = memo(function PlayRow({
     >
       {lit && !selected && <ActiveRowPill />}
       <PlayRowCells
-        event={row.event}
+        event={row.kind === "play" ? row.event : undefined}
+        ownClip={ownClip}
         clock="with-period"
         now={lit}
         strong={lit}
@@ -192,7 +197,10 @@ export function TeamPlayList({
   onRemove,
   onLabel,
   competitionId,
+  wordsOf,
 }: {
+  /** How a coach's own clip's row reads. */
+  wordsOf?: (row: Extract<TeamPlayRow, { kind: "custom" }>) => OwnClipWords;
   rows: readonly ListRow[];
   /** The season the plays are in: an opponent's name in a game's header opens their page in it. */
   competitionId: number | null;
@@ -217,7 +225,7 @@ export function TeamPlayList({
   const { scrollRef, range, reveal } = useListWindow({ count: rows.length, rowHeight: PLAY_ROW_HEIGHT });
   // Back to these plays comes back to where the list was scrolled.
   useScrollMemory(scrollRef, "team-plays-list");
-  const indexByKey = useMemo(() => new Map(rows.flatMap((r, i) => (r.kind === "play" ? [[r.key, i] as const] : []))), [rows]);
+  const indexByKey = useMemo(() => new Map(rows.flatMap((r, i) => (r.kind === "play" || r.kind === "custom" ? [[r.key, i] as const] : []))), [rows]);
   // The play on screen stays in view as it changes (a run on into the next game, ↑ ↓).
   useEffect(() => {
     if (current) reveal(indexByKey.get(current));
@@ -274,6 +282,7 @@ export function TeamPlayList({
             <div key={r.key} role="listitem">
               <PlayRow
                 row={r}
+                ownClip={r.kind === "custom" ? wordsOf?.(r) : undefined}
                 lit={r.key === current}
                 selected={selected.has(r.key)}
                 dim={playable(r.game.gameId) !== "ok"}

@@ -297,3 +297,38 @@ describe("nextPlayable", () => {
     expect(nextPlayable(rows, "gone:1", ok)).toBe("a:1");
   });
 });
+
+describe("teamPlayRows with the coach's own clips", () => {
+  const A = "0b6f1a52-3c3a-4d55-9a1f-2f8c1d3e4a5b";
+  const B = "9d1c0e77-1111-4c2b-8d4e-5f6a7b8c9d0e";
+  const own = (id: string, anchor: number, team: 1 | 2 | null) => ({
+    kind: "custom" as const,
+    key: `new:c:${id}`,
+    start: 0,
+    end: 10,
+    period: 1,
+    clip: {
+      id, userId: "u", orgId: "o", matchId: "new", start: 0, end: 10, anchorEventId: anchor, anchorAt: 1, name: null,
+      players: team ? [{ teamNumber: team, playerId: 9, pno: 4, name: "X" }] : [],
+      createdAt: "", updatedAt: "",
+    },
+  });
+  const customsOf = (gameId: string) => (gameId === "new" ? [own(A, 2, null), own(B, 3, 2)] : []);
+
+  it("lists each clip just before the play it follows, on the side of who is in it (anyone's when no one is named)", () => {
+    expect(shape(teamPlayRows([older, newer], "with", null, EMPTY_PLAY_FILTERS, undefined, undefined, customsOf))).toEqual([
+      "# new 3", "new:1", `new:c:${A}`, "new:2", "# old 1", "old:1",
+    ]);
+    expect(shape(teamPlayRows([older, newer], "without", null, EMPTY_PLAY_FILTERS, undefined, undefined, customsOf))).toEqual([
+      "# new 3", `new:c:${A}`, `new:c:${B}`, "new:3", "# old 1", "old:2",
+    ]);
+  });
+
+  it("leaves clips out among picked plays and under a play's own filters, and steps through them", () => {
+    expect(shape(teamPlayRows([newer], "all", new Set(["new:1"]), EMPTY_PLAY_FILTERS, undefined, undefined, customsOf))).toEqual(["# new 1", "new:1"]);
+    expect(shape(teamPlayRows([newer], "all", null, { ...EMPTY_PLAY_FILTERS, types: new Set(["2pt"]) }, undefined, undefined, customsOf)).some((k) => k.includes(":c:"))).toBe(false);
+    const rows = teamPlayRows([newer], "with", null, EMPTY_PLAY_FILTERS, undefined, undefined, customsOf);
+    expect(nextPlayable(rows, "new:1", () => true)).toBe(`new:c:${A}`);
+    expect(previousPlayable(rows, "new:2", () => true)).toBe(`new:c:${A}`);
+  });
+});

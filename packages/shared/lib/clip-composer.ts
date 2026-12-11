@@ -260,6 +260,34 @@ export function clipRangeWords(
   return `${periodLabel(p1)} ${clockWords(c1)} → ${to} · ${length}`;
 }
 
+/**
+ * A game's plays (in game order) with the coach's own clips among them, where
+ * there are no video times to go by (Add clips, Teams Plays): each clip just
+ * before the play it follows (its anchor, the play nearest its middle), or
+ * before the next play listed after that one when the anchor itself isn't
+ * listed; a clip whose anchor isn't among the game's plays goes last. Clips
+ * with the same place keep their order (by start).
+ */
+export function withClipsByAnchor<P, C extends { clip: Pick<CustomClip, "anchorEventId"> }>(
+  allPlayIds: readonly number[],
+  listed: readonly P[],
+  playIdOf: (p: P) => number,
+  clips: readonly C[],
+): (P | C)[] {
+  const order = new Map(allPlayIds.map((id, i) => [id, i]));
+  const at = (c: C) => (c.clip.anchorEventId !== null ? (order.get(c.clip.anchorEventId) ?? Infinity) : Infinity);
+  const pending = [...clips].map((c, i) => ({ c, i, at: at(c) })).sort((a, b) => a.at - b.at || a.i - b.i);
+  const out: (P | C)[] = [];
+  let k = 0;
+  for (const p of listed) {
+    const here = order.get(playIdOf(p)) ?? Infinity;
+    while (k < pending.length && pending[k].at <= here) out.push(pending[k++].c);
+    out.push(p);
+  }
+  while (k < pending.length) out.push(pending[k++].c);
+  return out;
+}
+
 /** What a clip is called in a list: its name, else its labels, else "Clip". */
 export function customClipTitle(clip: Pick<CustomClip, "name">, labelNames: readonly string[] = []): string {
   const name = clip.name?.trim();

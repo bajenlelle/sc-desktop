@@ -22,8 +22,14 @@ import {
   playersByTeam,
   teamsOf,
 } from "@scoutable/shared/lib/clip-filters";
-import type { PlayByPlayEvent, Playlist, PlaylistClipItem, StoredMatch } from "@/types/match";
-import { isClipItem } from "@/types/match";
+import type { PlayByPlayEvent, Playlist, PlaylistClipItem, PlaylistCustomItem, StoredMatch } from "@/types/match";
+import { isVideoItem } from "@/types/match";
+import { itemKey } from "@scoutable/shared/lib/playlist-edits";
+import { withClipsByAnchor, type TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
+import { customClipMatches } from "@scoutable/shared/lib/game-list";
+import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { ownClipWords, timedClipsOf, useOwnClipsOf, type OwnClipWords } from "@/lib/custom-clip-rows";
+import { CustomClipNowBar } from "@/components/game/clip-composer";
 import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { listEventsForMatchesChecked } from "@/lib/matches-db";
@@ -71,8 +77,15 @@ import { usePersistentVideo } from "./use-persistent-video";
 
 /** Every row is this tall, so the list can draw only the rows near the view (lib/use-list-window.ts). */
 
-/** A play's key in the sheet: event ids repeat across games. */
-const activeKeyOf = (x: { matchId: string; event: PlayByPlayEvent }) => `${x.matchId}:${x.event.eventId}`;
+/** A play in the list. */
+type PlayEntry = { event: PlayByPlayEvent; matchId: string; matchTitle: string };
+/** One of the coach's own clips in the list (docs/custom-clips.md), where it is in its game's video, and how it reads. */
+type ClipEntry = { own: TimedCustomClip; clip: CustomClip; matchId: string; matchTitle: string; words: OwnClipWords };
+type Entry = PlayEntry | ClipEntry;
+const isClipEntry = (x: Entry): x is ClipEntry => "own" in x;
+
+/** A row's key in the sheet: a play's `matchId:eventId` (event ids repeat across games), a clip's `matchId:c:<id>`. */
+const activeKeyOf = (x: Entry) => (isClipEntry(x) ? x.own.key : `${x.matchId}:${x.event.eventId}`);
 
 /** A clip with no labels: one array for every such row, so the row's memo holds. */
 const NO_LABELS: Label[] = [];
@@ -99,6 +112,7 @@ const BrowserRow = memo(function BrowserRow({
   rowKey,
   index,
   event,
+  ownClip,
   matchId,
   matchTitle,
   showGame,
@@ -116,11 +130,13 @@ const BrowserRow = memo(function BrowserRow({
   onRemove,
   onDrag,
 }: {
-  /** `matchId:eventId`: event ids repeat across games. */
+  /** `matchId:eventId` (event ids repeat across games), or a coach's own clip's `matchId:c:<id>`. */
   rowKey: string;
   /** The row's place in the whole list (only rows near the view are drawn). */
   index: number;
-  event: PlayByPlayEvent;
+  /** The play; a coach's own clip has `ownClip` instead. */
+  event?: PlayByPlayEvent;
+  ownClip?: OwnClipWords;
   matchId: string;
   matchTitle: string;
   showGame: boolean;
@@ -140,7 +156,7 @@ const BrowserRow = memo(function BrowserRow({
   /** The + at the row's end: adds this play (the selection, when the row is in it), as in the game view. */
   onAdd: (rowKey: string, anchor: HTMLElement) => void;
   /** The row: plain plays it, ⌘ selects it, Shift selects the range. */
-  onPress: (event: PlayByPlayEvent, matchId: string, mods: { shift: boolean; toggle: boolean }) => void;
+  onPress: (rowKey: string, mods: { shift: boolean; toggle: boolean }) => void;
   /** The Tag button: opens the label picker on this row. */
   onLabel: (rowKey: string) => void;
   /** ✓ on a play the target has: takes it out (a report's section); undefined keeps the ✓ still. */
@@ -157,7 +173,7 @@ const BrowserRow = memo(function BrowserRow({
       aria-rowindex={index + 1}
       aria-selected={isSelected}
       aria-current={isActive ? "true" : undefined}
-      onClick={(e) => onPress(event, matchId, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })}
+      onClick={(e) => onPress(rowKey, { shift: e.shiftKey, toggle: e.metaKey || e.ctrlKey })}
       className={cn(
         // One height for every row, whatever it holds: the list is windowed by it (PLAY_ROW_HEIGHT).
         playRowClass({ selected: isSelected }),
@@ -170,13 +186,14 @@ const BrowserRow = memo(function BrowserRow({
     >
       <PlayRowCells
         event={event}
+        ownClip={ownClip}
         clock="with-period"
         now={isActive}
         strong={isActive}
         team={null}
         labels={assignedLabels}
         context={showGame ? matchTitle : undefined}
-        check={{ on: isSelected, onToggle: (shift) => onPress(event, matchId, { shift, toggle: !shift }) }}
+        check={{ on: isSelected, onToggle: (shift) => onPress(rowKey, { shift, toggle: !shift }) }}
         actions={
           <>
             {/* A plain button until it is pressed: the picker itself is mounted on one row at a time. */}
@@ -207,6 +224,8 @@ const BrowserRow = memo(function BrowserRow({
  */
 export interface ClipBrowserLabelHandlers {
   onToggleClip: (matchId: string, eventId: number, labelId: string, state: LabelTriState) => Promise<void>;
+  /** One label on or off a coach's own clip (docs/custom-clips.md); without it their labels can't be changed here. */
+  onToggleCustom?: (matchId: string, clipId: string, labelId: string, state: LabelTriState) => Promise<void>;
   onBulkToggle: (clips: ClipKey[], labelId: string, state: LabelTriState) => Promise<void>;
   onCreate: (name: string, color: LabelColor) => Promise<Label>;
   onRename: (id: string, name: string) => Promise<void>;
@@ -298,6 +317,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   matchLookup,
   playlist,
   onAddClips,
+  customClips = false,
   activeOrgId,
   labels,
   labelAssignments,
@@ -320,7 +340,9 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   /** The game to start on when the coach came here from it ("Build a playlist" on a game page). */
   preferredMatchId?: string | null;
   /** `already`: plays asked for that the target had (the page's toast says so, so the count adds up). */
-  onAddClips: (clips: PlaylistClipItem[], info?: { already: number }) => void;
+  onAddClips: (clips: (PlaylistClipItem | PlaylistCustomItem)[], info?: { already: number }) => void;
+  /** The coach's own clips of the games are listed too (docs/custom-clips.md); the playlist editor's sheet. */
+  customClips?: boolean;
   activeOrgId: string | null;
   labels: Label[];
   /** The page's per-clip label sets, keyed `${matchId}:${eventId}`. */
@@ -353,7 +375,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const [gameIds, setGameIds] = useState<string[]>(start.ids);
   // Once per opening: where it started, and that start is now the playlist's last games.
   useEffect(() => {
-    trackEvent("clip_browser_opened", { start: start.source, games_in_playlist: new Set(playlist.items.filter(isClipItem).map((c) => c.matchId)).size });
+    trackEvent("clip_browser_opened", { start: start.source, games_in_playlist: new Set(playlist.items.filter(isVideoItem).map((c) => c.matchId)).size });
     if (start.ids.length > 0 && start.source !== "remembered") setAddClipsScope(playlist.id, { gameIds: start.ids, teams: [] });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -443,14 +465,14 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const postRollRef = useRef(postRoll);
   useEffect(() => { postRollRef.current = postRoll; }, [postRoll]);
   const clipEndRef = useRef<number | undefined>(undefined);
-  const pendingSeekRef = useRef<{ event: PlayByPlayEvent; matchId: string } | null>(null);
-  const queueRef = useRef<Array<{ event: PlayByPlayEvent; matchId: string }>>([]);
+  const pendingSeekRef = useRef<Entry | null>(null);
+  const queueRef = useRef<Entry[]>([]);
   const queueIdxRef = useRef(0);
   const activeEventKeyRef = useRef(activeEventKey);
   useEffect(() => { activeEventKeyRef.current = activeEventKey; }, [activeEventKey]);
 
   const existingSet = useMemo(
-    () => new Set(playlist.items.filter(isClipItem).map((c) => `${c.matchId}:${c.eventId}`)),
+    () => new Set(playlist.items.filter(isVideoItem).map(itemKey)),
     [playlist.items],
   );
   /**
@@ -500,6 +522,18 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         .map((e) => ({ event: e, matchId: m.id, matchTitle: m.title })),
     );
   }, [chosenGames]);
+
+  // The coach's own clips of the chosen games (docs/custom-clips.md): where each is in its game's video, and how it reads.
+  const ownClips = useOwnClipsOf(customClips ? activeOrgId : null, gameIds);
+  const clipEntries = useMemo((): ClipEntry[] => {
+    if (ownClips.length === 0) return [];
+    return chosenGames.flatMap((m) =>
+      timedClipsOf(m, ownClips).map((own) => {
+        const names = [...(labelAssignments.get(own.key) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []);
+        return { own, clip: own.clip, matchId: m.id, matchTitle: m.title, words: ownClipWords(m, own, names) };
+      }),
+    );
+  }, [ownClips, chosenGames, labelAssignments, labels]);
 
   const teams = useMemo(
     () => Array.from(new Set(allEvents.map((x) => x.event.eventTeam?.teamName).filter(Boolean) as string[])),
@@ -556,19 +590,28 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
 
   /** Whether any filter narrows the list: the count line offers Clear filters. */
   const anyFilter = playFiltersActive(filters);
-  const filtered = useMemo(
-    () =>
-      applyPlayFilters(
-        allEvents,
-        filters,
-        (x) => labelAssignments.get(`${x.matchId}:${x.event.eventId}`),
-        (x) => moments.momentsOf(x.matchId, x.event.eventId),
+  const filtered = useMemo((): Entry[] => {
+    const plays = applyPlayFilters(
+      allEvents,
+      filters,
+      (x) => labelAssignments.get(`${x.matchId}:${x.event.eventId}`),
+      (x) => moments.momentsOf(x.matchId, x.event.eventId),
+    );
+    const clips = clipEntries.filter((c) => customClipMatches(filters, c.clip, labelAssignments.get(c.own.key), c.own.period));
+    if (clips.length === 0) return plays;
+    // Each game's own clips among its plays, before the play each follows.
+    return chosenGames.flatMap((m) =>
+      withClipsByAnchor(
+        m.events.map((e) => e.eventId),
+        plays.filter((x) => x.matchId === m.id),
+        (x) => x.event.eventId,
+        clips.filter((c) => c.matchId === m.id),
       ),
-    [allEvents, filters, labelAssignments, moments],
-  );
+    );
+  }, [allEvents, filters, labelAssignments, moments, clipEntries, chosenGames]);
 
   // The listed plays' keys: what select all, the select-all check and the selection's pruning go by.
-  const filteredKeys = useMemo(() => filtered.map(({ event, matchId }) => `${matchId}:${event.eventId}`), [filtered]);
+  const filteredKeys = useMemo(() => filtered.map(activeKeyOf), [filtered]);
   // The selection is what will be added: a filter or game change that hides selected plays lets go of them.
   useEffect(() => setSelectedIds((prev) => pruneSelection(prev, filteredKeys) as Set<string>), [filteredKeys]);
   const selectState = useMemo(() => selectAllState(filteredKeys, selectedIds, blockedSet), [filteredKeys, selectedIds, blockedSet]);
@@ -695,7 +738,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   // Each play's place in the list, by `matchId:eventId`: no scan of every play to find one.
   const indexByKey = useMemo(() => {
     const out = new Map<string, number>();
-    filtered.forEach(({ event, matchId }, i) => out.set(`${matchId}:${event.eventId}`, i));
+    filtered.forEach((x, i) => out.set(activeKeyOf(x), i));
     return out;
   }, [filtered]);
   // Five games are some 1,800 plays: only the rows near the view are drawn.
@@ -758,15 +801,24 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     if (playerFsRef.current.active) void playerFsRef.current.exit();
   }, []);
 
-  // Seek to an event — pause → seek → play, sets clipEnd for auto-advance
-  const seekToEvent = useCallback((event: PlayByPlayEvent, matchId: string) => {
-    const match = matchLookup.get(matchId);
+  /** Where a row plays: a play from its pre-roll to its post-roll, a coach's own clip its own stretch (no sync needed). */
+  const windowOf = useCallback(
+    (x: Entry, roll: { pre: number; post: number }): { start: number; end: number } | null => {
+      if (isClipEntry(x)) return { start: x.own.start, end: x.own.end };
+      const match = matchLookup.get(x.matchId);
+      if (!match?.syncPoint) return null;
+      const t = computeVideoTime(x.event, match.syncPoint);
+      return t === null ? null : clipBounds(t, roll.pre, roll.post);
+    },
+    [matchLookup],
+  );
+  // Seek to a row — pause → seek → play, sets clipEnd for auto-advance
+  const seekToEvent = useCallback((x: Entry) => {
     const el = videoRef.current;
-    if (!match?.syncPoint || !el) return;
-    const videoTime = computeVideoTime(event, match.syncPoint);
-    if (videoTime === null) return;
-    const seekTo = Math.max(0, videoTime - preRollRef.current);
-    const clipEnd = videoTime + postRollRef.current;
+    const w = windowOf(x, { pre: preRollRef.current, post: postRollRef.current });
+    if (!w || !el) return;
+    const seekTo = w.start;
+    const clipEnd = w.end;
     clipEndRef.current = undefined;
     el.pause();
     const target1 = seekTo;
@@ -777,7 +829,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     }
     el.addEventListener("seeked", onSeeked1, { once: true });
     el.currentTime = seekTo;
-  }, [matchLookup]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [windowOf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep seek ref current so timeupdate handler always calls the latest version
   const seekToEventRef = useRef(seekToEvent);
@@ -803,12 +855,12 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       if (nextIdx < queue.length) {
         queueIdxRef.current = nextIdx;
         setQueueIdx(nextIdx);
-        const { event, matchId } = queue[nextIdx];
-        const key = `${matchId}:${event.eventId}`;
+        const nextEntry = queue[nextIdx];
+        const key = activeKeyOf(nextEntry);
         setActiveEventKey(key);
         activeEventKeyRef.current = key;
-        if (loadedMatchIdRef.current === matchId) seekToEventRef.current(event, matchId);
-        else pendingSeekRef.current = { event, matchId };
+        if (loadedMatchIdRef.current === nextEntry.matchId) seekToEventRef.current(nextEntry);
+        else pendingSeekRef.current = nextEntry;
       } else {
         el.pause();
         setIsPlaying(false);
@@ -828,7 +880,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     if (!pending || !el || !localVideoUrl) return;
     if (pending.matchId !== videoMatchId) return;
     pendingSeekRef.current = null;
-    const doSeek = () => seekToEvent(pending.event, pending.matchId);
+    const doSeek = () => seekToEvent(pending);
     if (el.readyState >= 1) doSeek();
     else el.addEventListener("loadedmetadata", doSeek, { once: true });
   }, [localVideoUrl, videoMatchId, seekToEvent]);
@@ -858,27 +910,27 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
 
   function handleReplay() {
     const item = queueRef.current[queueIdxRef.current];
-    if (item) seekToEvent(item.event, item.matchId);
+    if (item) seekToEvent(item);
   }
   const handleReplayRef = useRef(handleReplay);
   handleReplayRef.current = handleReplay;
 
-  const handleRowClick = useCallback((event: PlayByPlayEvent, matchId: string) => {
+  const handleRowClick = useCallback((entry: Entry) => {
     const items = filteredRef.current;
-    const idx = indexByKeyRef.current.get(`${matchId}:${event.eventId}`) ?? -1;
-    const queue = idx >= 0 ? items.slice(idx) : [{ event, matchId, matchTitle: "" }];
+    const idx = indexByKeyRef.current.get(activeKeyOf(entry)) ?? -1;
+    const queue = idx >= 0 ? items.slice(idx) : [entry];
 
     queueRef.current = queue;
     queueIdxRef.current = 0;
     setQueueIdx(0);
     setIsPlaying(true);
-    setActiveEventKey(`${matchId}:${event.eventId}`);
+    setActiveEventKey(activeKeyOf(entry));
 
-    if (loadedMatchIdRef.current === matchId) {
-      seekToEvent(event, matchId);
+    if (loadedMatchIdRef.current === entry.matchId) {
+      seekToEvent(entry);
     } else {
       // Another game: the stage swaps the file first, the effect above seeks.
-      pendingSeekRef.current = { event, matchId };
+      pendingSeekRef.current = entry;
     }
   }, [seekToEvent]); // eslint-disable-line react-hooks/exhaustive-deps
   const handleRowClickRef = useRef(handleRowClick);
@@ -894,22 +946,20 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     const items = filteredRef.current;
     const cur = playingIndex();
     if (cur <= 0) return;
-    const { event, matchId } = items[cur - 1];
-    handleRowClickRef.current(event, matchId);
+    handleRowClickRef.current(items[cur - 1]);
   }
 
   function handleNext() {
     const items = filteredRef.current;
     const cur = playingIndex();
     if (cur === -1 || cur >= items.length - 1) return;
-    const { event, matchId } = items[cur + 1];
-    handleRowClickRef.current(event, matchId);
+    handleRowClickRef.current(items[cur + 1]);
   }
 
   function handlePlayAll() {
     const items = filteredRef.current;
     if (items.length === 0) return;
-    handleRowClick(items[0].event, items[0].matchId);
+    handleRowClick(items[0]);
   }
 
   const activeIdx = activeEventKey === null ? -1 : (indexByKey.get(activeEventKey) ?? -1);
@@ -950,13 +1000,10 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const canNext = isPlaying && activeIdx >= 0 && activeIdx < filtered.length - 1;
   const isQueueActive = isPlaying;
 
-  const clipWindow = useMemo(() => {
-    if (!activeEntry) return null;
-    const m = matchLookup.get(activeEntry.matchId);
-    if (!m?.syncPoint) return null;
-    const t = computeVideoTime(activeEntry.event, m.syncPoint);
-    return t === null ? null : clipBounds(t, preRoll, postRoll);
-  }, [activeEntry, matchLookup, preRoll, postRoll]);
+  const clipWindow = useMemo(
+    () => (activeEntry ? windowOf(activeEntry, { pre: preRoll, post: postRoll }) : null),
+    [activeEntry, windowOf, preRoll, postRoll],
+  );
   const clipWindowRef = useRef(clipWindow);
   clipWindowRef.current = clipWindow;
 
@@ -974,7 +1021,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     anchorKeyRef.current = key;
     extendFocusRef.current = key;
   }
-  const orderOf = () => filteredRef.current.map(({ event, matchId }) => `${matchId}:${event.eventId}`);
+  const orderOf = () => filteredRef.current.map(activeKeyOf);
   function withoutExisting(keys: Set<string>) {
     for (const key of blockedSet) keys.delete(key);
     return keys;
@@ -997,28 +1044,26 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     anchorKeyRef.current = next.anchor;
     extendFocusRef.current = next.focus;
   }
-  function handleRowPress(event: PlayByPlayEvent, matchId: string, mods: { shift: boolean; toggle: boolean }) {
-    const key = `${matchId}:${event.eventId}`;
+  function handleRowPress(key: string, mods: { shift: boolean; toggle: boolean }) {
     if (mods.shift || mods.toggle) {
       applyClick(key, mods.shift, !mods.shift);
       return;
     }
     setAnchor(key);
-    handleRowClick(event, matchId);
+    const idx = indexByKeyRef.current.get(key);
+    const entry = idx === undefined ? undefined : filteredRef.current[idx];
+    if (entry) handleRowClick(entry);
   }
   // What the rows are handed: made once, calling the latest handlers, so a row's memo holds.
   const handleRowPressRef = useRef(handleRowPress);
   handleRowPressRef.current = handleRowPress;
-  const onRowPress = useCallback(
-    (event: PlayByPlayEvent, matchId: string, mods: { shift: boolean; toggle: boolean }) => handleRowPressRef.current(event, matchId, mods),
-    [],
-  );
+  const onRowPress = useCallback((key: string, mods: { shift: boolean; toggle: boolean }) => handleRowPressRef.current(key, mods), []);
   const onRowAdd = useCallback((key: string) => addFromRowRef.current(key), []);
   const onRowLabel = useCallback((key: string) => setLabelPickerFor(key), []);
   function playKey(key: string) {
     const idx = indexByKeyRef.current.get(key);
     const item = idx === undefined ? undefined : filteredRef.current[idx];
-    if (item) handleRowClickRef.current(item.event, item.matchId);
+    if (item) handleRowClickRef.current(item);
   }
   /** ↑/↓, Home/End, ⌘↑/⌘↓: play the clip there. */
   function walk(move: FocusMove) {
@@ -1065,7 +1110,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     const games = matches.filter((m) => held.has(m.id)).map((m) => ({ ...m, events: held.get(m.id)! }));
     // To another section than the one shown (the row menu's Add to section): what this one has counts too.
     const wanted = opts.elsewhere ? [...keys] : [...keys].filter((k) => !blockedSet.has(k));
-    const toAdd = orderForAdd(wanted.filter((k) => !existingSet.has(k)), games);
+    const toAdd = orderForAdd(wanted.filter((k) => !existingSet.has(k)), games, ownClips);
     // A report's play in another section moves here; the page says so with its own Undo.
     const toMove = target ? wanted.filter((k) => existingSet.has(k)) : [];
     if (toAdd.length === 0 && toMove.length === 0) return false;
@@ -1169,16 +1214,20 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     const idx = key ? indexByKeyRef.current.get(key) : undefined;
     const playing = idx === undefined ? undefined : filteredRef.current[idx];
     if (!key || !playing) return;
-    const { matchId, event } = playing;
     const on = !(labelAssignments.get(key)?.has(label.id) ?? false);
-    void labelHandlers.onToggleClip(matchId, event.eventId, label.id, on ? "none" : "all");
+    const set = (put: boolean) =>
+      isClipEntry(playing)
+        ? labelHandlers.onToggleCustom?.(playing.matchId, playing.clip.id, label.id, put ? "none" : "all")
+        : labelHandlers.onToggleClip(playing.matchId, playing.event.eventId, label.id, put ? "none" : "all");
+    if (isClipEntry(playing) && !labelHandlers.onToggleCustom) return;
+    void set(on);
     if (on) {
       rememberLabelUsed(label.id);
       trackEvent("label_picked", { by: "hotkey", position: slot, recent: false, searched: false, created: false });
     }
     toast(labelKeyMessage(label.name, on), {
       id: LABEL_KEY_TOAST,
-      action: { label: "Undo", onClick: () => void labelHandlers.onToggleClip(matchId, event.eventId, label.id, on ? "all" : "none") },
+      action: { label: "Undo", onClick: () => void set(!on) },
     });
   };
 
@@ -1339,7 +1388,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   }, [labelPickerFor, indexByKey, listRange.start, listRange.end]);
 
   /** The label picker, open on the row being labelled. */
-  const rowLabelPicker = (key: string, matchId: string, eventId: number) => (
+  const rowLabelPicker = (key: string, entry: Entry) => (
     <LabelPickerPopover
       open
       onOpenChange={(open) => {
@@ -1358,7 +1407,11 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       }
       labels={labels}
       assignedAllIds={labelAssignments.get(key) ?? new Set<string>()}
-      onToggle={(labelId, state) => labelHandlers.onToggleClip(matchId, eventId, labelId, state)}
+      onToggle={(labelId, state) =>
+        isClipEntry(entry)
+          ? (labelHandlers.onToggleCustom?.(entry.matchId, entry.clip.id, labelId, state) ?? Promise.resolve())
+          : labelHandlers.onToggleClip(entry.matchId, entry.event.eventId, labelId, state)
+      }
       onCreate={labelHandlers.onCreate}
       onRename={labelHandlers.onRename}
       onRecolor={labelHandlers.onRecolor}
@@ -1549,15 +1602,18 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
           // The rows not drawn, above and below: the list scrolls as if they were there.
           style={{ paddingTop: listRange.padTop, paddingBottom: listRange.padBottom }}
         >
-          {filtered.slice(listRange.start, listRange.end).map(({ event, matchId, matchTitle }, i) => {
+          {filtered.slice(listRange.start, listRange.end).map((entry, i) => {
             const index = listRange.start + i;
-            const key = `${matchId}:${event.eventId}`;
+            const key = activeKeyOf(entry);
+            const { matchId, matchTitle } = entry;
+            const own = isClipEntry(entry);
             return (
               <BrowserRow
                 key={key}
                 rowKey={key}
                 index={index}
-                event={event}
+                event={own ? undefined : entry.event}
+                ownClip={own ? entry.words : undefined}
                 matchId={matchId}
                 matchTitle={matchTitle}
                 showGame={isMultiMatch}
@@ -1569,7 +1625,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
                 isActive={activeEventKey === key}
                 assignedLabels={canLabel ? (labelsByKey.get(key) ?? NO_LABELS) : NO_LABELS}
                 canLabel={canLabel}
-                labelPicker={canLabel && labelPickerFor === key ? rowLabelPicker(key, matchId, event.eventId) : null}
+                labelPicker={canLabel && labelPickerFor === key ? rowLabelPicker(key, entry) : null}
                 onAdd={onRowAdd}
                 onPress={onRowPress}
                 onLabel={onRowLabel}
@@ -1602,7 +1658,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
           fullscreen={playerFs.active}
           onToggleFullscreen={toggleFullscreen}
           onExitFullscreen={() => void playerFs.exit()}
-          title={activeEntry ? `${eventLabel(activeEntry.event)} · ${playerName(activeEntry.event)}` : undefined}
+          title={activeEntry ? (isClipEntry(activeEntry) ? activeEntry.words.title : `${eventLabel(activeEntry.event)} · ${playerName(activeEntry.event)}`) : undefined}
           clipWindow={clipWindow}
           position={activeIdx >= 0 ? { index: activeIdx, total: filtered.length } : null}
           onSeek={(t) => { video.currentTime = t; }}
@@ -1638,7 +1694,37 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         </div>
       )}
       {/* Under the player, the game view's Now bar: the play in words, its labels, Label (G) and Add (A). */}
-      {activeEntry ? (
+      {activeEntry && isClipEntry(activeEntry) ? (
+        <CustomClipNowBar
+          title={activeEntry.words.title}
+          range={[isMultiMatch ? activeEntry.matchTitle : null, activeEntry.words.clock, activeEntry.words.length].filter(Boolean).join(" · ")}
+          labels={labelsByKey.get(activeKeyOf(activeEntry)) ?? NO_LABELS}
+          collect={blockedSet.has(activeKeyOf(activeEntry)) ? "in" : "none"}
+          targetName={targetLabel}
+          labelButton={(trigger) =>
+            activeOrgId && labelHandlers.onToggleCustom ? (
+              <LabelPickerPopover
+                open={nowLabelOpen}
+                onOpenChange={setNowLabelOpen}
+                trigger={trigger}
+                side="top"
+                align="end"
+                labels={labels}
+                assignedAllIds={labelAssignments.get(activeKeyOf(activeEntry)) ?? new Set()}
+                onToggle={(labelId, state) => labelHandlers.onToggleCustom!(activeEntry.matchId, activeEntry.clip.id, labelId, state)}
+                onCreate={labelHandlers.onCreate}
+                onRename={labelHandlers.onRename}
+                onRecolor={labelHandlers.onRecolor}
+                onDelete={labelHandlers.onDelete}
+                onSetKey={labelHandlers.onSetKey}
+                onSeedDefaults={labelHandlers.onSeedDefaults}
+              />
+            ) : null
+          }
+          addRef={nowAddRef}
+          onAdd={addFromKey}
+        />
+      ) : activeEntry ? (
         <GameNowBar
           play={{ key: activeKeyOf(activeEntry), event: activeEntry.event, time: 0, start: 0, reach: "in" }}
           footage
