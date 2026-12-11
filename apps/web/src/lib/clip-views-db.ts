@@ -13,5 +13,9 @@ export const listPlaylistClipViews = (playlistIds: string[]) =>
 export const markClipWatched = (playlistId: string, matchId: string, eventId: number) =>
   db.markClipWatched(c(), playlistId, matchId, eventId);
 
-export { clipViewKey } from "@scoutable/shared/lib/clip-views-db";
-export type { ClipView, PlaylistClipView } from "@scoutable/shared/lib/clip-views-db";
+export const listMyCustomClipViews = () => db.listMyCustomClipViews(c());
+export const markCustomClipWatched = (playlistId: string, clipId: string) =>
+  db.markCustomClipWatched(c(), playlistId, clipId);
+
+export { clipViewKey, customClipViewKey, watchedState } from "@scoutable/shared/lib/clip-views-db";
+export type { ClipView, CustomClipView, PlaylistClipView } from "@scoutable/shared/lib/clip-views-db";

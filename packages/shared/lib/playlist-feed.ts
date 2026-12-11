@@ -211,17 +211,37 @@ export function initials(name?: string | null): string {
 // Feed mapping — Playlist[] → FeedPlaylist[]
 // ---------------------------------------------------------------------------
 
-import { isClipItem, type Playlist, type PlaylistClipItem } from "../types/match";
+import { isClipItem, isVideoItem, type Playlist, type PlaylistClipItem, type PlaylistCustomItem } from "../types/match";
 import type { OrgTeam, UserProfile } from "../types/org";
-import { clipViewKey } from "./clip-views-db";
+import type { CustomClip } from "./custom-clip";
+import { clipViewKey, customClipViewKey } from "./clip-views-db";
 
 /**
- * The clips a recipient can actually watch — only those shipped to R2.
+ * The plays a recipient can actually watch — only those shipped to R2.
  * Unshipped clips are invisible on the player surface (not greyed out), and
- * every progress denominator counts these, so 100% is always reachable.
+ * every progress denominator counts the shipped ones, so 100% is always
+ * reachable. With a coach's own clips too: playableItems.
  */
 export function playableClips(pl: Playlist): PlaylistClipItem[] {
   return pl.items.filter(isClipItem).filter((c) => !!c.r2Url);
+}
+
+/** A clip a recipient can watch: a play's or a coach's own (custom_clips). */
+export type PlayableItem = PlaylistClipItem | PlaylistCustomItem;
+
+/**
+ * Everything a recipient can watch, in the playlist's order: the shipped
+ * plays (playableClips) and the shipped custom clips. With `customById`, a
+ * custom clip counts only when it could be read (the watch list leaves out
+ * one it can't show, and the counts follow the list).
+ */
+export function playableItems(pl: Playlist, customById?: ReadonlyMap<string, CustomClip>): PlayableItem[] {
+  return pl.items.filter(isVideoItem).filter((i) => !!i.r2Url && (i.type === "clip" || !customById || customById.has(i.clipId)));
+}
+
+/** The key an item's watched mark goes by: clipViewKey for a play, customClipViewKey for a custom clip. */
+export function itemViewKey(playlistId: string, item: PlayableItem): string {
+  return item.type === "clip" ? clipViewKey(playlistId, item.matchId, item.eventId) : customClipViewKey(playlistId, item.clipId);
 }
 
 export interface FeedContext {
@@ -232,6 +252,8 @@ export interface FeedContext {
   memberMap: Map<string, UserProfile>;
   teamMap: Map<string, OrgTeam>;
   directPlaylistIds: Set<string>;
+  /** The custom clips read for these playlists: one that couldn't be read isn't counted (playableItems). */
+  customById?: ReadonlyMap<string, CustomClip>;
 }
 
 /**
@@ -247,10 +269,8 @@ export function toFeedPlaylists(playlists: Playlist[], ctx: FeedContext): FeedPl
   return playlists
     .filter((pl) => !ctx.userId || pl.createdBy !== ctx.userId)
     .map((pl) => {
-      const clips = playableClips(pl);
-      const watchedCount = clips.filter((c) =>
-        ctx.clipViews.has(clipViewKey(pl.id, c.matchId, c.eventId))
-      ).length;
+      const clips = playableItems(pl, ctx.customById);
+      const watchedCount = clips.filter((c) => ctx.clipViews.has(itemViewKey(pl.id, c))).length;
       const sharer = pl.sharedBy ? ctx.memberMap.get(pl.sharedBy) : undefined;
       return {
         id: pl.id,

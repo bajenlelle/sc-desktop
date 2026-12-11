@@ -7,6 +7,7 @@
  * face and sits on the one neutral pill that springs from row to row
  * (ActivePill). Text and stats cards get the same row with a glyph tile.
  */
+import { ClipFrame } from "@/components/media/ClipFrame";
 import { PlayFace } from "@/components/media/PlayFace";
 import { useCopy, useLang } from "@/lib/i18n";
 import { WATCH_COPY } from "@/lib/i18n/messages/watch";
@@ -269,6 +270,101 @@ export function WatchClipRow({
         <Text variant="footnote" nums numberOfLines={1} className="mt-0.5 text-muted-foreground">
           {meta}
         </Text>
+      </View>
+      {note || drawings > 0 ? (
+        <View className="shrink-0 flex-row items-center gap-2">
+          {note ? <Icon name="note" size={15} color={colors.mutedForeground} /> : null}
+          {drawings > 0 ? <Icon name="draw" size={15} color={colors.mutedForeground} /> : null}
+        </View>
+      ) : null}
+    </Tappable>
+  );
+}
+
+/**
+ * A coach's own clip of a stretch of the game, as a clip's row: the first
+ * person in it as the face (a real frame of the clip when it names nobody),
+ * its name in bold (or "Klipp · P2 4:31"), and one quiet line with who is in
+ * it, where it starts when the name doesn't say, how long it runs and its
+ * game. Its labels are the coach's and never shown.
+ */
+export function WatchCustomRow({
+  title,
+  people,
+  where,
+  length,
+  face,
+  frameUrl,
+  game,
+  note,
+  drawings = 0,
+  watched,
+  active,
+  ring,
+  onPlay,
+  onLayout,
+}: {
+  title: string;
+  /** "Ali Kılıç, Sam Berg"; empty when it names nobody. */
+  people: string;
+  /** "P2 4:31", when the title doesn't already say it. */
+  where?: string | null;
+  /** "18 s" */
+  length?: string | null;
+  /** The first person in it; null when it names nobody. */
+  face: { name: string; photoUrl: string | null } | null;
+  /** The clip's file, for a frame when there is no face. */
+  frameUrl: string;
+  game?: string;
+  note?: string;
+  drawings?: number;
+  watched: boolean;
+  active: boolean;
+  /** The signed-in player's colour when they are in it. */
+  ring?: string | null;
+  onPlay: () => void;
+  onLayout?: (e: LayoutChangeEvent) => void;
+}) {
+  const colors = useThemeColors();
+  const w = useCopy(WATCH_COPY);
+  const meta = [people || null, where, length, game].filter(Boolean).join(" · ");
+  return (
+    <Tappable
+      scaleTo={1}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={[title, meta, ring ? w.you : null, note ? w.noteFrom(note) : null, active ? w.playing : watched ? w.watched : null].filter(Boolean).join(", ")}
+      onPress={onPlay}
+      onLayout={onLayout}
+      className={rowClass(active)}
+    >
+      <View style={watched && !active ? { opacity: 0.55 } : undefined}>
+        {face ? (
+          <PlayFace name={face.name} photoUrl={face.photoUrl} size={40} ring={ring} />
+        ) : (
+          <ClipFrame url={frameUrl} radius={20} style={{ width: 40, height: 40 }} />
+        )}
+        {active ? (
+          <View style={{ position: "absolute", left: 0, top: 0, width: 40, height: 40, borderRadius: 20, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" }}>
+            <PlayingBars color="#fff" />
+          </View>
+        ) : watched ? (
+          <View style={{ position: "absolute", right: -3, bottom: -3, width: 17, height: 17, borderRadius: 9, backgroundColor: colors.background, alignItems: "center", justifyContent: "center" }}>
+            <View style={{ width: 13, height: 13, borderRadius: 7, backgroundColor: colors.mutedForeground, alignItems: "center", justifyContent: "center" }}>
+              <Icon name="check" size={9} strokeWidth={3} color={colors.background} />
+            </View>
+          </View>
+        ) : null}
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text numberOfLines={1} className={cn("font-semibold", watched && !active && "text-muted-foreground")} style={{ fontSize: 16, lineHeight: 21 }}>
+          {title}
+        </Text>
+        {meta ? (
+          <Text variant="footnote" nums numberOfLines={1} className="mt-0.5 text-muted-foreground">
+            {meta}
+          </Text>
+        ) : null}
       </View>
       {note || drawings > 0 ? (
         <View className="shrink-0 flex-row items-center gap-2">

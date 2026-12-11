@@ -3338,7 +3338,7 @@ export function PlaylistsPage() {
           return;
         }
         if (!video) return;
-        if (activeEventId === null && activeTextCard === null && video.paused) {
+        if (activeRef === null && activeTextCard === null && video.paused) {
           if (queueItems.length > 0) startQueue(queueItems);
           return;
         }
@@ -6344,7 +6344,7 @@ export function PlaylistsPage() {
               <DrawingLayer key={clipEffects.shown.id} shapes={clipEffects.shown.shapes} step={drawingStep(clipEffects.shown)} />
             )}
             {/* The note as the players and the export see it, following every keystroke. */}
-            {activeEventId !== null && !cardOnStage && !draw.session && clipNote.trim() && (
+            {activeRef !== null && !cardOnStage && !draw.session && clipNote.trim() && (
               <ClipCaption key={activeKey ?? "note"} text={clipNote} preview />
             )}
             {stageCard && (
@@ -6427,7 +6427,7 @@ export function PlaylistsPage() {
                 onDone={closeSlow}
               />
             )}
-            {activeEventId !== null && !draw.session && !slowSection && (() => {
+            {activeRef !== null && !draw.session && !slowSection && (() => {
               return (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1">
                   <span className="text-callout text-muted-foreground">This clip</span>
@@ -6469,6 +6469,8 @@ export function PlaylistsPage() {
                       <Kbd>T</Kbd>
                     </TooltipContent>
                   </Tooltip>
+                  {/* A coach's own clip follows the play it was made around: there is no sync of its own to fix. */}
+                  {activeRef?.kind === "play" && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <Button
@@ -6485,6 +6487,7 @@ export function PlaylistsPage() {
                     </TooltipTrigger>
                     <TooltipContent>Play at the wrong moment? Move this clip, or every clip of the game</TooltipContent>
                   </Tooltip>
+                  )}
                   {(activeClipOffsets.pre !== 0 || activeClipOffsets.post !== 0) && !trim && (
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -6497,7 +6500,9 @@ export function PlaylistsPage() {
                         </Button>
                       </TooltipTrigger>
                       <TooltipContent>
-                        {`Back to the playlist's clip length (${preRoll} s before, ${postRoll} s after). Also undoes a Fix sync made for this clip alone.`}
+                        {activeRef?.kind === "custom"
+                          ? "Back to the clip as it was saved"
+                          : `Back to the playlist's clip length (${preRoll} s before, ${postRoll} s after). Also undoes a Fix sync made for this clip alone.`}
                       </TooltipContent>
                     </Tooltip>
                   )}
@@ -6540,7 +6545,7 @@ export function PlaylistsPage() {
                 </div>
               );
             })()}
-            {activeEventId !== null && !draw.session && (
+            {activeRef !== null && !draw.session && (
               <ClipNoteField
                 fieldRef={noteFieldRef}
                 value={clipNote}

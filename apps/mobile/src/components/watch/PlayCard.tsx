@@ -32,6 +32,7 @@ import { selectionHaptic } from "@/lib/haptics";
 import { useCopy, useLang } from "@/lib/i18n";
 import { WATCH_COPY } from "@/lib/i18n/messages/watch";
 import { useThemeColors } from "@/lib/theme-context";
+import { ClipFrame } from "@/components/media/ClipFrame";
 import { PlayFace } from "@/components/media/PlayFace";
 import { Text } from "@/components/ui/Text";
 
@@ -188,6 +189,118 @@ export function PlayCard({
           </Text>
         </View>
         {spot ? <MiniCourt spot={spot} colour={mine ? accent : colors.foreground} /> : null}
+      </Animated.View>
+    </GestureDetector>
+  );
+}
+
+/**
+ * A coach's own clip as the card under the footage, built like the play's:
+ * the first person in it (a frame of the clip when it names nobody), its
+ * title large, who is in it with "You" when the signed-in player is, and
+ * where it starts, how long it runs and its place in the playlist. Its
+ * labels are the coach's and never shown.
+ */
+export function CustomClipCard({
+  clipKey,
+  title,
+  people,
+  where,
+  length,
+  face,
+  frameUrl,
+  mine,
+  colour,
+  position,
+  total,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
+}: {
+  clipKey: string;
+  title: string;
+  people: string;
+  where?: string | null;
+  length?: string | null;
+  face: { name: string; photoUrl: string | null } | null;
+  frameUrl: string;
+  mine: boolean;
+  /** The signed-in player's colour. */
+  colour: string | null;
+  position: number;
+  total: number;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  const colors = useThemeColors();
+  const w = useCopy(WATCH_COPY);
+  const reduced = useReducedMotion();
+  const accent = colour ?? colors.foreground;
+  const meta = [where, length, w.position(position, total)].filter(Boolean).join("  ·  ");
+
+  const x = useSharedValue(0);
+  const swipe = Gesture.Pan()
+    .enabled(!reduced)
+    .activeOffsetX([-12, 12])
+    .failOffsetY([-10, 10])
+    .onUpdate((e) => {
+      const limit = (e.translationX < 0 && !canNext) || (e.translationX > 0 && !canPrev) ? 0.2 : 0.6;
+      x.value = e.translationX * limit;
+    })
+    .onEnd((e) => {
+      if (e.translationX < -60 && canNext) {
+        runOnJS(selectionHaptic)();
+        runOnJS(onNext)();
+      } else if (e.translationX > 60 && canPrev) {
+        runOnJS(selectionHaptic)();
+        runOnJS(onPrev)();
+      }
+      x.value = withSpring(0, springs.settle);
+    });
+  const style = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+
+  return (
+    <GestureDetector gesture={swipe}>
+      <Animated.View
+        key={clipKey}
+        entering={FadeIn.duration(180).reduceMotion(ReduceMotion.System)}
+        accessible
+        accessibilityLabel={[title, people || null, mine ? w.you : null, where, length, w.position(position, total)].filter(Boolean).join(", ")}
+        accessibilityHint={canPrev || canNext ? w.swipeHint : undefined}
+        style={[{ flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 16, paddingVertical: 12 }, style]}
+      >
+        {face ? (
+          <PlayFace name={face.name} photoUrl={face.photoUrl} size={56} ring={mine ? accent : null} />
+        ) : (
+          <ClipFrame url={frameUrl} radius={28} style={{ width: 56, height: 56 }} />
+        )}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 30, lineHeight: 31, paddingTop: 4, textTransform: "uppercase" }]}>
+            {title}
+          </Text>
+          {people || mine ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {people ? (
+                <Text numberOfLines={1} className="font-semibold" style={{ flexShrink: 1, fontSize: 15, lineHeight: 20 }}>
+                  {people}
+                </Text>
+              ) : null}
+              {mine ? (
+                <View style={{ backgroundColor: accent, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1 }}>
+                  <Text maxFontSizeMultiplier={1.2} style={{ fontSize: 11, lineHeight: 15, fontWeight: "700", letterSpacing: 0.4, textTransform: "uppercase", color: colors.background }}>
+                    {w.you}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+          <Text variant="subheadline" nums numberOfLines={1} className="mt-0.5 text-muted-foreground">
+            {meta}
+          </Text>
+        </View>
       </Animated.View>
     </GestureDetector>
   );

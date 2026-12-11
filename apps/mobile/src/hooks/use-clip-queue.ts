@@ -25,8 +25,11 @@ export const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2];
  * the clip itself back when it counts as watched.
  */
 export type QueueItem =
-  | { kind: "clip"; key: string; r2Url: string; drawings?: WatchDrawing[]; slowMotion?: WatchSlow[] }
+  | { kind: "clip" | "custom"; key: string; r2Url: string; drawings?: WatchDrawing[]; slowMotion?: WatchSlow[] }
   | { kind: "text"; key: string; card: { durationSeconds: number } };
+
+/** The footage in a queue: a play's clip or a coach's own (custom). */
+type FootageOf<T extends QueueItem> = Exclude<T, { kind: "text" }>;
 
 /** The speed a player last chose, kept across playlists and launches (the web keeps it too). */
 const SPEED_KEY = "scoutable_watch_speed";
@@ -37,7 +40,7 @@ export function useClipQueue<T extends QueueItem>({
 }: {
   items: T[];
   /** Called once per play of a clip when it counts as watched. */
-  onWatched: (item: Extract<T, { kind: "clip" }>) => void;
+  onWatched: (item: FootageOf<T>) => void;
 }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [isQueueActive, setQueueActive] = useState(false);
@@ -117,7 +120,7 @@ export function useClipQueue<T extends QueueItem>({
 
   const activeEffects = useCallback(() => {
     const item = itemsRef.current[indexRef.current];
-    return item?.kind === "clip"
+    return item && item.kind !== "text"
       ? { drawings: item.drawings ?? [], slows: item.slowMotion ?? [] }
       : { drawings: [], slows: [] };
   }, []);
@@ -275,9 +278,9 @@ export function useClipQueue<T extends QueueItem>({
   const report = useCallback(() => {
     if (watchedRef.current || !activeRef.current) return;
     const item = itemsRef.current[indexRef.current];
-    if (!item || item.kind !== "clip") return;
+    if (!item || item.kind === "text") return;
     watchedRef.current = true;
-    onWatchedRef.current(item as Extract<T, { kind: "clip" }>);
+    onWatchedRef.current(item as FootageOf<T>);
   }, []);
 
   useEventListener(player, "timeUpdate", ({ currentTime }) => {
@@ -411,7 +414,7 @@ export function useClipQueue<T extends QueueItem>({
   const replay = useCallback(() => {
     if (indexRef.current < 0) return;
     const item = itemsRef.current[indexRef.current];
-    if (item?.kind === "clip" && !failed) {
+    if (item && item.kind !== "text" && !failed) {
       watchArmedRef.current = false;
       player.currentTime = 0;
       player.play();

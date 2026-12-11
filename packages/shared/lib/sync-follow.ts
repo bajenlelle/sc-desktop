@@ -233,7 +233,8 @@ export async function followCustomClipsSync(
     const cut = row.item.r2Url ? shippedCustomWindow(row.item.r2Url) : null;
     if (!cut) continue;
     const now = customItemWindow(row.item, clip, match.events, after);
-    if (Math.abs(cut.start - now.start) >= 0.05 || Math.abs(cut.end - now.end) >= 0.05) moved.push({ ...row, window: now });
+    // The key keeps a tenth of a second: a stretch within it (and a hair for floating point) hasn't moved.
+    if (Math.abs(cut.start - now.start) > 0.051 || Math.abs(cut.end - now.end) > 0.051) moved.push({ ...row, window: now });
   }
   if (patches.length > 0) deps.onPatches?.(patches);
   return moved;

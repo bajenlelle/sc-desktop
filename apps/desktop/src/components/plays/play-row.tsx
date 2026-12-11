@@ -287,14 +287,15 @@ function OwnClipCells({ ownClip, now, strong, labels, context, lead, pill, marks
         {clip.clock}
       </span>
       {pill && <span className={cn(cell, "shrink-0")}>{pill}</span>}
-      <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")} title={clip.title}>
+      {/* The name keeps room of its own: in a list of several games the game's name gives way first. */}
+      <span className={cn(cell, "flex min-w-24 flex-1 items-center gap-1.5 overflow-hidden")} title={clip.title}>
         <Scissors aria-label="Your clip" className="size-3 shrink-0 text-muted-foreground" />
         <span className={cn("min-w-0 truncate", strong && "font-medium")}>{clip.title}</span>
         {shown.map((l) => (
           <LabelChip key={l.id} label={l} variant="quiet" />
         ))}
       </span>
-      {context !== undefined && <span className={cn(cell, "min-w-0 max-w-40 shrink truncate text-muted-foreground")}>{context ?? ""}</span>}
+      {context !== undefined && <span className={cn(cell, "min-w-0 max-w-40 shrink-[3] truncate text-muted-foreground")}>{context ?? ""}</span>}
       <span className={cn(cell, "shrink-0 text-muted-foreground nums @max-[370px]/row:hidden")}>{clip.length}</span>
       {marks && <span className={cn(cell, "flex shrink-0 items-center gap-1")}>{marks}</span>}
       <span className={cn(cell, "flex shrink-0 items-center gap-0.5")} onClick={(ev) => ev.stopPropagation()}>

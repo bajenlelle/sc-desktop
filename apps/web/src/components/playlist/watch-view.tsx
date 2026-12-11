@@ -5,6 +5,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Play } from "lucide-react";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { personKey, playerName } from "@scoutable/shared/lib/events";
+import { personKeyOf } from "@scoutable/shared/lib/custom-clip";
+import { lengthWords } from "@scoutable/shared/lib/clip-composer";
 import { fetchPlayerPhotos, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { myPart } from "@scoutable/shared/lib/watch-story";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
@@ -15,7 +17,16 @@ import {
   nextShuttleRate,
   resolvePlayerKey,
 } from "@scoutable/shared/lib/player-keys";
-import type { WatchItem } from "@scoutable/shared/lib/watch-queue";
+import {
+  customFileLength,
+  customWatchPeople,
+  customWatchTitle,
+  isMyWatchItem,
+  momentWords,
+  watchFace,
+  type VideoWatchItem,
+  type WatchItem,
+} from "@scoutable/shared/lib/watch-queue";
 import { PlayerStage, type PlayerStageHandle } from "@/components/player/player-stage";
 import { useMediaDuration, useMediaElement } from "@/components/player/use-media";
 import { useStageFullscreen } from "@/components/player/use-stage-fullscreen";
@@ -35,8 +46,8 @@ import { springs } from "@/lib/motion";
 import { useReducedMotionSafe } from "@/lib/motion";
 import { PersonAvatar } from "@/components/person-avatar";
 import { cn } from "@/lib/utils";
-import { WatchClipRow, WatchTextCardRow } from "./ClipRow";
-import { PlayCard } from "./play-card";
+import { WatchClipRow, WatchCustomRow, WatchTextCardRow } from "./ClipRow";
+import { CustomClipCard, PlayCard } from "./play-card";
 import { StoryBar, type StorySegment } from "./story-bar";
 import { WatchEnd } from "./watch-end";
 import { useWatchQueue } from "./use-watch-queue";
@@ -86,8 +97,8 @@ export function WatchView({
   items: WatchItem[];
   /** The game a clip comes from, in multi-game playlists; undefined otherwise. */
   matchTitleFor: (matchId: string) => string | undefined;
-  isWatched: (matchId: string, eventId: number) => boolean;
-  onWatched: (matchId: string, eventId: number) => void;
+  isWatched: (item: VideoWatchItem) => boolean;
+  onWatched: (item: VideoWatchItem) => void;
   progress: { watched: number; total: number };
   /** Where Play and Resume start: the first clip not yet watched. */
   startKey: string | null;
@@ -114,15 +125,17 @@ export function WatchView({
   const me = useMyLeaguePlayer(user?.id);
   const jersey = useTeamColour(playerPhotoUrl(MEDIA_BASE, me?.photoKey, "S1"));
   const myColour = me ? (jersey.hex === UNREAD_JERSEY ? "var(--foreground)" : jersey.hex) : undefined;
-  const isMine = (event: Parameters<typeof personKey>[0]) =>
-    !!me && personKey(event) === me.player.personId;
+  // Mine: a play the player made, a coach's own clip they are in (its Who).
+  const myId = me?.player.personId ?? null;
+  const isMine = (item: WatchItem) => isMyWatchItem(item, myId);
   const w = useCopy(WATCH_COPY);
 
-  // Every actor's league portrait, read once per playlist.
+  // Every face's league portrait, read once per playlist: each play's player, each custom clip's first person,
+  // and the player's own (the end card shows them on custom clips they are in).
   const [photos, setPhotos] = useState<Map<string, string>>(() => new Map());
   const actorIds = useMemo(
-    () => [...new Set(items.flatMap((i) => (i.kind === "clip" ? [personKey(i.event)] : [])).filter((k): k is string => !!k))].sort().join(","),
-    [items],
+    () => [...new Set([...items.flatMap((i) => watchFace(i)?.key ?? []), ...(myId ? [myId] : [])])].sort().join(","),
+    [items, myId],
   );
   useEffect(() => {
     if (!actorIds) return;
@@ -134,18 +147,32 @@ export function WatchView({
       cancelled = true;
     };
   }, [actorIds]);
-  const photoFor = useCallback(
-    (event: PlayByPlayEvent) => {
-      const key = personKey(event);
-      return key ? playerPhotoUrl(MEDIA_BASE, photos.get(key), "S1") : null;
+  const photoOf = useCallback((key: string | null) => (key ? playerPhotoUrl(MEDIA_BASE, photos.get(key), "S1") : null), [photos]);
+  const photoFor = useCallback((event: PlayByPlayEvent) => photoOf(personKey(event)), [photoOf]);
+  /** A row's face: the play's player, a custom clip's first person; null when it names nobody. */
+  const faceOf = useCallback(
+    (item: WatchItem) => {
+      const f = watchFace(item);
+      return f ? { name: f.name, photoUrl: photoOf(f.key) } : null;
     },
-    [photos],
+    [photoOf],
   );
+  /** How a custom clip reads: its title (never its labels), who is in it, where it starts when the title doesn't say, its length. */
+  const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => {
+    const named = !!item.clip.name?.trim();
+    const length = customFileLength(item);
+    return {
+      title: customWatchTitle(item, { clip: t.customClip, period: t.period }),
+      people: customWatchPeople(item.clip),
+      where: named ? momentWords(item.at, t.period) : null,
+      length: length !== null ? lengthWords(length) : null,
+    };
+  };
 
   // The queue's filter: all clips, the player's own, or the ones with a coach's note.
   const [filter, setFilter] = useState<"all" | "mine" | "notes">("all");
-  const mineItems = useMemo(() => items.filter((i) => i.kind === "clip" && isMine(i.event)), [items, me]); // eslint-disable-line react-hooks/exhaustive-deps
-  const noteItems = useMemo(() => items.filter((i) => i.kind === "clip" && !!i.note), [items]);
+  const mineItems = useMemo(() => items.filter((i) => isMyWatchItem(i, myId)), [items, myId]);
+  const noteItems = useMemo(() => items.filter((i) => i.kind !== "text" && !!i.note), [items]);
   const shown = filter === "mine" ? mineItems : filter === "notes" ? noteItems : items;
 
   const setSpeed = useCallback((next: number) => {
@@ -158,7 +185,8 @@ export function WatchView({
   }, []);
 
   const q = useWatchQueue({ video, videoRef, items: shown, onWatched });
-  const activeClip = q.activeItem?.kind === "clip" ? q.activeItem : null;
+  // The playing footage: a play's clip or a coach's own.
+  const activeClip = q.activeItem && q.activeItem.kind !== "text" ? q.activeItem : null;
   const activeCard = q.activeItem?.kind === "text" ? q.activeItem.card : null;
   // The coach's drawings freeze their frames and slow motion slows its stretch, in the clip file's time.
   const clipEffects = useClipEffects(
@@ -313,9 +341,9 @@ export function WatchView({
   // The story bar: one segment per clip in what's shown.
   const segments: StorySegment[] = shown.map((item) => ({
     key: item.key,
-    watched: item.kind === "clip" ? isWatched(item.matchId, item.event.eventId) : false,
-    mine: item.kind === "clip" && isMine(item.event),
-    note: item.kind === "clip" && !!item.note,
+    watched: item.kind !== "text" ? isWatched(item) : false,
+    mine: isMine(item),
+    note: item.kind !== "text" && !!item.note,
   }));
 
   // "Next" slides in over the last seconds of a clip (YouTube's Up Next), unless the player chose to stay.
@@ -354,7 +382,7 @@ export function WatchView({
   // Before anything plays, the card shows the clip that Play will start with.
   const idleIndex = q.activeItem ? -1 : Math.max(0, startKey ? shown.findIndex((i) => i.key === startKey) : 0);
   const idleItem = idleIndex >= 0 ? shown[idleIndex] : undefined;
-  const cardClip = activeClip ?? (idleItem?.kind === "clip" ? idleItem : null);
+  const cardClip = activeClip ?? (idleItem && idleItem.kind !== "text" ? idleItem : null);
   const cardIndex = activeClip ? q.position : idleIndex;
 
   const mineCount = mineItems.length;
@@ -453,7 +481,11 @@ export function WatchView({
                       <span className="min-w-0 text-[13px] leading-tight">
                         <span className="block text-white/60">{w.upNext}</span>
                         <span className="block truncate font-semibold">
-                          {nextItem.kind === "clip" ? `${t.eventLabel(nextItem.event)} · ${playerName(nextItem.event)}` : nextItem.card.text || t.textCard}
+                          {nextItem.kind === "clip"
+                            ? `${t.eventLabel(nextItem.event)} · ${playerName(nextItem.event)}`
+                            : nextItem.kind === "custom"
+                              ? customWords(nextItem).title
+                              : nextItem.card.text || t.textCard}
                         </span>
                       </span>
                       <button
@@ -471,9 +503,15 @@ export function WatchView({
                     <WatchEnd
                       key="end"
                       total={shown.length}
-                      mine={(filter === "mine" ? [] : mineItems).flatMap((i) => (i.kind === "clip" ? [{ key: i.key, event: i.event }] : []))}
+                      mine={(filter === "mine" ? [] : mineItems).flatMap((i) =>
+                        i.kind === "clip"
+                          ? [{ key: i.key, name: playerName(i.event), photoUrl: photoFor(i.event) }]
+                          : i.kind === "custom"
+                            ? // The player's own face: they are in it, not always first.
+                              [{ key: i.key, name: i.clip.players.find((p) => personKeyOf(p) === myId)?.name ?? "", photoUrl: photoOf(myId) }]
+                            : [],
+                      )}
                       colour={myColour === "var(--foreground)" ? undefined : myColour}
-                      photoFor={photoFor}
                       onRewatchMine={() => chooseFilter("mine", true)}
                       onRestart={() => {
                         q.dismissFinished();
@@ -504,7 +542,23 @@ export function WatchView({
             {/* What's playing: the play card, and the coach's note as their voice. */}
             {(cardClip || activeCard) && (
               <div className="bg-background @min-[860px]/watch:bg-transparent">
-                {cardClip && (
+                {cardClip?.kind === "custom" && (
+                  <CustomClipCard
+                    clipKey={cardClip.key}
+                    {...customWords(cardClip)}
+                    face={faceOf(cardClip)}
+                    frameUrl={cardClip.r2Url}
+                    mine={isMine(cardClip)}
+                    colour={myColour}
+                    position={cardIndex + 1}
+                    total={shown.length}
+                    canPrev={q.canPrev}
+                    canNext={q.canNext}
+                    onPrev={q.prev}
+                    onNext={q.next}
+                  />
+                )}
+                {cardClip?.kind === "clip" && (
                   <PlayCard
                     event={cardClip.event}
                     photoUrl={photoFor(cardClip.event)}
@@ -576,6 +630,21 @@ export function WatchView({
                     active={q.activeKey === item.key}
                     onPlay={() => q.playFrom(item.key)}
                   />
+                ) : item.kind === "custom" ? (
+                  <WatchCustomRow
+                    key={item.key}
+                    rowKey={item.key}
+                    {...customWords(item)}
+                    face={faceOf(item)}
+                    frameUrl={item.r2Url}
+                    matchTitle={matchTitleFor(item.matchId)}
+                    note={item.note}
+                    drawings={item.drawings?.length ?? 0}
+                    watched={isWatched(item)}
+                    active={q.activeKey === item.key}
+                    mine={isMine(item) ? myColour : undefined}
+                    onPlay={() => q.playFrom(item.key)}
+                  />
                 ) : (
                   <WatchClipRow
                     key={item.key}
@@ -584,9 +653,9 @@ export function WatchView({
                     matchTitle={matchTitleFor(item.matchId)}
                     note={item.note}
                     drawings={item.drawings?.length ?? 0}
-                    watched={isWatched(item.matchId, item.event.eventId)}
+                    watched={isWatched(item)}
                     active={q.activeKey === item.key}
-                    mine={isMine(item.event) ? myColour : undefined}
+                    mine={isMine(item) ? myColour : undefined}
                     photoUrl={photoFor(item.event)}
                     onPlay={() => q.playFrom(item.key)}
                   />

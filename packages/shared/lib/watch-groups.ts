@@ -75,7 +75,7 @@ export function watchGameGroups(items: WatchItem[], matchFor: MatchFor): WatchGa
   const runs: { matchId: string; first: number }[] = [];
   const counts = new Map<string, number>();
   items.forEach((item, i) => {
-    if (item.kind !== "clip") return;
+    if (item.kind === "text") return;
     counts.set(item.matchId, (counts.get(item.matchId) ?? 0) + 1);
     if (runs[runs.length - 1]?.matchId !== item.matchId) runs.push({ matchId: item.matchId, first: i });
   });
@@ -89,7 +89,7 @@ export function watchGameGroups(items: WatchItem[], matchFor: MatchFor): WatchGa
 
   const label = new Map<number, string>();
   items.forEach((item, i) => {
-    if (item.kind === "clip") label.set(i, inlineLabel(item.matchId, matchFor));
+    if (item.kind !== "text") label.set(i, inlineLabel(item.matchId, matchFor));
   });
   return { mode: "inline", label };
 }

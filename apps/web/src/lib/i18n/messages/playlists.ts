@@ -95,6 +95,8 @@ const sv = {
   playing: "Spelas",
   watchedMark: "Sett",
   textCard: "Textkort",
+  /** A coach's own clip without a name: "Klipp · P2 4:31". */
+  customClip: "Klipp",
   showing: "Visas",
   eventLabel: svEventLabel,
   /** Read out after the player's name on their own plays (the row's marker says it visually). */
@@ -184,6 +186,7 @@ export const PLAYLISTS_COPY: Copy<typeof sv> = {
     playing: "Playing",
     watchedMark: "Watched",
     textCard: "Text card",
+    customClip: "Clip",
     showing: "Showing",
     eventLabel,
     yourPlay: "you",

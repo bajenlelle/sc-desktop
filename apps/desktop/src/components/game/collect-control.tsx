@@ -268,7 +268,7 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 function PlaylistOption({ playlist, selected, onChoose }: { playlist: Playlist; selected: boolean; onChoose: () => void }) {
-  const clips = playlist.items.filter((i) => i.type === "clip").length;
+  const clips = playlist.items.filter((i) => i.type === "clip" || i.type === "custom").length;
   return (
     <button
       type="button"

@@ -1,9 +1,9 @@
 import { useCallback } from "react";
 import { Keyboard } from "react-native";
 import { router } from "expo-router";
-import { clipViewKey } from "@scoutable/shared/lib/clip-views-db";
+import { firstUnwatchedKey } from "@scoutable/shared/lib/watch-queue";
 import { trackEvent } from "@/lib/analytics";
-import { playableClips, usePlaylists } from "@/lib/playlists-store";
+import { usePlaylists } from "@/lib/playlists-store";
 
 /**
  * Opening a playlist from a list, the sidebar's Recent rows or the floating
@@ -12,7 +12,7 @@ import { playableClips, usePlaylists } from "@/lib/playlists-store";
  * Opening a playlist puts away a keyboard left up by the search capsule.
  */
 export function usePlaylistOpener() {
-  const { allPlaylists, clipViews } = usePlaylists();
+  const { allPlaylists, clipViews, customById } = usePlaylists();
 
   const openPlaylist = useCallback((id: string) => {
     trackEvent("playlist_opened", { playlist_id: id, resumed: false });
@@ -25,16 +25,15 @@ export function usePlaylistOpener() {
       trackEvent("playlist_opened", { playlist_id: id, resumed: true });
       Keyboard.dismiss();
       const pl = allPlaylists.find((p) => p.id === id);
-      const firstUnwatched = pl
-        ? playableClips(pl).find((c) => !clipViews.has(clipViewKey(pl.id, c.matchId, c.eventId)))
-        : undefined;
+      // A play's or a coach's own clip, keyed as the watch list keys it.
+      const firstUnwatched = pl ? firstUnwatchedKey(pl, clipViews, customById) : null;
       if (firstUnwatched) {
-        router.push(`/playlists/${id}?resume=${encodeURIComponent(`${firstUnwatched.matchId}:${firstUnwatched.eventId}`)}`);
+        router.push(`/playlists/${id}?resume=${encodeURIComponent(firstUnwatched)}`);
       } else {
         router.push(`/playlists/${id}`);
       }
     },
-    [allPlaylists, clipViews],
+    [allPlaylists, clipViews, customById],
   );
 
   return { openPlaylist, resumePlaylist };

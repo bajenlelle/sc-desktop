@@ -158,7 +158,7 @@ const PlayRow = memo(function PlayRow({
           <>
             {labelPicker ?? (
               <RowTip label="Label" keyHint="G">
-                <RowLabelButton visible={lit} onClick={() => onLabel(row.key)} />
+                <RowLabelButton visible={lit} aria-label={row.kind === "custom" ? "Label this clip" : "Label this play"} onClick={() => onLabel(row.key)} />
               </RowTip>
             )}
             <RowPlaylistSlot

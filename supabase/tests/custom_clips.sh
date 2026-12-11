@@ -153,6 +153,11 @@ ACTOR=$V run "…can't change it"                                 "ALLOWED rows=
 ACTOR=$V run "…nor put it in a playlist of their own"           "DENIED"         "$(row $VP $C $C)"
 ACTOR=$V run "…nor label it"                                    "DENIED"         "$(label $V $LV "$(d $C)")"
 ACTOR=$V run "…nor mark a clip watched that isn't shared"       "DENIED"         "$(seen $V $PL $C2)"
+# A game the playlist holds only custom clips of (its play row taken out): the player reads the game (its name,
+# sync and marks, for the row's words), never its plays (20261216100000_custom_clips_players).
+as_player="SELECT set_config(\$\$request.jwt.claims\$\$, \$\${\"sub\":\"$V\",\"role\":\"authenticated\"}\$\$, true); SET LOCAL ROLE authenticated"
+ACTOR=$V run "…reads the game of a clip with no play of it shared" "ALLOWED rows=1" "RESET ROLE; DELETE FROM playlist_clips WHERE playlist_id = $(d $PL) AND event_id IS NOT NULL; $as_player; SELECT count(*) AS n FROM matches WHERE id = $(d $G)"
+ACTOR=$V run "…but none of its plays"                           "ALLOWED rows=0" "RESET ROLE; DELETE FROM playlist_clips WHERE playlist_id = $(d $PL) AND event_id IS NOT NULL; $as_player; SELECT count(*) AS n FROM play_by_play_events WHERE match_id = $(d $G)"
 run "the coach sees who watched"                                "ALLOWED rows=1" "INSERT INTO custom_clip_views (user_id, playlist_id, custom_clip_id) SELECT $(d $V), $(d $PL), $(d $C) WHERE false; RESET ROLE; INSERT INTO custom_clip_views (user_id, playlist_id, custom_clip_id) VALUES ($(d $V), $(d $PL), $(d $C)); SELECT set_config(\$\$request.jwt.claims\$\$, \$\${\"sub\":\"$W\",\"role\":\"authenticated\"}\$\$, true); SET LOCAL ROLE authenticated; SELECT count(*) AS n FROM custom_clip_views WHERE playlist_id = $(d $PL)"
 
 echo "== everyone else"
