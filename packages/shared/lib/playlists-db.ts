@@ -821,6 +821,22 @@ export async function listOwnClipsForMatch(supabase: SupabaseClient, matchId: st
   });
 }
 
+/**
+ * A coach's own clip changed its range (docs/custom-clips.md): every shared file cut from it shows the old stretch,
+ * so each is let go (r2_url cleared) on the caller's own playlists. Returns the playlists that held one, to send
+ * again.
+ */
+export async function clearShippedCustomClip(supabase: SupabaseClient, clipId: string): Promise<string[]> {
+  const { data, error } = await supabase
+    .from("playlist_clips")
+    .update({ r2_url: null })
+    .eq("custom_clip_id", clipId)
+    .not("r2_url", "is", null)
+    .select("playlist_id");
+  if (error) throw new Error(`Failed to clear the clip's shared files: ${error.message}`);
+  return [...new Set(((data ?? []) as { playlist_id: string }[]).map((r) => r.playlist_id))];
+}
+
 /** One of the caller's own playlist rows of a coach's own clip of a match (docs/custom-clips.md). */
 export interface OwnCustomRow {
   playlistId: string;
