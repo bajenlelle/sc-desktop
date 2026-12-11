@@ -5,30 +5,23 @@
  * it, so a stretch runs while the ball is live and stops where the action
  * stops:
  *
- * - It ends at a made field goal (an and-one too: at the basket, not at its
- *   free throw), a foul (with free throws or not: a side-out to the same team
- *   starts a new stretch, and a coach who wants both keeps both), a turnover,
- *   a defensive rebound, or the period's end.
- * - It starts where play starts again: at that basket, foul, turnover or
- *   rebound, and after free throws at the trip's last free throw. Free throws
- *   are in no stretch: a missed last free throw and its rebound start the
- *   next one.
  * - Where the feed keeps the game clock's stops and starts (a genius game's
- *   marks, GameMarks.whistles), every whistle ends it, to the second, and play
- *   starts again when the clock does: a foul, a violation, a ball out of
- *   bounds the same team keeps, a timeout. The plays above add what doesn't
- *   stop the clock: a basket (outside the last two minutes), a steal, a
- *   defensive rebound. After free throws the next stretch starts at the last
- *   free throw, made or missed, and runs through the inbound (a missed one
- *   whose rebound goes straight out too), unless a substitution or a timeout
- *   holds the inbound up: then it starts at the inbound. A clock that runs for less than
- *   LIVE_MIN_SECONDS between two other whistles is one stop.
- * - Without them, a timeout ends it, and play starts again when the clock does after it
- *   (the game's marks, lib/game-marks.ts): the play out of a timeout is a
- *   stretch of its own. A timeout right after a whistle is that whistle's.
- * - An offensive rebound off a missed shot keeps it going. So does a ball out
- *   of bounds that the same team keeps: the feed doesn't record it, so the
- *   coach splits that one (unless a timeout was called at it).
+ *   marks, GameMarks.whistles), that is the rule: a stretch starts at the
+ *   last thing that started play before the second asked about (the clock
+ *   starting again, CLOCK_START_LEAD_SECONDS earlier for the inbound) and
+ *   ends at the first thing that stops it after (the clock stopping, to the
+ *   second). A ball that changes hands while the clock runs (a basket outside
+ *   the last two minutes, a turnover, a defensive rebound) does both. A clock
+ *   that runs for under LIVE_MIN_SECONDS between two whistles (a missed last
+ *   free throw that goes straight out) is part of the stop. A second during a
+ *   stop, up to where the next stretch starts, means the stretch before it.
+ * - Without them the plays say it, less exactly. A stretch ends at a made
+ *   field goal (an and-one at the basket), a foul (with free throws or not),
+ *   a turnover, a defensive rebound, a timeout, or the period's end, and
+ *   starts where play starts again: at that play, after free throws at the
+ *   trip's last free throw, after a timeout when the clock starts again. An
+ *   offensive rebound keeps it going, and so does a ball out of bounds that
+ *   the same team keeps, which the plays don't record.
  *
  * A feed that records no rebounds and no turnovers (Profixio's district
  * protocol) can't say where play changes hands, and neither can a stretch the
@@ -62,11 +55,7 @@ export const POSSESSION_MAX_UNCLOCKED_SECONDS = 60;
 export const POSSESSION_MIN_SECONDS = 3;
 /** A clock that runs for less than this between two whistles ran for nothing to watch. */
 export const LIVE_MIN_SECONDS = 2;
-/** A last free throw this close before the clock starts is the inbound's: the stretch starts at it. Longer, something came between. */
-const FREE_THROW_INBOUND_SECONDS = 8;
-/** A stop after a missed last free throw's rebound went out, up to this long, is the inbound: the stretch runs through it. */
-const PASS_OVER_MAX_SECONDS = 30;
-/** A play this close to a whistle is that whistle's: logged a moment before it, or just after play went on (a rebound off a missed last free throw). */
+/** A play logged this soon before a whistle is that whistle's (what it was for). */
 const WHISTLE_SLACK_SECONDS = 2;
 /** A fixed clip: this long, ending at the playhead, or around a play as its clip is (its play 3 s from the end). */
 export const FIXED_CLIP_SECONDS = 20;
@@ -171,18 +160,18 @@ interface Stop {
 }
 
 /**
- * A stop placed in time: a play's, or a timeout's. `pos` is a place among the
+ * A stop placed in time, without the clock's whistles: a play's, or a timeout's. `pos` is a place among the
  * period's plays in order (a play's index; between two plays, x.5).
  */
 interface Placed {
   endAt: number;
   endPos: number;
   endPlay: PossessionPlay | null;
-  endKind: "play" | "timeout" | "whistle";
+  endKind: "play" | "timeout";
   restartAt: number;
   restartPos: number;
   restartPlay: PossessionPlay | null;
-  restartKind: "play" | "timeout" | "whistle";
+  restartKind: "play" | "timeout";
   /** The game clock at the restart, in seconds left; −1 unknown. */
   restartClock: number;
   /** The game clock at the end. */
@@ -202,75 +191,69 @@ function deadAfter(s: Placed): boolean {
   return !!e && (e.type === "foul" || e.type === "2pt" || e.type === "3pt" || r?.type === "freethrow");
 }
 
+/** A ball that changes hands while the clock runs: a basket, a turnover, a defensive rebound. */
+function changesHands(e: PlayByPlayEvent): boolean {
+  if (isBookkeepingEvent(e)) return false;
+  return (isShot(e) && !!e.isSuccessful) || e.type === "turnover" || (e.type === "rebound" && (e.subType?.toLowerCase() ?? "").includes("def"));
+}
+
+/** One end of a stretch: where it is cut (`at`), the moment it marks, what it was, and the clock there (seconds left; −1 unknown). */
+interface Edge {
+  at: number;
+  mark: number;
+  play: PossessionPlay | null;
+  kind: "play" | "whistle";
+  clock: number;
+}
+
 /**
- * The period's stops from its whistles, with what doesn't stop the clock (a
- * basket, a turnover, a defensive rebound) added from the plays. A play close
- * to a whistle is that whistle's: before it, it ends the stretch there (a
- * basket the clock stopped after); just after play went on, play goes on from
- * it (the rebound of a missed last free throw).
+ * The stretch around a second from the clock's stops and starts and the
+ * plays that change hands while it runs (the module's rule). Null ends are
+ * the period's edges.
  */
-function placeWithWhistles(order: readonly PossessionPlay[], whistles: readonly PossessionWhistle[]): Placed[] {
-  const posOf = (t: number) => order.filter((p) => p.time <= t).length - 0.5;
-  // The clock's dead stretches. After free throws the next stretch starts at the last free throw, made or missed,
-  // as one starts at a made basket: it runs through the inbound. A whistle right after a missed last free throw (the
-  // rebound goes out: Alvik–Fryshuset Q1 0:44, the ball out a second later) is passed over while its stop is short;
-  // after a long one (a timeout) the play out of it starts on its own. Any other whistle right after play went on
-  // ran for nothing to watch: it joins the stop before it.
-  const dead: { stop: number; start: number; clock: string; restart: number; freeThrow: PossessionPlay | null }[] = [];
+function whistleWindow(order: readonly PossessionPlay[], whistles: readonly PossessionWhistle[], at: PossessionAt): { from: Edge | null; to: Edge | null } {
+  // The clock's stops: from the whistle to the clock starting again, a run too short to watch folded in.
+  const dead: { stop: number; start: number; clock: string }[] = [];
   for (const w of whistles) {
-    const prev = dead.at(-1);
     const start = w.start ?? w.stop;
+    const prev = dead.at(-1);
     if (prev && w.stop - prev.start < LIVE_MIN_SECONDS) {
-      if (prev.freeThrow && start - w.stop <= PASS_OVER_MAX_SECONDS) continue;
-      prev.start = start;
-      prev.restart = start;
-      prev.freeThrow = null;
+      prev.start = Math.max(prev.start, start);
       continue;
     }
-    // The trip's last free throw in this stop (the clock starts on it when it is missed: a moment of slack). The
-    // stretch starts there when the inbound follows it; after a substitution or a timeout first (Alvik–Fryshuset
-    // Q1 1:32: the last free throw at 24:47, a substitution, the clock at 25:01) it starts at the inbound.
-    const last = order.filter((p) => p.event.type === "freethrow" && p.time >= w.stop && p.time <= start + WHISTLE_SLACK_SECONDS).at(-1) ?? null;
-    const freeThrow = last && start - last.time <= FREE_THROW_INBOUND_SECONDS ? last : null;
-    dead.push({ stop: w.stop, start, clock: w.clock, restart: freeThrow ? Math.min(freeThrow.time, start) : start, freeThrow });
+    dead.push({ stop: w.stop, start, clock: w.clock });
   }
-  const placed: Placed[] = dead.map((d) => {
-    const clock = clockSeconds({ gameClockTime: d.clock });
-    // What the whistle was for, as the feed logged it (often a few seconds late): the first play in its dead stretch.
-    const what = order.find((p) => !isBookkeepingEvent(p.event) && p.time >= d.stop - WHISTLE_SLACK_SECONDS && p.time <= d.start) ?? null;
-    return {
-      endAt: d.stop,
-      endPos: posOf(d.stop - WHISTLE_SLACK_SECONDS),
-      endPlay: what,
-      endKind: "whistle",
-      restartAt: d.restart,
-      restartPos: d.freeThrow ? order.indexOf(d.freeThrow) : posOf(d.start),
-      restartPlay: d.freeThrow,
-      restartKind: d.freeThrow ? "play" : "whistle",
-      restartClock: clock,
-      endClock: clock,
-    };
-  });
-  const fromWhistle = new Set(placed);
-  for (let i = 0; i < order.length; i++) {
-    const p = order[i];
-    const e = p.event;
-    if (isBookkeepingEvent(e)) continue;
-    const sub = e.subType?.toLowerCase() ?? "";
-    const live = (isShot(e) && e.isSuccessful) || e.type === "turnover" || (e.type === "rebound" && sub.includes("def"));
-    if (!live) continue;
-    const near = placed.find((w) => fromWhistle.has(w) && p.time >= w.endAt - WHISTLE_SLACK_SECONDS && p.time <= w.restartAt + WHISTLE_SLACK_SECONDS);
-    if (near) {
-      if (p.time > near.restartAt) {
-        Object.assign(near, { restartAt: p.time, restartPos: i, restartPlay: p, restartKind: "play", restartClock: clockSeconds(e) });
-      } else if (p.time <= near.endAt) {
-        Object.assign(near, { endAt: p.time, endPos: Math.min(near.endPos, i), endPlay: p, endKind: "play", endClock: clockSeconds(e) });
-      }
-      continue;
-    }
-    placed.push({ endAt: p.time, endPos: i, endPlay: p, endKind: "play", restartAt: p.time, restartPos: i, restartPlay: p, restartKind: "play", restartClock: clockSeconds(e), endClock: clockSeconds(e) });
-  }
-  return placed.sort((a, b) => a.endAt - b.endAt || a.endPos - b.endPos);
+  const during = (t: number) => dead.some((d) => t >= d.stop && t <= d.start);
+  // The next stretch starts a little before the clock does, for the inbound; never before the whistle.
+  const resumeAt = (d: { stop: number; start: number }) => Math.max(d.stop, d.start - CLOCK_START_LEAD_SECONDS);
+  const changes = order.filter((p) => changesHands(p.event) && !during(p.time));
+
+  // During a stop, up to where the next stretch starts: the stretch that led to it.
+  let t = "play" in at ? at.play.time : at.time;
+  const stopped = dead.find((d) => t >= d.stop && t < resumeAt(d));
+  if (stopped) t = stopped.stop - 0.01;
+
+  const begins: Edge[] = [
+    ...dead.filter((d) => resumeAt(d) <= t).map((d) => ({ at: resumeAt(d), mark: d.start, play: null, kind: "whistle" as const, clock: clockSeconds({ gameClockTime: d.clock }) })),
+    // A basket just scored (within the tail) ends the stretch the playhead is in; it starts the next one after that.
+    ...changes.filter((c) => c.time + POSSESSION_TAIL_SECONDS < t).map((c) => ({ at: c.time - POSSESSION_LEAD_SECONDS, mark: c.time, play: c, kind: "play" as const, clock: clockSeconds(c.event) })),
+  ];
+  const ends: Edge[] = [
+    ...dead
+      .filter((d) => d.stop > t)
+      .map((d) => ({
+        at: d.stop + POSSESSION_TAIL_SECONDS,
+        mark: d.stop,
+        // What the whistle was for, as the feed logged it (often a few seconds late).
+        play: order.find((p) => !isBookkeepingEvent(p.event) && p.time >= d.stop - WHISTLE_SLACK_SECONDS && p.time <= d.start) ?? null,
+        kind: "whistle" as const,
+        clock: clockSeconds({ gameClockTime: d.clock }),
+      })),
+    ...changes.filter((c) => c.time + POSSESSION_TAIL_SECONDS >= t).map((c) => ({ at: c.time + POSSESSION_TAIL_SECONDS, mark: c.time, play: c, kind: "play" as const, clock: clockSeconds(c.event) })),
+  ];
+  const from = begins.reduce<Edge | null>((best, e) => (best === null || e.mark > best.mark ? e : best), null);
+  const to = ends.reduce<Edge | null>((best, e) => (best === null || e.mark < best.mark ? e : best), null);
+  return { from, to };
 }
 
 /** The plays' stops with the period's timeouts folded in. */
@@ -422,9 +405,28 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
   if (!feedSplitsPossessions(tl)) return fixed(at, period);
 
   const order = tl.byTime.map((i) => tl.plays[i]).filter((p) => period === null || p.event.period === period);
+  const clocked = order.length > 0 && order.every((p) => clockSeconds(p.event) >= 0);
   const whistles = (tl.whistles ?? []).filter((w) => period === null || w.period === period);
-  const stops =
-    whistles.length > 0 ? placeWithWhistles(order, whistles) : placeStops(order, (tl.timeouts ?? []).filter((x) => period === null || x.period === period));
+  if (whistles.length > 0) {
+    const { from, to } = whistleWindow(order, whistles, at);
+    const start = from ? from.at : band?.start;
+    const end = to ? to.at : band?.end;
+    if (start === undefined || end === undefined) return fixed(at, period);
+    const length = end - start;
+    if (length < POSSESSION_MIN_SECONDS || length > POSSESSION_MAX_VIDEO_SECONDS) return fixed(at, period);
+    if (tooLong(from?.clock ?? null, to?.clock ?? null, length, clocked)) return fixed(at, period);
+    return {
+      start: Math.max(0, start),
+      end,
+      kind: "possession",
+      from: from?.play ?? null,
+      to: to?.play ?? null,
+      fromKind: from ? from.kind : "period",
+      toKind: to ? to.kind : "period",
+      period,
+    };
+  }
+  const stops = placeStops(order, (tl.timeouts ?? []).filter((x) => period === null || x.period === period));
 
   // The stop the stretch ends at: the first whose restart isn't before the anchor (a play up to its free throws).
   let k: number;
@@ -432,9 +434,6 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
     const self = order.findIndex((p) => p.key === at.play.key);
     if (self < 0) return fixed(at, period);
     k = stops.findIndex((s) => s.restartPos >= self);
-    // A rebound logged while the clock stood (off a missed last free throw that went out) is the next stretch's.
-    const inside = k >= 0 && stops[k].endPos < self && self < stops[k].restartPos;
-    if (inside && at.play.event.type === "rebound") k = k + 1 < stops.length ? k + 1 : -1;
   } else {
     k = stops.findIndex((s) => t <= Math.max(s.endAt + POSSESSION_TAIL_SECONDS, s.restartAt));
   }
@@ -442,7 +441,7 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
   const toStop = k >= 0 ? stops[k] : null;
 
   // With no stop before it, the period's start; with none after it, the period's end.
-  const clockStart = fromStop !== null && (fromStop.restartKind === "whistle" || fromStop.restartKind === "timeout");
+  const clockStart = fromStop !== null && fromStop.restartKind === "timeout";
   const start = fromStop
     ? clockStart
       ? Math.max(fromStop.endAt, fromStop.restartAt - CLOCK_START_LEAD_SECONDS)
@@ -452,7 +451,6 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
   if (start === undefined || end === undefined) return fixed(at, period);
   const length = end - start;
   if (length < POSSESSION_MIN_SECONDS || length > POSSESSION_MAX_VIDEO_SECONDS) return fixed(at, period);
-  const clocked = order.length > 0 && order.every((p) => clockSeconds(p.event) >= 0);
   if (tooLong(fromStop?.restartClock ?? null, toStop?.endClock ?? null, length, clocked)) return fixed(at, period);
   return {
     start: Math.max(0, start),

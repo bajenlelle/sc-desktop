@@ -224,22 +224,26 @@ describe("whistles", () => {
     expect(possessionAround(tl, { play: ft1 }), "a free throw means the play that led to the foul").toMatchObject({ end: 1550 });
   });
 
-  it("starts the next one at the missed last free throw, through the ball out a second later and the inbound", () => {
-    expect(possessionAround(tl, { play: lindahl })).toMatchObject({ fromKind: "play", from: ft2, to: lindahl, start: 1597, end: 1625 });
-    expect(possessionAround(tl, { play: oreb })).toMatchObject({ start: 1597, to: lindahl });
-    // Leonard at 26:56, waiting for the inbound after the last free throw: that stretch, not the one before the foul.
-    expect(possessionAround(tl, { time: 1616 })).toMatchObject({ start: 1597, to: lindahl });
-    expect(possessionAround(tl, { time: 1570 }), "at the line: the play that led to the foul").toMatchObject({ to: foul, end: 1550 });
+  it("takes the second the clock ran after the missed free throw as part of the stop: the next starts at the inbound", () => {
+    expect(possessionAround(tl, { play: lindahl })).toMatchObject({ fromKind: "whistle", from: null, to: lindahl, start: 1616, end: 1625 });
+    // Leonard at 26:56, 3 s before the clock starts on the inbound: where that stretch starts.
+    expect(possessionAround(tl, { time: 1616 })).toMatchObject({ start: 1616, to: lindahl });
+    // Earlier in the stop (at the line, the ball out, the rebound logged then): the stretch that led to the foul.
+    expect(possessionAround(tl, { time: 1615 })).toMatchObject({ to: foul, end: 1550 });
+    expect(possessionAround(tl, { time: 1570 })).toMatchObject({ to: foul, end: 1550 });
+    expect(possessionAround(tl, { play: oreb })).toMatchObject({ to: foul });
+    expect(possessionAround(tl, { play: ft2 })).toMatchObject({ to: foul });
   });
 
-  it("starts after a made last free throw at the free throw, through the inbound", () => {
+  it("starts after a made last free throw at the inbound, when the clock starts", () => {
     const foul2 = play(1100, "foul", 2, q1("05:00"));
     const fta = play(1120, "freethrow", 1, { ...q1("05:00"), subType: "1of2" });
     const ftb = play(1135, "freethrow", 1, { ...q1("05:00"), subType: "2of2" });
     const theirs = made(1160, 2, q1("04:40"));
     const t2 = { ...timeline([made(1080, 2, q1("05:15")), foul2, fta, ftb, theirs], [{ period: 1, start: 0, end: 1700 }]), whistles: [{ period: 1, stop: 1097, start: 1142, clock: "05:00" }] };
-    expect(possessionAround(t2, { play: theirs })).toMatchObject({ from: ftb, start: 1134, to: theirs });
-    expect(possessionAround(t2, { time: 1139 }), "waiting for the inbound after it").toMatchObject({ from: ftb, to: theirs });
+    expect(possessionAround(t2, { play: theirs })).toMatchObject({ fromKind: "whistle", start: 1139, to: theirs });
+    expect(possessionAround(t2, { time: 1139 })).toMatchObject({ to: theirs });
+    expect(possessionAround(t2, { play: ftb }), "the free throw: the play that led to the foul").toMatchObject({ toKind: "whistle", end: 1099 });
   });
 
   it("starts at the inbound when a substitution holds it up after the last free throw", () => {
@@ -254,7 +258,7 @@ describe("whistles", () => {
     expect(possessionAround(t2, { time: 1505 })).toMatchObject({ start: 1498 });
   });
 
-  it("starts the play out of a timeout on its own, even after a missed free throw that went out", () => {
+  it("starts the play out of a timeout when the clock starts, after a missed free throw that went out", () => {
     const foul2 = play(1100, "foul", 2, q1("05:00"));
     const ft = play(1130, "freethrow", 1, { ...q1("05:00"), subType: "1of1", isSuccessful: 0 });
     const ato = made(1230, 1, q1("04:45"));
