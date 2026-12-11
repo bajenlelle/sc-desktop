@@ -43,6 +43,12 @@ import { clockSeconds } from "./game-flow";
 
 /** Before the play that starts it: the made basket, the rebound or the free throw, in the picture. */
 export const POSSESSION_LEAD_SECONDS = 1;
+/**
+ * Before the clock starts again: it starts when the inbound is touched on the
+ * court, and the inbound itself (the official handing over the ball, the pass)
+ * comes a few seconds earlier. Never before the whistle.
+ */
+export const CLOCK_START_LEAD_SECONDS = 3;
 /** After the play that ends it: the ball through the net, the rebound secured, the whistle. */
 export const POSSESSION_TAIL_SECONDS = 2;
 /** Longer than this on the game clock, the feed missed something: two shot clocks, room for an offensive rebound or a kicked ball. */
@@ -399,7 +405,8 @@ export function clipAnchor(play: PossessionPlay | null, playhead: number | null)
 
 /**
  * The stretch of play around a play or a second, inside its period: from
- * where play last started again (POSSESSION_LEAD_SECONDS before it) to where
+ * where play last started again (POSSESSION_LEAD_SECONDS before a play,
+ * CLOCK_START_LEAD_SECONDS before the clock starting again) to where
  * the action stops (POSSESSION_TAIL_SECONDS after it). A free throw, or a
  * second during a trip to the line, means the stretch that led to the foul.
  */
@@ -430,7 +437,12 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
   const toStop = k >= 0 ? stops[k] : null;
 
   // With no stop before it, the period's start; with none after it, the period's end.
-  const start = fromStop ? fromStop.restartAt - POSSESSION_LEAD_SECONDS : band?.start;
+  const clockStart = fromStop !== null && (fromStop.restartKind === "whistle" || fromStop.restartKind === "timeout");
+  const start = fromStop
+    ? clockStart
+      ? Math.max(fromStop.endAt, fromStop.restartAt - CLOCK_START_LEAD_SECONDS)
+      : fromStop.restartAt - POSSESSION_LEAD_SECONDS
+    : band?.start;
   const end = toStop ? toStop.endAt + POSSESSION_TAIL_SECONDS : band?.end;
   if (start === undefined || end === undefined) return fixed(at, period);
   const length = end - start;
