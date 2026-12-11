@@ -73,25 +73,38 @@ describe("possessionAround", () => {
     expect(possessionAround(tl, { play: m1 })).toMatchObject({ from: start, to: dreb });
   });
 
-  it("ends an and-one at its free throw, and a trip at its last free throw", () => {
+  it("ends an and-one at the basket, and the next stretch starts at its free throw", () => {
     const before = play(1300, "turnover", 2);
     const andOne = made(1315, 1, { gameClockTime: "06:25" });
     const foul = play(1315.5, "foul", 2, { gameClockTime: "06:25" });
     const ft = play(1340, "freethrow", 1, { gameClockTime: "06:25", subType: "1of1" });
-    const tl = timeline([before, andOne, foul, ft]);
-    expect(possessionAround(tl, { play: andOne })).toMatchObject({ from: before, to: ft });
-
-    const first = play(1400, "freethrow", 2, { gameClockTime: "05:00", subType: "1of2" });
-    const second = play(1430, "freethrow", 2, { gameClockTime: "05:00", subType: "2of2" });
-    const trip = timeline([rebound(1390, 2, "defensive"), first, second]);
-    expect(possessionAround(trip, { play: first }).to).toBe(second);
+    const next = play(1360, "turnover", 2, { gameClockTime: "06:10" });
+    const tl = timeline([before, andOne, foul, ft, next]);
+    expect(possessionAround(tl, { play: andOne })).toMatchObject({ from: before, to: andOne, end: 1317 });
+    expect(possessionAround(tl, { play: ft }), "the free throw means the play that led to it").toMatchObject({ to: andOne });
+    expect(possessionAround(tl, { play: next })).toMatchObject({ from: ft, to: next, start: 1339 });
   });
 
-  it("lets a missed last free throw go on to the rebound", () => {
-    const before = rebound(1500, 1, "defensive");
-    const ft = play(1520, "freethrow", 1, { subType: "2of2", isSuccessful: 0 });
+  it("ends at a foul that gives free throws; the free throws are in no stretch", () => {
+    const start = rebound(1390, 1, "defensive");
+    const foul = play(1404, "foul", 2, { gameClockTime: "05:00" });
+    const first = play(1420, "freethrow", 1, { gameClockTime: "05:00", subType: "1of2" });
+    const second = play(1440, "freethrow", 1, { gameClockTime: "05:00", subType: "2of2" });
+    const theirs = made(1462, 2, { gameClockTime: "04:40" });
+    const tl = timeline([start, foul, first, second, theirs]);
+    expect(possessionAround(tl, { play: foul })).toMatchObject({ from: start, to: foul, end: 1406 });
+    expect(possessionAround(tl, { play: first })).toMatchObject({ to: foul });
+    expect(possessionAround(tl, { time: 1430 }), "a second at the line means the play that led to the foul").toMatchObject({ to: foul });
+    expect(possessionAround(tl, { play: theirs }), "the other team brings it in after the last free throw").toMatchObject({ from: second, start: 1439 });
+  });
+
+  it("starts the next stretch at a missed last free throw, with its rebound", () => {
+    const foul = play(1500, "foul", 2, { gameClockTime: "03:00" });
+    const ft = play(1520, "freethrow", 1, { gameClockTime: "03:00", subType: "1of1", isSuccessful: 0 });
     const dreb = rebound(1522, 2, "defensive");
-    expect(possessionAround(timeline([before, ft, dreb]), { play: ft })).toMatchObject({ from: before, to: dreb });
+    const theirs = made(1540, 2, { gameClockTime: "02:40" });
+    const tl = timeline([rebound(1490, 1, "defensive"), foul, ft, dreb, theirs]);
+    expect(possessionAround(tl, { play: dreb })).toMatchObject({ from: ft, to: theirs });
   });
 
   it("starts at the period's start and stays inside the play's period", () => {
@@ -131,7 +144,7 @@ describe("possessionAround", () => {
     expect(possessionAround(timeline([a, b]), { play: b }).kind).toBe("fixed");
   });
 
-  it("measures on the game clock: free throws make a possession long in the video, not on the clock", () => {
+  it("ends at the shooting foul and starts again at the last free throw (Alvik–Fryshuset)", () => {
     // Alvik–Fryshuset Q1, as the feed has it: Mogren scores at 0:54 (25:40 in the video); Alvik is fouled at 0:44,
     // misses both free throws, keeps the ball on a team rebound and Lindahl scores at 0:40 (27:03).
     const q1 = { period: 1 };
@@ -143,8 +156,9 @@ describe("possessionAround", () => {
     const oreb = play(1600, "rebound", 1, { ...q1, gameClockTime: "00:43", subType: "offensive" });
     const ours = made(1623, 1, { ...q1, gameClockTime: "00:40" });
     const tl = timeline([theirs, foul, ft1, dead, ft2, oreb, ours], [{ period: 1, start: 0, end: 1700 }]);
-    const w = possessionAround(tl, { time: 1547 });
-    expect(w).toMatchObject({ kind: "possession", from: theirs, to: ours, start: 1539, end: 1625 });
+    // What Alvik did between 0:54 and 0:44, up to the foul; then from the missed last free throw to Lindahl's basket.
+    expect(possessionAround(tl, { time: 1547 })).toMatchObject({ kind: "possession", from: theirs, to: foul, start: 1539, end: 1556 });
+    expect(possessionAround(tl, { play: ours })).toMatchObject({ kind: "possession", from: ft2, to: ours, start: 1597, end: 1625 });
   });
 });
 

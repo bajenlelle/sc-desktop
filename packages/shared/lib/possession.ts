@@ -1,38 +1,42 @@
 /**
- * The possession around a play or a second of the video: what a coach's own
- * clip starts as (docs/custom-clips.md). A possession runs from one change of
- * possession to the next, read off the play-by-play: a made field goal (an
- * and-one ends at its free throw), the last free throw of a trip when it goes
- * in, a defensive rebound, a turnover, and the period's start and end. An
- * offensive rebound, a foul that gives a side-out and a missed shot keep the
- * possession going.
+ * The stretch of play around a play or a second of the video: what a coach's
+ * own clip starts as (docs/custom-clips.md). A coach saves what a team did
+ * with the ball until the whistle, not a possession as the box score counts
+ * it, so a stretch runs while the ball is live and stops where the action
+ * stops:
+ *
+ * - It ends at a made field goal (an and-one too: at the basket, not at its
+ *   free throw), a foul that gives free throws, a turnover, a defensive
+ *   rebound, or the period's end.
+ * - It starts where play starts again: at that basket, turnover or rebound,
+ *   and after free throws at the trip's last free throw. Free throws are in no
+ *   stretch: a missed last free throw and its rebound start the next one.
+ * - An offensive rebound off a missed shot and a foul that gives a side-out
+ *   keep it going (a press break that is fouled and inbounded again is one
+ *   stretch).
  *
  * A feed that records no rebounds and no turnovers (Profixio's district
- * protocol) can't say where a possession changes hands, and neither can a
- * stretch the feed missed plays in: both get a fixed length instead
- * (`kind: "fixed"`). A possession is measured on the game clock: free throws,
- * a foul's stoppage and a timeout make it long in the video, not on the clock. Pure; times are on the game
- * timeline's axis (lib/game-timeline.ts).
+ * protocol) can't say where play changes hands, and neither can a stretch the
+ * feed missed plays in: both get a fixed length instead (`kind: "fixed"`).
+ * Length is measured on the game clock: a stoppage makes a stretch long in the
+ * video, not on the clock. Pure; times are on the game timeline's axis
+ * (lib/game-timeline.ts).
  */
 import type { PlayByPlayEvent } from "../types/match";
+import { isBookkeepingEvent } from "./events";
 import { clockSeconds } from "./game-flow";
 
-/** Before the change of possession that starts it: the made basket or the rebound, in the picture. */
+/** Before the play that starts it: the made basket, the rebound or the free throw, in the picture. */
 export const POSSESSION_LEAD_SECONDS = 1;
-/** After the play that ends it: the ball through the net, the rebound secured. */
+/** After the play that ends it: the ball through the net, the rebound secured, the whistle. */
 export const POSSESSION_TAIL_SECONDS = 2;
-/**
- * Longer than this on the game clock, the feed missed something: two shot
- * clocks, room for an offensive rebound or a kicked ball. (Alvik–Fryshuset,
- * Q1 0:54 → 0:40: a foul, two missed free throws, an offensive rebound and a
- * basket are 14 s on the clock and 86 s in the video.)
- */
+/** Longer than this on the game clock, the feed missed something: two shot clocks, room for an offensive rebound or a kicked ball. */
 export const POSSESSION_MAX_CLOCK_SECONDS = 48;
-/** Longer than this in the video, whatever the clock says: free throws and a timeout fit, a quarter break doesn't. */
+/** Longer than this in the video, whatever the clock says: a timeout fits, a quarter break doesn't. */
 export const POSSESSION_MAX_VIDEO_SECONDS = 240;
 /** For a feed with no game clock: the video's length is all there is to go by. */
 export const POSSESSION_MAX_UNCLOCKED_SECONDS = 60;
-/** Shorter than this is no possession to watch (two plays stamped together). */
+/** Shorter than this is nothing to watch (two plays stamped together). */
 export const POSSESSION_MIN_SECONDS = 3;
 /** A fixed clip: this long, ending at the playhead, or around a play as its clip is (its play 3 s from the end). */
 export const FIXED_CLIP_SECONDS = 20;
@@ -62,60 +66,77 @@ export interface PossessionTimeline {
 export interface PossessionWindow {
   start: number;
   end: number;
-  /** "possession": from one change of possession to the next. "fixed": a fixed length, the feed couldn't say. */
+  /** "possession": a stretch of play read off the feed. "fixed": a fixed length, the feed couldn't say. */
   kind: "possession" | "fixed";
-  /** The change of possession it starts from; null at a period's start or for a fixed clip. */
+  /** The play it starts from (a basket, a rebound, a turnover, a last free throw); null at a period's start or for a fixed clip. */
   from: PossessionPlay | null;
   /** The play that ends it; null at a period's end or for a fixed clip. */
   to: PossessionPlay | null;
   period: number | null;
 }
 
-/** Where a possession is asked for: around a play, or around a second of the video. */
+/** Where a stretch is asked for: around a play, or around a second of the video. */
 export type PossessionAt = { play: PossessionPlay } | { time: number };
 
-const isShot = (e: PlayByPlayEvent) => e.type === "2pt" || e.type === "3pt";
-const sameTeam = (a: PlayByPlayEvent, b: PlayByPlayEvent) => {
-  const ta = a.eventTeam?.teamNumber ?? a.player?.teamNumber ?? null;
-  const tb = b.eventTeam?.teamNumber ?? b.player?.teamNumber ?? null;
-  return ta !== null && ta === tb;
-};
-
-/** "2of2", "1of1", "3of3": the trip's last free throw. Null when the feed doesn't say. */
-function lastOfTrip(e: PlayByPlayEvent): boolean | null {
-  const m = /^(\d)of(\d)$/i.exec(e.subType ?? "");
-  return m ? m[1] === m[2] : null;
+/** Where the action stops (`end`) and where play starts again (`restart`): the same play, or the last free throw after it. */
+interface Stop {
+  end: number;
+  restart: number;
 }
+
+const teamOf = (e: PlayByPlayEvent) => e.eventTeam?.teamNumber ?? e.player?.teamNumber ?? null;
+const isShot = (e: PlayByPlayEvent) => e.type === "2pt" || e.type === "3pt";
 
 /**
- * Whether the play at `i` (an index into `order`) hands the ball to the other
- * team. Looks ahead for the free throws of an and-one and of a trip whose
- * free throws the feed doesn't number.
+ * The last free throw of a trip by `team` that follows `i` on the same clock
+ * (fouls, a foul drawn and the feed's bookkeeping may stand between); -1 when
+ * no free throw follows.
  */
-function changesPossession(order: readonly PossessionPlay[], i: number): boolean {
+function tripAfter(order: readonly PossessionPlay[], i: number, team: number | null): number {
   const e = order[i].event;
-  const sub = e.subType?.toLowerCase() ?? "";
-  if (e.type === "turnover") return true;
-  if (e.type === "rebound") return sub.includes("def");
-  // Free throws of the same team on the same clock come after it: an and-one, or a trip still under way.
-  const throwsFollow = () => {
-    for (let j = i + 1; j < order.length; j++) {
-      const n = order[j].event;
-      if (n.period !== e.period || n.gameClockTime !== e.gameClockTime) return false;
-      if (n.type === "freethrow" && sameTeam(n, e)) return true;
-    }
-    return false;
-  };
-  if (isShot(e)) return !!e.isSuccessful && !throwsFollow();
-  if (e.type === "freethrow") {
-    if (!e.isSuccessful) return false;
-    const last = lastOfTrip(e);
-    return last ?? !throwsFollow();
+  let last = -1;
+  for (let j = i + 1; j < order.length; j++) {
+    const n = order[j].event;
+    if (n.period !== e.period || n.gameClockTime !== e.gameClockTime) break;
+    if (n.type === "freethrow" && (team === null || teamOf(n) === team)) last = j;
   }
-  return false;
+  return last;
 }
 
-/** Whether the feed says where possessions change hands: it records rebounds or turnovers. */
+/** Where the action stops in a period's plays, in order. */
+function stopsOf(order: readonly PossessionPlay[]): Stop[] {
+  const stops: Stop[] = [];
+  for (let i = 0; i < order.length; i++) {
+    const e = order[i].event;
+    if (isBookkeepingEvent(e)) continue;
+    const sub = e.subType?.toLowerCase() ?? "";
+    const team = teamOf(e);
+    let stop: Stop | null = null;
+    if (isShot(e) && e.isSuccessful) {
+      // An and-one: the basket ends it, play starts again after its free throw.
+      const trip = tripAfter(order, i, team);
+      stop = { end: i, restart: trip >= 0 ? trip : i };
+    } else if (e.type === "foul") {
+      // A foul that sends the other team to the line; one with no free throws is a side-out and play goes on.
+      const other = team === 1 ? 2 : team === 2 ? 1 : null;
+      const trip = tripAfter(order, i, other);
+      if (trip >= 0) stop = { end: i, restart: trip };
+    } else if (e.type === "turnover" || (e.type === "rebound" && sub.includes("def"))) {
+      stop = { end: i, restart: i };
+    }
+    if (!stop) continue;
+    stops.push(stop);
+    // The free throws are in no stretch, and the rebound of a missed last one starts the next stretch: it is no stop.
+    if (stop.restart > stop.end) {
+      i = stop.restart;
+      const next = order[i + 1]?.event;
+      if (next && next.type === "rebound" && !isBookkeepingEvent(next)) i += 1;
+    }
+  }
+  return stops;
+}
+
+/** Whether the feed says where play changes hands: it records rebounds or turnovers. */
 export function feedSplitsPossessions(tl: Pick<PossessionTimeline, "plays">): boolean {
   return tl.plays.some((p) => p.event.type === "rebound" || p.event.type === "turnover");
 }
@@ -143,9 +164,9 @@ function fixed(at: PossessionAt, period: number | null): PossessionWindow {
  * What a press of Clip means where the coach is: the play on screen while the
  * playhead hasn't passed it by more than the tail (a row just clicked starts
  * its pre-roll before it; a basket just scored), else the playhead itself. A
- * playhead well past the last play is in the possession after it: past a
- * basket, the inbound that follows, not the possession the basket ended.
- * Without footage, the play on screen.
+ * playhead well past the last play is in the stretch after it: past a basket,
+ * the inbound that follows, not the stretch the basket ended. Without
+ * footage, the play on screen.
  */
 export function clipAnchor(play: PossessionPlay | null, playhead: number | null): PossessionAt | null {
   if (playhead === null) return play ? { play } : null;
@@ -154,11 +175,10 @@ export function clipAnchor(play: PossessionPlay | null, playhead: number | null)
 }
 
 /**
- * The possession around a play or a second: from the change of possession
- * before it (POSSESSION_LEAD_SECONDS earlier) to the play that ends it
- * (POSSESSION_TAIL_SECONDS later), inside its period. Around a second, a
- * playhead just after a basket (within the tail) means the possession that
- * basket ended.
+ * The stretch of play around a play or a second, inside its period: from
+ * where play last started again (POSSESSION_LEAD_SECONDS before it) to where
+ * the action stops (POSSESSION_TAIL_SECONDS after it). A free throw, or a
+ * second during a trip to the line, means the stretch that led to the foul.
  */
 export function possessionAround(tl: PossessionTimeline, at: PossessionAt): PossessionWindow {
   const t = "play" in at ? at.play.time : at.time;
@@ -166,60 +186,40 @@ export function possessionAround(tl: PossessionTimeline, at: PossessionAt): Poss
   const period = band?.period ?? ("play" in at ? at.play.event.period : null);
   if (!feedSplitsPossessions(tl)) return fixed(at, period);
 
-  // The period's plays in time order.
   const order = tl.byTime.map((i) => tl.plays[i]).filter((p) => period === null || p.event.period === period);
-  const ends = order.map((_, i) => changesPossession(order, i));
+  const stops = stopsOf(order);
 
-  // The play the possession ends with: the first change of possession at or after the anchor.
-  let endIdx = -1;
+  // The stop the stretch ends at: the first whose restart isn't before the anchor (a play up to its free throws).
+  let k: number;
   if ("play" in at) {
     const self = order.findIndex((p) => p.key === at.play.key);
     if (self < 0) return fixed(at, period);
-    endIdx = ends.findIndex((isEnd, i) => isEnd && i >= self);
-    const fromIdx = lastEndBefore(ends, self);
-    return windowOf(order, fromIdx, endIdx, band, at, period);
+    k = stops.findIndex((s) => s.restart >= self);
+  } else {
+    k = stops.findIndex((s) => t <= Math.max(order[s.end].time + POSSESSION_TAIL_SECONDS, order[s.restart].time));
   }
-  endIdx = ends.findIndex((isEnd, i) => isEnd && order[i].time + POSSESSION_TAIL_SECONDS >= t);
-  const fromIdx = lastEndBefore(ends, endIdx < 0 ? order.length : endIdx);
-  return windowOf(order, fromIdx, endIdx, band, at, period);
-}
+  const from = k === 0 || (k < 0 && stops.length === 0) ? null : order[stops[(k < 0 ? stops.length : k) - 1].restart];
+  const to = k >= 0 ? order[stops[k].end] : null;
 
-function lastEndBefore(ends: readonly boolean[], before: number): number {
-  for (let i = before - 1; i >= 0; i--) if (ends[i]) return i;
-  return -1;
-}
-
-function windowOf(
-  order: readonly PossessionPlay[],
-  fromIdx: number,
-  endIdx: number,
-  band: PossessionBand | null,
-  at: PossessionAt,
-  period: number | null,
-): PossessionWindow {
-  const from = fromIdx >= 0 ? order[fromIdx] : null;
-  const to = endIdx >= 0 ? order[endIdx] : null;
-  // With no change of possession before it, the period's start; with none after it, the period's end.
+  // With no stop before it, the period's start; with none after it, the period's end.
   const start = from ? from.time - POSSESSION_LEAD_SECONDS : band?.start;
   const end = to ? to.time + POSSESSION_TAIL_SECONDS : band?.end;
   if (start === undefined || end === undefined) return fixed(at, period);
   const length = end - start;
   if (length < POSSESSION_MIN_SECONDS || length > POSSESSION_MAX_VIDEO_SECONDS) return fixed(at, period);
-  if (tooLongOnTheClock(from, to, length)) return fixed(at, period);
+  if (tooLong(from, to, length)) return fixed(at, period);
   return { start: Math.max(0, start), end, kind: "possession", from, to, period };
 }
 
 /**
- * Whether the possession ran longer than one does: on the game clock between
- * its two plays when both have one (a period's start or end counts as the
- * play's own clock: the clock starts at the period's length, which isn't
- * known here, so only the far end is measured), else in the video.
+ * Whether the stretch ran longer than one does: on the game clock between its
+ * two plays when both have one, else in the video (a period's edge has no
+ * play, so its clock isn't known here).
  */
-function tooLongOnTheClock(from: PossessionPlay | null, to: PossessionPlay | null, videoLength: number): boolean {
+function tooLong(from: PossessionPlay | null, to: PossessionPlay | null, videoLength: number): boolean {
   const a = from ? clockSeconds(from.event) : -1;
   const b = to ? clockSeconds(to.event) : -1;
   if (from && to && a >= 0 && b >= 0) return a - b > POSSESSION_MAX_CLOCK_SECONDS;
   if ((from && a < 0) || (to && b < 0) || (!from && !to)) return videoLength > POSSESSION_MAX_UNCLOCKED_SECONDS;
-  // One end is the period's edge: its clock isn't on a play. The video's length, with room for stoppages.
   return videoLength > POSSESSION_MAX_VIDEO_SECONDS / 2;
 }
