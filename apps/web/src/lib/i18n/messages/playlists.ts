@@ -95,7 +95,7 @@ const sv = {
   playing: "Spelas",
   watchedMark: "Sett",
   textCard: "Textkort",
-  /** A coach's own clip without a name: "Klipp · P2 4:31". */
+  /** A coach's own clip without a name: its title, where a play's kind goes. */
   customClip: "Klipp",
   showing: "Visas",
   eventLabel: svEventLabel,

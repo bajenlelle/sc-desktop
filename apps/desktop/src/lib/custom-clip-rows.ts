@@ -53,6 +53,8 @@ export interface OwnClipWords {
   titleIsLabels: boolean;
   /** "31 s" */
   length: string;
+  /** Who is in it, as a play's row names its player: "Ali Kılıç, Sam Berg"; empty when it names nobody. */
+  people: string;
 }
 
 /** How a clip's row reads in a list of several games' plays. `window`: the stretch it plays, when a row trims it. */
@@ -65,6 +67,7 @@ export function ownClipWords(m: Game | undefined, c: TimedCustomClip, labelNames
     title: customClipTitle(c.clip, names),
     titleIsLabels: !c.clip.name?.trim() && names.length > 0,
     length: lengthWords(window.end - window.start),
+    people: c.clip.players.map((p) => p.name).join(", "),
   };
 }
 

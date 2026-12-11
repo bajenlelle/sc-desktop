@@ -19,9 +19,11 @@ export function highlightFramingEnabled(): boolean {
 
 /**
  * A coach's own clips (docs/custom-clips.md): the game view's Clip (C), I, O and X, the clip composer, and the
- * clips in its list. On in the dev app (`tauri dev`) unless VITE_CUSTOM_CLIPS=off; never in release builds until
- * the playlist editor shows custom clips too (custom clips, step 4). Headless runs have it off; a spec turns it on
- * with `__headlessCustomClips`.
+ * clips in its list, the editor's New clip from game… and a highlight cut saved as one. It gates making clips only:
+ * every list shows the clips that exist. On in the dev app (`tauri dev`) unless VITE_CUSTOM_CLIPS=off, and in any
+ * build with VITE_CUSTOM_CLIPS=on; release builds set nothing, so it stays off there until the release that turns
+ * it on (the migrations and presign-upload on prod first). Headless runs have it off; a spec turns it on with
+ * `__headlessCustomClips`.
  */
 export function customClipsEnabled(): boolean {
   if (import.meta.env.VITE_CUSTOM_CLIPS === "on") return true;

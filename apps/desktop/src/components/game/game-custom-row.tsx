@@ -3,7 +3,7 @@ import { Check, Play, Scissors } from "lucide-react";
 import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import type { Label } from "@scoutable/shared/types/labels";
 import { LabelChip } from "@/components/labels/LabelChip";
-import { ActiveRowPill, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip } from "@/components/plays/play-row";
+import { ActiveRowPill, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip, sized } from "@/components/plays/play-row";
 import { pressable } from "@/lib/pressable";
 import { cn } from "@/lib/utils";
 import type { CollectStatus } from "./game-play-row";
@@ -24,6 +24,8 @@ export const GameCustomRow = memo(function GameCustomRow({
   title,
   titleIsLabels,
   length,
+  people,
+  teamCodes,
   active,
   selected,
   playing,
@@ -45,6 +47,10 @@ export const GameCustomRow = memo(function GameCustomRow({
   titleIsLabels: boolean;
   /** "31 s" */
   length: string;
+  /** Who is in it, as a play's row names its player: "Ali Kılıç, Sam Berg"; empty when it names nobody. */
+  people: string;
+  /** The list's team column (both teams listed): kept empty here, so the clip's name lines up with the plays'. */
+  teamCodes: readonly string[] | null;
   active: boolean;
   selected: boolean;
   playing: boolean;
@@ -83,11 +89,11 @@ export const GameCustomRow = memo(function GameCustomRow({
         ) : null}
       </span>
       <span className={cn(cell, "w-10 shrink-0 whitespace-nowrap text-muted-foreground nums")}>{clock}</span>
-      <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")}>
-        <Scissors aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className={cn("min-w-0 truncate", active && "font-medium")} title={title}>
-          {title}
-        </span>
+      {teamCodes && <span aria-hidden className={cn(cell, sized, "max-w-16 shrink-0 @max-[300px]/row:hidden")} data-sizer={teamCodes.join("\n")} />}
+      <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")} title={[title, people].filter(Boolean).join(" · ")}>
+        <Scissors aria-label="Your clip" className="size-3 shrink-0 text-muted-foreground" />
+        <span className={cn("min-w-0 shrink-0 truncate", people && "max-w-[60%]", active && "font-medium")}>{title}</span>
+        {people && <span className="min-w-0 truncate text-muted-foreground">{people}</span>}
         {chips.map((l) => (
           <LabelChip key={l.id} label={l} variant="quiet" />
         ))}

@@ -6,7 +6,6 @@ import { Play } from "lucide-react";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { personKey, playerName } from "@scoutable/shared/lib/events";
 import { personKeyOf } from "@scoutable/shared/lib/custom-clip";
-import { lengthWords } from "@scoutable/shared/lib/clip-composer";
 import { fetchPlayerPhotos, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { myPart } from "@scoutable/shared/lib/watch-story";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
@@ -18,11 +17,10 @@ import {
   resolvePlayerKey,
 } from "@scoutable/shared/lib/player-keys";
 import {
-  customFileLength,
   customWatchPeople,
   customWatchTitle,
+  customWatchWhen,
   isMyWatchItem,
-  momentWords,
   watchFace,
   type VideoWatchItem,
   type WatchItem,
@@ -157,17 +155,15 @@ export function WatchView({
     },
     [photoOf],
   );
-  /** How a custom clip reads: its title (never its labels), who is in it, where it starts when the title doesn't say, its length. */
-  const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => {
-    const named = !!item.clip.name?.trim();
-    const length = customFileLength(item);
-    return {
-      title: customWatchTitle(item, { clip: t.customClip, period: t.period }),
-      people: customWatchPeople(item.clip),
-      where: named ? momentWords(item.at, t.period) : null,
-      length: length !== null ? lengthWords(length) : null,
-    };
-  };
+  /**
+   * How a custom clip reads, in a play's places: its title where a play's kind goes (its name, else "Klipp"; never
+   * its labels), who is in it where a play's player goes, and the period and clock on the line under it.
+   */
+  const customWords = (item: Extract<WatchItem, { kind: "custom" }>) => ({
+    title: customWatchTitle(item, { clip: t.customClip }),
+    people: customWatchPeople(item.clip),
+    when: customWatchWhen(item.at, t.period),
+  });
 
   // The queue's filter: all clips, the player's own, or the ones with a coach's note.
   const [filter, setFilter] = useState<"all" | "mine" | "notes">("all");
@@ -484,7 +480,7 @@ export function WatchView({
                           {nextItem.kind === "clip"
                             ? `${t.eventLabel(nextItem.event)} · ${playerName(nextItem.event)}`
                             : nextItem.kind === "custom"
-                              ? customWords(nextItem).title
+                              ? [customWords(nextItem).title, customWords(nextItem).people].filter(Boolean).join(" · ")
                               : nextItem.card.text || t.textCard}
                         </span>
                       </span>

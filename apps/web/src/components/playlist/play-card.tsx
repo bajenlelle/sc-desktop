@@ -201,16 +201,16 @@ export function PlayCard({
 /**
  * A coach's own clip as the card under the footage, built like the play's:
  * the first person in it (a frame of the clip when it names nobody), its
- * title large, who is in it with "Du" when the signed-in player is, and
- * where it starts, how long it runs and its place in the playlist. Its
- * labels are the coach's and never shown.
+ * title large (its name, else "Klipp", where a play's kind goes), who is in
+ * it with "Du" when the signed-in player is, and the period, clock and its
+ * place in the playlist as a play's card says them. Its labels are the
+ * coach's and never shown.
  */
 export function CustomClipCard({
   clipKey,
   title,
   people,
-  where,
-  length,
+  when,
   face,
   frameUrl,
   mine,
@@ -225,8 +225,8 @@ export function CustomClipCard({
   clipKey: string;
   title: string;
   people: string;
-  where?: string | null;
-  length?: string | null;
+  /** Where it starts: "P2" and "01:55"; null when the game can't tell. */
+  when: { period: string; clock: string | null } | null;
   face: { name: string; photoUrl: string | null } | null;
   frameUrl: string;
   mine: boolean;
@@ -283,7 +283,7 @@ export function CustomClipCard({
             </p>
           )}
           <p className="mt-0.5 whitespace-nowrap text-callout text-muted-foreground nums">
-            {[where, length, w.position(position, total)].filter(Boolean).join(" · ")}
+            {[when?.period, when?.clock, w.position(position, total)].filter(Boolean).join(" · ")}
           </p>
         </div>
       </motion.div>

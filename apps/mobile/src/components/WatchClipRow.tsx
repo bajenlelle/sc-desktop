@@ -282,17 +282,17 @@ export function WatchClipRow({
 }
 
 /**
- * A coach's own clip of a stretch of the game, as a clip's row: the first
- * person in it as the face (a real frame of the clip when it names nobody),
- * its name in bold (or "Klipp · P2 4:31"), and one quiet line with who is in
- * it, where it starts when the name doesn't say, how long it runs and its
- * game. Its labels are the coach's and never shown.
+ * A coach's own clip of a stretch of the game, read as any clip (a player
+ * needn't know it isn't a play): the first person in it as the face (a real
+ * frame of the clip when it names nobody), its name in bold where a play's
+ * kind goes ("Klipp" without one), and one quiet line with who is in it and
+ * when, as a play's ("Pedro Lelo Hök · P2 05:12"), and its game. Its labels
+ * are the coach's and never shown.
  */
 export function WatchCustomRow({
   title,
   people,
-  where,
-  length,
+  when,
   face,
   frameUrl,
   game,
@@ -307,10 +307,8 @@ export function WatchCustomRow({
   title: string;
   /** "Ali Kılıç, Sam Berg"; empty when it names nobody. */
   people: string;
-  /** "P2 4:31", when the title doesn't already say it. */
-  where?: string | null;
-  /** "18 s" */
-  length?: string | null;
+  /** Where it starts: "P2" and "05:12"; null when the game can't tell. */
+  when: { period: string; clock: string | null } | null;
   /** The first person in it; null when it names nobody. */
   face: { name: string; photoUrl: string | null } | null;
   /** The clip's file, for a frame when there is no face. */
@@ -327,7 +325,8 @@ export function WatchCustomRow({
 }) {
   const colors = useThemeColors();
   const w = useCopy(WATCH_COPY);
-  const meta = [people || null, where, length, game].filter(Boolean).join(" · ");
+  const at = when ? [when.period, when.clock].filter(Boolean).join(" ") : null;
+  const meta = [people || null, at, game].filter(Boolean).join(" · ");
   return (
     <Tappable
       scaleTo={1}

@@ -191,7 +191,7 @@ export interface PlayRowCellsProps {
    * A coach's own clip in the row instead of a play (docs/custom-clips.md): the clock it starts at, what it is
    * called (its name, its labels, or "Clip") beside scissors, and how long it runs.
    */
-  ownClip?: { clock: string; title: string; length: string; titleIsLabels?: boolean };
+  ownClip?: { clock: string; title: string; length: string; titleIsLabels?: boolean; people?: string };
   /** "Q1 09:47" where the list has no quarter headers; "09:47" under them. */
   clock: "with-period" | "clock-only";
   /** The play on screen: ▶ in the Now slot. */
@@ -235,7 +235,7 @@ const cell = "relative z-10";
  * A cell as wide as the widest text in its `data-sizer` (lines split by "\n"), so the column lines up on every row
  * and nothing in it is cut: a hidden, flat pseudo-element holds that text, and the page's text is only the cell's.
  */
-const sized = "flex flex-col before:invisible before:block before:h-0 before:overflow-hidden before:whitespace-pre before:content-[attr(data-sizer)]";
+export const sized = "flex flex-col before:invisible before:block before:h-0 before:overflow-hidden before:whitespace-pre before:content-[attr(data-sizer)]";
 
 /** The widest a clock with its period gets. */
 const WIDEST_CLOCK = "OT1 00:00";
@@ -268,9 +268,11 @@ export function PlayRowCells(props: PlayRowCellsProps) {
 }
 
 /** A coach's own clip's cells, in the same columns as a play's. */
-function OwnClipCells({ ownClip, now, strong, labels, context, lead, pill, marks, check, actions }: PlayRowCellsProps) {
+function OwnClipCells({ ownClip, now, strong, labels, context, dim = false, lead, pill, marks, check, actions }: PlayRowCellsProps) {
   const clip = ownClip ?? { clock: "", title: "Clip", length: "" };
   const shown = clip.titleIsLabels ? [] : labels.slice(0, 2);
+  // Faded as a play's row is where its game can't play here (Teams Plays).
+  const faded = dim && "opacity-55";
   return (
     <>
       {lead}
@@ -283,20 +285,22 @@ function OwnClipCells({ ownClip, now, strong, labels, context, lead, pill, marks
           <RowCheck on={false} onToggle={check.onToggle} className="opacity-0 group-hover:opacity-100 group-data-[selecting]/list:opacity-100" />
         ) : null}
       </span>
-      <span className={cn(cell, sized, "shrink-0 whitespace-nowrap text-muted-foreground nums")} data-sizer={WIDEST_CLOCK}>
+      <span className={cn(cell, sized, "shrink-0 whitespace-nowrap text-muted-foreground nums", faded)} data-sizer={WIDEST_CLOCK}>
         {clip.clock}
       </span>
       {pill && <span className={cn(cell, "shrink-0")}>{pill}</span>}
-      {/* The name keeps room of its own: in a list of several games the game's name gives way first. */}
-      <span className={cn(cell, "flex min-w-24 flex-1 items-center gap-1.5 overflow-hidden")} title={clip.title}>
+      {/* The name keeps room of its own: in a list of several games the game's name gives way first. Who is in it
+          follows, quieter, as a play's player follows its kind. */}
+      <span className={cn(cell, "flex min-w-24 flex-1 items-center gap-1.5 overflow-hidden", faded)} title={[clip.title, clip.people].filter(Boolean).join(" · ")}>
         <Scissors aria-label="Your clip" className="size-3 shrink-0 text-muted-foreground" />
-        <span className={cn("min-w-0 truncate", strong && "font-medium")}>{clip.title}</span>
+        <span className={cn("min-w-0 shrink-0 truncate", clip.people && "max-w-[60%]", strong && "font-medium")}>{clip.title}</span>
+        {clip.people && <span className="min-w-0 truncate text-muted-foreground">{clip.people}</span>}
         {shown.map((l) => (
           <LabelChip key={l.id} label={l} variant="quiet" />
         ))}
       </span>
       {context !== undefined && <span className={cn(cell, "min-w-0 max-w-40 shrink-[3] truncate text-muted-foreground")}>{context ?? ""}</span>}
-      <span className={cn(cell, "shrink-0 text-muted-foreground nums @max-[370px]/row:hidden")}>{clip.length}</span>
+      <span className={cn(cell, "shrink-0 text-muted-foreground nums @max-[370px]/row:hidden", faded)}>{clip.length}</span>
       {marks && <span className={cn(cell, "flex shrink-0 items-center gap-1")}>{marks}</span>}
       <span className={cn(cell, "flex shrink-0 items-center gap-0.5")} onClick={(ev) => ev.stopPropagation()}>
         {actions}

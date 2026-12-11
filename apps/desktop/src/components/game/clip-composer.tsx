@@ -539,8 +539,8 @@ function EdgeSteps({ label, onEarlier, onLater }: { label: string; onEarlier: ()
 }
 
 /**
- * The Now bar for one of the coach's own clips while it plays: what it is
- * called and where it runs, its labels, and what to do with it: change it
+ * The Now bar for one of the coach's own clips while it plays, in a play's
+ * bar's order: where it runs, then what it is called, its labels, and what to do with it: change it
  * (Edit, E), label it (G), add it (A).
  */
 export function CustomClipNowBar({
@@ -567,12 +567,13 @@ export function CustomClipNowBar({
 }) {
   return (
     <div data-now="custom" className="@container/now flex h-11 shrink-0 items-center gap-2 px-1">
-      <Scissors className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      {/* In a play's bar's order: where it is first, then what it is. */}
+      <span className="min-w-0 shrink truncate text-callout text-muted-foreground nums" title={range}>
+        {range}
+      </span>
+      <Scissors className="size-3.5 shrink-0 text-muted-foreground" aria-label="Your clip" />
       <span data-now="name" className="max-w-[45%] min-w-0 shrink-0 truncate text-callout font-medium">
         {title}
-      </span>
-      <span className="min-w-0 truncate text-callout text-muted-foreground nums" title={range}>
-        {range}
       </span>
       <span className="flex min-w-0 shrink-[4] items-center gap-1 overflow-hidden">
         {labels.slice(0, 3).map((l) => (

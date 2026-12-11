@@ -257,18 +257,18 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   // The report's shape, the Team section kept so it can be written in and dropped on.
   const layout = useMemo(() => (draft ? deriveReportLayout(draft, items, eventByKey, { keepTeam: true, customClips }) : null), [draft, items, eventByKey, customClips]);
   /**
-   * How a coach's own clip reads here: its name, else its labels (the coach's own words, shown to the
-   * coach), else "Clip"; and where it starts in the game, read off its plays and the clock's whistles.
+   * How a coach's own clip reads here: its name, else "Clip", as the published page says it (its labels show as
+   * chips, as a play's do, never as its title too); and where it starts in the game, read off its plays and the
+   * clock's whistles.
    */
   const ownWords = useCallback(
     (item: PlaylistCustomItem, clip: CustomClip) => {
       const m = matchLookup.get(item.matchId);
       const at = ownClipMoment(m, customItemWindow(item, clip, m?.events ?? [], m?.syncPoint).start);
-      const names = [...(props.labelNamesByClip.get(itemKey(item)) ?? [])].sort();
       const parts = at ? [periodLabel(at.period), at.clock !== null ? clockWords(at.clock) : null].filter((p): p is string => !!p) : [];
-      return { title: customClipTitle(clip, names), when: parts.join(" · "), clock: parts.join(" ") };
+      return { title: customClipTitle(clip), when: parts.join(" · "), clock: parts.join(" ") };
     },
-    [matchLookup, props.labelNamesByClip],
+    [matchLookup],
   );
   // The document's sections: the layout joined with the plays and the coach's own clips.
   const sections = useMemo((): ViewSection[] => {

@@ -5511,11 +5511,14 @@ export function PlaylistsPage() {
     const game = clockPlaysByGame(qi.matchId);
     const at = gameClockAt(w.start, game.plays, game.whistles);
     const names = [...(clipAssignments.get(itemKey(qi)) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []).sort();
+    const anchorPeriod = qi.clip.anchorEventId !== null ? m?.events?.find((e) => e.eventId === qi.clip.anchorEventId)?.period : undefined;
     return {
-      clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : "",
+      // As the other lists say it: the quarter alone (its anchor play's) where the game's clock can't be read there.
+      clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : anchorPeriod ? periodLabel(anchorPeriod) : "",
       title: customClipTitle(qi.clip, names),
       titleIsLabels: !qi.clip.name?.trim() && names.length > 0,
       length: lengthWords(w.end - w.start),
+      people: qi.clip.players.map((p) => p.name).join(", "),
     };
   };
 
