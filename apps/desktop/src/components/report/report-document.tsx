@@ -54,8 +54,8 @@ import { ReportClipPlayer } from "./report-clip-player";
 
 /**
  * One clip as the document shows it: a play's (the item, and the play it is), or a coach's own
- * (docs/custom-clips.md: the row, the clip, and how it reads: its name, else its labels, else
- * "Clip"; where it starts in the game, "Q2 · 4:31", "" where that isn't known).
+ * (docs/custom-clips.md: the row, the clip, and how it reads: its name, else
+ * "Clip", its labels as chips only; where it starts in the game, "Q2 · 4:31", "" where that isn't known).
  */
 export type ViewClip =
   | { kind: "play"; key: string; item: PlaylistClipItem; event: PlayByPlayEvent }

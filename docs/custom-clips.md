@@ -325,10 +325,18 @@ the playlists (`listCustomClipsByIds`, which RLS lets a recipient read) and puts
 each one that is shipped and readable in the list as a `kind: "custom"` item; one
 not uploaded or not readable is left out, as a play's is.
 
-- **How it reads** (`customWatchTitle`): its name, else "Clip · Q2 4:31" (web in
-  Swedish: "Klipp · P2 4:31"), where its file starts in the game: the clock only
-  where the game's whistles or a play near it can tell. **Never its labels**: they
-  are the coach's words. Who is in it on a quiet line (`customWatchPeople`).
+- **How it reads: as any clip.** A player needn't know a clip is the coach's own
+  rather than a play, so its row and card put the same things in a play's places:
+  - the title where a play's kind goes (`customWatchTitle`): its name, else just
+    "Klipp" / "Clip". **Never its labels**: they are the coach's words;
+  - who is in it where a play's player goes (`customWatchPeople`): beside the
+    title on the web, first on the quiet line on the phone;
+  - the period and clock on the line under it, formatted as a play's
+    ("P2 · 01:55"; `customWatchWhen`), where its file starts in the game: the clock
+    only where the game's whistles or a play near it can tell;
+  - no length (a play's row has none) and no mark that it is the coach's own. What
+    it can't have is a play's: no score (a player reads only some of the game's
+    plays, so the score at its start can't be known), no shot distance or court.
 - **The face** is the first person in Who; a frame of the clip when it names
   nobody. "Mine" is the player being anywhere in Who.
 - **Effects**: drawings and slow motion in the file's time (`customWatchEffects`,
@@ -352,8 +360,9 @@ draft"), keyed `<match>:c:<id>` in `placements` and `order`.
 - The layout, the outline, Save as playlist, the share sheet and the builder take
   the clips read (`customClips`, by id); one not read is `missing` (`no_clip`).
   Pass them everywhere or the clips silently drop out.
-- **Tiles and the outline**: its name, else its labels, else "Clip" for the coach;
-  its clock where it starts. Edit clip edits its row (trim from its own ends,
+- **Tiles and the outline**: its name, else "Clip", as the published page says it
+  (its labels show as chips, as a play's do, never as its title too); its clock
+  where it starts. Edit clip edits its row (trim from its own ends,
   note, drawings, slow motion, labels). New report from a playlist and Duplicate
   copy them.
 - **Published** as a `kind: "clip"` block with `type: "custom"`
