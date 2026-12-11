@@ -6,7 +6,9 @@ import { teamPath } from "@/components/entity-link";
 import { useLeagues } from "@/lib/use-leagues";
 import { useGameTeams } from "./use-game-teams";
 import { Check, Play, Tag, VideoOff } from "lucide-react";
-import { eventLabel, formatGameClock, hasGameClock, periodLabel } from "@scoutable/shared/lib/events";
+import { eventLabel, formatGameClock, hasGameClock, periodLabel, playClock } from "@scoutable/shared/lib/events";
+import { possessionAround, type PossessionWindow } from "@scoutable/shared/lib/possession";
+import { possessionLabEnabled } from "@/lib/release-flags";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepPlay, type GameFilters, type GameRow } from "@scoutable/shared/lib/game-list";
 import { playerKey, playersByTeam } from "@scoutable/shared/lib/clip-filters";
@@ -659,6 +661,38 @@ export function GameWatchView({
   const stale =
     footage && nowPlay !== null && nowPlay.reach === "in" && playback.moment?.phase === "live" && playback.moment.period !== null && nowPlay.event.period < playback.moment.period;
   const current = between || stale ? null : nowPlay;
+
+  // ---- The possession lab (custom clips, step 1; dev app only) ----------------------
+  // The possession around the play on screen, as a band on the timeline and a line under it; P plays it and stops at
+  // its end. While it plays, the band stays on the possession asked for (the play on screen moves on under it).
+  const lab = useMemo(() => possessionLabEnabled(), []);
+  const labAround = useMemo(() => (lab && current ? possessionAround(timeline, { play: current }) : null), [lab, current, timeline]);
+  const [labPinned, setLabPinned] = useState<PossessionWindow | null>(null);
+  const labWindow = labPinned ?? labAround;
+  useEffect(() => {
+    if (!labPinned) return;
+    const onTime = () => {
+      const t = video.currentTime;
+      if (t >= labPinned.end) video.pause();
+      if (t >= labPinned.end || t < labPinned.start - 1) setLabPinned(null);
+    };
+    video.addEventListener("timeupdate", onTime);
+    return () => video.removeEventListener("timeupdate", onTime);
+  }, [labPinned, video]);
+  const playPossession = useCallback(() => {
+    if (!labAround || !footage) return;
+    setLabPinned(labAround);
+    playback.seekTo(labAround.start, { play: true, jump: true });
+  }, [labAround, footage, playback]);
+  const labHint = useMemo(() => {
+    if (!labWindow) return null;
+    const length = `${Math.round(labWindow.end - labWindow.start)} s`;
+    if (labWindow.kind === "fixed") return `Possession lab · fixed ${length}: the feed can't say where this possession starts · P plays it`;
+    const side = (p: TimedPlay) => (p.event.eventTeam?.teamNumber === 2 ? teams.away : teams.home);
+    const from = labWindow.from ? `${playClock(labWindow.from.event)} ${eventLabel(labWindow.from.event)} (${side(labWindow.from as TimedPlay)})` : "the period's start";
+    const to = labWindow.to ? `${playClock(labWindow.to.event)} ${eventLabel(labWindow.to.event)} (${side(labWindow.to as TimedPlay)})` : "the period's end";
+    return `Possession lab · ${length} · from ${from} to ${to} · P plays it`;
+  }, [labWindow, teams]);
   // A picker that has to open (no playlist chosen yet) grows from the control that asked: the Now bar's Add
   // (for the A key too), the "Add all" button, a row's plus.
   // A and the Now bar's Add: the selection when plays are selected, else the play on screen.
@@ -815,6 +849,11 @@ export function GameWatchView({
       if (e.code === "KeyG") {
         e.preventDefault();
         if (current) setNowLabelFor(current);
+        return;
+      }
+      if (lab && e.code === "KeyP") {
+        e.preventDefault();
+        playPossession();
         return;
       }
       // Return picks the play on screen, or lets it go, as in Add clips.
@@ -1406,7 +1445,14 @@ export function GameWatchView({
                   landmarkTime={landmarkTime}
                   onScrubEnd={(via) => trackSeek(via, "time", null)}
                   handleRef={timelineHandle}
-                  hint={sync.active || tipSeen || timeline.plays.length === 0 ? null : "Drag the timeline to move through the game. Double-click a quarter to zoom in."}
+                  hint={
+                    !sync.active && labHint
+                      ? labHint
+                      : sync.active || tipSeen || timeline.plays.length === 0
+                        ? null
+                        : "Drag the timeline to move through the game. Double-click a quarter to zoom in."
+                  }
+                  band={!sync.active && labWindow ? { from: labWindow.start, to: labWindow.end } : null}
                   // The sync row is for checking and fixing: it is there while that goes on, and out of the way otherwise.
                   syncParts={sync.active ? stripSyncParts : undefined}
                   onCheckPart={sync.mode.kind === "ask" && sync.mode.purpose === "check" ? (index) => sync.startCheck("lane", index) : undefined}

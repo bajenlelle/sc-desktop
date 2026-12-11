@@ -669,6 +669,7 @@ export function GameTimelineStrip({
   syncParts,
   onCheckPart,
   syncControl,
+  band,
   className,
   handleRef,
 }: {
@@ -705,6 +706,8 @@ export function GameTimelineStrip({
   onCheckPart?: (index: number) => void;
   /** At the end of the line under the track: the sync's state, its fixes and the way to check it. */
   syncControl?: ReactNode;
+  /** A stretch of the game drawn over the track: a clip being made (docs/custom-clips.md). On the axis's seconds. */
+  band?: { from: number; to: number } | null;
   className?: string;
   handleRef?: Ref<GameTimelineHandle>;
 }) {
@@ -1272,6 +1275,16 @@ export function GameTimelineStrip({
             zoomed={zoomedIn}
             patternId={patternId}
             syncParts={placedParts}
+          />
+        )}
+
+        {/* A stretch of the game being made into a clip: a quiet fill between two firm edges, under the pointer's line and the playhead. */}
+        {band && width > 0 && scale.xOf(band.to) > scale.xOf(band.from) && (
+          <div
+            aria-hidden
+            data-strip="band"
+            className="pointer-events-none absolute inset-y-0 left-0 rounded-[3px] border-x-2 border-foreground/70 bg-foreground/10"
+            style={{ transform: `translateX(${scale.xOf(band.from)}px)`, width: Math.max(4, scale.xOf(band.to) - scale.xOf(band.from)) }}
           />
         )}
 
