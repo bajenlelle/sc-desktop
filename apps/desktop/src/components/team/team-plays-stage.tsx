@@ -1,3 +1,6 @@
+import { CustomClipNowBar } from "@/components/game/clip-composer";
+import type { OwnClipWords } from "@/lib/custom-clip-rows";
+import type { TeamPlayRow } from "@scoutable/shared/lib/team-video";
 import { useRef } from "react";
 import { playClock } from "@scoutable/shared/lib/events";
 import type { Label } from "@scoutable/shared/types/labels";
@@ -37,7 +40,13 @@ export function TeamPlaysStage({
   addCount = 0,
   status,
   targetName,
+  wordsOf,
+  onToggleCustom,
 }: {
+  /** How a coach's own clip reads (docs/custom-clips.md). */
+  wordsOf: (row: Extract<TeamPlayRow, { kind: "custom" }>) => OwnClipWords;
+  /** One label on or off a coach's own clip. */
+  onToggleCustom: (target: { matchId: string; clipId: string }, labelId: string, state: "all" | "some" | "none") => Promise<void>;
   video: HTMLVideoElement;
   playback: ReturnType<typeof useCrossGamePlayback>;
   /** Why the play shown can't play here, if it can't. */
@@ -64,13 +73,15 @@ export function TeamPlaysStage({
 }) {
   const cur = playback.current;
   const addRef = useRef<HTMLButtonElement | null>(null);
+  const words = cur?.kind === "custom" ? wordsOf(cur) : null;
+  const clockOf = (r: NonNullable<typeof cur>) => (r.kind === "play" ? playClock(r.event) : (words?.clock ?? ""));
   return (
     <>
       <div className="relative w-full">
         <PlayerStage
           video={video}
           src={why === "ok" || why === null ? playback.src : null}
-          title={cur ? `${gameTitle(cur.game)} · ${playClock(cur.event)}` : undefined}
+          title={cur ? `${gameTitle(cur.game)} · ${clockOf(cur)}` : undefined}
           clipWindow={playback.clipWindow}
           onSeek={(t) => {
             video.currentTime = t;
@@ -90,7 +101,7 @@ export function TeamPlaysStage({
         >
           {cur && (
             <div className="pointer-events-none absolute top-2.5 left-3 z-[11] rounded-md bg-black/55 px-2 py-0.5 text-subheadline text-white nums">
-              {cur.game.home ? "vs" : "at"} {cur.game.opponentName} · {playClock(cur.event)}
+              {cur.game.home ? "vs" : "at"} {cur.game.opponentName} · {clockOf(cur)}
             </div>
           )}
           {cur && why && why !== "ok" && (
@@ -102,7 +113,35 @@ export function TeamPlaysStage({
           {keysShown && <GameLabelKeys labels={labels} on={cur ? assigned : undefined} />}
         </PlayerStage>
       </div>
-      {cur ? (
+      {cur && cur.kind === "custom" && words ? (
+        <CustomClipNowBar
+          title={words.title}
+          range={`${gameTitle(cur.game)} · ${words.clock} · ${words.length}`}
+          labels={labels.filter((l) => assigned.has(l.id))}
+          collect={status}
+          targetName={targetName}
+          labelButton={(trigger) => (
+            <LabelPickerPopover
+              open={labelOpen}
+              onOpenChange={onLabelOpenChange}
+              trigger={trigger}
+              side="top"
+              align="end"
+              labels={[...labels]}
+              assignedAllIds={new Set(assigned)}
+              onToggle={(labelId, state) => onToggleCustom({ matchId: cur.game.gameId, clipId: cur.clip.clip.id }, labelId, state)}
+              onCreate={labelHandlers.onCreate}
+              onRename={labelHandlers.onRename}
+              onRecolor={labelHandlers.onRecolor}
+              onDelete={labelHandlers.onDelete}
+              onSetKey={labelHandlers.onSetKey}
+              onSeedDefaults={labelHandlers.onSeedDefaults}
+            />
+          )}
+          addRef={addRef}
+          onAdd={() => onAdd(addRef.current)}
+        />
+      ) : cur && cur.kind === "play" ? (
         <GameNowBar
           play={{ key: cur.key, event: cur.event, time: 0, start: 0, reach: "in" }}
           footage

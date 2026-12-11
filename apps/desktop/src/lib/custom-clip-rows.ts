@@ -1,0 +1,84 @@
+/**
+ * A coach's own clips in the lists that span games (Add clips, Teams Plays, the playlist editor):
+ * where each is in its game's video now, and how its row reads (docs/custom-clips.md). The game
+ * view has its own timeline and reads its clips through it.
+ */
+import { useEffect, useState } from "react";
+import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
+import { listCustomClips } from "@/lib/custom-clips-db";
+import { placeWhistles } from "@scoutable/shared/lib/possession";
+import { clockWords, customClipTitle, gameClockAt, lengthWords, timeCustomClips, type ClipBand, type ClockPlay, type ClockWhistle, type TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
+import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { periodLabel } from "@scoutable/shared/lib/events";
+import type { StoredMatch } from "@/types/match";
+
+type Game = Pick<StoredMatch, "id" | "events" | "syncPoint" | "gameMarks">;
+
+interface GameAxis {
+  plays: ClockPlay[];
+  whistles: ClockWhistle[];
+  bands: ClipBand[];
+}
+
+/** One game's plays, whistles and periods on its video, read once per game object. */
+const axes = new WeakMap<object, GameAxis>();
+function axisOf(m: Game): GameAxis {
+  const hit = axes.get(m);
+  if (hit) return hit;
+  let out: GameAxis = { plays: [], whistles: [], bands: [] };
+  if (m.syncPoint) {
+    const tl = buildGameTimeline({ matchId: m.id, events: m.events ?? [], sync: m.syncPoint, marks: m.gameMarks ?? null, durationSeconds: null, preRoll: 0 });
+    out = { plays: tl.plays, whistles: placeWhistles(m.gameMarks?.whistles, tl.timeOf), bands: tl.bands };
+  }
+  axes.set(m, out);
+  return out;
+}
+
+/** A game's own clips where they are in its video now, by start. */
+export function timedClipsOf(m: Game, clips: readonly CustomClip[]): TimedCustomClip[] {
+  return timeCustomClips(clips.filter((c) => c.matchId === m.id), m.events ?? [], m.syncPoint, axisOf(m).bands);
+}
+
+export interface OwnClipWords {
+  /** "Q2 04:52": the quarter and the game clock it starts at. */
+  clock: string;
+  /** Its name, else its labels, else "Clip". */
+  title: string;
+  titleIsLabels: boolean;
+  /** "31 s" */
+  length: string;
+}
+
+/** How a clip's row reads in a list of several games' plays. `window`: the stretch it plays, when a row trims it. */
+export function ownClipWords(m: Game | undefined, c: TimedCustomClip, labelNames: readonly string[], window: { start: number; end: number } = c): OwnClipWords {
+  const axis = m ? axisOf(m) : null;
+  const at = axis ? gameClockAt(window.start, axis.plays, axis.whistles) : null;
+  const names = [...labelNames].sort();
+  return {
+    clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : c.period !== null ? periodLabel(c.period) : "",
+    title: customClipTitle(c.clip, names),
+    titleIsLabels: !c.clip.name?.trim() && names.length > 0,
+    length: lengthWords(window.end - window.start),
+  };
+}
+
+/**
+ * The coach's own clips of these games in this space, read once per set of games. Empty until read,
+ * and on a database without them.
+ */
+export function useOwnClipsOf(orgId: string | null, matchIds: readonly string[]): readonly CustomClip[] {
+  const key = [...matchIds].sort().join(",");
+  const [state, setState] = useState<{ key: string; clips: CustomClip[] }>({ key: "", clips: [] });
+  useEffect(() => {
+    if (!orgId || !key) return;
+    let cancelled = false;
+    void listCustomClips(orgId, key.split(",")).then((clips) => {
+      if (!cancelled) setState({ key: `${orgId}|${key}`, clips });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgId, key]);
+  return state.key === `${orgId}|${key}` ? state.clips : EMPTY;
+}
+const EMPTY: readonly CustomClip[] = [];

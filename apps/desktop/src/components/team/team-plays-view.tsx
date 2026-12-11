@@ -13,7 +13,9 @@ import { labelKeySlot } from "@scoutable/shared/lib/label-keys";
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, nextShuttleRate, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
 import type { ClipBrowserLabelHandlers } from "@/components/editor/clip-browser-panel";
 import { usePersistentVideo } from "@/components/editor/use-persistent-video";
-import type { Collect } from "@/components/game/use-collect";
+import type { Collect, Collectable } from "@/components/game/use-collect";
+import { ownClipWords, timedClipsOf, useOwnClipsOf } from "@/lib/custom-clip-rows";
+import type { CustomLabelWrites } from "@/components/plays/use-play-label-keys";
 import { GamePlayMenuContent } from "@/components/game/game-play-menu";
 import { LabelPickerPopover } from "@/components/labels/LabelPickerPopover";
 import { RowLabelButton } from "@/components/plays/play-row";
@@ -38,6 +40,9 @@ import { PlaysSelectionActions } from "@/components/plays/plays-selection-bar";
 import { clickSelection, extendSelection, moveFocus, pruneSelection, selectAll, selectAllState, toggleKey, type FocusMove } from "@scoutable/shared/lib/list-selection";
 import { usePlayMoments } from "@/components/plays/use-play-moments";
 import { trackEvent } from "@/lib/analytics";
+
+/** A listed play, or one of the coach's own clips (docs/custom-clips.md). */
+type ItemRow = Extract<TeamPlayRow, { kind: "play" | "custom" }>;
 import { useRecalled, useRememberPage } from "@/lib/page-memory";
 
 /** What Plays keeps of how it was left, per history entry (lib/page-memory.ts). */
@@ -76,10 +81,13 @@ export function TeamPlaysView({
   labels,
   labelsOf,
   labelHandlers,
+  customLabels,
   collect,
   active,
   competitionId,
 }: {
+  /** One label on or off a coach's own clip (useClipLabels' `custom`; docs/custom-clips.md). */
+  customLabels?: CustomLabelWrites;
   /** The season the plays are in, for an opponent's name to open their page. */
   competitionId: number | null;
   orgId: string | null;
@@ -138,9 +146,31 @@ export function TeamPlaysView({
   const moments = usePlayMoments(momentGames);
   const periods = useMemo(() => [...new Set(shown.flatMap((g) => g.events.map((e) => e.period)))].sort((a, b) => a - b), [shown]);
 
+  // The coach's own clips of the games shown (docs/custom-clips.md), where they are in each game's video now.
+  const ownClips = useOwnClipsOf(orgId, useMemo(() => shown.map((g) => g.game.gameId), [shown]));
+  const customsByGame = useMemo(() => {
+    const out = new Map<string, ReturnType<typeof timedClipsOf>>();
+    for (const g of shown) {
+      const m = plays.matches.get(g.game.gameId);
+      const mine = ownClips.filter((c) => c.matchId === g.game.gameId);
+      if (m && mine.length > 0) out.set(g.game.gameId, timedClipsOf({ ...m, events: g.events as typeof m.events }, mine));
+    }
+    return out;
+  }, [shown, plays.matches, ownClips]);
+  const customsOf = useCallback((gameId: string) => customsByGame.get(gameId) ?? [], [customsByGame]);
+  const wordsOf = useCallback(
+    (r: Extract<TeamPlayRow, { kind: "custom" }>) => {
+      const m = plays.matches.get(r.game.gameId);
+      const g = shown.find((x) => x.game.gameId === r.game.gameId);
+      const names = [...(labelsOf(r.key) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []);
+      return ownClipWords(m && g ? { ...m, events: g.events as typeof m.events } : m, r.clip, names);
+    },
+    [plays.matches, shown, labelsOf, labels],
+  );
+
   const rows = useMemo<ListRow[]>(() => {
     const out: ListRow[] = [];
-    for (const r of teamPlayRows(shown, side, picked?.set ?? null, filters, labelsOf, moments.momentsOf)) {
+    for (const r of teamPlayRows(shown, side, picked?.set ?? null, filters, labelsOf, moments.momentsOf, customsOf)) {
       out.push(r);
       if (r.kind === "game") {
         const why = plays.playable(r.game.gameId);
@@ -148,8 +178,9 @@ export function TeamPlaysView({
       }
     }
     return out;
-  }, [shown, side, picked, filters, labelsOf, plays, moments]);
-  const playRows = useMemo(() => rows.filter((r): r is Extract<TeamPlayRow, { kind: "play" }> => r.kind === "play"), [rows]);
+  }, [shown, side, picked, filters, labelsOf, plays, moments, customsOf]);
+  /** The listed plays and the coach's own clips: what plays, is picked and is added. */
+  const playRows = useMemo(() => rows.filter((r): r is ItemRow => r.kind === "play" || r.kind === "custom"), [rows]);
   const playCount = playRows.length;
   const gameCount = rows.filter((r) => r.kind === "game").length;
 
@@ -238,7 +269,7 @@ export function TeamPlaysView({
   // From a row (its Label, +, or menu), Finder's rule: the selection if the row is in it, else that row alone.
   // From the keys and the stage: the selection, else the play on screen.
   const targetsFor = useCallback(
-    (key?: string): Extract<TeamPlayRow, { kind: "play" }>[] => {
+    (key?: string): ItemRow[] => {
       if (key !== undefined && !selected.has(key)) {
         const row = playRows.find((r) => r.key === key);
         return row ? [row] : [];
@@ -249,8 +280,8 @@ export function TeamPlaysView({
     [selected, playRows, playback],
   );
   const targets = useCallback(() => targetsFor(), [targetsFor]);
-  const timed = (rs: Extract<TeamPlayRow, { kind: "play" }>[]): TimedPlay[] =>
-    rs.map((r) => ({ key: r.key, event: r.event, time: 0, start: 0, reach: "in" }));
+  const timed = (rs: ItemRow[]): Collectable[] =>
+    rs.map((r): Collectable => (r.kind === "custom" ? r.clip : ({ key: r.key, event: r.event, time: 0, start: 0, reach: "in" } satisfies TimedPlay)));
   const add = (anchorEl: HTMLElement | null) => {
     const rs = targets();
     if (rs.length === 0) return;
@@ -292,6 +323,11 @@ export function TeamPlaysView({
     const r = playRows.find((x) => x.key === key);
     if (!r) return undefined;
     const g = r.game;
+    if (r.kind === "custom") {
+      // A coach's own clip opens its game at the play it follows.
+      const play = r.clip.clip.anchorEventId;
+      return [{ label: "Show in game", onSelect: () => navigate(gamePath(g.gameId, play !== null ? { play } : {})) }];
+    }
     const out = [{ label: "Show in game", onSelect: () => navigate(gamePath(g.gameId, { play: r.event.eventId })) }];
     const theirs = sideOf(r.event) !== null && sideOf(r.event) !== g.side;
     if (theirs && competitionId && g.opponentId) {
@@ -317,10 +353,18 @@ export function TeamPlaysView({
         labels={[...labels]}
         assignedAllIds={all}
         assignedSomeIds={some}
-        onToggle={(labelId, state) => {
+        onToggle={async (labelId, state) => {
           rememberLabelUsed(labelId);
-          if (rs.length === 1) return labelHandlers.onToggleClip(rs[0].game.gameId, rs[0].event.eventId, labelId, state);
-          return labelHandlers.onBulkToggle(rs.map((r) => ({ matchId: r.game.gameId, eventId: r.event.eventId })), labelId, state);
+          // A play's labels and a coach's own clip's are written apart (docs/custom-clips.md).
+          const plays = rs.flatMap((r) => (r.kind === "play" ? [r] : []));
+          const own = rs.flatMap((r) => (r.kind === "custom" ? [{ matchId: r.game.gameId, clipId: r.clip.clip.id }] : []));
+          const writes: Promise<void>[] = [];
+          if (plays.length === 1) writes.push(labelHandlers.onToggleClip(plays[0].game.gameId, plays[0].event.eventId, labelId, state));
+          else if (plays.length > 1) writes.push(labelHandlers.onBulkToggle(plays.map((r) => ({ matchId: r.game.gameId, eventId: r.event.eventId })), labelId, state));
+          const s = state === "all" ? "all" : "none";
+          if (customLabels && own.length === 1) writes.push(customLabels.toggle(own[0], labelId, s));
+          else if (customLabels && own.length > 1) writes.push(customLabels.bulk(own, labelId, s));
+          await Promise.all(writes);
         }}
         onCreate={labelHandlers.onCreate}
         onRename={labelHandlers.onRename}
@@ -333,7 +377,13 @@ export function TeamPlaysView({
   };
   const [labelOpen, setLabelOpen] = useState(false);
   // The label keys (⌥1–⌥9, ⇧G, Option held), as the game view's: on the selection when there is one, else the play on screen.
-  const labelTargets = useCallback(() => targets().map((r) => ({ key: r.key, matchId: r.game.gameId, eventId: r.event.eventId })), [targets]);
+  const labelTargets = useCallback(
+    () =>
+      targets().map((r) =>
+        r.kind === "custom" ? { key: r.key, matchId: r.game.gameId, clipId: r.clip.clip.id } : { key: r.key, matchId: r.game.gameId, eventId: r.event.eventId },
+      ),
+    [targets],
+  );
   const openStagePicker = useCallback(() => {
     if (playback.current) setLabelOpen(true);
   }, [playback]);
@@ -343,6 +393,7 @@ export function TeamPlaysView({
     labelsOf,
     targets: labelTargets,
     handlers: labelHandlers,
+    custom: customLabels,
     openPicker: openStagePicker,
   });
 
@@ -503,7 +554,7 @@ export function TeamPlaysView({
   const labelsByKey = useMemo(() => {
     const out = new Map<string, Label[]>();
     for (const r of rows) {
-      if (r.kind !== "play") continue;
+      if (r.kind !== "play" && r.kind !== "custom") continue;
       const ids = labelsOf(r.key);
       if (ids && ids.size > 0) out.set(r.key, labels.filter((l) => ids.has(l.id)));
     }
@@ -622,6 +673,7 @@ export function TeamPlaysView({
             {rows.length > 0 ? (
               <TeamPlayList
                 rows={rows}
+                wordsOf={wordsOf}
                 competitionId={competitionId}
                 current={playback.currentKey}
                 selected={selected}
@@ -682,6 +734,8 @@ export function TeamPlaysView({
                   onAdd={add}
                   addCount={selected.size}
                   status={playback.currentKey ? collect.statusOf(playback.currentKey) : "none"}
+                  wordsOf={wordsOf}
+                  onToggleCustom={async (target, labelId, state) => customLabels?.toggle(target, labelId, state === "all" ? "all" : "none")}
                   targetName={collect.target?.name ?? null}
                 />
               </div>

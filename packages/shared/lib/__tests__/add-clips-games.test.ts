@@ -107,6 +107,16 @@ describe("orderForAdd", () => {
   it("drops what isn't a play of a listed game", () => {
     expect(orderForAdd(["aik:9", "gone:1", "nonsense", "ume:6"], matches)).toEqual([{ type: "clip", matchId: "ume", eventId: 6 }]);
   });
+
+  it("adds the coach's own clips among their game's plays, before the play each follows", () => {
+    const own = "0b6f1a52-3c3a-4d55-9a1f-2f8c1d3e4a5b";
+    const gone = "9d1c0e77-1111-4c2b-8d4e-5f6a7b8c9d0e";
+    expect(orderForAdd([`aik:c:${own}`, "aik:1", "aik:3", `aik:c:${gone}`], matches, [{ id: own, matchId: "aik", anchorEventId: 3 }])).toEqual([
+      { type: "clip", matchId: "aik", eventId: 1 },
+      { type: "custom", matchId: "aik", clipId: own },
+      { type: "clip", matchId: "aik", eventId: 3 },
+    ]);
+  });
 });
 
 describe("startGames", () => {

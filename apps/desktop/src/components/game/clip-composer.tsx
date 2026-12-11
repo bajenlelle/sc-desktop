@@ -562,7 +562,8 @@ export function CustomClipNowBar({
   labelButton: (trigger: ReactElement) => ReactNode;
   addRef: Ref<HTMLButtonElement>;
   onAdd: () => void;
-  onEdit: () => void;
+  /** Change it (the game view's composer); absent where it can't be changed (another game's list). */
+  onEdit?: () => void;
 }) {
   return (
     <div data-now="custom" className="@container/now flex h-11 shrink-0 items-center gap-2 px-1">
@@ -579,11 +580,13 @@ export function CustomClipNowBar({
         ))}
       </span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <Button variant="ghost" size="sm" className="px-2" onClick={onEdit} aria-label="Edit clip">
-          <Pencil />
-          <span className="hidden @min-[600px]/now:inline">Edit</span>
-          <Kbd className="ml-0.5 hidden h-4 min-w-4 text-caption @min-[680px]/now:inline-flex">E</Kbd>
-        </Button>
+        {onEdit && (
+          <Button variant="ghost" size="sm" className="px-2" onClick={onEdit} aria-label="Edit clip">
+            <Pencil />
+            <span className="hidden @min-[600px]/now:inline">Edit</span>
+            <Kbd className="ml-0.5 hidden h-4 min-w-4 text-caption @min-[680px]/now:inline-flex">E</Kbd>
+          </Button>
+        )}
         {labelButton(
           <Button variant="outline" size="sm" aria-label="Label this clip">
             <Tag />

@@ -1292,7 +1292,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                     matches={addSource.games}
                     matchLookup={addLookup}
                     playlist={playlist}
-                    onAddClips={handleAddClips}
+                    onAddClips={(clips, info) => handleAddClips(clips.filter(isClipItem), info)}
                     activeOrgId={activeOrgId}
                     labels={props.labels}
                     labelAssignments={props.clipAssignments as Map<string, Set<string>>}
@@ -1327,7 +1327,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 matches={addSource.games}
                 matchLookup={addLookup}
                 playlist={playlist}
-                onAddClips={handleAddClips}
+                onAddClips={(clips, info) => handleAddClips(clips.filter(isClipItem), info)}
                 activeOrgId={activeOrgId}
                 labels={props.labels}
                 labelAssignments={props.clipAssignments as Map<string, Set<string>>}

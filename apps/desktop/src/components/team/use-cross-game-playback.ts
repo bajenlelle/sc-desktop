@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { clipBounds, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { nextPlayable, previousPlayable, type TeamPlayRow } from "@scoutable/shared/lib/team-video";
-import type { PlayByPlayEvent, StoredMatch } from "@/types/match";
+import type { StoredMatch } from "@/types/match";
 import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
 
-type PlayRow = Extract<TeamPlayRow, { kind: "play" }>;
+/** A listed play, or one of the coach's own clips (docs/custom-clips.md): what plays. */
+type PlayRow = Extract<TeamPlayRow, { kind: "play" | "custom" }>;
 
 /**
  * Plays a team's plays across games on one video element (docs/teams.md,
@@ -49,8 +50,8 @@ export function useCrossGamePlayback({
 
   const rowOf = useCallback((key: string | null): PlayRow | null => {
     if (!key) return null;
-    const r = rowsRef.current.find((x) => x.kind === "play" && x.key === key);
-    return r && r.kind === "play" ? r : null;
+    const r = rowsRef.current.find((x) => x.kind !== "game" && x.key === key);
+    return r && r.kind !== "game" ? r : null;
   }, []);
 
   const current = useMemo(() => rowOf(currentKey), [rowOf, currentKey, rows]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -60,14 +61,21 @@ export function useCrossGamePlayback({
     loadedRef.current = src ? gameId : null;
   }, [src, gameId]);
 
-  /** Pause, seek to the play's pre-roll, play to its post-roll (`run`), or stay there paused. */
+  /** Where a row plays in its game's video: a play from its pre-roll to its post-roll, a coach's own clip its own stretch. */
+  const windowOf = useCallback((r: PlayRow, roll: { preRoll: number; postRoll: number }): { start: number; end: number } | null => {
+    if (r.kind === "custom") return { start: r.clip.start, end: r.clip.end };
+    const m = matchesRef.current.get(r.game.gameId);
+    if (!m?.syncPoint) return null;
+    const t = computeVideoTime(r.event, m.syncPoint);
+    return t === null ? null : clipBounds(t, roll.preRoll, roll.postRoll);
+  }, []);
+
+  /** Pause, seek to the row's start, play to its end (`run`), or stay there paused. */
   const seek = useCallback(
-    (event: PlayByPlayEvent, id: string, run = true) => {
-      const m = matchesRef.current.get(id);
-      if (!m?.syncPoint) return;
-      const t = computeVideoTime(event, m.syncPoint);
-      if (t === null) return;
-      const start = Math.max(0, t - rollRef.current.preRoll);
+    (row: PlayRow, run = true) => {
+      const w = windowOf(row, rollRef.current);
+      if (!w) return;
+      const start = w.start;
       clipEndRef.current = undefined;
       video.pause();
       const onSeeked = () => {
@@ -77,13 +85,13 @@ export function useCrossGamePlayback({
           return;
         }
         if (!run) return;
-        clipEndRef.current = t + rollRef.current.postRoll;
+        clipEndRef.current = w.end;
         video.play().catch(() => {});
       };
       video.addEventListener("seeked", onSeeked, { once: true });
       video.currentTime = start;
     },
-    [video],
+    [video, windowOf],
   );
 
   const play = useCallback(
@@ -100,7 +108,7 @@ export function useCrossGamePlayback({
         return;
       }
       setRunning(true);
-      if (loadedRef.current === r.game.gameId) seek(r.event, r.game.gameId);
+      if (loadedRef.current === r.game.gameId) seek(r);
       else pendingRef.current = { row: r, run: true };
     },
     [rowOf, seek, video],
@@ -119,7 +127,7 @@ export function useCrossGamePlayback({
       setRunning(false);
       video.pause();
       if (!playableRef.current(r.game.gameId)) return;
-      if (loadedRef.current === r.game.gameId) seek(r.event, r.game.gameId, false);
+      if (loadedRef.current === r.game.gameId) seek(r, false);
       else pendingRef.current = { row: r, run: false };
     },
     [rowOf, seek, video],
@@ -155,7 +163,7 @@ export function useCrossGamePlayback({
     const pending = pendingRef.current;
     if (!pending || !src || pending.row.game.gameId !== gameId) return;
     pendingRef.current = null;
-    const go = () => seek(pending.row.event, pending.row.game.gameId, pending.run);
+    const go = () => seek(pending.row, pending.run);
     if (video.readyState >= 1) go();
     else video.addEventListener("loadedmetadata", go, { once: true });
   }, [src, gameId, seek, video]);
@@ -180,13 +188,12 @@ export function useCrossGamePlayback({
   // The element outlives the view: nothing plays on once it goes.
   useEffect(() => () => video.pause(), [video]);
 
-  const clipWindow = useMemo(() => {
-    if (!current) return null;
-    const m = matches.get(current.game.gameId);
-    if (!m?.syncPoint) return null;
-    const t = computeVideoTime(current.event, m.syncPoint);
-    return t === null ? null : clipBounds(t, preRoll, postRoll);
-  }, [current, matches, preRoll, postRoll]);
+  const clipWindow = useMemo(
+    () => (current ? windowOf(current, { preRoll, postRoll }) : null),
+    // `matches` is read through its ref; a new one can place the play anew.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [current, matches, preRoll, postRoll, windowOf],
+  );
 
   return { currentKey, current, src, running, play, cue, next, previous, replay, stop, playAll, clipWindow };
 }

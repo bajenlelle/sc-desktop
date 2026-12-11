@@ -1508,6 +1508,7 @@ export function PlaylistsPage() {
   const clipBrowserLabelHandlers = useMemo(
     () => ({
       onToggleClip: handleToggleClipLabel,
+      onToggleCustom: handleToggleCustomLabel,
       onBulkToggle: applyBulkLabel,
       onCreate: handleCreateLabel,
       onRename: handleRenameLabel,
@@ -1518,6 +1519,7 @@ export function PlaylistsPage() {
     }),
     [
       handleToggleClipLabel,
+      handleToggleCustomLabel,
       applyBulkLabel,
       handleCreateLabel,
       handleRenameLabel,
@@ -5099,7 +5101,7 @@ export function PlaylistsPage() {
   // Add clips from clip browser
   // ---------------------------------------------------------------------------
 
-  async function handleAddClips(newClips: PlaylistClipItem[]) {
+  async function handleAddClips(newClips: (PlaylistClipItem | PlaylistCustomItem)[]) {
     if (!selected || isUnsavedId(selected.id) || newClips.length === 0) return;
     const forId = selected.id;
     // The sheet reads its games' plays itself; the editor shows a clip once its play is here too (a
@@ -5132,7 +5134,7 @@ export function PlaylistsPage() {
   // `selected` of the latest render when it runs, as it did when the sheet was drawn with every render.
   const handleAddClipsRef = useRef(handleAddClips);
   handleAddClipsRef.current = handleAddClips;
-  const onAddClips = useCallback((clips: PlaylistClipItem[]) => handleAddClipsRef.current(clips), []);
+  const onAddClips = useCallback((clips: (PlaylistClipItem | PlaylistCustomItem)[]) => handleAddClipsRef.current(clips), []);
 
   // ---------------------------------------------------------------------------
   // Clip selection helpers
@@ -7413,6 +7415,7 @@ export function PlaylistsPage() {
                 playlist={selected}
                 preferredMatchId={addClipsFrom}
                 onAddClips={onAddClips}
+                customClips
                 activeOrgId={activeOrgId}
                 labels={labels}
                 labelAssignments={clipAssignments}

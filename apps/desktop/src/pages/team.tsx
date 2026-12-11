@@ -258,6 +258,7 @@ export function TeamPage() {
             labels={clipLabels.labels}
             labelsOf={clipLabels.labelsOf}
             labelHandlers={clipLabels.handlers}
+            customLabels={clipLabels.custom}
             collect={collect}
             active={view === "plays"}
           />
