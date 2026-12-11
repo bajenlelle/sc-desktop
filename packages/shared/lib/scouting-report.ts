@@ -48,7 +48,7 @@ const MIN_SLOW_SECONDS = 0.1;
 
 /** presign-upload's CLIP_KEY: a clip file in the public media bucket. */
 export const REPORT_CLIP_KEY =
-  /^clips\/[A-Za-z0-9-]{1,64}\/\d{1,12}_pre-?\d{1,4}\.\d_post-?\d{1,4}\.\d(?:_s\d{1,6}\.\d)?\.mp4$/;
+  /^clips\/[A-Za-z0-9-]{1,64}\/(?:\d{1,12}_pre-?\d{1,4}\.\d_post-?\d{1,4}\.\d(?:_s\d{1,6}\.\d)?|c-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}_s\d{1,6}\.\d_e\d{1,6}\.\d)\.mp4$/;
 const UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 /** A poster: highlights/<user>/<uuid>.jpg, the shape presign-upload already admits. */
 export const REPORT_POSTER_KEY = new RegExp(`^highlights/(${UUID})/${UUID}\\.jpg$`);

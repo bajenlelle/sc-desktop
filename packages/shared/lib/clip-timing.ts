@@ -133,6 +133,24 @@ export function clipShipKey(
   return `clips/${matchId}/${eventId}_pre${pre.toFixed(1)}_post${post.toFixed(1)}_s${start.toFixed(1)}.mp4`;
 }
 
+/**
+ * The storage key of a coach's own clip (custom_clips; lib/custom-clip.ts)
+ * shipped for players: "clips/<match>/c-<clip id>_s<start>_e<end>.mp4", the
+ * window it was cut with, in the video's seconds. A clip has no play to count
+ * a pre/post from: its start and end are the cut, so a changed range or a
+ * resync mints a new key, as for a play. The presign-upload function and the
+ * report's key check must accept it (CLIP_KEY, REPORT_CLIP_KEY).
+ */
+export function customClipShipKey(matchId: string, clipId: string, start: number, end: number): string {
+  return `clips/${matchId}/c-${clipId}_s${start.toFixed(1)}_e${end.toFixed(1)}.mp4`;
+}
+
+/** The window a shipped custom clip was cut with, read back from its key; null for a play's key. */
+export function shippedCustomWindow(r2Url: string): { start: number; end: number } | null {
+  const m = /\/c-[0-9a-fA-F-]{36}_s(\d+(?:\.\d+)?)_e(\d+(?:\.\d+)?)\.mp4$/.exec(r2Url);
+  return m ? { start: Number(m[1]), end: Number(m[2]) } : null;
+}
+
 /** The pre/post totals a shipped clip was cut with, read back from its key. */
 export function shippedTotals(r2Url: string): { pre: number; post: number } | null {
   const m = /\/\d+_pre(-?\d+(?:\.\d+)?)_post(-?\d+(?:\.\d+)?)(?:_s\d+(?:\.\d+)?)?\.mp4$/.exec(r2Url);

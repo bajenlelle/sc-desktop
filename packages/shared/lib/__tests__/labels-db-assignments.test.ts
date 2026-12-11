@@ -6,7 +6,7 @@ function row(matchId: string, eventId: number, labelId: string) {
   return { user_id: "u1", org_id: "org", match_id: matchId, event_id: eventId, label_id: labelId, assigned_at: "2026-10-21T00:00:00Z" };
 }
 
-type Chain = { eq: [string, unknown][]; in: [string, unknown[]][]; is: [string, unknown][] };
+type Chain = { eq: [string, unknown][]; in: [string, unknown[]][]; is: [string, unknown][]; not: [string, string, unknown][] };
 
 /**
  * Records every chain the lib builds — reads (select), deletes and insert
@@ -19,7 +19,7 @@ function client(rows: Record<string, unknown>[], error: { message: string } | nu
   const c = {
     auth: { getUser: async () => ({ data: { user: { id: "u1" } }, error: null }) },
     from() {
-      const chain: Chain = { eq: [], in: [], is: [] };
+      const chain: Chain = { eq: [], in: [], is: [], not: [] };
       const b: Record<string, unknown> = {
         select: () => (reads.push(chain), b),
         delete: () => (deletes.push(chain), b),
@@ -27,6 +27,7 @@ function client(rows: Record<string, unknown>[], error: { message: string } | nu
         eq: (col: string, v: unknown) => (chain.eq.push([col, v]), b),
         in: (col: string, v: unknown[]) => (chain.in.push([col, v]), b),
         is: (col: string, v: unknown) => (chain.is.push([col, v]), b),
+        not: (col: string, op: string, v: unknown) => (chain.not.push([col, op, v]), b),
         then: (r: (x: unknown) => unknown) => Promise.resolve({ data: error ? null : rows, error }).then(r),
       };
       return b;
@@ -48,6 +49,8 @@ describe("listAssignmentsForMatches", () => {
     expect(reads).toHaveLength(1);
     expect(reads[0].eq).toEqual([["org_id", "org"]]);
     expect(reads[0].in).toEqual([["match_id", ["m1", "m2"]]]);
+    // A custom clip's labels are read apart (listCustomClipAssignments).
+    expect(reads[0].not).toEqual([["event_id", "is", null]]);
     expectNoScope(reads[0]);
     expect(out.map((a) => `${a.matchId}:${a.eventId}:${a.labelId}`)).toEqual(["m1:1:L1", "m2:7:L2"]);
   });

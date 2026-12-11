@@ -70,6 +70,11 @@ export function projectFromPlaylist(input: {
       cards++;
       continue;
     }
+    // A custom clip joins a highlight in step 8 of custom clips (docs/custom-clips.md); until then it can't be placed.
+    if (item.type === "custom") {
+      left.unplaced++;
+      continue;
+    }
     const game = input.games.get(item.matchId);
     if (game?.isDemo) {
       left.sample++;

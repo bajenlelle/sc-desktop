@@ -179,7 +179,9 @@ export async function listAssignmentsForMatches(
     .from("clip_label_assignments")
     .select("user_id, org_id, match_id, event_id, label_id, assigned_at")
     .eq("org_id", orgId)
-    .in("match_id", ids);
+    .in("match_id", ids)
+    // A custom clip's labels (custom_clip_id) are listCustomClipAssignments'.
+    .not("event_id", "is", null);
   if (error) {
     reportDbError("listAssignmentsForMatches", error);
     return [];
@@ -312,4 +314,121 @@ export async function bulkAssign(
       if (error) throw new Error(`Failed bulk remove: ${error.message}`);
     }),
   );
+}
+
+// ---------------------------------------------------------------------------
+// A custom clip's labels (custom_clips; 20261215100000)
+// ---------------------------------------------------------------------------
+
+/** A label on a coach's own clip: the same labels, keyed by the clip instead of a play. */
+export interface CustomClipLabelAssignment {
+  matchId: string;
+  clipId: string;
+  labelId: string;
+  assignedAt: string;
+}
+
+/** A database the migration hasn't reached: no column (Postgres, PostgREST) or no table. */
+const NOT_THERE_YET = new Set(["42703", "PGRST204", "PGRST205", "42P01"]);
+
+/** The labels on the user's custom clips of these games. Empty on a database without them. */
+export async function listCustomClipAssignments(
+  supabase: SupabaseClient,
+  orgId: string,
+  matchIds: string[],
+): Promise<CustomClipLabelAssignment[]> {
+  const ids = [...new Set(matchIds)];
+  if (ids.length === 0) return [];
+  const { data, error } = await supabase
+    .from("clip_label_assignments")
+    .select("match_id, custom_clip_id, label_id, assigned_at")
+    .eq("org_id", orgId)
+    .in("match_id", ids)
+    .not("custom_clip_id", "is", null);
+  if (error) {
+    if (!NOT_THERE_YET.has(error.code)) reportDbError("listCustomClipAssignments", error);
+    return [];
+  }
+  return ((data ?? []) as { match_id: string; custom_clip_id: string; label_id: string; assigned_at: string }[]).map((r) => ({
+    matchId: r.match_id,
+    clipId: r.custom_clip_id,
+    labelId: r.label_id,
+    assignedAt: r.assigned_at,
+  }));
+}
+
+/** Replace-all for one custom clip, as setClipAssignments for a play. */
+export async function setCustomClipAssignments(
+  supabase: SupabaseClient,
+  orgId: string,
+  matchId: string,
+  clipId: string,
+  labelIds: string[],
+): Promise<void> {
+  const { data: { user }, error: authErr } = await supabase.auth.getUser();
+  if (authErr || !user) throw new Error("Not authenticated");
+  const { data: existing, error: readErr } = await supabase
+    .from("clip_label_assignments")
+    .select("label_id")
+    .eq("org_id", orgId)
+    .eq("custom_clip_id", clipId);
+  if (readErr) throw new Error(`Failed to read assignments: ${readErr.message}`);
+  const have = new Set((existing ?? []).map((r) => (r as { label_id: string }).label_id));
+  const want = new Set(labelIds);
+  const toAdd = labelIds.filter((id) => !have.has(id));
+  const toRemove = [...have].filter((id) => !want.has(id));
+  if (toAdd.length > 0) {
+    const { error } = await supabase.from("clip_label_assignments").insert(
+      toAdd.map((label_id) => ({ user_id: user.id, org_id: orgId, match_id: matchId, event_id: null, custom_clip_id: clipId, label_id })),
+    );
+    if (error) throw new Error(`Failed to add assignments: ${error.message}`);
+  }
+  if (toRemove.length > 0) {
+    const { error } = await supabase
+      .from("clip_label_assignments")
+      .delete()
+      .eq("org_id", orgId)
+      .eq("custom_clip_id", clipId)
+      .in("label_id", toRemove);
+    if (error) throw new Error(`Failed to remove assignments: ${error.message}`);
+  }
+}
+
+/** Adds or removes one label across custom clips, as bulkAssign for plays. */
+export async function bulkAssignCustom(
+  supabase: SupabaseClient,
+  orgId: string,
+  clips: { matchId: string; clipId: string }[],
+  labelId: string,
+  mode: "add" | "remove",
+): Promise<void> {
+  const ids = [...new Set(clips.map((c) => c.clipId))];
+  if (ids.length === 0) return;
+  const { data: { user }, error: authErr } = await supabase.auth.getUser();
+  if (authErr || !user) throw new Error("Not authenticated");
+  if (mode === "remove") {
+    const { error } = await supabase
+      .from("clip_label_assignments")
+      .delete()
+      .eq("org_id", orgId)
+      .eq("label_id", labelId)
+      .in("custom_clip_id", ids);
+    if (error) throw new Error(`Failed bulk remove: ${error.message}`);
+    return;
+  }
+  const { data, error: readErr } = await supabase
+    .from("clip_label_assignments")
+    .select("custom_clip_id")
+    .eq("org_id", orgId)
+    .eq("label_id", labelId)
+    .in("custom_clip_id", ids);
+  if (readErr) throw new Error(`Failed bulk add: ${readErr.message}`);
+  const have = new Set(((data ?? []) as { custom_clip_id: string }[]).map((r) => r.custom_clip_id));
+  const matchOf = new Map(clips.map((c) => [c.clipId, c.matchId]));
+  const rows = ids
+    .filter((id) => !have.has(id))
+    .map((id) => ({ user_id: user.id, org_id: orgId, match_id: matchOf.get(id)!, event_id: null, custom_clip_id: id, label_id: labelId }));
+  if (rows.length === 0) return;
+  const { error } = await supabase.from("clip_label_assignments").insert(rows);
+  if (error) throw new Error(`Failed bulk add: ${error.message}`);
 }

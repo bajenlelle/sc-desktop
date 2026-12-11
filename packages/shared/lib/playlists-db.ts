@@ -10,7 +10,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { reportDbError } from "./report";
 import { currentUserId } from "./current-user";
-import type { Playlist, PlaylistItem, PlaylistClipItem, PlaylistKind, PlaylistTextCard } from "../types/match";
+import type { Playlist, PlaylistItem, PlaylistClipItem, PlaylistKind, PlaylistTextCard, PlaylistCustomItem } from "../types/match";
 import type { ReportListPlaylist } from "./scouting-report-list";
 import type { CropKeyframe } from "./crop-path";
 import type { ClipDrawing } from './clip-drawing';
@@ -92,6 +92,23 @@ export function rowToPlaylist(row: PlaylistRow): Playlist {
           ...(c.group_id ? { groupId: c.group_id } : {}),
           ...(card ? { card } : {}),
         } satisfies PlaylistTextCard;
+      }
+      // A coach's own clip (custom_clips): item_id holds its id, as a text card's does.
+      if (c.item_type === 'custom') {
+        if (!c.match_id || !c.item_id) return null;
+        return {
+          type: 'custom',
+          matchId: c.match_id,
+          clipId: c.item_id,
+          ...(c.pre_roll_offset !== 0 ? { preRollOffset: c.pre_roll_offset } : {}),
+          ...(c.post_roll_offset !== 0 ? { postRollOffset: c.post_roll_offset } : {}),
+          ...(c.note ? { note: c.note } : {}),
+          ...(c.r2_url ? { r2Url: c.r2_url } : {}),
+          ...(c.group_id ? { groupId: c.group_id } : {}),
+          ...(c.crop_keyframes && c.crop_keyframes.length > 0 ? { cropKeyframes: c.crop_keyframes } : {}),
+          ...(c.drawings && c.drawings.length > 0 ? { drawings: c.drawings } : {}),
+          ...(c.slow_motion && c.slow_motion.length > 0 ? { slowMotion: c.slow_motion } : {}),
+        } satisfies PlaylistCustomItem;
       }
       // Default: clip
       if (!c.match_id || c.event_id === null) return null;
@@ -469,6 +486,88 @@ export async function addClips(
   if (error) throw new Error(`Failed to add clips: ${error.message}`);
 }
 
+/**
+ * Adds a coach's own clips (custom_clips) to a playlist, as addClips adds
+ * plays: one already there is left as it is. `restore` brings back a removed
+ * row with its hosted file.
+ */
+export async function addCustomClips(
+  supabase: SupabaseClient,
+  playlistId: string,
+  clips: PlaylistCustomItem[],
+  startPosition: number,
+  opts: { restore?: boolean } = {},
+): Promise<void> {
+  if (clips.length === 0) return;
+  // The unique index on (playlist_id, item_id) is partial, which an upsert can't name: skip what is there.
+  const ids = [...new Set(clips.map((c) => c.clipId))];
+  const { data: present, error: readError } = await supabase
+    .from("playlist_clips")
+    .select("item_id")
+    .eq("playlist_id", playlistId)
+    .in("item_id", ids);
+  if (readError) throw new Error(`Failed to add clips: ${readError.message}`);
+  const have = new Set(((present ?? []) as { item_id: string | null }[]).map((r) => r.item_id));
+  const seen = new Set<string>();
+  const rows = clips
+    .filter((c) => {
+      if (have.has(c.clipId) || seen.has(c.clipId)) return false;
+      seen.add(c.clipId);
+      return true;
+    })
+    .map((clip, i) => ({
+      playlist_id: playlistId,
+      item_type: 'custom',
+      item_id: clip.clipId,
+      custom_clip_id: clip.clipId,
+      match_id: clip.matchId,
+      event_id: null,
+      position: startPosition + i,
+      pre_roll_offset: clip.preRollOffset ?? 0,
+      post_roll_offset: clip.postRollOffset ?? 0,
+      note: clip.note ?? null,
+      crop_keyframes: clip.cropKeyframes ?? null,
+      drawings: clip.drawings ?? null,
+      slow_motion: clip.slowMotion ?? null,
+      ...(opts.restore ? { r2_url: clip.r2Url ?? null } : {}),
+    }));
+  if (rows.length === 0) return;
+  const { error } = await supabase.from("playlist_clips").insert(rows);
+  if (error) throw new Error(`Failed to add clips: ${error.message}`);
+}
+
+/** A custom clip's own settings in one playlist (its trim, note, framing, drawings, slow motion), as updateClip for a play. */
+export async function updateCustomItem(
+  supabase: SupabaseClient,
+  playlistId: string,
+  clipId: string,
+  patch: {
+    preRollOffset?: number;
+    postRollOffset?: number;
+    note?: string | null;
+    cropKeyframes?: CropKeyframe[] | null;
+    drawings?: ClipDrawing[] | null;
+    slowMotion?: SlowSection[] | null;
+    r2Url?: string | null;
+  },
+): Promise<void> {
+  const row: Record<string, unknown> = {};
+  if (patch.preRollOffset !== undefined) row.pre_roll_offset = patch.preRollOffset;
+  if (patch.postRollOffset !== undefined) row.post_roll_offset = patch.postRollOffset;
+  if ("note" in patch) row.note = patch.note ?? null;
+  if ("cropKeyframes" in patch) row.crop_keyframes = patch.cropKeyframes?.length ? patch.cropKeyframes : null;
+  if ("drawings" in patch) row.drawings = patch.drawings?.length ? patch.drawings : null;
+  if ("slowMotion" in patch) row.slow_motion = patch.slowMotion?.length ? patch.slowMotion : null;
+  if ("r2Url" in patch) row.r2_url = patch.r2Url ?? null;
+  if (Object.keys(row).length === 0) return;
+  const { error } = await supabase
+    .from("playlist_clips")
+    .update(row)
+    .eq("playlist_id", playlistId)
+    .eq("item_id", clipId);
+  if (error) throw new Error(`Failed to update clip: ${error.message}`);
+}
+
 // ---------------------------------------------------------------------------
 // Insert a text card into a playlist at a given position
 // ---------------------------------------------------------------------------
@@ -531,9 +630,12 @@ export async function removeClips(
   supabase: SupabaseClient,
   playlistId: string,
   clipKeys: Array<{ matchId: string; eventId: number }>,
-  textCardIds: string[] = []
+  textCardIds: string[] = [],
+  customClipIds: string[] = [],
 ): Promise<void> {
-  if (clipKeys.length === 0 && textCardIds.length === 0) return;
+  // A custom clip's row is found by item_id, as a text card's is; the clip itself stays (custom_clips).
+  const byItemId = [...textCardIds, ...customClipIds];
+  if (clipKeys.length === 0 && byItemId.length === 0) return;
   await Promise.all([
     ...clipKeys.map(({ matchId, eventId }) =>
       supabase
@@ -543,12 +645,12 @@ export async function removeClips(
         .eq("match_id", matchId)
         .eq("event_id", eventId)
     ),
-    ...(textCardIds.length > 0
+    ...(byItemId.length > 0
       ? [supabase
           .from("playlist_clips")
           .delete()
           .eq("playlist_id", playlistId)
-          .in("item_id", textCardIds)]
+          .in("item_id", byItemId)]
       : []),
   ]);
 }
@@ -568,7 +670,9 @@ export async function reorderItems(
   const p_items = items.map((item, i) =>
     item.type === 'text'
       ? { item_type: 'text', item_id: item.id, position: i, group_id: item.groupId ?? null }
-      : { item_type: 'clip', match_id: item.matchId, event_id: item.eventId, position: i, group_id: item.groupId ?? null }
+      : item.type === 'custom'
+        ? { item_type: 'custom', item_id: item.clipId, position: i, group_id: item.groupId ?? null }
+        : { item_type: 'clip', match_id: item.matchId, event_id: item.eventId, position: i, group_id: item.groupId ?? null }
   );
   const { error } = await supabase.rpc('reorder_playlist_items', {
     p_playlist_id: playlistId,

@@ -217,7 +217,7 @@ run "a placement the club copy already had wins"  "ALLOWED rows=1" "$MV; $(has $
 run "a section's stats name the club copy"        "ALLOWED rows=1" "$MV; $(has $PL "content->'sections'->0 #>> '{stats,game,matchId}' = $(d $CA) AND content->'sections'->1->'stats' = 'null'::jsonb AND jsonb_array_length(content->'sections') = 2")" "$DUP $MERGE_DRAFTS"
 run "a draft on a playlist that stays behind is re-pointed too" "ALLOWED rows=1" "$MV; $(has $PL2 "content->'placements'->>'$CA:101' = 's1' AND content->'sections'->0 #>> '{stats,game,matchId}' = $(d $CA)")" "$DUP $MERGE_DRAFTS"
 run "a draft that doesn't name the game is left alone" "ALLOWED rows=1" "$MV; $(has $PL2 "content = $(d "$GOOD")::jsonb")" "$DUP INSERT INTO scouting_report_drafts (playlist_id, user_id, content) VALUES ($(d $PL2), $(d $W), $(d "$GOOD")::jsonb);"
-run "the move's answer has the same fields"       "ALLOWED rows=14" "SELECT count(*) AS n FROM jsonb_object_keys(($MV))" "$DUP $MERGE_DRAFTS"
+run "the move's answer has the same fields"       "ALLOWED rows=15" "SELECT count(*) AS n FROM jsonb_object_keys(($MV))" "$DUP $MERGE_DRAFTS"
 
 echo
 if [[ $FAILED -eq 0 ]]; then echo "All probes passed."; else echo "Some probes FAILED."; exit 1; fi

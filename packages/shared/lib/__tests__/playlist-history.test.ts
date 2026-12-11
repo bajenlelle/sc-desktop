@@ -17,7 +17,7 @@ import type { PlaylistClipItem, PlaylistItem, PlaylistTextCard } from "../../typ
 
 const clip = (eventId: number, over: Partial<PlaylistClipItem> = {}): PlaylistClipItem => ({ type: "clip", matchId: "m1", eventId, ...over });
 const card = (id: string, over: Partial<PlaylistTextCard> = {}): PlaylistTextCard => ({ type: "text", id, text: `card ${id}`, durationSeconds: 5, ...over });
-const keys = (items: readonly PlaylistItem[]) => items.map((i) => (i.type === "clip" ? `${i.matchId}:${i.eventId}` : `text:${i.id}`));
+const keys = (items: readonly PlaylistItem[]) => items.map((i) => (i.type === "clip" ? `${i.matchId}:${i.eventId}` : i.type === "custom" ? `${i.matchId}:c:${i.clipId}` : `text:${i.id}`));
 
 const edit = (label: string, before: PlaylistItem[], after: PlaylistItem[]): ItemsEdit => ({ label, before, after });
 
@@ -78,13 +78,15 @@ describe("itemsDiff", () => {
     expect(itemsDiff(from, to)).toEqual({
       removedClips: [{ matchId: "m1", eventId: 1 }],
       removedTextIds: ["a"],
+      removedCustomIds: [],
       addedClips: [clip(3, { note: "kept" })],
       addedText: [card("b")],
+      addedCustom: [],
     });
   });
 
   it("is empty for the same rows in another order", () => {
-    expect(itemsDiff([clip(1), card("a")], [card("a"), clip(1)])).toEqual({ removedClips: [], removedTextIds: [], addedClips: [], addedText: [] });
+    expect(itemsDiff([clip(1), card("a")], [card("a"), clip(1)])).toEqual({ removedClips: [], removedTextIds: [], removedCustomIds: [], addedClips: [], addedText: [], addedCustom: [] });
   });
 });
 
@@ -126,7 +128,7 @@ describe("pasteItems", () => {
     const items = [clip(1), card("a")];
     const { items: out, pasted } = pasteItems(items, [clip(1), card("a"), clip(2)], 2, ids());
     expect(keys(out)).toEqual(["m1:1", "text:a", "text:new1", "m1:2"]);
-    expect(pasted.map((p) => (p.type === "clip" ? p.eventId : p.id))).toEqual(["new1", 2]);
+    expect(pasted.map((p) => (p.type === "clip" ? p.eventId : p.type === "text" ? p.id : p.clipId))).toEqual(["new1", 2]);
   });
 
   it("clamps the index and drops a pasted clip's hosted file (the target cuts its own)", () => {

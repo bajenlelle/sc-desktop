@@ -699,7 +699,7 @@ describe("rowToPlaylist: unknown item types", () => {
       clipRow({ event_id: 2, position: 2 }),
     ];
     const p = rowToPlaylist(plRow({ playlist_clips: rows }));
-    expect(p.items.map((i) => (i.type === "clip" ? i.eventId : i.id))).toEqual([1, 2]);
+    expect(p.items.map((i) => (i.type === "clip" ? i.eventId : i.type === "text" ? i.id : i.clipId))).toEqual([1, 2]);
   });
 });
 
