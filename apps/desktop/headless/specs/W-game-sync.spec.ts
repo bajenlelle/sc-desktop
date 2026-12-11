@@ -6,6 +6,7 @@
  * and read back from the request.
  */
 import type { Page, Route } from "@playwright/test";
+import { formatVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { expect, openSampleGame, playRows, recordAnalytics, shot, test, toastWith, videoTime } from "../helpers";
 
 type Sync = {
@@ -516,11 +517,12 @@ test("a jump in the video is found, warned about, and checked: the fix starts at
   await openSampleGame(page);
   const jump = tip + 150;
 
-  const banner = page.getByText(/^The video has a jump in it \(Q1 \d+:\d\d\)\. Plays after it may be off\.$/);
+  // Named by where the jump is in the file, so a coach can scrub there: not by the game clock the old sync puts there.
+  const banner = page.getByText(`The video has a jump at ${formatVideoTime(jump)}. Plays after it may be off.`, { exact: true });
   await expect(banner).toBeVisible();
   await shot(page, `${browserName}-W-jump-banner`);
   await page.getByRole("button", { name: "Check the jumps" }).click();
-  await expect(label(page)).toHaveText(/^Jump · Q1 \d+:\d\d$/);
+  await expect(label(page)).toHaveText(`Jump · ${formatVideoTime(jump)}`);
   await expect(page.locator('[data-sync="hint"]')).toContainText("The video has a jump here");
   await expect.poll(() => inClip(page), { message: "the basket after the jump plays" }).toBe(true);
 
@@ -529,7 +531,7 @@ test("a jump in the video is found, warned about, and checked: the fix starts at
   await bar(page).getByRole("button", { name: "It’s off" }).click();
   await expect(label(page)).toHaveText("After the jump");
   await page.locator('[data-sync="not-in-video"]:visible').click();
-  await expect(label(page), "back to asking, about another basket").toHaveText(/^Jump · Q1 \d+:\d\d$/);
+  await expect(label(page), "back to asking, about another basket").toHaveText(`Jump · ${formatVideoTime(jump)}`);
   await expect(page.locator('[data-sync="main"]')).not.toHaveText(firstAsked);
   expect((await tracked()).find((e) => e.event === "sync_check_answered" && e.properties?.answer === "not_in_video")?.properties).toMatchObject({ purpose: "jump" });
 

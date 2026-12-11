@@ -4,7 +4,7 @@ import { computeVideoTime } from "../clip-timing";
 import { buildGameTimeline } from "../game-timeline";
 import { normalizeSyncPoint, sameSyncPoint } from "../period-sync";
 import { withCheck } from "../sync-check";
-import { dropoutProbeTimes, isDropout, isolatedCuts, lostInJump, lostPlays, syncFromJump, videoJumps, withoutDropouts } from "../video-jumps";
+import { dropoutProbeTimes, isDropout, isolatedCuts, jumpsWarning, lostInJump, lostPlays, syncFromJump, videoJumps, withoutDropouts } from "../video-jumps";
 
 // A first quarter from 13:00:00 on the wall clock, a play every 20 s for ten minutes; the tip-off at 60 s in the video.
 const TIP = Date.parse("2026-11-22T13:00:00Z");
@@ -59,6 +59,22 @@ describe("videoJumps", () => {
 
   it("is not the jump where the game's footage starts", () => {
     expect(videoJumps([85], { ...sync, footageStart: 85 }, events)).toEqual([]);
+  });
+});
+
+describe("jumpsWarning", () => {
+  it("names a jump by where it is in the video, not by the game clock the sync puts there", () => {
+    // The sync puts Q1 4:20 at 386 s, but the play after a jump is off: the coach scrubs to the jump itself.
+    const words = jumpsWarning(videoJumps([386], sync, events));
+    expect(words).toBe("The video has a jump at 6:26. Plays after it may be off.");
+    expect(words).not.toMatch(/Q1/);
+  });
+
+  it("lists up to three jumps in video time, hours and all, and counts the rest", () => {
+    const j = (...at: number[]) => at.map((a) => ({ at: a }));
+    expect(jumpsWarning(j(85, 386))).toBe("The video has 2 jumps, at 1:25 and 6:26. Plays after a jump may be off.");
+    expect(jumpsWarning(j(85, 386, 4354))).toBe("The video has 3 jumps, at 1:25, 6:26 and 1:12:34. Plays after a jump may be off.");
+    expect(jumpsWarning(j(85, 386, 2471, 4354, 5000))).toBe("The video has 5 jumps, at 1:25, 6:26, 41:11 and 2 more. Plays after a jump may be off.");
   });
 });
 

@@ -102,6 +102,19 @@ export function clipBounds(
 }
 
 /**
+ * A place in a whole recording: "7:42", "1:32:10". Whole seconds, since an
+ * hour of footage isn't read in tenths. What a coach types or scrubs to in
+ * the video, as the player's own readout shows it.
+ */
+export function formatVideoTime(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rest = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${rest}` : `${m}:${rest}`;
+}
+
+/**
  * A position within a clip for a scrubber or trim readout: "0:07.4",
  * "1:02.0". Tenths, because a play is decided in fractions of a second.
  */

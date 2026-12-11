@@ -18,7 +18,7 @@
  * the jump were in the lost stretch: they are not in the video.
  */
 import type { PlayByPlayEvent, SyncCheck, SyncCut, SyncPoint } from "../types/match";
-import { computeVideoTime } from "./clip-timing";
+import { computeVideoTime, formatVideoTime } from "./clip-timing";
 import { withCuts } from "./period-sync";
 
 /** A cut this far from any other is on its own: a jump, not a production's run of cuts. */
@@ -188,6 +188,21 @@ export function videoJumps<E extends JumpEvent>(cuts: readonly number[], sync: S
     });
     return { ...j, answered: fixed || seen };
   });
+}
+
+/**
+ * The warning about a recording's jumps, naming each by where it is in the
+ * video (`at`), so a coach can scrub there: "The video has a jump at 1:12:34.
+ * Plays after it may be off." Not by game clock: the play the sync puts at a
+ * jump is where it would be without the jump, which is not where the jump is.
+ */
+export function jumpsWarning(jumps: readonly Pick<VideoJump, "at">[]): string {
+  if (jumps.length === 0) return "";
+  if (jumps.length === 1) return `The video has a jump at ${formatVideoTime(jumps[0].at)}. Plays after it may be off.`;
+  const times = jumps.map((j) => formatVideoTime(j.at));
+  const shown = times.length > 3 ? [...times.slice(0, 3), `${times.length - 3} more`] : times;
+  const where = `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+  return `The video has ${jumps.length} jumps, at ${where}. Plays after a jump may be off.`;
 }
 
 /**
