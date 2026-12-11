@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, PlaylistTextCard, SyncPoint } from "../../types/match";
 import { customClipKey, isCustomClipKey, parseClipKey } from "../clip-key";
-import { anchorFor, customClipWindow, keyPlayAmong, keyPlayId, keyPlayIn, keyPlayOf, normalizePeople } from "../custom-clip";
+import { anchorFor, customClipPeopleWords, customClipWindow, keyPlayAmong, keyPlayId, keyPlayIn, keyPlayOf, normalizePeople } from "../custom-clip";
 import { draftWho, newDraft } from "../clip-composer";
 import { customClipKeyPlays, holdsPlays, mergePlays } from "../playlist-matches";
 import { rowToCustomClip } from "../custom-clips-db";
@@ -144,6 +144,11 @@ describe("key play", () => {
     expect(draftWho({ ...fresh, whoSet: true }, pedro)).toEqual([]);
     // A saved clip keeps its own people.
     expect(newDraft("edit", { start: 105, end: 135 }, { players: [] }).whoSet).toBe(true);
+  });
+
+  it("names the people in a coach's list with their shirt numbers, as a play's row does", () => {
+    expect(customClipPeopleWords([{ teamNumber: 1, playerId: 8, pno: 8, name: "Wiggo Wiberg" }, { teamNumber: 2, playerId: 5, pno: null, name: " Ludvig Prytz " }])).toBe("#8 Wiggo Wiberg, Ludvig Prytz");
+    expect(customClipPeopleWords([])).toBe("");
   });
 
   it("reads the key plays with the plays behind the clips", () => {

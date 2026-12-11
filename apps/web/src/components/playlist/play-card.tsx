@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { motion, type PanInfo } from "framer-motion";
 import { formatGameClock, playerName } from "@scoutable/shared/lib/events";
-import { scoreAfter, shotSpot, type MyPart, type ShotSpot } from "@scoutable/shared/lib/watch-story";
+import { scoreAfter, shotSpot, type MyPart, type ScoreAfter, type ShotSpot } from "@scoutable/shared/lib/watch-story";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import { useCopy } from "@/lib/i18n";
 import { PLAYLISTS_COPY } from "@/lib/i18n/messages/playlists";
@@ -211,6 +211,7 @@ export function CustomClipCard({
   title,
   people,
   when,
+  score = null,
   face,
   frameUrl,
   mine,
@@ -227,6 +228,8 @@ export function CustomClipCard({
   people: string;
   /** Where it starts: "P2" and "01:55"; null when the game can't tell. */
   when: { period: string; clock: string | null } | null;
+  /** The score its key play left, as that play's card shows it; null without a key play. */
+  score?: ScoreAfter | null;
   face: { name: string; photoUrl: string | null } | null;
   frameUrl: string;
   mine: boolean;
@@ -282,8 +285,23 @@ export function CustomClipCard({
               )}
             </p>
           )}
-          <p className="mt-0.5 whitespace-nowrap text-callout text-muted-foreground nums">
-            {[when?.period, when?.clock, w.position(position, total)].filter(Boolean).join(" · ")}
+          <p className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-callout text-muted-foreground nums">
+            {[when?.period, when?.clock].some(Boolean) && (
+              <>
+                <span>{[when?.period, when?.clock].filter(Boolean).join(" · ")}</span>
+                <span aria-hidden>·</span>
+              </>
+            )}
+            {score && (
+              <>
+                <span>
+                  <span className={score.scored === 1 ? "font-bold text-foreground" : undefined}>{score.home}</span>–
+                  <span className={score.scored === 2 ? "font-bold text-foreground" : undefined}>{score.away}</span>
+                </span>
+                <span aria-hidden>·</span>
+              </>
+            )}
+            <span>{w.position(position, total)}</span>
           </p>
         </div>
       </motion.div>

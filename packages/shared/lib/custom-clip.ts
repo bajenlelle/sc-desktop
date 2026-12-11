@@ -201,6 +201,17 @@ export function keyPlayOf(
 /** A clip's length, in seconds. */
 export const customClipLength = (clip: Pick<CustomClip, "start" | "end">): number => clip.end - clip.start;
 
+/**
+ * Who is in a clip as a play's row in the coach's lists names its player, with the shirt number:
+ * "#8 Wiggo Wiberg, #5 Ludvig Prytz"; empty when it names nobody.
+ */
+export function customClipPeopleWords(players: readonly CustomClipPerson[]): string {
+  return players
+    .map((p) => `${p.pno ? `#${p.pno} ` : ""}${p.name.trim()}`.trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
 /** The people as the plays name them, the clip's own key for each (personKey's). */
 export function personKeyOf(p: CustomClipPerson): string {
   return p.source === "profixio" ? `px:${p.playerId}` : String(p.playerId);

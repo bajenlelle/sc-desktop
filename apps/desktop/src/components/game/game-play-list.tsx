@@ -7,6 +7,7 @@ import type { GameFlow, ScorePoint } from "@scoutable/shared/lib/game-flow";
 import type { GameRow } from "@scoutable/shared/lib/game-list";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
+import { customClipPeopleWords } from "@scoutable/shared/lib/custom-clip";
 import type { Label } from "@scoutable/shared/types/labels";
 import { Button } from "@/components/ui/button";
 import { ContextMenu, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -387,7 +388,7 @@ export function GamePlayList({
                     title={words.title}
                     titleIsLabels={words.titleIsLabels}
                     length={words.length}
-                    people={row.clip.clip.players.map((p) => p.name).join(", ")}
+                    people={customClipPeopleWords(row.clip.clip.players)}
                     teamCodes={teamCodes}
                     active={active}
                     selected={selected.has(row.key)}

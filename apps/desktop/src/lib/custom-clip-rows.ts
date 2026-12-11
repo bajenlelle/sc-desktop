@@ -8,7 +8,7 @@ import { buildGameTimeline } from "@scoutable/shared/lib/game-timeline";
 import { listCustomClips } from "@/lib/custom-clips-db";
 import { placeWhistles } from "@scoutable/shared/lib/possession";
 import { clockWords, customClipTitle, gameClockAt, lengthWords, timeCustomClips, type ClipBand, type ClockPlay, type ClockWhistle, type TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
-import { keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { customClipPeopleWords, keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { eventLabel, periodLabel } from "@scoutable/shared/lib/events";
 import type { StoredMatch } from "@/types/match";
 
@@ -53,7 +53,7 @@ export interface OwnClipWords {
   titleIsLabels: boolean;
   /** "31 s" */
   length: string;
-  /** Who is in it, as a play's row names its player: "Ali Kılıç, Sam Berg"; empty when it names nobody. */
+  /** Who is in it, as a play's row names its player: "#8 Ali Kılıç, #5 Sam Berg"; empty when it names nobody. */
   people: string;
 }
 
@@ -68,7 +68,7 @@ export function ownClipWords(m: Game | undefined, c: TimedCustomClip, labelNames
     title: customClipTitle(c.clip, key ? eventLabel(key) : null, names),
     titleIsLabels: !c.clip.name?.trim() && !key && names.length > 0,
     length: lengthWords(window.end - window.start),
-    people: c.clip.players.map((p) => p.name).join(", "),
+    people: customClipPeopleWords(c.clip.players),
   };
 }
 

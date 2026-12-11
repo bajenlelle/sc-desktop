@@ -7,7 +7,7 @@ import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { personKey, playerName } from "@scoutable/shared/lib/events";
 import { personKeyOf } from "@scoutable/shared/lib/custom-clip";
 import { fetchPlayerPhotos, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
-import { myPart } from "@scoutable/shared/lib/watch-story";
+import { myPart, scoreAfter } from "@scoutable/shared/lib/watch-story";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import {
@@ -163,6 +163,8 @@ export function WatchView({
     title: customWatchTitle(item, { clip: t.customClip, play: t.eventLabel }),
     people: customWatchPeople(item.clip),
     when: customWatchWhen(item.at, t.period),
+    // The score its key play left, as that play's row says it.
+    score: item.keyPlay ? scoreAfter(item.keyPlay) : null,
   });
 
   // The queue's filter: all clips, the player's own, or the ones with a coach's note.
