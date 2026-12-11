@@ -18,8 +18,10 @@
  *   starts again when the clock does: a foul, a violation, a ball out of
  *   bounds the same team keeps, a timeout. The plays above add what doesn't
  *   stop the clock: a basket (outside the last two minutes), a steal, a
- *   defensive rebound. A clock that runs for under LIVE_MIN_SECONDS between
- *   two whistles (a missed last free throw that goes straight out) is one stop.
+ *   defensive rebound. After free throws the next stretch starts at the last
+ *   free throw, made or missed, and runs through the inbound (a missed one
+ *   whose rebound goes straight out too). A clock that runs for less than
+ *   LIVE_MIN_SECONDS between two other whistles is one stop.
  * - Without them, a timeout ends it, and play starts again when the clock does after it
  *   (the game's marks, lib/game-marks.ts): the play out of a timeout is a
  *   stretch of its own. A timeout right after a whistle is that whistle's.
@@ -51,8 +53,10 @@ export const POSSESSION_MAX_VIDEO_SECONDS = 240;
 export const POSSESSION_MAX_UNCLOCKED_SECONDS = 60;
 /** Shorter than this is nothing to watch (two plays stamped together). */
 export const POSSESSION_MIN_SECONDS = 3;
-/** A clock that runs for less than this between two whistles ran for nothing to watch: the two are one stop. */
+/** A clock that runs for less than this between two whistles ran for nothing to watch. */
 export const LIVE_MIN_SECONDS = 2;
+/** A stop after a missed last free throw's rebound went out, up to this long, is the inbound: the stretch runs through it. */
+const PASS_OVER_MAX_SECONDS = 30;
 /** A play this close to a whistle is that whistle's: logged a moment before it, or just after play went on (a rebound off a missed last free throw). */
 const WHISTLE_SLACK_SECONDS = 2;
 /** A fixed clip: this long, ending at the playhead, or around a play as its clip is (its play 3 s from the end). */
@@ -198,16 +202,26 @@ function deadAfter(s: Placed): boolean {
  */
 function placeWithWhistles(order: readonly PossessionPlay[], whistles: readonly PossessionWhistle[]): Placed[] {
   const posOf = (t: number) => order.filter((p) => p.time <= t).length - 0.5;
-  // The clock's dead stretches, with a run too short to watch folded in.
-  const dead: { stop: number; start: number; clock: string; open: boolean }[] = [];
+  // The clock's dead stretches. After free throws the next stretch starts at the last free throw, made or missed,
+  // as one starts at a made basket: it runs through the inbound. A whistle right after a missed last free throw (the
+  // rebound goes out: Alvik–Fryshuset Q1 0:44, the ball out a second later) is passed over while its stop is short;
+  // after a long one (a timeout) the play out of it starts on its own. Any other whistle right after play went on
+  // ran for nothing to watch: it joins the stop before it.
+  const dead: { stop: number; start: number; clock: string; restart: number; freeThrow: PossessionPlay | null }[] = [];
   for (const w of whistles) {
     const prev = dead.at(-1);
+    const start = w.start ?? w.stop;
     if (prev && w.stop - prev.start < LIVE_MIN_SECONDS) {
-      prev.start = Math.max(prev.start, w.start ?? w.stop);
-      prev.open = w.start === null;
+      if (prev.freeThrow && start - w.stop <= PASS_OVER_MAX_SECONDS) continue;
+      prev.start = start;
+      prev.restart = start;
+      prev.freeThrow = null;
       continue;
     }
-    dead.push({ stop: w.stop, start: w.start ?? w.stop, clock: w.clock, open: w.start === null });
+    // The trip's last free throw in this stop (the clock starts on it when it is missed: a moment of slack).
+    const freeThrow =
+      order.filter((p) => p.event.type === "freethrow" && p.time >= w.stop && p.time <= start + WHISTLE_SLACK_SECONDS).at(-1) ?? null;
+    dead.push({ stop: w.stop, start, clock: w.clock, restart: freeThrow ? Math.min(freeThrow.time, start) : start, freeThrow });
   }
   const placed: Placed[] = dead.map((d) => {
     const clock = clockSeconds({ gameClockTime: d.clock });
@@ -218,10 +232,10 @@ function placeWithWhistles(order: readonly PossessionPlay[], whistles: readonly 
       endPos: posOf(d.stop - WHISTLE_SLACK_SECONDS),
       endPlay: what,
       endKind: "whistle",
-      restartAt: d.start,
-      restartPos: posOf(d.start),
-      restartPlay: null,
-      restartKind: "whistle",
+      restartAt: d.restart,
+      restartPos: d.freeThrow ? order.indexOf(d.freeThrow) : posOf(d.start),
+      restartPlay: d.freeThrow,
+      restartKind: d.freeThrow ? "play" : "whistle",
       restartClock: clock,
       endClock: clock,
     };
