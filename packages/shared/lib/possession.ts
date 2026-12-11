@@ -20,7 +20,8 @@
  *   stop the clock: a basket (outside the last two minutes), a steal, a
  *   defensive rebound. After free throws the next stretch starts at the last
  *   free throw, made or missed, and runs through the inbound (a missed one
- *   whose rebound goes straight out too). A clock that runs for less than
+ *   whose rebound goes straight out too), unless a substitution or a timeout
+ *   holds the inbound up: then it starts at the inbound. A clock that runs for less than
  *   LIVE_MIN_SECONDS between two other whistles is one stop.
  * - Without them, a timeout ends it, and play starts again when the clock does after it
  *   (the game's marks, lib/game-marks.ts): the play out of a timeout is a
@@ -61,6 +62,8 @@ export const POSSESSION_MAX_UNCLOCKED_SECONDS = 60;
 export const POSSESSION_MIN_SECONDS = 3;
 /** A clock that runs for less than this between two whistles ran for nothing to watch. */
 export const LIVE_MIN_SECONDS = 2;
+/** A last free throw this close before the clock starts is the inbound's: the stretch starts at it. Longer, something came between. */
+const FREE_THROW_INBOUND_SECONDS = 8;
 /** A stop after a missed last free throw's rebound went out, up to this long, is the inbound: the stretch runs through it. */
 const PASS_OVER_MAX_SECONDS = 30;
 /** A play this close to a whistle is that whistle's: logged a moment before it, or just after play went on (a rebound off a missed last free throw). */
@@ -224,9 +227,11 @@ function placeWithWhistles(order: readonly PossessionPlay[], whistles: readonly 
       prev.freeThrow = null;
       continue;
     }
-    // The trip's last free throw in this stop (the clock starts on it when it is missed: a moment of slack).
-    const freeThrow =
-      order.filter((p) => p.event.type === "freethrow" && p.time >= w.stop && p.time <= start + WHISTLE_SLACK_SECONDS).at(-1) ?? null;
+    // The trip's last free throw in this stop (the clock starts on it when it is missed: a moment of slack). The
+    // stretch starts there when the inbound follows it; after a substitution or a timeout first (Alvik–Fryshuset
+    // Q1 1:32: the last free throw at 24:47, a substitution, the clock at 25:01) it starts at the inbound.
+    const last = order.filter((p) => p.event.type === "freethrow" && p.time >= w.stop && p.time <= start + WHISTLE_SLACK_SECONDS).at(-1) ?? null;
+    const freeThrow = last && start - last.time <= FREE_THROW_INBOUND_SECONDS ? last : null;
     dead.push({ stop: w.stop, start, clock: w.clock, restart: freeThrow ? Math.min(freeThrow.time, start) : start, freeThrow });
   }
   const placed: Placed[] = dead.map((d) => {

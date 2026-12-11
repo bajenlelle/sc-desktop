@@ -242,6 +242,18 @@ describe("whistles", () => {
     expect(possessionAround(t2, { time: 1139 }), "waiting for the inbound after it").toMatchObject({ from: ftb, to: theirs });
   });
 
+  it("starts at the inbound when a substitution holds it up after the last free throw", () => {
+    // Alvik–Fryshuset Q1 1:32: Alvik's last free throw at 24:47 goes in, a substitution, the clock starts at 25:01.
+    const foul2 = play(1446, "foul", 2, q1("01:32"));
+    const ftb = play(1487, "freethrow", 1, { ...q1("01:32"), subType: "2of2" });
+    const sub = play(1496, "substitution", 1, q1("01:32"));
+    const three = play(1515, "3pt", 2, { ...q1("01:19"), isSuccessful: 0 });
+    const dreb = play(1523, "rebound", 1, { ...q1("01:15"), subType: "defensive" });
+    const t2 = { ...timeline([foul2, ftb, sub, three, dreb], [{ period: 1, start: 0, end: 1700 }]), whistles: [{ period: 1, stop: 1446, start: 1501, clock: "01:32" }] };
+    expect(possessionAround(t2, { play: three })).toMatchObject({ fromKind: "whistle", from: null, start: 1498, to: dreb });
+    expect(possessionAround(t2, { time: 1505 })).toMatchObject({ start: 1498 });
+  });
+
   it("starts the play out of a timeout on its own, even after a missed free throw that went out", () => {
     const foul2 = play(1100, "foul", 2, q1("05:00"));
     const ft = play(1130, "freethrow", 1, { ...q1("05:00"), subType: "1of1", isSuccessful: 0 });
