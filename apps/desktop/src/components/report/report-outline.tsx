@@ -43,7 +43,7 @@ export interface OutlineSectionInfo {
 /** A clip's row in the side panel: a play's, or a coach's own clip's (docs/custom-clips.md), in words. */
 export interface OutlineClipInfo {
   item: ReportItem;
-  /** "3PT made"; a coach's own clip's name (else its labels, else "Clip"). */
+  /** "3PT made"; a coach's own clip's name (else "Clip"). */
   title: string;
   /** "Q2 4:31", "Q2" without a clock; "" where it isn't known. */
   clock: string;
