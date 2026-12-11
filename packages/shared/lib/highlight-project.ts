@@ -71,6 +71,13 @@ export interface ClipSource {
   anchorEventId: number | null;
   /** Where that play was in the video when the clip's times were last set. */
   anchorAt: number | null;
+  /**
+   * The coach's own clip (custom_clips, custom-clip.ts) this stretch is: saved when it was cut from the game in the
+   * editor, or the playlist row's clip it was copied from (projectFromPlaylist). A reference only: the highlight
+   * keeps its own `in`/`out` and anchor, a trim here doesn't change the saved clip, and the saved clip may since
+   * have been deleted. Left out on plays and on older documents.
+   */
+  customClipId?: string;
 }
 
 export type ClipCrop =
@@ -738,6 +745,20 @@ export function projectUsage(doc: HighlightProjectDoc) {
   };
 }
 
+/** The project with no clip naming the coach's own clip `customClipId` any more (its save failed). The same document when none did. */
+export function forgetCustomClip(doc: HighlightProjectDoc, customClipId: string): HighlightProjectDoc {
+  if (!doc.items.some((i) => i.kind === "clip" && i.source.customClipId === customClipId)) return doc;
+  return {
+    ...doc,
+    items: doc.items.map((i) => {
+      if (i.kind !== "clip" || i.source.customClipId !== customClipId) return i;
+      const source = { ...i.source };
+      delete source.customClipId;
+      return { ...i, source };
+    }),
+  };
+}
+
 export function cutsByGame(doc: HighlightProjectDoc): Map<string, HighlightClipItem[]> {
   const out = new Map<string, HighlightClipItem[]>();
   for (const i of doc.items) {
@@ -849,7 +870,14 @@ function readItem(raw: unknown): HighlightItem | null {
   }
   if (raw.kind !== "clip" || !isNum(raw.in) || !isNum(raw.out) || !isObj(raw.source) || typeof raw.source.matchId !== "string") return null;
   const crop = isObj(raw.crop) && ["pending", "auto", "manual", "centre"].includes(raw.crop.mode as string) ? raw.crop : { mode: "centre" };
-  return { ...(raw as unknown as HighlightClipItem), crop: crop as ClipCrop };
+  const clip = raw as unknown as HighlightClipItem;
+  // A custom clip's id is a string or nothing: anything else is dropped, the clip kept.
+  let source = clip.source;
+  if ("customClipId" in raw.source && typeof raw.source.customClipId !== "string") {
+    source = { ...clip.source };
+    delete source.customClipId;
+  }
+  return { ...clip, source, crop: crop as ClipCrop };
 }
 
 /** The stored document, or null when it isn't one this build reads. An item it can't read is left out. */

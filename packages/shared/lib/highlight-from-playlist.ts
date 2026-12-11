@@ -2,12 +2,16 @@
  * A video made from a playlist (2026-12-05, "Make a video…" in the playlist's Export menu): its clips copied into a
  * new highlight project, the playlist left as it is. Each clip keeps the stretch the playlist plays (its play, the
  * playlist's clip length and the clip's own trim), its drawings and slow motion, its vertical crop as framing set by
- * hand, and its note as text on the clip. Text cards come along; stats cards, the sample game's clips and plays that
- * can't be placed in their video are left out and counted, so the caller can say so.
+ * hand, and its note as text on the clip. A coach's own clip (custom clips, step 8) comes along the same way: the
+ * stretch its row plays (customItemWindow), with its id on the clip's source. Text cards come along; stats cards, the
+ * sample game's clips, plays that can't be placed in their video and custom clips the caller didn't pass are left
+ * out and counted, so the caller can say so.
  */
-import type { PlayByPlayEvent, PlaylistItem, SyncPoint } from "../types/match";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, SyncPoint } from "../types/match";
 import { clipBounds, computeVideoTime } from "./clip-timing";
+import { customItemWindow, type CustomClip } from "./custom-clip";
 import {
+  type ClipSource,
   HIGHLIGHT_PROJECT_MAX_ITEMS,
   PRESETS,
   type HighlightFormat,
@@ -47,6 +51,11 @@ export function projectFromPlaylist(input: {
   format: HighlightFormat;
   origin: { id: string; name: string };
   newId: () => string;
+  /**
+   * The coach's own clips the playlist's custom rows play, by id (listCustomClipsByIds). A custom row whose clip
+   * isn't here can't be placed and is counted as unplaced.
+   */
+  customClips?: ReadonlyMap<string, CustomClip>;
 }): FromPlaylist {
   const items: HighlightItem[] = [];
   const games: ProjectGame[] = [];
@@ -54,6 +63,31 @@ export function projectFromPlaylist(input: {
   let clips = 0;
   let cards = 0;
   const full = () => items.length >= HIGHLIGHT_PROJECT_MAX_ITEMS;
+
+  /** Where a footage row plays in its game's video and what its clip follows there; null when it can't be placed. */
+  const place = (item: PlaylistClipItem | PlaylistCustomItem, game: PlaylistGame): { start: number; end: number; source: ClipSource } | null => {
+    if (item.type === "custom") {
+      // A coach's own clip: its window now (moved with its anchor play since it was saved) with the row's trim.
+      const clip = input.customClips?.get(item.clipId);
+      if (!clip) return null;
+      const { start, end } = customItemWindow(item, clip, game.events, game.syncPoint);
+      // The anchor where it is now, so the highlight moves with the play the way the saved clip does (rebaseProject);
+      // as saved when it can't be placed (customClipWindow doesn't move the clip then either).
+      const anchor = clip.anchorEventId === null ? undefined : game.events.find((e) => e.eventId === clip.anchorEventId);
+      const now = anchor && game.syncPoint ? computeVideoTime(anchor, game.syncPoint) : null;
+      const anchorAt = clip.anchorEventId === null ? null : now ?? clip.anchorAt;
+      return {
+        start,
+        end,
+        source: { matchId: game.id, playKey: null, eventIds: [], anchorEventId: anchorAt === null ? null : clip.anchorEventId, anchorAt: anchorAt === null ? null : r3(anchorAt), customClipId: clip.id },
+      };
+    }
+    const event = game.events.find((e) => e.eventId === item.eventId);
+    const at = event && game.syncPoint ? computeVideoTime(event, game.syncPoint) : null;
+    if (at == null) return null;
+    const { start, end } = clipBounds(at, input.preRoll, input.postRoll, item.preRollOffset ?? 0, item.postRollOffset ?? 0);
+    return { start, end, source: { matchId: game.id, playKey: `${game.id}:${item.eventId}`, eventIds: [item.eventId], anchorEventId: item.eventId, anchorAt: r3(at) } };
+  };
 
   for (const item of input.items) {
     if (item.type === "text") {
@@ -70,19 +104,13 @@ export function projectFromPlaylist(input: {
       cards++;
       continue;
     }
-    // A custom clip joins a highlight in step 8 of custom clips (docs/custom-clips.md); until then it can't be placed.
-    if (item.type === "custom") {
-      left.unplaced++;
-      continue;
-    }
     const game = input.games.get(item.matchId);
     if (game?.isDemo) {
       left.sample++;
       continue;
     }
-    const event = game?.events.find((e) => e.eventId === item.eventId);
-    const at = game && event && game.syncPoint ? computeVideoTime(event, game.syncPoint) : null;
-    if (!game || at == null) {
+    const placed = game ? place(item, game) : null;
+    if (!game || !placed) {
       left.unplaced++;
       continue;
     }
@@ -90,14 +118,13 @@ export function projectFromPlaylist(input: {
       left.overLimit++;
       continue;
     }
-    const { start, end } = clipBounds(at, input.preRoll, input.postRoll, item.preRollOffset ?? 0, item.postRollOffset ?? 0);
     const note = item.note?.trim();
     items.push({
       kind: "clip",
       id: input.newId(),
-      source: { matchId: game.id, playKey: `${game.id}:${item.eventId}`, eventIds: [item.eventId], anchorEventId: item.eventId, anchorAt: r3(at) },
-      in: r3(start),
-      out: r3(end),
+      source: placed.source,
+      in: r3(placed.start),
+      out: r3(placed.end),
       // The playlist's own stretch: framing doesn't tighten it.
       trimmed: true,
       crop: item.cropKeyframes?.length ? { mode: "manual", keyframes: item.cropKeyframes } : { mode: "centre" },

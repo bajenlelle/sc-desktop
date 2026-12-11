@@ -3829,21 +3829,26 @@ export function PlaylistsPage() {
     const items: PlaylistItem[] = queue.map((item): PlaylistItem => {
       if (isTextCard(item)) return item as PlaylistTextCard;
       const qi = item as QueueItem;
-      // A coach's own clip goes into a highlight from its own step on (docs/custom-clips.md); until then it is left out.
+      // A coach's own clip plays its own window (customItemWindow) in the highlight, with its id on the clip.
       if (isCustomQueue(qi)) return qi.custom;
       return clipOf.get(`${qi.matchId}:${qi.event.eventId}`) ?? { type: "clip", matchId: qi.matchId, eventId: qi.event.eventId };
     });
     const games = new Map<string, PlaylistGame>();
+    const customClips = new Map<string, CustomClip>();
     for (const item of queue) {
       if (isTextCard(item)) continue;
       const qi = item as QueueItem;
       const m = matchLookup.get(qi.matchId);
-      if (!m || isCustomQueue(qi)) continue;
+      if (!m) continue;
       const g = games.get(m.id) ?? { id: m.id, sourceGameId: m.sourceGameId, homeTeam: m.homeTeam, awayTeam: m.awayTeam, date: m.date, syncPoint: m.syncPoint, isDemo: m.isDemo, events: [] as PlayByPlayEvent[] };
-      (g.events as PlayByPlayEvent[]).push(qi.event);
+      const events = g.events as PlayByPlayEvent[];
+      // A custom clip's play is the one it follows: where it is now places the clip as the playlist plays it.
+      const event = isCustomQueue(qi) ? qi.anchor : qi.event;
+      if (event && !events.some((e) => e.eventId === event.eventId)) events.push(event);
+      if (isCustomQueue(qi)) customClips.set(qi.clip.id, qi.clip);
       games.set(m.id, g);
     }
-    const made = projectFromPlaylist({ items, games, preRoll, postRoll, format, origin: { id: pl.id, name: pl.name }, newId: () => crypto.randomUUID() });
+    const made = projectFromPlaylist({ items, games, customClips, preRoll, postRoll, format, origin: { id: pl.id, name: pl.name }, newId: () => crypto.randomUUID() });
     if (made.copied.clips === 0) {
       toast.error("None of these clips can be placed in their game's video", { description: "Check that the games are synced." });
       return;
