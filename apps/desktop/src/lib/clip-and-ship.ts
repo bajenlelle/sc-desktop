@@ -3,14 +3,17 @@ import { isLocalPath, resolveVideoInput } from "@/lib/stream";
 import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { uploadToR2 } from "@/lib/r2-upload";
-import { replaceClipR2Url, updateClipR2Url } from "@/lib/playlists-db";
-import { clipBounds, clipShipKey, computeVideoTime } from "@scoutable/shared/lib/clip-timing";
+import { replaceClipR2Url, updateClipR2Url, updateCustomItem } from "@/lib/playlists-db";
+import { clipBounds, clipShipKey, computeVideoTime, customClipShipKey, shippedCustomWindow } from "@scoutable/shared/lib/clip-timing";
 import type { ClipShipFailure, ClipShipResult } from "@scoutable/shared/lib/ship-result";
 import { isExportCancelled } from "@scoutable/shared/lib/export-progress";
 import type { ExportSegment } from "@/lib/export";
 import type { Playlist } from "@/types/match";
 
 type ClipSegment = Extract<ExportSegment, { kind: "clip" }>;
+/** A coach's own clip cut for the cloud (lib/ship-clips.ts): a range that names its clip (docs/custom-clips.md). */
+type CustomSegment = Extract<ExportSegment, { kind: "range" }> & { playlist: { clipId: string } };
+const isCustomSegment = (s: ExportSegment): s is CustomSegment => s.kind === "range" && !!s.playlist?.clipId;
 
 /**
  * Clip & Ship: per-clip pipeline.
@@ -46,7 +49,9 @@ export async function clipAndShip(
   postRoll: number,
   opts?: { onProgress?: (done: number, total: number) => void; signal?: AbortSignal; replace?: boolean },
 ): Promise<ClipShipResult> {
-  const clipSegments = segments.filter((s): s is ClipSegment => s.kind === "clip");
+  const playSegments = segments.filter((s): s is ClipSegment => s.kind === "clip");
+  const customSegments = segments.filter(isCustomSegment);
+  const clipSegments: (ClipSegment | CustomSegment)[] = [...playSegments, ...customSegments];
 
   // Programming/state error, not a per-clip failure: a clip cuts from a
   // file on disk or a cloud game's copy, so surface anything else before
@@ -78,7 +83,71 @@ export async function clipAndShip(
   const uploadedKeys = new Set<string>();
   let done = 0;
 
-  async function shipOne(seg: ClipSegment): Promise<ClipShipFailure | null> {
+  /** One cut, uploaded and recorded on its row; `key` names the file, `existing` the row's current one. */
+  async function cutAndUpload(
+    seg: ClipSegment | CustomSegment,
+    start: number,
+    end: number,
+    key: string,
+    record: (r2Url: string) => Promise<boolean>,
+  ): Promise<"done" | "superseded"> {
+    const jobId = crypto.randomUUID();
+    const tempPath = `${tempDir}/sc_ship_${jobId}.mp4`;
+    const stopCut = () => void invoke<boolean>("cancel_export", { id: jobId }).catch(() => {});
+    opts?.signal?.addEventListener("abort", stopCut, { once: true });
+    try {
+      await invoke<void>("export_clip_for_ship", { videoPath: await inputOf(seg.videoPath), start, end, outputPath: tempPath, jobId });
+      const r2Url = await uploadToR2(tempPath, key, undefined, opts?.signal);
+      return (await record(r2Url)) ? "done" : "superseded";
+    } finally {
+      opts?.signal?.removeEventListener("abort", stopCut);
+      await invoke<void>("delete_file", { path: tempPath }).catch(() => {});
+    }
+  }
+
+  /**
+   * A coach's own clip: cut from its own stretch (the segment's start and end, the row's trim in it) under its own
+   * key ("c-<clip id>_s<start>_e<end>"), so a new range or a resync uploads a fresh file. Skipped when its file is
+   * of this very stretch already.
+   */
+  async function shipCustom(seg: CustomSegment): Promise<ClipShipFailure | null> {
+    const clipId = seg.playlist.clipId;
+    const itemKey = `${seg.matchId}:c:${clipId}`;
+    const existing = playlist.items.find((i) => i.type === "custom" && i.clipId === clipId);
+    const had = existing?.type === "custom" ? existing.r2Url : undefined;
+    const cut = had ? shippedCustomWindow(had) : null;
+    const same = cut !== null && Math.abs(cut.start - seg.start) < 0.05 && Math.abs(cut.end - seg.end) < 0.05;
+    if ((!opts?.replace && had && same) || uploadedKeys.has(itemKey)) {
+      result.skipped++;
+      return null;
+    }
+    try {
+      const key = customClipShipKey(seg.matchId, clipId, seg.start, seg.end);
+      let url = "";
+      await cutAndUpload(seg, seg.start, seg.end, key, async (r2Url) => {
+        url = r2Url;
+        await updateCustomItem(playlist.id, clipId, { r2Url });
+        return true;
+      });
+      uploadedKeys.add(itemKey);
+      result.shipped++;
+      result.uploaded.push({
+        matchId: seg.matchId,
+        clipId,
+        r2Url: url,
+        preRollOffset: seg.playlist.preRollOffset ?? 0,
+        postRollOffset: seg.playlist.postRollOffset ?? 0,
+      });
+      return null;
+    } catch (e) {
+      if (opts?.signal?.aborted || isExportCancelled(e)) return null;
+      return { matchId: seg.matchId, clipId, message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  async function shipOne(segment: ClipSegment | CustomSegment): Promise<ClipShipFailure | null> {
+    if (isCustomSegment(segment)) return shipCustom(segment);
+    const seg = segment;
     const { event, syncPoint } = seg;
     const t = computeVideoTime(event, syncPoint);
     if (t === null) {
@@ -168,7 +237,7 @@ export async function clipAndShip(
   // not attempts. A first-pass failure isn't resolved until its retry below
   // settles it, so the bar keeps moving through the retry pass instead of
   // parking at 100% while retries run.
-  const firstPassFailures: Array<{ seg: ClipSegment; failure: ClipShipFailure }> = [];
+  const firstPassFailures: Array<{ seg: ClipSegment | CustomSegment; failure: ClipShipFailure }> = [];
   for (const seg of clipSegments) {
     if (opts?.signal?.aborted) {
       result.aborted = true;

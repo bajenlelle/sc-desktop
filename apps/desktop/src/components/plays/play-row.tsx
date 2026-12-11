@@ -1,6 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { motion } from "framer-motion";
-import { ArrowRightLeft, Check, Play, Plus, Tag } from "lucide-react";
+import { ArrowRightLeft, Check, Play, Plus, Scissors, Tag } from "lucide-react";
 import { eventHue, eventLabel, formatGameClock, periodLabel, playClock, playerName, type EventHue } from "@scoutable/shared/lib/events";
 import { teamCode } from "@scoutable/shared/lib/play-row";
 import type { Label } from "@scoutable/shared/types/labels";
@@ -185,7 +185,13 @@ export function RowPlaylistSlot({
 }
 
 export interface PlayRowCellsProps {
-  event: PlayByPlayEvent;
+  /** The play; a coach's own clip has none and gives `ownClip` instead. */
+  event?: PlayByPlayEvent;
+  /**
+   * A coach's own clip in the row instead of a play (docs/custom-clips.md): the clock it starts at, what it is
+   * called (its name, its labels, or "Clip") beside scissors, and how long it runs.
+   */
+  ownClip?: { clock: string; title: string; length: string; titleIsLabels?: boolean };
   /** "Q1 09:47" where the list has no quarter headers; "09:47" under them. */
   clock: "with-period" | "clock-only";
   /** The play on screen: ▶ in the Now slot. */
@@ -256,7 +262,49 @@ function RowCheck({ on, onToggle, className }: { on: boolean; onToggle: (shift: 
   );
 }
 
-export function PlayRowCells({ event: e, clock, now, strong, team, labels, context, score, dim = false, lead, pill, marks, check, actions, what: whatText, showWho = true }: PlayRowCellsProps) {
+export function PlayRowCells(props: PlayRowCellsProps) {
+  if (props.ownClip || !props.event) return <OwnClipCells {...props} />;
+  return <PlayCells {...props} event={props.event} />;
+}
+
+/** A coach's own clip's cells, in the same columns as a play's. */
+function OwnClipCells({ ownClip, now, strong, labels, context, lead, pill, marks, check, actions }: PlayRowCellsProps) {
+  const clip = ownClip ?? { clock: "", title: "Clip", length: "" };
+  const shown = clip.titleIsLabels ? [] : labels.slice(0, 2);
+  return (
+    <>
+      {lead}
+      <span className={cn(cell, "flex shrink-0 items-center justify-center", check ? "w-4" : "w-3")}>
+        {check?.on ? (
+          <RowCheck on onToggle={check.onToggle} />
+        ) : now ? (
+          <Play aria-label="Playing" className="size-2.5 fill-current text-foreground" />
+        ) : check ? (
+          <RowCheck on={false} onToggle={check.onToggle} className="opacity-0 group-hover:opacity-100 group-data-[selecting]/list:opacity-100" />
+        ) : null}
+      </span>
+      <span className={cn(cell, sized, "shrink-0 whitespace-nowrap text-muted-foreground nums")} data-sizer={WIDEST_CLOCK}>
+        {clip.clock}
+      </span>
+      {pill && <span className={cn(cell, "shrink-0")}>{pill}</span>}
+      <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")} title={clip.title}>
+        <Scissors aria-label="Your clip" className="size-3 shrink-0 text-muted-foreground" />
+        <span className={cn("min-w-0 truncate", strong && "font-medium")}>{clip.title}</span>
+        {shown.map((l) => (
+          <LabelChip key={l.id} label={l} variant="quiet" />
+        ))}
+      </span>
+      {context !== undefined && <span className={cn(cell, "min-w-0 max-w-40 shrink truncate text-muted-foreground")}>{context ?? ""}</span>}
+      <span className={cn(cell, "shrink-0 text-muted-foreground nums @max-[370px]/row:hidden")}>{clip.length}</span>
+      {marks && <span className={cn(cell, "flex shrink-0 items-center gap-1")}>{marks}</span>}
+      <span className={cn(cell, "flex shrink-0 items-center gap-0.5")} onClick={(ev) => ev.stopPropagation()}>
+        {actions}
+      </span>
+    </>
+  );
+}
+
+function PlayCells({ event: e, clock, now, strong, team, labels, context, score, dim = false, lead, pill, marks, check, actions, what: whatText, showWho = true }: PlayRowCellsProps & { event: PlayByPlayEvent }) {
   const faded = dim && "opacity-55";
   const clockText = clock === "with-period" ? playClock(e) : e.gameClockTime ? formatGameClock(e.gameClockTime) : periodLabel(e.period);
   const who = e.player ? `${e.player.pno ? `#${e.player.pno} ` : ""}${playerName(e)}` : (e.eventTeam?.teamName ?? "");

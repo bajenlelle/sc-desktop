@@ -21,6 +21,7 @@ import { Sentry } from "@/lib/sentry";
 import { DEFAULT_POST_ROLL, DEFAULT_PRE_ROLL, demoShipBlockReason, eventLookup, shipPlaylistClips } from "@/lib/ship-clips";
 import { emitUploaded, onUploaded, shipScheduler, useShipStatuses } from "@/lib/background-ship";
 import { unsendableClips, withUploadedFiles, type UnsendableReason } from "@scoutable/shared/lib/held-clips";
+import { isCustomClipKey } from "@scoutable/shared/lib/clip-key";
 import type { ShipJob } from "@scoutable/shared/lib/ship-scheduler";
 
 /** Where an add came from: a row's plus, the Now bar (or A), "Add all", a row's menu, the selected plays, or the clip composer's "Save and add". */
@@ -287,12 +288,12 @@ export function useCollect({
           await playlistWritesSettled(playlist.id);
           // What the server holds, so a clip whose add is still out is never cut without its row.
           const items = saved.current.get(playlist.id) ?? playlist.items;
-          const count = items.filter((i) => isClipItem(i) && !i.r2Url).length;
+          const count = items.filter((i) => isVideoItem(i) && !i.r2Url).length;
           if (count === 0) return "sent";
           trackEvent("collect_sent", { clips: count, target: playlist.id === targetIdRef.current, trigger });
           const toShip: Playlist = { ...playlist, items };
           // Every game in the playlist read now, this one too: a sync fixed while the clips waited is the one they are cut with.
-          const ids = [...new Set(items.filter(isClipItem).map((c) => c.matchId))];
+          const ids = [...new Set(items.filter(isVideoItem).map((c) => c.matchId))];
           const read = mergeEventsIntoMatches(await listMatchesByIds(ids), await listEventsForMatches(ids));
           const games = [...scopeRef.current.games.filter((m) => !read.some((r) => r.id === m.id)), ...read];
           const matchLookup = new Map(games.map((m) => [m.id, m]));
@@ -303,9 +304,7 @@ export function useCollect({
           }
           const eventByKey = eventLookup(games);
           // Clips no cut here can make (no sync, no video, no play) would be left behind in silence: said, and the send counts as failed.
-          // A coach's own clips go out from the playlists step on (docs/custom-clips.md): until then a send leaves them
-          // for later in silence, and says nothing of them.
-          const stuck = unsendableClips(items.filter((i) => i.type !== "custom"), matchLookup, (k) => eventByKey.has(k));
+          const stuck = unsendableClips(items, matchLookup, (k) => eventByKey.has(k) || isCustomClipKey(k));
           const result = await shipPlaylistClips(toShip, {
             matchLookup,
             eventByKey,

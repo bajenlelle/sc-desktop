@@ -786,6 +786,8 @@ export async function listOwnClipsForMatch(supabase: SupabaseClient, matchId: st
     )
     .eq("match_id", matchId)
     .eq("playlists.user_id", uid)
+    // A play's rows: a coach's own clip follows a sync by its anchor (listOwnCustomRowsForMatch).
+    .not("event_id", "is", null)
     .or("r2_url.not.is.null,crop_keyframes.not.is.null");
   if (error) throw new Error(`Failed to list clips of the game: ${error.message}`);
   type Row = {
@@ -815,6 +817,58 @@ export async function listOwnClipsForMatch(supabase: SupabaseClient, matchId: st
       playlistId: r.playlist_id,
       playlistName: pl?.name ?? "",
       clip,
+    };
+  });
+}
+
+/** One of the caller's own playlist rows of a coach's own clip of a match (docs/custom-clips.md). */
+export interface OwnCustomRow {
+  playlistId: string;
+  playlistName: string;
+  item: PlaylistCustomItem;
+}
+
+/**
+ * The caller's own playlist rows of their custom clips of a match that a sync change can affect: shared ones (an
+ * r2_url, cut where the clip was) and those with a vertical pan. Own playlists only.
+ */
+export async function listOwnCustomRowsForMatch(supabase: SupabaseClient, matchId: string): Promise<OwnCustomRow[]> {
+  const uid = await currentUserId(supabase);
+  if (!uid) return [];
+  const { data, error } = await supabase
+    .from("playlist_clips")
+    .select("playlist_id, match_id, item_id, pre_roll_offset, post_roll_offset, r2_url, crop_keyframes, playlists!inner(name, user_id)")
+    .eq("match_id", matchId)
+    .eq("item_type", "custom")
+    .eq("playlists.user_id", uid)
+    .or("r2_url.not.is.null,crop_keyframes.not.is.null");
+  if (error) throw new Error(`Failed to list custom clips of the game: ${error.message}`);
+  type Row = {
+    playlist_id: string;
+    match_id: string;
+    item_id: string;
+    pre_roll_offset: number | string | null;
+    post_roll_offset: number | string | null;
+    r2_url: string | null;
+    crop_keyframes: CropKeyframe[] | null;
+    playlists: { name: string } | { name: string }[];
+  };
+  return ((data ?? []) as unknown as Row[]).map((r) => {
+    const pl = Array.isArray(r.playlists) ? r.playlists[0] : r.playlists;
+    const pre = Number(r.pre_roll_offset ?? 0);
+    const post = Number(r.post_roll_offset ?? 0);
+    return {
+      playlistId: r.playlist_id,
+      playlistName: pl?.name ?? "",
+      item: {
+        type: "custom",
+        matchId: r.match_id,
+        clipId: r.item_id,
+        ...(pre ? { preRollOffset: pre } : {}),
+        ...(post ? { postRollOffset: post } : {}),
+        ...(r.r2_url ? { r2Url: r.r2_url } : {}),
+        ...(r.crop_keyframes && r.crop_keyframes.length > 0 ? { cropKeyframes: r.crop_keyframes } : {}),
+      },
     };
   });
 }

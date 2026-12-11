@@ -18,14 +18,17 @@ import { probeVideoPath } from "@/lib/video-probe";
 import { createClient } from "@/lib/supabase/client";
 import { createLatestRuns } from "@scoutable/shared/lib/latest";
 import {
+  followCustomClipsSync,
   followSyncChange,
   type ClipPatch,
+  type MovedCustomRow,
   type RecutGroup,
   type RecutOutcome,
   type SyncedGame,
 } from "@scoutable/shared/lib/sync-follow";
 import type { ExportSegment } from "@/lib/export";
-import type { SyncPoint } from "@/types/match";
+import type { Playlist, SyncPoint } from "@/types/match";
+import { updateCustomItem } from "@/lib/playlists-db";
 
 export type { ClipPatch };
 
@@ -97,10 +100,59 @@ async function recutGroup(
   );
   return {
     shipped: result.shipped,
-    failedEventIds: result.failures.map((f) => f.eventId),
-    uploaded: result.uploaded.map((u) => ({ matchId: u.matchId, eventId: u.eventId, r2Url: u.r2Url })),
+    failedEventIds: result.failures.flatMap((f) => (f.eventId !== undefined ? [f.eventId] : [])),
+    uploaded: result.uploaded.flatMap((u) => (u.eventId !== undefined ? [{ matchId: u.matchId, eventId: u.eventId, r2Url: u.r2Url }] : [])),
     aborted: result.aborted,
   };
+}
+
+/**
+ * A coach's own clips whose shared file no longer shows where the clip is (docs/custom-clips.md): cut again from
+ * their new window here, one run per playlist, or hidden (no file) where the video can't be cut or the cut fails,
+ * so Upload missing clips offers them. Returns how many were re-cut and how many hidden.
+ */
+async function recutCustomClips(match: SyncedGame, moved: MovedCustomRow[], signal: AbortSignal): Promise<{ shipped: number; hidden: number }> {
+  const hide = async (rows: MovedCustomRow[]) => {
+    let hidden = 0;
+    for (const r of rows) {
+      try {
+        await updateCustomItem(r.playlistId, r.item.clipId, { r2Url: null });
+        announcePatches([{ playlistId: r.playlistId, matchId: r.item.matchId, clipId: r.item.clipId, r2Url: null }]);
+        hidden++;
+      } catch (e) {
+        Sentry.captureException(e);
+      }
+    }
+    return hidden;
+  };
+  if (!match.videoUrl || !(await canCutHere(match.videoUrl))) return { shipped: 0, hidden: await hide(moved) };
+  const byPlaylist = new Map<string, MovedCustomRow[]>();
+  for (const r of moved) byPlaylist.set(r.playlistId, [...(byPlaylist.get(r.playlistId) ?? []), r]);
+  let shipped = 0;
+  let hidden = 0;
+  for (const [playlistId, rows] of byPlaylist) {
+    if (signal.aborted) break;
+    const segments: ExportSegment[] = rows.map((r) => ({
+      kind: "range",
+      videoPath: match.videoUrl!,
+      matchId: match.id,
+      start: r.window.start,
+      end: r.window.end,
+      playlist: { clipId: r.item.clipId, preRollOffset: r.item.preRollOffset ?? 0, postRollOffset: r.item.postRollOffset ?? 0 },
+    }));
+    const playlist = { id: playlistId, name: rows[0].playlistName, items: rows.map((r) => r.item) } as unknown as Playlist;
+    try {
+      const result = await clipAndShip(playlist, segments, 0, 0, { replace: true, signal });
+      shipped += result.shipped;
+      announcePatches(result.uploaded.flatMap((u) => (u.clipId ? [{ playlistId, matchId: u.matchId, clipId: u.clipId, r2Url: u.r2Url }] : [])));
+      const failed = new Set(result.failures.map((f) => f.clipId));
+      hidden += await hide(rows.filter((r) => failed.has(r.item.clipId)));
+    } catch (e) {
+      Sentry.captureException(e);
+      hidden += await hide(rows);
+    }
+  }
+  return { shipped, hidden };
 }
 
 /**
@@ -152,6 +204,19 @@ export async function afterSyncChange(match: SyncedGame, before: SyncPoint | und
       });
     } else if (result.kind === "aborted") {
       toast.dismiss(toastId);
+    }
+    // The coach's own clips follow their anchor plays: their pans move, and their shared files are cut again.
+    if (!signal.aborted) {
+      const moved = await followCustomClipsSync(createClient(), match, before, { onPatches: announcePatches, report: (e) => Sentry.captureException(e) });
+      if (moved.length > 0) {
+        const custom = await recutCustomClips(match, moved, signal);
+        if (custom.hidden > 0) {
+          toast.warning(`${plural(custom.hidden, "shared clip")} of your own from ${match.title} hidden until re-uploaded`, {
+            description: "Link the game's video file, then use Upload missing clips.",
+          });
+        }
+        trackEvent("shared_clips_recut", { game_id: match.id, clips: custom.shipped, failed: custom.hidden, hidden: custom.hidden, playlists: 0, custom: true });
+      }
     }
   } catch (e) {
     // The clips couldn't be listed (the only throw the run lets out), or

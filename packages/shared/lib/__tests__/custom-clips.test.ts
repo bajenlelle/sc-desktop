@@ -244,3 +244,26 @@ describe("ship key", () => {
     expect(presign.test(`clips/m1/c-${CLIP}_s1.0.mp4`)).toBe(false);
   });
 });
+
+describe("a custom clip's row in a playlist", async () => {
+  const { customItemWindow, customItemOffsets } = await import("../custom-clip");
+  const { findItem, refKey, refOf } = await import("../clip-ref");
+  const clip = { start: 100, end: 130, anchorEventId: null, anchorAt: null };
+
+  it("plays the clip with the row's own trim, and the trim reads back from a window", () => {
+    expect(customItemWindow({}, clip, [], null)).toEqual({ start: 100, end: 130 });
+    expect(customItemWindow({ preRollOffset: 2, postRollOffset: -5 }, clip, [], null)).toEqual({ start: 98, end: 125 });
+    expect(customItemWindow({ postRollOffset: -40 }, clip, [], null)).toEqual({ start: 100, end: 101 });
+    expect(customItemOffsets(clip, { start: 98, end: 125 }, [], null)).toEqual({ preRollOffset: 2, postRollOffset: -5 });
+  });
+
+  it("is named by its clip, and found by it beside the plays", () => {
+    const items: PlaylistItem[] = [play(4), custom(CLIP), card("t")];
+    expect(refOf(items[1])).toEqual({ kind: "custom", matchId: "m1", clipId: CLIP });
+    expect(refKey(refOf(items[0])!)).toBe("m1:4");
+    expect(refOf(items[2])).toBeNull();
+    expect(findItem(items, { kind: "custom", matchId: "m1", clipId: CLIP })).toBe(items[1]);
+    expect(findItem(items, { kind: "play", matchId: "m1", eventId: 4 })).toBe(items[0]);
+    expect(findItem(items, { kind: "custom", matchId: "m1", clipId: OTHER })).toBeUndefined();
+  });
+});

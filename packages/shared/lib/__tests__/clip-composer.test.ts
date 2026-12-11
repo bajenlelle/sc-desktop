@@ -229,3 +229,13 @@ describe("the game's list with the coach's own clips", () => {
     expect(rows(old).some((r) => r.kind === "custom")).toBe(true);
   });
 });
+
+describe("the game clock from the plays alone", async () => {
+  const { gameClockAt } = await import("../clip-composer");
+  it("takes the period of the play before, else the one after", () => {
+    const plays = [play(1, 100, "01:00"), play(2, 300, "10:00"), play(2, 330, "09:30")];
+    expect(gameClockAt(310, plays)).toEqual({ period: 2, clock: 590 });
+    expect(gameClockAt(50, plays)).toEqual({ period: 1, clock: 110 });
+    expect(gameClockAt(10, [])).toBeNull();
+  });
+});

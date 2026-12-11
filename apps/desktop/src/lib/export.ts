@@ -116,6 +116,17 @@ export type ExportSegment =
       drawings?: ClipDrawing[];
       slowMotion?: SlowSection[];
       overlays?: { pngBase64: string; from?: number; to?: number }[];
+      /**
+       * A coach's own clip in a playlist (docs/custom-clips.md): it is cut as a play's clip is (its slow motion
+       * starts and stops sharp, the sound as recorded), and its note is burned in as a play's is.
+       */
+      playlist?: {
+        note?: string;
+        /** Set when the segment is cut for the cloud (clip-and-ship): the clip and the row's trim it was cut with. */
+        clipId?: string;
+        preRollOffset?: number;
+        postRollOffset?: number;
+      };
     }
   | { kind: 'text'; text: string; durationSeconds: number; card?: StatsCardSpec }
   /** A still the app drew (base64 PNG, the export's size), shown for a while: a highlight's end card. */
@@ -352,8 +363,7 @@ async function buildRustSegments(
   const aspect: CardAspect = vertical ? "9:16" : "16:9";
   const captions = new Map<string, string>();
   for (const seg of segments) {
-    if (seg.kind !== 'clip') continue;
-    const note = seg.note?.trim();
+    const note = seg.kind === 'clip' ? seg.note?.trim() : seg.kind === 'range' ? seg.playlist?.note?.trim() : undefined;
     if (!note || captions.has(note)) continue;
     try {
       captions.set(note, await clipCaptionPngBase64(note, aspect));
@@ -375,7 +385,7 @@ async function buildRustSegments(
     if (bounds === null) continue;
     const { start, end } = bounds;
     // A highlight's slow motion eases in and out (its preview does the same); a playlist's switches as it always has.
-    const timeline = segmentTimeline(seg.drawings ?? [], seg.slowMotion ?? [], start, end, { ease: seg.kind === 'range' });
+    const timeline = segmentTimeline(seg.drawings ?? [], seg.slowMotion ?? [], start, end, { ease: seg.kind === 'range' && !seg.playlist });
     const drawn: DrawingPhase[][] = [];
     for (const w of timeline.windows) {
       try {
@@ -400,7 +410,7 @@ async function buildRustSegments(
       const at = placed.get(seg);
       if (!at) return null;
       const { start, end, timeline, drawn } = at;
-      const note = seg.kind === 'clip' ? seg.note?.trim() : undefined;
+      const note = seg.kind === 'clip' ? seg.note?.trim() : seg.playlist?.note?.trim();
       const png = note ? captions.get(note) : undefined;
       // Drawings while their frames hold, then the note for the whole
       // rendered clip, drawn last so it stays readable over a spotlight's dimming.
@@ -432,7 +442,7 @@ async function buildRustSegments(
                 ...(p.muted ? { muted: true } : {}),
               })),
               // A highlight's slowed sound plays deeper, like a slowed record; a playlist's keeps its pitch.
-              ...(seg.kind === 'range' && timeline.pieces.some((p) => p.speed !== 1 || (p.speedTo ?? 1) !== 1) ? { pitch_slow: true } : {}),
+              ...(seg.kind === 'range' && !seg.playlist && timeline.pieces.some((p) => p.speed !== 1 || (p.speedTo ?? 1) !== 1) ? { pitch_slow: true } : {}),
             }
           : {};
       if (vertical) {

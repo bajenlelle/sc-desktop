@@ -33,6 +33,7 @@ function fakeClient(rows: DbRow[] | Error, failUpdates: (patch: Record<string, u
     const b: Record<string, unknown> = {
       eq(col: string, v: unknown) { filters.push([col, v]); return b; },
       or() { return b; },
+      not() { return b; },
       then(res: (x: unknown) => unknown, rej?: (e: unknown) => unknown) { return Promise.resolve(result()).then(res, rej); },
     };
     return b;

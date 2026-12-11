@@ -7,7 +7,9 @@
 
 export interface ClipShipFailure {
   matchId: string;
-  eventId: number;
+  /** A play's clip; a coach's own clip has `clipId` instead (docs/custom-clips.md). */
+  eventId?: number;
+  clipId?: string;
   /** Human-readable cause (ffmpeg stderr, network error, …). */
   message: string;
 }
@@ -22,7 +24,9 @@ export interface ClipShipResult {
   /** Every successful upload of this run — callers patch local state with these. */
   uploaded: Array<{
     matchId: string;
-    eventId: number;
+    /** A play's clip; a coach's own clip has `clipId` instead. */
+    eventId?: number;
+    clipId?: string;
     r2Url: string;
     /**
      * The per-clip offsets the upload was cut at. A clip trimmed while it

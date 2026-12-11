@@ -10,9 +10,11 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayByPlayEvent, SyncPoint } from "../types/match";
-import { computeVideoTime } from "./clip-timing";
+import { computeVideoTime, shippedCustomWindow } from "./clip-timing";
+import { customClipWindow, customItemWindow } from "./custom-clip";
+import { listCustomClipsByIds } from "./custom-clips-db";
 import { shiftKeyframes, type CropKeyframe } from "./crop-path";
-import { clearShippedClip, listOwnClipsForMatch, updateClip, type OwnMatchClip } from "./playlists-db";
+import { clearShippedClip, listOwnClipsForMatch, listOwnCustomRowsForMatch, updateClip, updateCustomItem, type OwnCustomRow, type OwnMatchClip } from "./playlists-db";
 import { reportDbError } from "./report";
 import { planSyncRecut } from "./sync-recut";
 
@@ -20,7 +22,9 @@ import { planSyncRecut } from "./sync-recut";
 export interface ClipPatch {
   playlistId: string;
   matchId: string;
-  eventId: number;
+  /** A play's row; a coach's own clip's row has `clipId` instead. */
+  eventId?: number;
+  clipId?: string;
   /** A new upload's URL, or null when the clip was hidden. */
   r2Url?: string | null;
   cropKeyframes?: CropKeyframe[];
@@ -183,4 +187,54 @@ export async function followSyncChange(
     hidden: hidden.length,
     playlists: new Set(plan.recut.map((r) => r.row.playlistId)).size,
   };
+}
+
+/** A coach's own clip's shared row whose file no longer shows where the clip is: the window to cut it at now. */
+export interface MovedCustomRow extends OwnCustomRow {
+  window: { start: number; end: number };
+}
+
+/**
+ * The coach's own clips of the game after its sync changed (docs/custom-clips.md): a clip moves with its anchor
+ * play, so each of its rows' pans moves by as much (saved here), and each shared row whose file was cut elsewhere is
+ * returned with the window to cut it at now. The host cuts them again (or hides them where it can't). Throws only
+ * when the rows can't be listed.
+ */
+export async function followCustomClipsSync(
+  sb: SupabaseClient,
+  match: SyncedGame,
+  before: SyncPoint | undefined,
+  deps: Pick<SyncFollowDeps, "onPatches" | "report">,
+): Promise<MovedCustomRow[]> {
+  const after = match.syncPoint;
+  if (!after) return [];
+  const rows = await listOwnCustomRowsForMatch(sb, match.id);
+  if (rows.length === 0) return [];
+  const clips = new Map((await listCustomClipsByIds(sb, rows.map((r) => r.item.clipId))).map((c) => [c.id, c]));
+  const patches: ClipPatch[] = [];
+  const moved: MovedCustomRow[] = [];
+  for (const row of rows) {
+    const clip = clips.get(row.item.clipId);
+    if (!clip) continue;
+    const kfs = row.item.cropKeyframes;
+    if (before && kfs?.length) {
+      const shift = customClipWindow(clip, match.events, after).start - customClipWindow(clip, match.events, before).start;
+      if (Math.abs(shift) >= 0.001) {
+        const shifted = shiftKeyframes(kfs, shift);
+        try {
+          await updateCustomItem(sb, row.playlistId, row.item.clipId, { cropKeyframes: shifted });
+          row.item.cropKeyframes = shifted;
+          patches.push({ playlistId: row.playlistId, matchId: row.item.matchId, clipId: row.item.clipId, cropKeyframes: shifted });
+        } catch (e) {
+          report(deps as SyncFollowDeps, e, "pan");
+        }
+      }
+    }
+    const cut = row.item.r2Url ? shippedCustomWindow(row.item.r2Url) : null;
+    if (!cut) continue;
+    const now = customItemWindow(row.item, clip, match.events, after);
+    if (Math.abs(cut.start - now.start) >= 0.05 || Math.abs(cut.end - now.end) >= 0.05) moved.push({ ...row, window: now });
+  }
+  if (patches.length > 0) deps.onPatches?.(patches);
+  return moved;
 }

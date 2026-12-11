@@ -10,7 +10,9 @@
  */
 import { toast } from "sonner";
 import type { ClipShipResult } from "@scoutable/shared/lib/ship-result";
-import { isClipItem, type Playlist, type PlayByPlayEvent, type StoredMatch } from "@/types/match";
+import { isClipItem, isVideoItem, type Playlist, type PlayByPlayEvent, type StoredMatch } from "@/types/match";
+import { customItemWindow, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { listCustomClipsByIds } from "@/lib/custom-clips-db";
 import { trackEvent } from "@/lib/analytics";
 import { clipAndShip } from "@/lib/clip-and-ship";
 import type { ExportSegment } from "@/lib/export";
@@ -37,7 +39,48 @@ export function eventLookup(matches: Iterable<StoredMatch>): Map<string, PlayByP
 // Upload order doesn't matter, so no sort is applied.
 // Shipped clips stay plain cuts: the players draw the note, the drawings and
 // the slow motion themselves, so editing them never needs a re-upload.
-export function buildShipSegments(pl: Playlist, matchLookup: MatchLookup, eventByKey: EventLookup): ExportSegment[] {
+export function buildShipSegments(
+  pl: Playlist,
+  matchLookup: MatchLookup,
+  eventByKey: EventLookup,
+  customClips?: ReadonlyMap<string, CustomClip>,
+): ExportSegment[] {
+  return [...playSegments(pl, matchLookup, eventByKey), ...customSegments(pl, matchLookup, customClips)];
+}
+
+/**
+ * A coach's own clips (docs/custom-clips.md), cut by their own stretch of the video with the row's trim: no sync
+ * needed, only the video. Left out without the clips read (`customClips`).
+ */
+function customSegments(pl: Playlist, matchLookup: MatchLookup, customClips: ReadonlyMap<string, CustomClip> | undefined): ExportSegment[] {
+  if (!customClips) return [];
+  return pl.items.flatMap((item): ExportSegment[] => {
+    if (item.type !== "custom") return [];
+    const m = matchLookup.get(item.matchId);
+    const clip = customClips.get(item.clipId);
+    if (!m?.videoUrl || !clip) return [];
+    const w = customItemWindow(item, clip, m.events ?? [], m.syncPoint);
+    return [
+      {
+        kind: "range",
+        videoPath: m.videoUrl,
+        matchId: item.matchId,
+        start: w.start,
+        end: w.end,
+        playlist: { clipId: item.clipId, preRollOffset: item.preRollOffset ?? 0, postRollOffset: item.postRollOffset ?? 0 },
+      },
+    ];
+  });
+}
+
+/** The coach's own clips a playlist holds, read by id (for a send that wasn't handed them). */
+export async function customClipsOf(pl: Playlist): Promise<Map<string, CustomClip>> {
+  const ids = pl.items.flatMap((i) => (i.type === "custom" ? [i.clipId] : []));
+  if (ids.length === 0) return new Map();
+  return new Map((await listCustomClipsByIds(ids)).map((c) => [c.id, c]));
+}
+
+function playSegments(pl: Playlist, matchLookup: MatchLookup, eventByKey: EventLookup): ExportSegment[] {
   return pl.items
     .filter(isClipItem)
     .map((clip): ExportSegment | null => {
@@ -68,7 +111,7 @@ export function buildShipSegments(pl: Playlist, matchLookup: MatchLookup, eventB
  */
 export function demoShipBlockReason(pl: Playlist, matchLookup: MatchLookup): string | null {
   const hasDemoClip = pl.items
-    .filter(isClipItem)
+    .filter(isVideoItem)
     .some((c) => matchLookup.get(c.matchId)?.isDemo);
   return hasDemoClip
     ? "The sample game can't be shared — import your own game to share clips with your team."
@@ -78,6 +121,8 @@ export function demoShipBlockReason(pl: Playlist, matchLookup: MatchLookup): str
 export interface ShipOptions {
   matchLookup: MatchLookup;
   eventByKey: EventLookup;
+  /** The coach's own clips the playlist holds; read here when not given. */
+  customClips?: ReadonlyMap<string, CustomClip>;
   preRoll: number;
   postRoll: number;
   onProgress?: (done: number, total: number) => void;
@@ -101,7 +146,8 @@ export interface ShipOptions {
 export async function shipPlaylistClips(target: Playlist, opts: ShipOptions): Promise<ClipShipResult | null> {
   const { toastId } = opts;
   try {
-    const segments = buildShipSegments(target, opts.matchLookup, opts.eventByKey);
+    const customClips = opts.customClips ?? (await customClipsOf(target));
+    const segments = buildShipSegments(target, opts.matchLookup, opts.eventByKey, customClips);
     const result = await clipAndShip(target, segments, opts.preRoll, opts.postRoll, {
       onProgress: opts.onProgress,
     });

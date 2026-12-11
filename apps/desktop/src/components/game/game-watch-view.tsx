@@ -156,6 +156,7 @@ export function GameWatchView({
   startEventId,
   startFilters,
   autoPlay = false,
+  startComposer = false,
   onOpenDetails,
   onSyncChange,
 }: {
@@ -172,6 +173,8 @@ export function GameWatchView({
   startFilters?: GameFilters | null;
   /** Play from the start play at once: a number in Stats was clicked to watch its plays. */
   autoPlay?: boolean;
+  /** Open the clip composer on the start play (or where the game opens): the editor's "New clip from game…". */
+  startComposer?: boolean;
   onOpenDetails: (opts?: { openQuarters?: boolean }) => void;
   /** The game's sync was changed here (Check sync, Fix sync): the page's copy of the game follows. */
   onSyncChange: (next: SyncPoint) => void;
@@ -822,6 +825,15 @@ export function GameWatchView({
     },
     [possessionTimeline, openComposer],
   );
+  // The editor's "New clip from game…": once the footage is placed, the composer opens on the play it came from.
+  const composerStarted = useRef(false);
+  useEffect(() => {
+    if (!startComposer || composerStarted.current || !clipsOn || duration === null || !placed.current) return;
+    composerStarted.current = true;
+    const linked = startEventId !== null ? playByEvent.get(startEventId) : undefined;
+    if (linked) clipPlay(linked, "editor");
+    else clipHere("editor");
+  }, [startComposer, clipsOn, duration, startEventId, playByEvent, clipPlay, clipHere]);
   /** I or O with no clip being made: the stretch around the playhead, with that edge at the playhead. */
   const clipFromEdge = useCallback(
     (edge: "start" | "end") => {

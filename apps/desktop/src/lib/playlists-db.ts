@@ -8,6 +8,7 @@ import * as write from "@scoutable/shared/lib/playlist-write";
 import * as sharing from "@scoutable/shared/lib/playlist-sharing";
 import type { PlaylistClipItem, PlaylistCustomItem, PlaylistItem, PlaylistKind } from "@/types/match";
 import type { StatsCardSpec } from "@scoutable/shared/lib/stats-card";
+import type { ClipRef } from "@scoutable/shared/lib/clip-ref";
 
 const c = () => createClient();
 
@@ -23,9 +24,15 @@ export const deletePlaylist = (id: string) => db.deletePlaylist(c(), id);
 export const addClips = (playlistId: string, clips: PlaylistClipItem[], startPosition: number, opts?: { restore?: boolean }) => db.addClips(c(), playlistId, clips, startPosition, opts);
 export const insertTextCard = (playlistId: string, itemId: string, text: string, durationSeconds: number, position: number, card?: StatsCardSpec) => db.insertTextCard(c(), playlistId, itemId, text, durationSeconds, position, card);
 export const updateTextCard = (playlistId: string, itemId: string, patch: { text?: string; durationSeconds?: number; card?: StatsCardSpec | null }) => db.updateTextCard(c(), playlistId, itemId, patch);
-export const removeClips = (playlistId: string, clipKeys: Array<{ matchId: string; eventId: number }>, textCardIds?: string[]) => db.removeClips(c(), playlistId, clipKeys, textCardIds);
+export const removeClips = (playlistId: string, clipKeys: Array<{ matchId: string; eventId: number }>, textCardIds?: string[], customClipIds?: string[]) =>
+  db.removeClips(c(), playlistId, clipKeys, textCardIds, customClipIds);
 export const reorderItems = (playlistId: string, items: PlaylistItem[]) => db.reorderItems(c(), playlistId, items);
 export const updateClip = (playlistId: string, matchId: string, eventId: number, patch: { preRollOffset?: number; postRollOffset?: number; note?: string | null; cropKeyframes?: import("@scoutable/shared/lib/crop-path").CropKeyframe[] | null; drawings?: import("@scoutable/shared/lib/clip-drawing").ClipDrawing[] | null; slowMotion?: import("@scoutable/shared/lib/clip-timeline").SlowSection[] | null }) => db.updateClip(c(), playlistId, matchId, eventId, patch);
+/** A custom clip's row (custom_clips; docs/custom-clips.md): its trim, note, pans, drawings, slow motion and shipped file. */
+export const updateCustomItem = (playlistId: string, clipId: string, patch: Parameters<typeof db.updateCustomItem>[3]) => db.updateCustomItem(c(), playlistId, clipId, patch);
+/** One row's footage, a play's or a custom clip's (lib/clip-ref.ts): the write each needs. */
+export const updateItem = (playlistId: string, ref: ClipRef, patch: Parameters<typeof db.updateClip>[4]) =>
+  ref.kind === "play" ? db.updateClip(c(), playlistId, ref.matchId, ref.eventId, patch) : db.updateCustomItem(c(), playlistId, ref.clipId, patch);
 export const updateClipR2Url = (playlistId: string, matchId: string, eventId: number, r2Url: string) => db.updateClipR2Url(c(), playlistId, matchId, eventId, r2Url);
 export const replaceClipR2Url = (playlistId: string, matchId: string, eventId: number, r2Url: string, previousUrl: string) => db.replaceClipR2Url(c(), playlistId, matchId, eventId, r2Url, previousUrl);
 export const clearShippedClip = (playlistId: string, matchId: string, eventId: number, onlyIfUrl?: string) => db.clearShippedClip(c(), playlistId, matchId, eventId, onlyIfUrl);

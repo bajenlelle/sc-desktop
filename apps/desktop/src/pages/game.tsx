@@ -273,6 +273,8 @@ export function GamePage() {
       startFilters={handoff ? handoff.filters : pickedFilters}
       // A number in Stats was clicked to watch its plays; a reload or a link opens paused.
       autoPlay={handoff !== null && handoff.eventId !== null}
+      // "New clip from game…" in the playlist editor: the clip composer opens at the play.
+      startComposer={searchParams.get("clip") === "1"}
       onOpenDetails={(opts) => show("details", opts)}
       // A sync changed in the Game view is this visit's game from then on, here and after a tab switch.
       onSyncChange={(syncPoint) =>
