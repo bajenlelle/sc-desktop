@@ -4,7 +4,7 @@ import { addClipsGames } from "@scoutable/shared/lib/archived-games";
 import type { ReportTeam } from "@scoutable/shared/lib/report-draft";
 import { teamGameRows } from "@scoutable/shared/lib/team-schedule";
 import { teamLibraryGames } from "@scoutable/shared/lib/team-video";
-import { isClipItem, type Playlist, type StoredMatch } from "@/types/match";
+import { isVideoItem, type Playlist, type StoredMatch } from "@/types/match";
 import { useAuth } from "@/lib/auth-context";
 import { listEventsForMatchesChecked, listMatchesLight } from "@/lib/matches-db";
 import { useLeague } from "@/lib/use-league";
@@ -57,7 +57,7 @@ export function useReportAddClips(open: boolean, playlist: Playlist, team: Repor
     };
   }, [open, activeOrgId, activeOrgIsPersonal]);
 
-  const reportGameIds = useMemo(() => [...new Set(playlist.items.filter(isClipItem).map((c) => c.matchId))], [playlist.items]);
+  const reportGameIds = useMemo(() => [...new Set(playlist.items.filter(isVideoItem).map((c) => c.matchId))], [playlist.items]);
   const games = useMemo(
     () => (library.games ? addClipsGames(library.games, null, new Set(reportGameIds)) : null),
     [library.games, reportGameIds],

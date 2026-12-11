@@ -12,7 +12,12 @@ import { reportSections } from "@/lib/playlist-browser-store";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { useReportAddClips } from "@/lib/use-report-add-clips";
-import { useClipEdit } from "@/lib/use-clip-edit";
+import { useClipEdit, type ClipItemPatch } from "@/lib/use-clip-edit";
+import { ownClipMoment } from "@/lib/custom-clip-rows";
+import { clockWords, customClipTitle } from "@scoutable/shared/lib/clip-composer";
+import { isCustomClipKey } from "@scoutable/shared/lib/clip-key";
+import { customItemWindow, personKeyOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { eventColors, eventLabel, formatGameClock, periodLabel, playerName } from "@scoutable/shared/lib/events";
 import { ReportClipEditor } from "./report-clip-editor";
 import { useAuth } from "@/lib/auth-context";
 import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -67,18 +72,20 @@ import {
   shirtNumber,
   setStats,
   setTitle,
+  isReportItem,
   type DraftSection,
   type Placement,
   type ReportBlockKind,
   type ReportDraft,
+  type ReportItem,
 } from "@scoutable/shared/lib/report-draft";
 import { leaderCompetition, leaderRows } from "@scoutable/shared/lib/report-leaders";
-import { reportClipEffects, reportClipSource, reportFirstFrame, type ReportClipSource } from "@scoutable/shared/lib/report-clip-source";
+import { reportClipEffects, reportClipSource, reportCustomClipSource, reportFirstFrame, type ReportClipSource } from "@scoutable/shared/lib/report-clip-source";
 import { buildScoutingReport, changedSinceSharing, reportOutline } from "@scoutable/shared/lib/scouting-report";
 import type { Label } from "@scoutable/shared/types/labels";
 import type { League } from "@scoutable/shared/types/league";
 import type { OrgPlanTier } from "@scoutable/shared/types/org";
-import { isClipItem, isReportClips, type PlayByPlayEvent, type Playlist, type PlaylistClipItem, type StoredMatch } from "@/types/match";
+import { isClipItem, isReportClips, type PlayByPlayEvent, type Playlist, type PlaylistCustomItem, type StoredMatch } from "@/types/match";
 import { ReportDocument, clipDomSelector, sectionDomId, type SectionStatsContext, type ViewClip, type ViewSection } from "./report-document";
 import { ReportOutline, type MoveVia, type OutlineClipInfo, type OutlineSectionInfo } from "./report-outline";
 import { ReportPlayerPicker, type PickerConfirm } from "./report-player-picker";
@@ -104,6 +111,11 @@ export interface ReportViewProps {
   onEditClips?: () => void;
   playlist: Playlist;
   eventByKey: ReadonlyMap<string, PlayByPlayEvent>;
+  /**
+   * The coach's own clips the playlist holds, by id (docs/custom-clips.md): the report places and
+   * shows them beside the plays. A clip not read yet isn't shown.
+   */
+  customClips: ReadonlyMap<string, CustomClip>;
   matchLookup: ReadonlyMap<string, StoredMatch>;
   leagues: League[];
   isMultiMatch: boolean;
@@ -142,7 +154,7 @@ export interface ReportViewProps {
    * Edit clip inside the report (a report that owns its clips): the sheet shows each change at once
    * through this and saves it itself. Without it, Edit clip goes to the playlist editor (onOpenClip).
    */
-  patchClip?: (key: string, patch: Partial<PlaylistClipItem>) => void;
+  patchClip?: (key: string, patch: ClipItemPatch) => void;
   /** Delete report (the toolbar's ⋯, on the report's own page): resolves once it is gone; the page goes on to Reports. */
   onDeleteReport?: () => Promise<void>;
   /**
@@ -158,7 +170,7 @@ export interface ReportViewProps {
   /** Open with the Title field focused (a blank report, just made). */
   focusTitle?: boolean;
   addClips?: {
-    add: (clips: PlaylistClipItem[]) => Promise<AddedClips | null>;
+    add: (clips: ReportItem[]) => Promise<AddedClips | null>;
     remove: (keys: readonly string[]) => Promise<boolean>;
     ensureLabels: (matchIds: string[]) => Promise<void>;
     labelHandlers: ClipBrowserLabelHandlers;
@@ -197,7 +209,7 @@ function toPerson(p: PlayerChoice): StatsPerson {
  * (use-player-stats), and never changes the playlist.
  */
 export const ReportView = memo(function ReportView(props: ReportViewProps) {
-  const { playlist, eventByKey, matchLookup, leagues, myReport, onBack, onOpenClip, preRoll, postRoll, localVideoPath } = props;
+  const { playlist, eventByKey, customClips, matchLookup, leagues, myReport, onBack, onOpenClip, preRoll, postRoll, localVideoPath } = props;
   const items = playlist.items;
   const reducedMotion = useReducedMotionSafe();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -209,7 +221,8 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const clipGames = useMemo(() => {
     const seen = new Set<string>();
     return items.flatMap((i) => {
-      if (!isClipItem(i) || seen.has(i.matchId)) return [];
+      // The games of the coach's own clips too: their players can have a section.
+      if (!isReportItem(i) || seen.has(i.matchId)) return [];
       const m = matchLookup.get(i.matchId);
       if (!m) return [];
       seen.add(m.id);
@@ -242,13 +255,32 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const rosterById = useMemo(() => new Map(roster.map((p) => [p.playerId, p])), [roster]);
 
   // The report's shape, the Team section kept so it can be written in and dropped on.
-  const layout = useMemo(() => (draft ? deriveReportLayout(draft, items, eventByKey, { keepTeam: true }) : null), [draft, items, eventByKey]);
-  // The document's sections: the layout joined with the plays.
+  const layout = useMemo(() => (draft ? deriveReportLayout(draft, items, eventByKey, { keepTeam: true, customClips }) : null), [draft, items, eventByKey, customClips]);
+  /**
+   * How a coach's own clip reads here: its name, else its labels (the coach's own words, shown to the
+   * coach), else "Clip"; and where it starts in the game, read off its plays and the clock's whistles.
+   */
+  const ownWords = useCallback(
+    (item: PlaylistCustomItem, clip: CustomClip) => {
+      const m = matchLookup.get(item.matchId);
+      const at = ownClipMoment(m, customItemWindow(item, clip, m?.events ?? [], m?.syncPoint).start);
+      const names = [...(props.labelNamesByClip.get(itemKey(item)) ?? [])].sort();
+      const parts = at ? [periodLabel(at.period), at.clock !== null ? clockWords(at.clock) : null].filter((p): p is string => !!p) : [];
+      return { title: customClipTitle(clip, names), when: parts.join(" · "), clock: parts.join(" ") };
+    },
+    [matchLookup, props.labelNamesByClip],
+  );
+  // The document's sections: the layout joined with the plays and the coach's own clips.
   const sections = useMemo((): ViewSection[] => {
     if (!layout) return [];
-    const join = (item: (typeof layout.leftOut)[number]): ViewClip => ({ key: itemKey(item), item, event: eventByKey.get(itemKey(item))! });
+    const join = (item: ReportItem): ViewClip => {
+      if (item.type === "clip") return { kind: "play", key: itemKey(item), item, event: eventByKey.get(itemKey(item))! };
+      const clip = customClips.get(item.clipId)!; // the layout placed it, so it was read
+      const { title, when } = ownWords(item, clip);
+      return { kind: "custom", key: itemKey(item), item, clip, title, when };
+    };
     return layout.sections.map((s) => ({ id: s.id, section: s.section, block: s.block, hidden: s.hidden, clips: s.clips.map(join) }));
-  }, [layout, eventByKey]);
+  }, [layout, eventByKey, customClips, ownWords]);
   const clipCount = sections.reduce((n, s) => n + s.clips.length, 0);
 
   // ---------------------------------------------------------------------------
@@ -432,18 +464,32 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const clipInfo = useMemo(() => {
     const m = new Map<string, OutlineClipInfo>();
     if (!layout) return m;
-    const add = (item: (typeof layout.leftOut)[number], playerId: string | null) => {
+    const add = (item: ReportItem, playerId: string | null) => {
       const key = itemKey(item);
+      const game = matchLookup.get(item.matchId)?.title ?? null;
+      const labels = props.labelNamesByClip.get(key) ?? [];
+      if (item.type === "custom") {
+        const clip = customClips.get(item.clipId);
+        if (!clip) return;
+        const words = ownWords(item, clip);
+        const first = clip.players[0];
+        // As a play: the first person in its Who, where the section isn't theirs.
+        const actor = first && personKeyOf(first) !== playerId ? first.name.split(/\s+/).at(-1) || null : null;
+        m.set(key, { item, title: words.title, clock: words.clock, strip: "bg-fill-3", who: clip.players.map((p) => p.name).join(", ") || null, actor, game, labels });
+        return;
+      }
       const event = eventByKey.get(key);
       if (!event) return;
       // The section says who it's about; a play by someone else names them.
       const actor = event.player && String(event.player.playerId) !== playerId ? event.player.familyName || null : null;
-      m.set(key, { item, event, actor, game: matchLookup.get(item.matchId)?.title ?? null, labels: props.labelNamesByClip.get(key) ?? [] });
+      const clock = `${periodLabel(event.period)} ${formatGameClock(event.gameClockTime).replace(/^0/, "")}`;
+      const who = event.player ? playerName(event) : (event.eventTeam?.teamName ?? null);
+      m.set(key, { item, title: eventLabel(event), clock, strip: eventColors(event).strip, who, actor, game, labels });
     };
     for (const s of layout.sections) for (const item of s.clips) add(item, s.section?.player.id ?? null);
     for (const item of layout.leftOut) add(item, null);
     return m;
-  }, [layout, eventByKey, matchLookup, props.labelNamesByClip]);
+  }, [layout, eventByKey, customClips, ownWords, matchLookup, props.labelNamesByClip]);
 
   const [collapsed, setCollapsedState] = useState<ReadonlySet<Placement>>(() => collapsedByPlaylist.get(playlist.id) ?? new Set([LEFT_OUT]));
   const setCollapsed = useCallback(
@@ -493,7 +539,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       const from = new Set(keys.map((k) => placeOf.get(k)));
       const noun = keys.length === 1 ? "1 clip" : `${keys.length} clips`;
       const label = to === LEFT_OUT ? `Leave out ${noun}` : from.size === 1 && from.has(LEFT_OUT) ? `Put back ${noun}` : `Move ${noun}`;
-      const moved = apply((d) => moveClips(d, deriveReportLayout(d, items, eventByKey, { keepTeam: true }), keys, to, before), label);
+      const moved = apply((d) => moveClips(d, deriveReportLayout(d, items, eventByKey, { keepTeam: true, customClips }), keys, to, before), label);
       if (!moved) return;
       // A clip moved into a folded section shows where it went.
       if (via === "keys" && collapsed.has(to)) {
@@ -508,7 +554,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
         reorder: from.size === 1 && from.has(to),
       });
     },
-    [apply, items, eventByKey, placeOf, collapsed, setCollapsed],
+    [apply, items, eventByKey, customClips, placeOf, collapsed, setCollapsed],
   );
 
   const nudge = useCallback(
@@ -618,15 +664,20 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   }, [playing, livePlaying]);
 
   const sourceOf = useCallback(
-    (clip: ViewClip): ReportClipSource =>
-      reportClipSource({
+    (clip: ViewClip): ReportClipSource => {
+      const m = matchLookup.get(clip.item.matchId);
+      if (clip.kind === "custom") {
+        return reportCustomClipSource({ item: clip.item, clip: clip.clip, events: m?.events ?? [], videoPath: localVideoPath(clip.item.matchId), syncPoint: m?.syncPoint ?? null });
+      }
+      return reportClipSource({
         item: clip.item,
         event: clip.event,
         videoPath: localVideoPath(clip.item.matchId),
-        syncPoint: matchLookup.get(clip.item.matchId)?.syncPoint ?? null,
+        syncPoint: m?.syncPoint ?? null,
         preRoll,
         postRoll,
-      }),
+      });
+    },
     [localVideoPath, matchLookup, preRoll, postRoll],
   );
   // The still each tile shows until it plays: the clip's first frame, from what it would play.
@@ -769,7 +820,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   }, [placeOf, sectionName]);
 
   const handleAddClips = useCallback(
-    async (clips: PlaylistClipItem[], info?: { already: number }) => {
+    async (clips: ReportItem[], info?: { already: number }) => {
       const add = props.addClips;
       const to = addToRef.current;
       if (!add || to === null) return;
@@ -781,7 +832,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       if (outcome.clips.length === 0) return;
       const keys = outcome.clips.map(itemKey);
       const section = to === SORTED_BY_PLAYER ? null : to;
-      apply((d) => placeClips(d, keys, section, outcome.events));
+      apply((d) => placeClips(d, keys, section, outcome.events, outcome.customClips));
       const noun = keys.length === 1 ? "1 clip" : `${keys.length} clips`;
       const already = info?.already ?? 0;
       toast(section ? `${noun} added to ${sectionName(section)}` : `${noun} added`, {
@@ -893,8 +944,10 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
       labelsByKey: props.labelNamesByClip,
       photos,
       season,
+      customClips,
+      gameFor: (id) => matchLookup.get(id),
     });
-  }, [draft, shareOpen, liveReport, items, eventByKey, matchLookup, effectiveTitle, effectiveOpponent, props.labelNamesByClip, photos, season]);
+  }, [draft, shareOpen, liveReport, items, eventByKey, customClips, matchLookup, effectiveTitle, effectiveOpponent, props.labelNamesByClip, photos, season]);
   // The last one stays for the share sheet's closing animation.
   const lastBuilt = useRef(built);
   if (built) lastBuilt.current = built;
@@ -902,10 +955,10 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   // A rename since sharing counts: the link keeps the title it was shared with until it is updated.
   const stale = !!liveReport && !!built && changedSinceSharing(liveReport, { contentKey: built.contentKey, title: effectiveTitle });
   const summary = useMemo(() => {
-    const rows = draft ? reportOutline(draft, items, eventByKey) : [];
+    const rows = draft ? reportOutline(draft, items, eventByKey, customClips) : [];
     const players = rows.filter((r) => /^p\d+$/.test(r.id));
     return { players: players.length, clips: rows.reduce((n, r) => n + r.clips, 0), empty: players.filter((r) => !r.note && r.clips === 0).length };
-  }, [draft, items, eventByKey]);
+  }, [draft, items, eventByKey, customClips]);
 
   const { autoOpenShare, onAutoShared, onRefreshReport, shareDisabledReason } = props;
   useEffect(() => {
@@ -940,7 +993,12 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   // ‹ and › go through the report's clips as it reads, hidden sections too.
   const readingOrder = useMemo(() => sections.flatMap((s) => s.clips.map((c) => c.key)), [sections]);
   const editIndex = editKey ? readingOrder.indexOf(editKey) : -1;
-  const editClip = useMemo(() => (editKey ? items.find((i): i is PlaylistClipItem => isClipItem(i) && itemKey(i) === editKey) ?? null : null), [items, editKey]);
+  const editClip = useMemo(() => (editKey ? items.find((i): i is ReportItem => isReportItem(i) && itemKey(i) === editKey) ?? null : null), [items, editKey]);
+  const editOwn = useMemo(() => {
+    if (editClip?.type !== "custom") return undefined;
+    const clip = customClips.get(editClip.clipId);
+    return clip ? { clip, ...ownWords(editClip, clip) } : undefined;
+  }, [editClip, customClips, ownWords]);
   // The clip went (an Undo elsewhere, another window): the sheet closes.
   useEffect(() => {
     if (editKey && !editClip) setEditKey(null);
@@ -1044,7 +1102,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const savingAsPlaylist = useRef(false);
   const saveAsPlaylist = () => {
     if (!draft || savingAsPlaylist.current) return;
-    const clips = reportAsPlaylistClips(draft, items, eventByKey);
+    const clips = reportAsPlaylistClips(draft, items, eventByKey, customClips);
     if (clips.length === 0) {
       toast("This report has no clips to save yet");
       return;
@@ -1292,7 +1350,8 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                     matches={addSource.games}
                     matchLookup={addLookup}
                     playlist={playlist}
-                    onAddClips={(clips, info) => handleAddClips(clips.filter(isClipItem), info)}
+                    onAddClips={(clips, info) => handleAddClips(clips, info)}
+                    customClips
                     activeOrgId={activeOrgId}
                     labels={props.labels}
                     labelAssignments={props.clipAssignments as Map<string, Set<string>>}
@@ -1327,7 +1386,8 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 matches={addSource.games}
                 matchLookup={addLookup}
                 playlist={playlist}
-                onAddClips={(clips, info) => handleAddClips(clips.filter(isClipItem), info)}
+                onAddClips={(clips, info) => handleAddClips(clips, info)}
+                customClips
                 activeOrgId={activeOrgId}
                 labels={props.labels}
                 labelAssignments={props.clipAssignments as Map<string, Set<string>>}
@@ -1360,6 +1420,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 playlistId={playlist.id}
                 clip={editClip}
                 event={eventByKey.get(itemKey(editClip))}
+                own={editOwn}
                 match={matchLookup.get(editClip.matchId)}
                 leagues={leagues}
                 videoPath={localVideoPath(editClip.matchId)}

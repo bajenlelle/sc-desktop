@@ -12,23 +12,42 @@
  * report, and its content key, are what they were. The playlist's
  * text and stats cards are video cards and not part of the report. Nothing
  * else is dropped except a clip that has no hosted file yet or whose play the
- * game data no longer has (`missing`).
+ * game data no longer has (`missing`). A coach's own clip (docs/custom-clips.md)
+ * joins when the builder is handed the clips (`customClips`): it is a clip like
+ * a play's, its name for a label, its moment in the game for a period and a
+ * clock (`type` "custom"); one that couldn't be read is `missing`.
  *
  * The report is a SNAPSHOT: only a game's owner can read the plays a report
  * is built from, and the page is anonymous. It carries storage KEYS, never
  * URLs (the page prepends the media host; the database checks the key shapes
  * below), so a coach can't point a report at an arbitrary address.
  */
-import type { PlayByPlayEvent, Playlist, PlaylistClipItem, PlaylistItem } from "../types/match";
+import type { PlayByPlayEvent, Playlist, PlaylistItem } from "../types/match";
 import { drawingShapeKey, HOLD_MAX, HOLD_MIN, parseDrawingShape, type DrawingPoint, type DrawingShape } from "./clip-drawing";
+import { clockWords, customClipTitle } from "./clip-composer";
 import { SLOW_MAX_LENGTH, SLOW_RATES } from "./clip-timeline";
+import { shippedCustomWindow } from "./clip-timing";
+import { customItemWindow, type CustomClip } from "./custom-clip";
 import { eventLabel, formatGameClock, periodLabel } from "./events";
 import { cyrb53 } from "./highlight-shares-db";
 import { itemKey } from "./playlist-edits";
-import { blocksOf, deriveReportLayout, holdsClips, keyLines, sectionLabel, sectionPlayer, REPORT_MAX_SECTIONS, REPORT_TITLE_MAX, type ReportBlockKind, type ReportDraft } from "./report-draft";
+import {
+  blocksOf,
+  deriveReportLayout,
+  holdsClips,
+  keyLines,
+  sectionLabel,
+  sectionPlayer,
+  REPORT_MAX_SECTIONS,
+  REPORT_TITLE_MAX,
+  type ReportBlockKind,
+  type ReportCustomClips,
+  type ReportDraft,
+  type ReportItem,
+} from "./report-draft";
 import { isPlayerPhotoKey } from "./player-photos";
 import { cardContent, type StatsCardSpec } from "./stats-card";
-import { clipWatchEffects, type WatchDrawing, type WatchSlow } from "./watch-queue";
+import { clipWatchEffects, customWatchEffects, gameMomentAt, type WatchDrawing, type WatchGame, type WatchSlow } from "./watch-queue";
 
 export { REPORT_MAX_SECTIONS, REPORT_TITLE_MAX };
 
@@ -75,21 +94,24 @@ export interface ReportPlayer {
   photoKey?: string;
 }
 
+/** A ReportClip's `type` when it is a coach's own clip, not a play (docs/custom-clips.md). */
+export const CUSTOM_REPORT_CLIP_TYPE = "custom";
+
 export interface ReportClip {
   kind: "clip";
   /** c1, c2, … in page order: the anchor a print link points at. */
   id: string;
   clipKey: string;
   posterKey: string | null;
-  /** "3PT made". */
+  /** "3PT made"; a coach's own clip's name, else "Clip" (never its labels). */
   label: string;
-  /** The play's type, sub type and result, so the page colours its badge as the apps do. */
+  /** The play's type, sub type and result, so the page colours its badge as the apps do. CUSTOM_REPORT_CLIP_TYPE for a coach's own clip. */
   type: string;
   subType: string;
   made: boolean;
-  /** "Q2". */
+  /** "Q2"; "" for a coach's own clip whose moment in the game isn't known. */
   period: string;
-  /** "4:31". */
+  /** "04:31"; "" where the game's clock isn't known there (a coach's own clip). */
   clock: string;
   /** The game, only when the report's clips come from more than one. */
   game: string | null;
@@ -257,9 +279,12 @@ export interface ReportSeasonSnapshot {
 export interface MissingClip {
   key: string;
   matchId: string;
-  eventId: number;
-  /** not_shipped: no hosted file yet. no_play: the game data no longer has the play. */
-  reason: "not_shipped" | "no_play";
+  /** The play's; null for a coach's own clip. */
+  eventId: number | null;
+  /** A coach's own clip's id. */
+  clipId?: string;
+  /** not_shipped: no hosted file yet. no_play: the game data no longer has the play. no_clip: a coach's own clip that couldn't be read. */
+  reason: "not_shipped" | "no_play" | "no_clip";
 }
 
 export interface BuildReportInput {
@@ -281,6 +306,13 @@ export interface BuildReportInput {
   attribution?: boolean;
   /** How they play and Their games, when the report has them. */
   season?: ReportSeasonSnapshot | null;
+  /**
+   * The coach's own clips the playlist holds, by id (custom_clips.id). Without
+   * them the report has none of them (as before they could be in one).
+   */
+  customClips?: ReadonlyMap<string, CustomClip>;
+  /** A coach's own clip's game (its plays, sync and whistles), for the period and clock it starts at. */
+  gameFor?: (matchId: string) => WatchGame | undefined;
   now?: Date;
 }
 
@@ -342,8 +374,7 @@ function compactShape(s: DrawingShape, id: string): DrawingShape {
  * (0.1% of the frame), so a report of 300 clips stays within the database's
  * 256 KB. Nothing for a file whose key doesn't say where it starts.
  */
-function reportEffects(item: PlaylistClipItem, r2Url: string): Pick<ReportClip, "drawings" | "slowMotion"> {
-  const fx = clipWatchEffects(item, r2Url);
+function reportEffects(fx: { drawings?: WatchDrawing[]; slowMotion?: WatchSlow[] }): Pick<ReportClip, "drawings" | "slowMotion"> {
   const drawings = (fx.drawings ?? [])
     .filter((d) => d.shapes.length > 0)
     .slice(0, REPORT_MAX_DRAWINGS)
@@ -368,8 +399,9 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
   const { draft, playlist, eventByKey, now = new Date() } = input;
   const title = (input.title ?? draft.title ?? "").trim();
   const opponent = input.opponent === undefined ? draft.opponent : input.opponent;
-  const layout = deriveReportLayout(draft, playlist.items, eventByKey);
-  const missing: MissingClip[] = layout.missing.map((m) => ({ ...m, reason: "no_play" }));
+  const customClips = input.customClips;
+  const layout = deriveReportLayout(draft, playlist.items, eventByKey, { customClips });
+  const missing: MissingClip[] = layout.missing.map((m) => ({ ...m, reason: m.clipId ? "no_clip" : "no_play" }));
 
   // The clips that make the page, to know whether it spans several games.
   const games = new Set<string>();
@@ -381,31 +413,38 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
   let clipCount = 0;
   const clipKeys: string[] = [];
 
-  const clipBlock = (item: PlaylistClipItem): ReportClip | null => {
+  const clipBlock = (item: ReportItem): ReportClip | null => {
     const key = itemKey(item);
-    const event = eventByKey.get(key)!; // the layout placed it, so its play exists
     const clipKey = item.r2Url ? clipKeyFromUrl(item.r2Url) : null;
     if (!clipKey) {
-      missing.push({ key, matchId: item.matchId, eventId: item.eventId, reason: "not_shipped" });
+      missing.push({ key, matchId: item.matchId, ...(item.type === "clip" ? { eventId: item.eventId } : { eventId: null, clipId: item.clipId }), reason: "not_shipped" });
       return null;
     }
     clipCount++;
     clipKeys.push(clipKey);
-    return {
-      kind: "clip",
+    const shared = {
+      kind: "clip" as const,
       id: `c${clipCount}`,
       clipKey,
       posterKey: input.posters?.get(key) ?? null,
+      game: multiGame ? (input.matchLabel?.(item.matchId) ?? null) : null,
+      note: item.note?.trim() ? item.note.trim() : null,
+      labels: [...(input.labelsByKey?.get(key) ?? [])].slice(0, 2),
+    };
+    if (item.type === "custom") {
+      const clip = customClips!.get(item.clipId)!; // the layout placed it, so it was read
+      return { ...shared, ...customClipWords(item, clip, item.r2Url!, input.gameFor?.(item.matchId)), ...reportEffects(customWatchEffects(item, item.r2Url!)) };
+    }
+    const event = eventByKey.get(key)!; // the layout placed it, so its play exists
+    return {
+      ...shared,
       label: eventLabel(event),
       type: event.type,
       subType: event.subType ?? "",
       made: !!event.isSuccessful,
       period: periodLabel(event.period),
       clock: formatGameClock(event.gameClockTime),
-      game: multiGame ? (input.matchLabel?.(item.matchId) ?? null) : null,
-      note: item.note?.trim() ? item.note.trim() : null,
-      labels: [...(input.labelsByKey?.get(key) ?? [])].slice(0, 2),
-      ...reportEffects(item, item.r2Url!),
+      ...reportEffects(clipWatchEffects(item, item.r2Url!)),
     };
   };
 
@@ -419,7 +458,7 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
     stats: sec.stats ? statsOf(sec.stats) : null,
     blocks,
   });
-  const clipsOf = (items: readonly PlaylistClipItem[]): ReportBlock[] => items.flatMap((item) => clipBlock(item) ?? []);
+  const clipsOf = (items: readonly ReportItem[]): ReportBlock[] => items.flatMap((item) => clipBlock(item) ?? []);
 
   if (!draft.blocks) {
     // A draft from before sections: the report it always made.
@@ -491,6 +530,35 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
   };
   return { report, contentKey: reportContentKey(report), clipKeys, missing };
 }
+
+/**
+ * A coach's own clip as the report names it: its name, else "Clip" (its labels
+ * are the coach's own words, never its title); and where its file starts in
+ * the game, read through the game's plays and the clock's whistles as the
+ * players' list reads it (watch-queue's gameMomentAt): the period and the
+ * clock, the period alone where the clock can't be read, neither without a
+ * synced game.
+ */
+export function customClipWords(
+  item: Parameters<typeof customItemWindow>[0],
+  clip: CustomClip,
+  r2Url: string | undefined,
+  game: WatchGame | undefined,
+): Pick<ReportClip, "label" | "type" | "subType" | "made" | "period" | "clock"> {
+  const start = (r2Url ? shippedCustomWindow(r2Url)?.start : undefined) ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).start;
+  const at = gameMomentAt(game, start);
+  return {
+    label: customClipTitle(clip),
+    type: CUSTOM_REPORT_CLIP_TYPE,
+    subType: "",
+    made: false,
+    period: at ? periodLabel(at.period) : "",
+    clock: at && at.clock !== null ? clockWords(at.clock).padStart(5, "0") : "",
+  };
+}
+
+/** Whether a report's clip is a coach's own (not a play's). */
+export const isCustomReportClip = (clip: Pick<ReportClip, "type">): boolean => clip.type === CUSTOM_REPORT_CLIP_TYPE;
 
 /**
  * A clip's effects for the content key, in a fixed form: each shape by its
@@ -767,9 +835,14 @@ export interface OutlineRow {
  * those; the built report leaves them out until it has). The Team row shows
  * when it has clips or an intro; a player's row always, empty or not.
  */
-export function reportOutline(draft: ReportDraft, items: readonly PlaylistItem[], eventByKey: ReadonlyMap<string, PlayByPlayEvent>): OutlineRow[] {
+export function reportOutline(
+  draft: ReportDraft,
+  items: readonly PlaylistItem[],
+  eventByKey: ReadonlyMap<string, PlayByPlayEvent>,
+  customClips?: ReportCustomClips,
+): OutlineRow[] {
   let players = 0;
-  return deriveReportLayout(draft, items, eventByKey)
+  return deriveReportLayout(draft, items, eventByKey, { customClips })
     .sections.filter((s) => !s.hidden)
     .map((s) => {
       if (s.section) {

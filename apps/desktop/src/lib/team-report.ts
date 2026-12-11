@@ -13,7 +13,7 @@
 import { getTeamSources } from "@scoutable/shared/lib/league-teams-db";
 import { listTeamRoster } from "@scoutable/shared/lib/league-players-db";
 import { leagueSeason } from "@scoutable/shared/lib/league-season";
-import { emptyDraft, setOpponent, setTitle, type ReportGame, type ReportTeam } from "@scoutable/shared/lib/report-draft";
+import { emptyDraft, isReportItem, setOpponent, setTitle, type ReportGame, type ReportItem, type ReportTeam } from "@scoutable/shared/lib/report-draft";
 import { makeSeasonCard, seasonOfCompetition } from "@scoutable/shared/lib/stats-card-data";
 import { teamSeasons } from "@scoutable/shared/lib/team-games";
 import { teamKeys } from "@scoutable/shared/lib/team-keys";
@@ -39,7 +39,7 @@ import { trackEvent } from "@/lib/analytics";
 import { loadFixtures, loadSeason } from "@/lib/league-data";
 import { announcePlaylistsChanged } from "@/lib/playlist-events";
 import { appendClips, createPlaylist, deletePlaylist, getPlaylist, updatePlaylist } from "@/lib/playlists-db";
-import { isClipItem, type Playlist, type PlaylistClipItem } from "@/types/match";
+import type { Playlist } from "@/types/match";
 import { setCollectTarget } from "@/lib/prefs";
 import { deleteReportDraft, getReportDraft, saveReportDraft } from "@/lib/report-drafts-db";
 import { revokeScoutingReport } from "@/lib/scouting-reports-db";
@@ -252,9 +252,17 @@ export async function renameReport(playlist: { id: string; kind?: string | null 
   announcePlaylistsChanged();
 }
 
+/** A clip as a copy takes it (a play's, or a coach's own: docs/custom-clips.md): without its uploaded file or its group. */
+function unhosted(c: ReportItem): ReportItem {
+  const copy = { ...c };
+  delete copy.r2Url;
+  delete copy.groupId;
+  return copy;
+}
+
 /**
  * A report made from a playlist's clips (the editor's New report): the report
- * gets its own copy of them (trim, notes, drawings; not the uploaded files,
+ * gets its own copy of them (the plays and the coach's own clips: trim, notes, drawings; not the uploaded files,
  * which the report hosts again when it is shared), so the playlist stays the
  * coach's and the report owns what it shows. Named after the playlist; its
  * draft is written by its first edit, as any new report's. Resolves with the
@@ -262,10 +270,7 @@ export async function renameReport(playlist: { id: string; kind?: string | null 
  */
 export async function createReportFromPlaylist(source: Pick<Playlist, "name" | "items">, ctx: { orgId: string | null }): Promise<string> {
   const report = await createPlaylist(source.name, undefined, ctx.orgId ?? undefined, { kind: "report" });
-  const clips = source.items.filter(isClipItem).map((c): PlaylistClipItem => {
-    const { r2Url: _shipped, groupId: _group, ...rest } = c;
-    return rest;
-  });
+  const clips = source.items.filter(isReportItem).map(unhosted);
   try {
     if (clips.length > 0) await appendClips({ id: report.id, items: [] }, clips);
   } catch (e) {
@@ -306,10 +311,7 @@ export async function duplicateReport(
     if (lines) copy = refreshSeasonCards(copy, lines, season);
   }
 
-  const clips = source.items.filter(isClipItem).map((c): PlaylistClipItem => {
-    const { r2Url: _shipped, groupId: _group, ...rest } = c;
-    return rest;
-  });
+  const clips = source.items.filter(isReportItem).map(unhosted);
   const playlist = await createPlaylist(name, undefined, ctx.orgId ?? undefined, { kind: "report" });
   try {
     if (clips.length > 0) await appendClips({ id: playlist.id, items: [] }, clips);
@@ -346,10 +348,10 @@ export async function deleteReport(report: { playlistId: string; ownClips: boole
 /**
  * Save as playlist (the report page's ⋯): a new playlist the coach sees, named
  * after the report, with a copy of the clips the report shows, in its order
- * (reportAsPlaylistClips). The report keeps its own. Resolves with the new
+ * (reportAsPlaylistClips; the coach's own clips with the plays). The report keeps its own. Resolves with the new
  * playlist's id; a failed copy takes the playlist back.
  */
-export async function saveReportAsPlaylist(name: string, clips: PlaylistClipItem[], ctx: { orgId: string | null }): Promise<string> {
+export async function saveReportAsPlaylist(name: string, clips: ReportItem[], ctx: { orgId: string | null }): Promise<string> {
   const playlist = await createPlaylist(name, undefined, ctx.orgId ?? undefined);
   try {
     if (clips.length > 0) await appendClips({ id: playlist.id, items: [] }, clips);

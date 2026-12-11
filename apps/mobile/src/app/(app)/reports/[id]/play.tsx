@@ -7,6 +7,7 @@ import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
 import { eventHue, eventShortLabel } from "@scoutable/shared/lib/events";
 import { MEDIA_BASE } from "@scoutable/shared/lib/player-photos";
 import { clipsProgress, firstUnwatchedClip, reportQueueClips, sectionClips, type ReportQueueClip } from "@scoutable/shared/lib/scouting-report-inbox";
+import { isCustomReportClip } from "@scoutable/shared/lib/scouting-report";
 import { useReports } from "@/lib/reports-store";
 import { useThemeColors } from "@/lib/theme-context";
 import { useCopy } from "@/lib/i18n";
@@ -49,7 +50,9 @@ function ReportClipRow({
   const t = useCopy(REPORTS_COPY);
   const c = item.clip;
   const meta = [[c.period, c.clock].filter(Boolean).join(" "), c.game, ...c.labels].filter(Boolean).join(" · ");
-  const code = eventShortLabel({ type: c.type, subType: c.subType, isSuccessful: c.made ? 1 : 0 } as Parameters<typeof eventShortLabel>[0]);
+  // A coach's own clip is no kind of play: a neutral tile with a film, not a play's code and colour.
+  const own = isCustomReportClip(c);
+  const code = own ? undefined : eventShortLabel({ type: c.type, subType: c.subType, isSuccessful: c.made ? 1 : 0 } as Parameters<typeof eventShortLabel>[0]);
   return (
     <Tappable
       scaleTo={1}
@@ -60,7 +63,13 @@ function ReportClipRow({
       onLayout={onLayout}
       className={({ pressed }) => cn("min-h-[60px] flex-row items-center gap-3 px-4 py-2", pressed && !active && "bg-fill-1")}
     >
-      <PlayTile code={code} color={colors.eventDot[eventHue({ type: c.type, isSuccessful: c.made })]} watched={watched} playing={active} />
+      <PlayTile
+        code={code}
+        glyph={own ? <Icon name="film" size={19} strokeWidth={2.25} color={colors.foreground} /> : undefined}
+        color={own ? null : colors.eventDot[eventHue({ type: c.type, isSuccessful: c.made })]}
+        watched={watched}
+        playing={active}
+      />
       <View className="min-w-0 flex-1">
         <Text variant="callout" numberOfLines={1} className={cn(active ? "font-semibold" : "font-medium", watched && !active && "text-muted-foreground")}>
           {c.label}

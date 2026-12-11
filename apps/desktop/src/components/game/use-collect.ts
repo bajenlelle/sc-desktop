@@ -445,21 +445,23 @@ export function useCollect({
    * (`placeClips`, through `patchDraft`, which never writes over an edit the
    * report hasn't saved). A play the report has in another section moves.
    * `section` null lets each clip go to its player, as the target's add does.
+   * A coach's own clip goes the same way, under its key "<match>:c:<id>"; it
+   * follows the first person in its Who where nothing places it.
    */
   const addToReport = useCallback(
     (report: Playlist, items: readonly Collectable[], section: { id: string; label: string } | null, moment: string | null) => {
       if (items.length === 0) return;
       addToPlaylist(report, items, "menu", moment, false, section ? `${report.name} · ${section.label}` : report.name);
-      // A coach's own clip is placed in a report's section from the reports step on (docs/custom-clips.md); until then
-      // it goes where the report puts clips nobody placed.
+      if (!section) return;
       const plays = items.filter((c): c is TimedPlay => !isCustomCollectable(c));
-      if (!section || plays.length === 0) return;
-      const keys = plays.map((p) => p.key);
+      const own = items.filter(isCustomCollectable);
+      const keys = items.map((c) => c.key);
       const events = new Map(plays.map((p) => [p.key, p.event] as const));
-      void patchDraft(report.id, (d) => placeClips(d, keys, section.id, events)).then((ok) => {
+      const customClips = new Map(own.map((c) => [c.clip.id, c.clip] as const));
+      void patchDraft(report.id, (d) => placeClips(d, keys, section.id, events, customClips)).then((ok) => {
         if (!ok) toast.error(`Couldn't put the clips in ${section.label}`, { description: "They're in the report. Move them there from the report." });
       });
-      trackEvent("scouting_report_clips_added", { clips: plays.length, to: "section", from: "game_menu" });
+      trackEvent("scouting_report_clips_added", { clips: items.length, to: "section", from: "game_menu", own_clips: own.length });
     },
     [addToPlaylist],
   );

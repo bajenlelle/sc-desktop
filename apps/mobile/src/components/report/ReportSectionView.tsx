@@ -17,6 +17,7 @@ import { eventHue, eventShortLabel } from "@scoutable/shared/lib/events";
 import { playerPhotoUrl, MEDIA_BASE } from "@scoutable/shared/lib/player-photos";
 import { clipsProgress, reportClipLine, sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
 import {
+  isCustomReportClip,
   type ReportClip,
   type ReportGamesBlock,
   type ReportProfileBlock,
@@ -199,6 +200,8 @@ function ClipPoster({ clip, watched, onPlay }: { clip: ReportClip; watched: bool
   const t = useCopy(REPORTS_COPY);
   const poster = mediaUrl(clip.posterKey);
   const hue = eventHue({ type: clip.type, isSuccessful: clip.made });
+  // A coach's own clip is no kind of play: no play's code on it; its name says what it is.
+  const own = isCustomReportClip(clip);
   return (
     <Tappable
       scaleTo={0.97}
@@ -214,12 +217,14 @@ function ClipPoster({ clip, watched, onPlay }: { clip: ReportClip; watched: bool
           <ClipFrame url={mediaUrl(clip.clipKey)} radius={12} style={{ flex: 1 }} />
         )}
         {/* The play's code in the top corner (broadcast scoreboards sit along the bottom): its colour as a dot on a dark chip, legible on any frame. */}
-        <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1 rounded-[6px] px-1.5" style={{ backgroundColor: "rgba(0,0,0,0.62)", height: 20 }}>
-          <Dot size={6} color={colors.eventDot[hue]} />
-          <Text maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 13, lineHeight: 16, color: "#fff" }]}>
-            {eventShortLabel({ type: clip.type, subType: clip.subType, isSuccessful: clip.made ? 1 : 0 } as Parameters<typeof eventShortLabel>[0])}
-          </Text>
-        </View>
+        {own ? null : (
+          <View className="absolute left-1.5 top-1.5 flex-row items-center gap-1 rounded-[6px] px-1.5" style={{ backgroundColor: "rgba(0,0,0,0.62)", height: 20 }}>
+            <Dot size={6} color={colors.eventDot[hue]} />
+            <Text maxFontSizeMultiplier={1.2} style={[displayStyle(800), { fontSize: 13, lineHeight: 16, color: "#fff" }]}>
+              {eventShortLabel({ type: clip.type, subType: clip.subType, isSuccessful: clip.made ? 1 : 0 } as Parameters<typeof eventShortLabel>[0])}
+            </Text>
+          </View>
+        )}
         {watched ? (
           <View className="absolute right-1.5 top-1.5 h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: "rgba(0,0,0,0.55)" }}>
             <Icon name="check" size={14} strokeWidth={2.25} color="#fff" />

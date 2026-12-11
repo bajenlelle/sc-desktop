@@ -5907,7 +5907,9 @@ export function PlaylistsPage() {
       playlist: pl,
       draft,
       eventByKey,
-      shipSegments: buildShipSegments(pl, matchLookup, eventByKey), // A coach's own clips join reports in their own step (docs/custom-clips.md).
+      shipSegments: buildShipSegments(pl, matchLookup, eventByKey, customClipById),
+      customClips: customClipById,
+      gameFor: (matchId) => matchLookup.get(matchId),
       clipSource: (matchId) => {
         const m = matchLookup.get(matchId);
         return m?.videoUrl && m.syncPoint ? { videoPath: m.videoUrl, syncPoint: m.syncPoint } : null;
@@ -7300,6 +7302,7 @@ export function PlaylistsPage() {
               toolbarSlot={reportToolbarSlot}
               playlist={selected}
               eventByKey={eventByKey}
+              customClips={customClipById}
               matchLookup={matchLookup}
               leagues={leagues}
               isMultiMatch={isMultiMatch}

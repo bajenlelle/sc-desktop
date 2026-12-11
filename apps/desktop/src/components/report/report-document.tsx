@@ -47,16 +47,19 @@ import type { ReportClipEffects, ReportClipSource, ReportFrameRequest } from "@s
 import { cardContent, type StatsCardSpec } from "@scoutable/shared/lib/stats-card";
 import type { Label } from "@scoutable/shared/types/labels";
 import type { League } from "@scoutable/shared/types/league";
-import type { PlayByPlayEvent, PlaylistClipItem, StoredMatch } from "@/types/match";
+import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, StoredMatch } from "@/types/match";
 import { PlayerPhoto } from "./player-photo";
 import { ReportClipPlayer } from "./report-clip-player";
 
-/** One clip as the document shows it: the item, and the play it is. */
-export interface ViewClip {
-  key: string;
-  item: PlaylistClipItem;
-  event: PlayByPlayEvent;
-}
+/**
+ * One clip as the document shows it: a play's (the item, and the play it is), or a coach's own
+ * (docs/custom-clips.md: the row, the clip, and how it reads: its name, else its labels, else
+ * "Clip"; where it starts in the game, "Q2 · 4:31", "" where that isn't known).
+ */
+export type ViewClip =
+  | { kind: "play"; key: string; item: PlaylistClipItem; event: PlayByPlayEvent }
+  | { kind: "custom"; key: string; item: PlaylistCustomItem; clip: CustomClip; title: string; when: string };
 
 /** A section of the document: a player's (`section`), or one of the draft's blocks (`block`). */
 export interface ViewSection {
@@ -445,8 +448,12 @@ const ClipTileCard = memo(function ClipTileCard({
   /** Delete clip; undefined offers none. */
   onDelete?: () => void;
 }) {
-  const { event, item } = clip;
-  const when = `${periodLabel(event.period)} · ${formatGameClock(event.gameClockTime).replace(/^0/, "")}`;
+  const { item } = clip;
+  const event = clip.kind === "play" ? clip.event : null;
+  const title = event ? eventLabel(event) : clip.kind === "custom" ? clip.title : "";
+  const when = event ? `${periodLabel(event.period)} · ${formatGameClock(event.gameClockTime).replace(/^0/, "")}` : clip.kind === "custom" ? clip.when : "";
+  // The game opens at the play (a coach's own clip: the play it follows).
+  const play = event ? event.eventId : clip.kind === "custom" ? clip.clip.anchorEventId : null;
   const note = item.note?.trim();
 
   // A clip stopped from the keyboard (Esc, the Stop button) leaves focus nowhere: it comes back to the tile.
@@ -490,7 +497,7 @@ const ClipTileCard = memo(function ClipTileCard({
           ref={placeholderRef}
           type="button"
           onClick={onPlay}
-          aria-label={`Play ${eventLabel(event)}`}
+          aria-label={`Play ${title}`}
           className={cn(
             "group/still relative flex aspect-video items-center justify-center overflow-hidden rounded-window bg-fill-2 ring-1 ring-separator outline-none transition-[background-color,box-shadow] duration-300 hover:bg-fill-3 focus-visible:ring-2 focus-visible:ring-selection",
             (selected || flashing) && "ring-2 ring-selection",
@@ -511,13 +518,18 @@ const ClipTileCard = memo(function ClipTileCard({
       )}
       <figcaption className="flex flex-col gap-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className={cn("rounded-full px-2 py-0.5 text-caption font-medium", eventColors(event).badge)}>{eventLabel(event)}</span>
-          <span className="text-callout text-muted-foreground nums">{when}</span>
+          {event ? (
+            <span className={cn("rounded-full px-2 py-0.5 text-caption font-medium", eventColors(event).badge)}>{title}</span>
+          ) : (
+            // A coach's own clip is no kind of play: its name, in words, with no colour of a play's.
+            <span className="min-w-0 truncate text-callout font-medium text-foreground">{title}</span>
+          )}
+          {when && <span className="text-callout text-muted-foreground nums">{when}</span>}
           {gameTitle && (
             <span className="truncate text-callout text-muted-foreground">
               ·{" "}
               {/* The clip's game, at this play (docs/navigation.md). */}
-              <GameLink gameId={clip.item.matchId} title={gameTitle} play={event.eventId}>
+              <GameLink gameId={clip.item.matchId} title={gameTitle} play={play}>
                 {gameTitle}
               </GameLink>
             </span>

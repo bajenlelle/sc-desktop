@@ -11,8 +11,8 @@
  *      does), cut from the coach's local game video and uploaded as the
  *      coach's own highlights/<user>/<uuid>.jpg. A clip the coach drew on
  *      gets the drawn frame with the drawing burned in, so the PDF shows it;
- *      the others the play's moment. Best effort: a missing poster leaves a
- *      placeholder, never a failed report.
+ *      the others the play's moment (a coach's own clip: its middle). Best
+ *      effort: a missing poster leaves a placeholder, never a failed report.
  *   3. publish: the only step that makes anything public. Cancelling before
  *      it publishes nothing; the clips and posters already up are harmless.
  */
@@ -23,17 +23,20 @@ import { clipDrawingPngBase64 } from "@/lib/card-painter";
 import { uploadToR2 } from "@/lib/r2-upload";
 import { publishScoutingReport } from "@/lib/scouting-reports-db";
 import type { ExportSegment } from "@/lib/export";
+import { customClipKey } from "@scoutable/shared/lib/clip-key";
 import { computeVideoTime } from "@scoutable/shared/lib/clip-timing";
+import { customItemWindow, type CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { isExportCancelled } from "@scoutable/shared/lib/export-progress";
 import { itemKey } from "@scoutable/shared/lib/playlist-edits";
 import { fetchPlayerPhotos } from "@scoutable/shared/lib/player-photos";
 import { reportPosterDrawing } from "@scoutable/shared/lib/report-clip-source";
-import { deriveReportLayout, type ReportDraft } from "@scoutable/shared/lib/report-draft";
+import { deriveReportLayout, isReportItem, type ReportDraft } from "@scoutable/shared/lib/report-draft";
+import type { WatchGame } from "@scoutable/shared/lib/watch-queue";
 import type { ReportSeasonSnapshot } from "@scoutable/shared/lib/scouting-report";
 import { buildScoutingReport, clampReportTitle, type MissingClip } from "@scoutable/shared/lib/scouting-report";
 import { scoutingReportUrl } from "@scoutable/shared/lib/scouting-reports-db";
 import type { ClipShipFailure, ClipShipResult } from "@scoutable/shared/lib/ship-result";
-import { isClipItem, type PlayByPlayEvent, type Playlist, type PlaylistItem, type SyncPoint } from "@/types/match";
+import { type PlayByPlayEvent, type Playlist, type PlaylistItem, type SyncPoint } from "@/types/match";
 
 export type ReportStage = "clips" | "posters" | "publishing";
 
@@ -59,6 +62,14 @@ export interface GenerateReportArgs {
   shipSegments: ExportSegment[];
   /** A game's local video and sync, or null where this computer has none. */
   clipSource: (matchId: string) => ClipSource | null;
+  /**
+   * The coach's own clips the playlist holds, by id (docs/custom-clips.md): they join the report, and
+   * the segments to cut them are in `shipSegments` (buildShipSegments with them). Without them the
+   * report has none of them.
+   */
+  customClips?: ReadonlyMap<string, CustomClip>;
+  /** A game's plays, sync and whistles: where a coach's own clip is in the video, and its period and clock. */
+  gameFor?: (matchId: string) => (WatchGame & { videoUrl?: string | null }) | undefined;
   matchLabel: (matchId: string) => string;
   /** The coach's labels per clip, by clip item key. */
   labelsByKey: ReadonlyMap<string, readonly string[]>;
@@ -112,11 +123,16 @@ export async function pool<T>(items: readonly T[], limit: number, signal: AbortS
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
+/** An upload's clip key: a play's "<match>:<event>", a coach's own clip's "<match>:c:<id>". */
+export function uploadedKey(u: ClipShipResult["uploaded"][number]): string {
+  return u.clipId ? customClipKey(u.matchId, u.clipId) : `${u.matchId}:${u.eventId}`;
+}
+
 /** The items with freshly uploaded file URLs on their clips. */
 function withUploads(items: PlaylistItem[], uploaded: ClipShipResult["uploaded"]): PlaylistItem[] {
   if (uploaded.length === 0) return items;
-  const byKey = new Map(uploaded.map((u) => [`${u.matchId}:${u.eventId}`, u.r2Url]));
-  return items.map((i) => (isClipItem(i) && byKey.has(itemKey(i)) ? { ...i, r2Url: byKey.get(itemKey(i))! } : i));
+  const byKey = new Map(uploaded.map((u) => [uploadedKey(u), u.r2Url]));
+  return items.map((i) => (isReportItem(i) && byKey.has(itemKey(i)) ? { ...i, r2Url: byKey.get(itemKey(i))! } : i));
 }
 
 export async function generateScoutingReport(args: GenerateReportArgs): Promise<GenerateOutcome> {
@@ -139,11 +155,13 @@ export async function generateScoutingReport(args: GenerateReportArgs): Promise<
       labelsByKey: args.labelsByKey,
       photos,
       season: args.season ?? null,
+      customClips: args.customClips,
+      gameFor: args.gameFor,
     });
 
   // The clips the page shows: not the ones the coach left out of the report, nor those in a section players don't see.
   const inReport = new Set(
-    deriveReportLayout(args.draft, items, eventByKey)
+    deriveReportLayout(args.draft, items, eventByKey, { customClips: args.customClips })
       .sections.filter((s) => !s.hidden || !args.draft.blocks)
       .flatMap((s) => s.clips.map(itemKey)),
   );
@@ -151,7 +169,9 @@ export async function generateScoutingReport(args: GenerateReportArgs): Promise<
   // 1. Clips that have no hosted file yet.
   if (build().missing.some((m) => m.reason === "not_shipped")) {
     onProgress({ stage: "clips", done: 0, total: 1 });
-    const segments = args.shipSegments.filter((s) => s.kind !== "clip" || inReport.has(`${s.matchId}:${s.event.eventId}`));
+    const segments = args.shipSegments.filter((s) =>
+      s.kind === "clip" ? inReport.has(`${s.matchId}:${s.event.eventId}`) : s.kind === "range" && s.playlist?.clipId ? inReport.has(customClipKey(s.matchId, s.playlist.clipId)) : true,
+    );
     const result = await clipAndShip({ ...args.playlist, items }, segments, args.preRoll, args.postRoll, {
       signal,
       onProgress: (done, total) => onProgress({ stage: "clips", done, total }),
@@ -167,7 +187,7 @@ export async function generateScoutingReport(args: GenerateReportArgs): Promise<
   const first = build();
   const clips = first.report.sections.flatMap((s) => s.blocks).filter((b) => b.kind === "clip");
   const left = new Set(first.missing.map((m) => m.key));
-  const posterTargets = items.filter(isClipItem).filter((i) => inReport.has(itemKey(i)) && !left.has(itemKey(i)));
+  const posterTargets = items.filter(isReportItem).filter((i) => inReport.has(itemKey(i)) && !left.has(itemKey(i)));
   const posters = new Map<string, string>();
   if (clips.length > 0) {
     const supabase = createClient();
@@ -180,9 +200,23 @@ export async function generateScoutingReport(args: GenerateReportArgs): Promise<
     onProgress({ stage: "posters", done, total: posterTargets.length });
     await pool(posterTargets, POSTER_CONCURRENCY, signal, async (item) => {
       const key = itemKey(item);
-      const source = args.clipSource(item.matchId);
-      const event = eventByKey.get(key);
-      const at = source && event ? computeVideoTime(event, source.syncPoint) : null;
+      let source: { videoPath: string } | null = null;
+      let at: number | null = null;
+      if (item.type === "clip") {
+        const play = args.clipSource(item.matchId);
+        const event = eventByKey.get(key);
+        source = play;
+        at = play && event ? computeVideoTime(event, play.syncPoint) : null;
+      } else {
+        // A coach's own clip: its middle, where it is in the video now (no sync needed).
+        const game = args.gameFor?.(item.matchId);
+        const clip = args.customClips?.get(item.clipId);
+        if (game?.videoUrl && clip) {
+          const w = customItemWindow(item, clip, game.events ?? [], game.syncPoint);
+          source = { videoPath: game.videoUrl };
+          at = Math.round(((w.start + w.end) / 2) * 1000) / 1000;
+        }
+      }
       if (source && at !== null) {
         const tempPath = `${tempDir}/sc_poster_${crypto.randomUUID()}.jpg`;
         try {

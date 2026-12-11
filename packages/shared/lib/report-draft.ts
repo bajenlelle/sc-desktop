@@ -8,7 +8,10 @@
  *
  * Clip membership is DERIVED, never stored as a list: a clip goes to its
  * placement when the coach set one (`placements`, by clip item key), else to
- * the section whose player is in the play, else to the Team section. So a
+ * the section whose player is in the play, else to the Team section. A
+ * coach's own clip (docs/custom-clips.md, keyed "<match>:c:<clip id>") goes
+ * the same way: its placement, else the section of the first person in its
+ * Who, else the Team section. So a
  * clip added to the playlist later shows up under its player at once, and
  * the playlist's order is never changed by the report. A placement can also
  * leave a clip out of the report (LEFT_OUT) without touching the playlist.
@@ -22,8 +25,10 @@
  * the tests share one definition. Every op returns a new draft, or the same
  * object when nothing changed.
  */
-import type { PlayByPlayEvent, PlaylistClipItem, PlaylistItem } from "../types/match";
-import { isClipItem } from "../types/match";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem } from "../types/match";
+import { isClipItem, isVideoItem } from "../types/match";
+import { parseClipKey } from "./clip-key";
+import { personKeyOf, type CustomClip } from "./custom-clip";
 import { itemKey } from "./playlist-edits";
 import { pushEdit, type Edit, type History } from "./playlist-history";
 import { parseCardSpec, type StatsCardPlayer, type StatsCardSpec } from "./stats-card";
@@ -83,7 +88,7 @@ export interface ReportDraft {
   intro: string;
   /** Report order. */
   sections: DraftSection[];
-  /** Where the coach moved a clip by hand, by clip item key (`<matchId>:<eventId>`). */
+  /** Where the coach moved a clip by hand, by clip item key (`<matchId>:<eventId>`, a coach's own clip's `<matchId>:c:<clipId>`). */
   placements: Record<string, Placement>;
   /**
    * The report's reading order, by clip item key; empty for playlist order.
@@ -569,11 +574,41 @@ export function moveClip(draft: ReportDraft, key: string, to: Placement): Report
   return { ...draft, placements: { ...draft.placements, [key]: to } };
 }
 
+/** A clip in a report: a play's, or a coach's own (docs/custom-clips.md). Text and stats cards are never one. */
+export type ReportItem = PlaylistClipItem | PlaylistCustomItem;
+
+/** The coach's own clips a report reads, by clip id (custom_clips.id): who is in each. */
+export type ReportCustomClips = ReadonlyMap<string, Pick<CustomClip, "players">>;
+
+/** Whether a playlist row is a report clip. */
+export const isReportItem = (item: PlaylistItem): item is ReportItem => isVideoItem(item);
+
+/**
+ * Whom a clip is about, as the sections key players (lib/events.ts personKey):
+ * a play's player; a coach's own clip's first person in its Who. Null for a
+ * play about no one, a clip naming no one, or what isn't known.
+ */
+function personOfClip(about: PlayByPlayEvent | Pick<CustomClip, "players"> | undefined): string | null {
+  if (!about) return null;
+  if ("players" in about) return about.players[0] ? personKeyOf(about.players[0]) : null;
+  return personKey(about);
+}
+
 /** Where a clip goes when nothing placed it: its player's section, else the team. */
-function naturalPlacement(draft: ReportDraft, event: PlayByPlayEvent | undefined): Placement {
-  const playerId = event ? personKey(event) : null;
+function naturalPlacement(draft: ReportDraft, about: PlayByPlayEvent | Pick<CustomClip, "players"> | undefined): Placement {
+  const playerId = personOfClip(about);
   const own = playerId === null ? undefined : sectionOf(draft, playerId);
   return own ? own.id : TEAM_SECTION;
+}
+
+/** What a clip key's clip is about: its play, or (a coach's own) the clip read. */
+function aboutKey(
+  key: string,
+  eventByKey: ReadonlyMap<string, PlayByPlayEvent>,
+  customClips: ReportCustomClips | undefined,
+): PlayByPlayEvent | Pick<CustomClip, "players"> | undefined {
+  const ref = parseClipKey(key);
+  return ref?.kind === "custom" ? customClips?.get(ref.clipId) : eventByKey.get(key);
 }
 
 /**
@@ -583,17 +618,20 @@ function naturalPlacement(draft: ReportDraft, event: PlayByPlayEvent | undefined
  * following its player; any other gets one. `to` null ("Sorted by player")
  * lets every clip follow its player. Unchanged for a target that doesn't
  * exist. New clips read last in their section (the order doesn't name them).
+ * A coach's own clip (key "<match>:c:<id>") follows the first person in its
+ * Who, read from `customClips`.
  */
 export function placeClips(
   draft: ReportDraft,
   keys: readonly string[],
   to: Placement | null,
   eventByKey: ReadonlyMap<string, PlayByPlayEvent>,
+  customClips?: ReportCustomClips,
 ): ReportDraft {
   if (to !== null && !isTarget(draft, to)) return draft;
   let next = draft;
   for (const key of keys) {
-    if (to === null || naturalPlacement(next, eventByKey.get(key)) === to) next = clearPlacement(next, key);
+    if (to === null || naturalPlacement(next, aboutKey(key, eventByKey, customClips)) === to) next = clearPlacement(next, key);
     else next = moveClip(next, key, to);
   }
   return next;
@@ -612,7 +650,7 @@ export function clearPlacement(draft: ReportDraft, key: string): ReportDraft {
  * placements at targets that are gone. Call before a save.
  */
 export function pruneDraft(draft: ReportDraft, items: readonly PlaylistItem[]): ReportDraft {
-  const keys = new Set(items.filter(isClipItem).map(itemKey));
+  const keys = new Set(items.filter(isReportItem).map(itemKey));
   const kept: Record<string, Placement> = {};
   let dropped = false;
   for (const [key, to] of Object.entries(draft.placements)) {
@@ -624,14 +662,16 @@ export function pruneDraft(draft: ReportDraft, items: readonly PlaylistItem[]): 
   return { ...draft, placements: dropped ? kept : draft.placements, order: order.length === draft.order.length ? draft.order : order };
 }
 
-/** Where a clip goes: left out, its placement, else its player's section, else the team. */
-export function placementOf(draft: ReportDraft, item: PlaylistClipItem, event: PlayByPlayEvent | undefined): Placement {
+/**
+ * Where a clip goes: left out, its placement, else its player's section, else
+ * the team. `about` is a play's play; for a coach's own clip, the clip (the
+ * first person in its Who decides, as a play's player does).
+ */
+export function placementOf(draft: ReportDraft, item: ReportItem, about: PlayByPlayEvent | Pick<CustomClip, "players"> | undefined): Placement {
   const placed = draft.placements[itemKey(item)];
   if (placed === LEFT_OUT) return LEFT_OUT;
   if (placed !== undefined && isTarget(draft, placed)) return placed;
-  const playerId = event ? personKey(event) : null;
-  const own = playerId === null ? undefined : sectionOf(draft, playerId);
-  return own ? own.id : TEAM_SECTION;
+  return naturalPlacement(draft, about);
 }
 
 export interface ReportLayoutSection {
@@ -646,7 +686,17 @@ export interface ReportLayoutSection {
   /** Clips can be placed in it. */
   accepts: boolean;
   /** In reading order (the draft's order, then playlist order); shipped or not. */
-  clips: PlaylistClipItem[];
+  clips: ReportItem[];
+}
+
+/** A clip placed nowhere: a play the game data no longer has, or a coach's own clip that couldn't be read. */
+export interface ReportLayoutMissing {
+  key: string;
+  matchId: string;
+  /** The play's; null for a coach's own clip. */
+  eventId: number | null;
+  /** A coach's own clip's id. */
+  clipId?: string;
 }
 
 export interface ReportLayout {
@@ -657,9 +707,21 @@ export interface ReportLayout {
    */
   sections: ReportLayoutSection[];
   /** Clips the coach left out of the report, in playlist order. */
-  leftOut: PlaylistClipItem[];
-  /** Clips whose play the game data no longer has: placed nowhere. */
-  missing: { key: string; matchId: string; eventId: number }[];
+  leftOut: ReportItem[];
+  /** Clips whose play the game data no longer has, or own clips that couldn't be read: placed nowhere. */
+  missing: ReportLayoutMissing[];
+}
+
+/** What deriveReportLayout takes besides the draft, the playlist and its plays. */
+export interface ReportLayoutOptions {
+  /** Keep Their actions when it is empty (the editor writes in it and drops on it). */
+  keepTeam?: boolean;
+  /**
+   * The coach's own clips the playlist holds, by id. Without it a coach's own
+   * clip is not part of the report (as before they could be); with it, one
+   * not in it couldn't be read and is `missing`.
+   */
+  customClips?: ReportCustomClips;
 }
 
 /**
@@ -672,18 +734,21 @@ export function reportAsPlaylistClips(
   draft: ReportDraft,
   items: readonly PlaylistItem[],
   eventByKey: ReadonlyMap<string, PlayByPlayEvent>,
-): PlaylistClipItem[] {
-  return deriveReportLayout(draft, items, eventByKey)
+  customClips?: ReportCustomClips,
+): ReportItem[] {
+  return deriveReportLayout(draft, items, eventByKey, { customClips })
     .sections.filter((s) => !s.hidden)
     .flatMap((s) => s.clips)
-    .map((c) => {
-      const { r2Url: _shipped, groupId: _group, ...rest } = c;
-      return rest;
+    .map((c): ReportItem => {
+      const copy = { ...c };
+      delete copy.r2Url;
+      delete copy.groupId;
+      return copy;
     });
 }
 
 /** The ranked clips by rank, then the rest as they came (playlist order). */
-function inOrder(clips: PlaylistClipItem[], rank: ReadonlyMap<string, number>): PlaylistClipItem[] {
+function inOrder(clips: ReportItem[], rank: ReadonlyMap<string, number>): ReportItem[] {
   const ranked = clips.filter((c) => rank.has(itemKey(c))).sort((a, b) => rank.get(itemKey(a))! - rank.get(itemKey(b))!);
   return ranked.length === 0 ? clips : [...ranked, ...clips.filter((c) => !rank.has(itemKey(c)))];
 }
@@ -698,7 +763,7 @@ export function deriveReportLayout(
   draft: ReportDraft,
   items: readonly PlaylistItem[],
   eventByKey: ReadonlyMap<string, PlayByPlayEvent>,
-  opts: { keepTeam?: boolean } = {},
+  opts: ReportLayoutOptions = {},
 ): ReportLayout {
   const blocks = blocksOf(draft);
   const playersHidden = blocks.find((b) => b.id === PLAYERS_BLOCK)?.hidden ?? false;
@@ -708,17 +773,28 @@ export function deriveReportLayout(
     byId.set(b.id, { id: b.id, section: null, block: b, hidden: b.hidden, accepts: holdsClips(b.kind), clips: [] });
   }
   for (const s of draft.sections) byId.set(s.id, { id: s.id, section: s, block: null, hidden: playersHidden, accepts: true, clips: [] });
-  const leftOut: PlaylistClipItem[] = [];
+  const leftOut: ReportItem[] = [];
   const missing: ReportLayout["missing"] = [];
   for (const item of items) {
-    if (!isClipItem(item)) continue;
+    let about: PlayByPlayEvent | Pick<CustomClip, "players"> | undefined;
     const key = itemKey(item);
-    const event = eventByKey.get(key);
-    if (!event) {
-      missing.push({ key, matchId: item.matchId, eventId: item.eventId });
+    if (isClipItem(item)) {
+      about = eventByKey.get(key);
+      if (!about) {
+        missing.push({ key, matchId: item.matchId, eventId: item.eventId });
+        continue;
+      }
+    } else if (item.type === "custom") {
+      if (!opts.customClips) continue;
+      about = opts.customClips.get(item.clipId);
+      if (!about) {
+        missing.push({ key, matchId: item.matchId, eventId: null, clipId: item.clipId });
+        continue;
+      }
+    } else {
       continue;
     }
-    const to = placementOf(draft, item, event);
+    const to = placementOf(draft, item, about);
     if (to === LEFT_OUT) leftOut.push(item);
     else byId.get(to)!.clips.push(item);
   }

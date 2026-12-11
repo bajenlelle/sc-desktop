@@ -40,6 +40,9 @@ Loaded because you touched a report file. The full design is `docs/scouting-repo
 - Kept reports pin `expires_at` to `'infinity'`; `reportExpiry` maps it to null.
 - Triggers refuse sharing a `report` row as a playlist (`report_not_shareable`).
 - Reads that players' apps share **never select `kind`**: they must work on a DB without it.
+- A coach's own clip is a report clip too (`ReportItem`, key `<match>:c:<id>`): pass the clips read
+  (`customClips`) to `deriveReportLayout`, `placeClips`, `reportOutline`, `buildScoutingReport`, or
+  they silently drop out. Its file key is accepted by SQL from `20261217100000`.
 - Staging writes are slow (0.2–11 s): saves wait for the row insert, or early edits match
   0 rows and vanish.
 - Popovers inside the Add clips sheet must be `modal` to scroll (Radix Dialog scroll lock).

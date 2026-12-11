@@ -3,7 +3,8 @@
  *
  * A section can be about anyone in the games the playlist's clips come from,
  * not only the players who have clips: the roster is the clipped players
- * first (most clips first), then everyone else the game data has, from the
+ * first (most clips first), then everyone else the game data has (the games
+ * of the coach's own clips too), from the
  * stored plays and, once loaded, the box score (which also lists players who
  * played without a recorded action). A report started from a team
  * (lib/team-report.ts) also lists that team's season roster, so a section can
@@ -11,7 +12,7 @@
  * desktop picker and its tests share one definition.
  */
 import type { PlayByPlayEvent, PlaylistItem, StoredMatch } from "../types/match";
-import { isClipItem } from "../types/match";
+import { isClipItem, isCustomItem } from "../types/match";
 import { itemKey } from "./playlist-edits";
 import { rankPlayersByClips } from "./stats-card";
 import { eventPeople, type GameStats } from "./stats-card-data";
@@ -90,7 +91,8 @@ export function playerRoster(input: {
   // Everyone the data has for the games the clips come from, the newest game first: a player's number is
   // the one they wore last, the likeliest for the next game (players change numbers between games).
   const known = new Map<string, { name: string; number: string | null; teamName: string; matchId: string }>();
-  const gameIds = [...new Set(clips.map((c) => c.matchId))];
+  // A coach's own clip brings its game too (docs/custom-clips.md): its people are that game's players.
+  const gameIds = [...new Set([...clips.map((c) => c.matchId), ...items.filter(isCustomItem).map((i) => i.matchId)])];
   const dateOf = (id: string) => matches.get(id)?.date ?? "";
   gameIds.sort((a, b) => (dateOf(a) < dateOf(b) ? 1 : dateOf(a) > dateOf(b) ? -1 : 0));
   for (const matchId of gameIds) {
