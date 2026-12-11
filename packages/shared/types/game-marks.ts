@@ -36,6 +36,16 @@ export interface GameMarksBasis {
   last: string;
 }
 
+/**
+ * The game clock stopped and started again: a whistle (a foul, a violation, a
+ * ball out of bounds, a timeout's stoppage) and the moment play went on, as
+ * the feed's `clock` rows record them. Kept small, as a row:
+ * [stopped, started again ("" when the feed doesn't say), the clock "MM:SS"],
+ * wall-clock times in ISO UTC. A made basket outside the last two minutes
+ * doesn't stop the clock, so it isn't here.
+ */
+export type GameWhistle = [stop: string, start: string, clock: string];
+
 export interface GameMarks {
   v: 1;
   /** "genius": read from the league feed. "events": from timeout rows a feed keeps among its plays. */
@@ -44,5 +54,11 @@ export interface GameMarks {
   periods: Record<string, GamePeriodBounds>;
   /** In game order. */
   timeouts: GameTimeout[];
+  /**
+   * The clock's stops, keyed by global period, in order. Absent on marks read
+   * before they were kept (a genius game's marks are then read again); an
+   * empty object when the feed has none.
+   */
+  whistles?: Record<string, GameWhistle[]>;
   basis?: GameMarksBasis;
 }

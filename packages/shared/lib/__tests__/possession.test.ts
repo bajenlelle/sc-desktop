@@ -200,6 +200,49 @@ describe("timeouts", () => {
   });
 });
 
+describe("whistles", () => {
+  // Alvik–Fryshuset Q1 as the feed has it, in video seconds: plays and the clock's stops and starts.
+  const q1 = (clock: string) => ({ period: 1, gameClockTime: clock });
+  const layup = made(1526, 1, q1("01:08"));
+  const mogren = made(1540, 2, q1("00:54"));
+  const foul = play(1554, "foul", 2, q1("00:44")); // logged 6 s after its whistle
+  const ft1 = play(1582, "freethrow", 1, { ...q1("00:44"), subType: "1of2", isSuccessful: 0 });
+  const ft2 = play(1598, "freethrow", 1, { ...q1("00:44"), subType: "2of2", isSuccessful: 0 });
+  const oreb = play(1600, "rebound", 1, { ...q1("00:43"), subType: "offensive" }); // out of bounds, Alvik's ball
+  const lindahl = made(1623, 1, q1("00:40"));
+  const late = made(1661, 2, q1("00:13"));
+  const whistles = [
+    { period: 1, stop: 1548, start: 1598, clock: "00:44" }, // the foul; the clock starts on the missed last free throw
+    { period: 1, stop: 1599, start: 1619, clock: "00:43" }, // a second later the ball is out: Alvik inbounds
+    { period: 1, stop: 1640, start: 1652, clock: "00:23" }, // a whistle no play explains
+  ];
+  const tl = { ...timeline([layup, mogren, foul, ft1, ft2, oreb, lindahl, late], [{ period: 1, start: 0, end: 1700 }]), whistles };
+
+  it("ends at the whistle, to the second, not when the foul was logged", () => {
+    expect(possessionAround(tl, { time: 1547 })).toMatchObject({ kind: "possession", from: mogren, to: foul, toKind: "whistle", start: 1539, end: 1550 });
+    expect(possessionAround(tl, { play: foul })).toMatchObject({ from: mogren, end: 1550 });
+    expect(possessionAround(tl, { play: ft1 }), "a free throw means the play that led to the foul").toMatchObject({ end: 1550 });
+  });
+
+  it("starts the next one at the inbound, past free throws and a ball out a second after them", () => {
+    expect(possessionAround(tl, { play: lindahl })).toMatchObject({ fromKind: "whistle", from: null, to: lindahl, start: 1618, end: 1625 });
+    expect(possessionAround(tl, { play: oreb })).toMatchObject({ start: 1618, to: lindahl });
+  });
+
+  it("stops at a whistle no play explains, and goes on from its restart", () => {
+    expect(possessionAround(tl, { time: 1630 })).toMatchObject({ from: lindahl, to: null, toKind: "whistle", start: 1622, end: 1642 });
+    expect(possessionAround(tl, { play: late })).toMatchObject({ fromKind: "whistle", start: 1651, to: late, end: 1663 });
+  });
+
+  it("ends at a basket the clock stopped after (the last two minutes)", () => {
+    const shot = made(1000, 1, q1("01:30"));
+    const next = made(1030, 2, q1("01:10"));
+    const t2 = { ...timeline([made(980, 2, q1("01:45")), shot, next], [{ period: 1, start: 0, end: 1700 }]), whistles: [{ period: 1, stop: 1001, start: 1012, clock: "01:30" }] };
+    expect(possessionAround(t2, { play: shot })).toMatchObject({ to: shot, toKind: "play", end: 1002 });
+    expect(possessionAround(t2, { play: next })).toMatchObject({ fromKind: "whistle", start: 1011 });
+  });
+});
+
 describe("clipAnchor", () => {
   it("past a basket, the playhead is in the next possession, not the one the basket ended", () => {
     // Alvik–Fryshuset: Alvik's layup, Fryshuset scores at 25:40, Alvik brings it in and is mid-play at 25:47.
