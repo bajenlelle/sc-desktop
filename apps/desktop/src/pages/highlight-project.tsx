@@ -24,7 +24,7 @@ import { isExportCancelled, type ExportProgress } from "@scoutable/shared/lib/ex
 import { HOLD_MIN, type ClipDrawing } from "@scoutable/shared/lib/clip-drawing";
 import { clipIdOf, labelRules, planSequenceItems, renderedTimeOf, replayId, type PlannedMusic } from "@scoutable/shared/lib/highlight-export-plan";
 import { bestClipId, bestReplayOn, clipPosterTime, gameSoundOn, nextBestPlays, setBestReplay, setGameSound } from "@scoutable/shared/lib/highlight-review";
-import { nearestPlay, subjectGames, subjectPlays, type SubjectPlay, type Who } from "@scoutable/shared/lib/highlight-games";
+import { subjectGames, subjectPlays, type SubjectPlay, type Who } from "@scoutable/shared/lib/highlight-games";
 import {
   addClip,
   clipFromPlay,
@@ -35,6 +35,7 @@ import {
   projectUsage,
   duplicateItem,
   fillToTarget,
+  forgetCustomClip,
   moveItem,
   introCard,
   potgCard,
@@ -118,7 +119,9 @@ import { createHighlightProject, deleteHighlightProject } from "@/lib/highlight-
 import { useHotkeys, useKeyScope, useSpaceToPlay } from "@/lib/key-scope";
 import { usePageTitle } from "@/lib/nav-history";
 import { getExportWatermarkDisabled, getHighlightView, setHighlightView, type HighlightView } from "@/lib/prefs";
-import { highlightFramingEnabled } from "@/lib/release-flags";
+import { customClipsEnabled, highlightFramingEnabled } from "@/lib/release-flags";
+import { createCustomClip } from "@/lib/custom-clips-db";
+import { anchorFor, CUSTOM_CLIP_MAX_SECONDS, CUSTOM_CLIP_MIN_SECONDS } from "@scoutable/shared/lib/custom-clip";
 import { Sentry } from "@/lib/sentry";
 import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
@@ -538,13 +541,40 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
     }
   };
 
+  /**
+   * A cut from the game is also the coach's own clip (custom clips, step 8): saved once, here, as the stretch it was
+   * cut as, and its id put on the cut's source at once (so undo and redo of the cut keep it). Later trims, splits and
+   * duplicates in the highlight don't change the saved clip or save another: they are the highlight's own edits, and
+   * an undone cut leaves the clip in the game. Off without the flag, a space or footage of the coach's own (the
+   * sample game). A failed save never stops the cut: reported, and the id taken off again (out of the history).
+   * Returns the new clip's id, or null when none is saved.
+   */
+  const saveCutAsClip = (cut: HighlightClipItem, match: (typeof g.games)[number] | undefined): string | null => {
+    const length = cut.out - cut.in;
+    if (!customClipsEnabled() || !activeOrgId || !match || match.isDemo) return null;
+    if (length < CUSTOM_CLIP_MIN_SECONDS || length > CUSTOM_CLIP_MAX_SECONDS) return null;
+    const id = crypto.randomUUID();
+    const { matchId, anchorEventId, anchorAt } = cut.source;
+    createCustomClip({ id, orgId: activeOrgId, matchId, start: cut.in, end: cut.out, anchorEventId, anchorAt })
+      .then(() => trackEvent("custom_clip_created", { via: "highlight_cut", length_s: Math.round(length) }))
+      .catch((err) => {
+        Sentry.captureException(err, { tags: { feature: "highlights", step: "save_cut_clip" } });
+        p.system((d) => forgetCustomClip(d, id));
+      });
+    return id;
+  };
+
   const addCut = () => {
     if (!cutting) return;
     const match = matchById.get(cutting.matchId);
     const now = player.time();
     const from = cutting.from ?? Math.max(0, (cutting.to ?? now) - 6);
-    const to = cutting.to ?? (cutting.from !== null ? Math.max(cutting.from + 1, now) : now);
-    const clip = customClip(cutting.matchId, from, Math.max(to, from + 1), match ? nearestPlay(match.events, match.syncPoint, (from + to) / 2) : null, newId());
+    const to = Math.max(cutting.to ?? (cutting.from !== null ? Math.max(cutting.from + 1, now) : now), from + 1);
+    // One anchor for the cut and the coach's own clip it saves, so a resync moves both alike.
+    const anchor = match ? anchorFor(from, to, match.events, match.syncPoint) : null;
+    const cut = customClip(cutting.matchId, from, to, anchor?.anchorEventId != null ? { eventId: anchor.anchorEventId, at: anchor.anchorAt } : null, newId());
+    const saved = saveCutAsClip(cut, match);
+    const clip: HighlightClipItem = saved ? { ...cut, source: { ...cut.source, customClipId: saved } } : cut;
     const after = selected ? (doc?.items.findIndex((i) => i.id === selected) ?? -1) : -1;
     p.edit("Cut a clip", (d) => addClip(d, clip, after >= 0 ? after + 1 : undefined));
     trackEvent("highlight_clip_cut", { seconds: Math.round(clip.out - clip.in) });

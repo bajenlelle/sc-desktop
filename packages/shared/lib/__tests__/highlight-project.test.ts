@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { computeVideoTime } from "../clip-timing";
 import { highlightCandidates } from "../highlight-picks";
+import { splitClip } from "../highlight-timeline";
 import {
   addClip,
   applyFraming,
@@ -10,6 +11,7 @@ import {
   customClip,
   cutClock,
   cutsByGame,
+  forgetCustomClip,
   framingFailed,
   healGames,
   moveItem,
@@ -18,6 +20,7 @@ import {
   projectUsage,
   projectSeconds,
   rebaseProject,
+  shiftClip,
   removeItem,
   retryFraming,
   setCard,
@@ -313,5 +316,53 @@ describe("clips cut by hand", () => {
     expect(u.music_placed).toBe(true);
     expect(u.clips).toBe(doc.items.filter((i) => i.kind === "clip").length);
     expect(JSON.stringify(u)).not.toContain("Song");
+  });
+});
+
+describe("a cut saved as the coach's own clip", () => {
+  const plays = [ev(60, "2pt")];
+  const g = game("m1", plays);
+  const base = () => createProject({ preset: "single_play", subject: SUBJECT, games: [g], framing: false, newId: ids() });
+  const withId = (clip: HighlightClipItem, customClipId: string): HighlightClipItem => ({ ...clip, source: { ...clip.source, customClipId } });
+  const at = computeVideoTime(plays[0], SYNC)!;
+
+  it("keeps the clip's id through a save and a read", () => {
+    const doc = addClip(base(), withId(customClip("m1", 150, 158, { eventId: plays[0].eventId, at }, "cut"), "cc-1"));
+    const back = parseProject(JSON.parse(JSON.stringify(doc)))!;
+    expect(back).toEqual(doc);
+    expect((back.items.find((i) => i.id === "cut") as HighlightClipItem).source.customClipId).toBe("cc-1");
+  });
+
+  it("reads an older cut without one, and drops an id that isn't a string", () => {
+    const doc = addClip(base(), customClip("m1", 150, 158, null, "cut"));
+    const raw = JSON.parse(JSON.stringify(doc));
+    expect((parseProject(raw)!.items.find((i) => i.id === "cut") as HighlightClipItem).source).not.toHaveProperty("customClipId");
+    raw.items.find((i: { id: string }) => i.id === "cut").source.customClipId = 42;
+    const cut = parseProject(raw)!.items.find((i) => i.id === "cut") as HighlightClipItem;
+    expect(cut.source).not.toHaveProperty("customClipId");
+    expect(cut.in).toBe(150);
+  });
+
+  it("keeps it when the sync moves the clip, and on both parts of a split", () => {
+    const cut = withId(customClip("m1", 150, 158, { eventId: plays[0].eventId, at }, "cut"), "cc-1");
+    const doc = addClip(base(), cut);
+    const moved = rebaseProject(doc, new Map([["m1", { syncPoint: { ...SYNC, syncVideoTime: 103 } as SyncPoint, events: plays }]]));
+    const after = moved.doc.items.find((i) => i.id === "cut") as HighlightClipItem;
+    expect(after.in).toBe(153);
+    expect(after.source.customClipId).toBe("cc-1");
+    expect(shiftClip(cut, 2).source.customClipId).toBe("cc-1");
+    const split = splitClip(doc, "cut", 154, "cut-2");
+    const parts = split.items.filter((i): i is HighlightClipItem => i.kind === "clip" && (i.id === "cut" || i.id === "cut-2"));
+    expect(parts).toHaveLength(2);
+    expect(parts.map((c) => c.source.customClipId)).toEqual(["cc-1", "cc-1"]);
+  });
+
+  it("forgets the id of a clip whose save failed, and nothing else", () => {
+    let doc = addClip(base(), withId(customClip("m1", 150, 158, null, "a"), "cc-1"));
+    doc = addClip(doc, withId(customClip("m1", 170, 175, null, "b"), "cc-2"));
+    const out = forgetCustomClip(doc, "cc-1");
+    expect((out.items.find((i) => i.id === "a") as HighlightClipItem).source).not.toHaveProperty("customClipId");
+    expect((out.items.find((i) => i.id === "b") as HighlightClipItem).source.customClipId).toBe("cc-2");
+    expect(forgetCustomClip(out, "cc-1")).toBe(out);
   });
 });

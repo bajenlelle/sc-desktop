@@ -78,8 +78,10 @@ from the editor's toolbar). The playlist is not changed.
 
 - A clip keeps its stretch (`clipBounds` with the playlist's clip length and the clip's trim, `trimmed: true`),
   its drawings and slow motion (the same types), its vertical crop (as manual framing) and its note (as text on the
-  clip). Text cards come along; stats cards, sample-game clips, unplaced plays and anything past 200 items are left
-  out and named in a toast.
+  clip). A coach's own clip (a custom row) comes along as the stretch its row plays (`customItemWindow`, the clip
+  where it is now with the row's trim), with the same effects, anchored to the clip's play where that play is now,
+  and its id on the clip's source (`customClipId`). Text cards come along; stats cards, sample-game clips, unplaced
+  plays, custom clips the playlist couldn't read and anything past 200 items are left out and named in a toast.
 - The Plays panel lists every play of either team, one per event (`subjectPlays` with `{ kind: "all" }`); no hook,
   intro or player of the game card, no length target, no suggestions.
 - Framing only on request ("Follow the players", in the video's settings and in Review): each clip is a model call.
@@ -95,7 +97,13 @@ from the editor's toolbar). The playlist is not changed.
   project's games, in the shared play row. `+` adds a play after the
   selection; a checked play is already in the video. **Cut from the game**
   picks any stretch; cuts stay open for the next one, and each game lists
-  "Your cuts". The scrubber marks the stretches already used.
+  "Your cuts". The scrubber marks the stretches already used. With custom clips
+  on (`customClipsEnabled`), a space and the coach's own game (not the sample),
+  each cut is also saved as the coach's own clip (`custom_clips`, same stretch
+  and anchor) and its id kept on the cut's source (`customClipId`). Saved once,
+  at the cut: trims, splits and duplicates later are the highlight's own and
+  don't change the clip; an undone cut leaves the clip in the game. A failed
+  save doesn't stop the cut (Sentry, and the id is taken off again).
 - **Preview** (`project-preview.tsx`, `preview-stage.tsx`,
   `lib/sequence-player.ts`): one `<video>` element plays the sequence; over a
   cut, a still of the next clip's first frame hides the seek. 9:16 is cropped
