@@ -700,3 +700,97 @@ test("Page Down to a run marks its first basket at once, as a click on the run d
   await expect.poll(() => videoTime(page), { message: "Page Down stops at the run" }).toBeGreaterThan(landed - 0.5);
   await expect.poll(lit, { message: "its first basket is the play on screen again" }).toEqual(first);
 });
+
+/** Show on timeline: the button at the start of the line under the track, and its menu. */
+const layersButton = (page: Page) => timeline(page).locator('[data-strip="layers"]');
+async function switchLayers(page: Page, names: readonly string[]): Promise<void> {
+  await layersButton(page).click();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByText("Show on timeline"), "the menu names what it is for").toBeVisible();
+  // The menu stays open while layers are switched, so the strip above shows each change as it is made.
+  for (const name of names) await menu.getByRole("menuitemcheckbox", { name }).click();
+  await expect(menu, "still open after the switches").toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+}
+
+test("Show on timeline hides the runs, the timeouts, the largest lead and clutch time, and keeps it so", async ({ page }) => {
+  const tracked = await recordAnalytics(page);
+  await openLeagueGame(page);
+  await expect(drawn(page, "run").first(), "the game has runs on the strip").toBeAttached();
+  await expect(drawn(page, "timeout").first(), "and timeouts").toBeAttached();
+  await expect(timeline(page).locator('[data-strip="layers-dot"]'), "nothing is hidden yet").toHaveCount(0);
+  const timeoutRows = await list(page).locator('[data-row-key^="timeout:"]').count();
+
+  await switchLayers(page, ["Runs", "Timeouts", "Largest lead", "Clutch time"]);
+  for (const what of ["run", "run-score", "timeout", "timeout-line", "peak"] as const) await expect(drawn(page, what), `no ${what} on the strip`).toHaveCount(0);
+  await expect(timeline(page).locator('[data-strip="clutch"]')).toHaveCount(0);
+  await expect(timeline(page).locator('[data-strip="layers-dot"]'), "the button says something is hidden").toHaveCount(1);
+  expect(await list(page).locator('[data-row-key^="timeout:"]').count(), "the list keeps its timeouts").toBe(timeoutRows);
+  const toggled = (await tracked()).filter((e) => e.event === "game_timeline_layer_toggled").map((e) => `${String(e.properties?.layer)}/${String(e.properties?.shown)}/${String(e.properties?.via)}`);
+  expect(toggled).toEqual(["runs/false/button", "timeouts/false/button", "lead/false/button", "clutch/false/button"]);
+  await shot(page, "J-layers-hidden");
+
+  // Kept on this computer: the game opened again still has them hidden.
+  await page.reload();
+  await showGameView(page);
+  await expect(track(page)).toBeVisible();
+  // The timeouts are read as the view opens: once the list has them, the strip would have them too.
+  await expect(list(page).locator('[data-row-key^="timeout:"]').first()).toBeAttached({ timeout: 30_000 });
+  await expect(timeline(page).locator('[data-strip="layers-dot"]'), "still hidden after a reload").toHaveCount(1);
+  await expect(drawn(page, "run")).toHaveCount(0);
+  await expect(drawn(page, "timeout")).toHaveCount(0);
+
+  await switchLayers(page, ["Runs", "Timeouts", "Largest lead", "Clutch time"]);
+  await expect(drawn(page, "run").first(), "the runs are back").toBeAttached();
+  await expect(drawn(page, "timeout").first(), "and the timeouts").toBeAttached({ timeout: 30_000 });
+  await expect(timeline(page).locator('[data-strip="layers-dot"]')).toHaveCount(0);
+});
+
+test("hidden runs and timeouts are not clicked or stopped at on the strip, and their rows in the list still go there", async ({ page }) => {
+  const tracked = await recordAnalytics(page);
+  const timeoutId = await giveSampleGameATimeout(page);
+  await openSampleGame(page);
+  const seeks = async () =>
+    (await tracked()).filter((e) => e.event === "game_view_seeked").map((e) => `${String(e.properties?.via)}/${String(e.properties?.kind)}`);
+  const settle = () =>
+    expect.poll(() => page.evaluate(() => { const v = document.querySelector("video"); v?.pause(); return !!v && v.paused && !v.seeking; }), { timeout: 15_000 }).toBe(true);
+  const goTo = (to: number) =>
+    page.evaluate((t) => {
+      const v = document.querySelector("video")!;
+      v.pause();
+      v.currentTime = t;
+    }, to);
+  const run = await boxOf(drawn(page, "run").first(), "the sample game's run");
+  await expect(drawn(page, "timeout"), "the timeout is on the strip").toHaveCount(1);
+  // Where the run starts in the video.
+  await page.mouse.click(run.x + run.width / 2, run.y + run.height / 2);
+  await expect.poll(async () => (await seeks()).at(-1)).toBe("timeline/run");
+  await settle();
+  const runStart = await videoTime(page);
+  // Shown, Page Down from just before it stops there: the keys reach the view.
+  await goTo(Math.max(0, runStart - 2));
+  await page.keyboard.press("PageDown");
+  await expect.poll(async () => (await seeks()).at(-1), { message: "Page Down stops at the shown run" }).toBe("key/run");
+  await settle();
+
+  await switchLayers(page, ["Runs", "Timeouts"]);
+  await expect(drawn(page, "run")).toHaveCount(0);
+  await expect(drawn(page, "timeout")).toHaveCount(0);
+  const before = (await seeks()).length;
+  await page.mouse.click(run.x + run.width / 2, run.y + run.height / 2);
+  await expect.poll(async () => (await seeks()).at(-1), { message: "a click where the run was is on its second" }).toBe("timeline/time");
+  await settle();
+
+  await goTo(Math.max(0, runStart - 2));
+  await page.keyboard.press("PageDown");
+  await page.waitForTimeout(800);
+  const after = (await seeks()).slice(before);
+  expect(after.filter((s) => s === "key/run" || s === "key/timeout"), "Page Down passes the hidden run and timeout by").toEqual([]);
+
+  // The list is not the timeline: the timeout's row still goes to it.
+  const row = list(page).locator(`[data-row-key="timeout:${timeoutId}"]`);
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+  await expect.poll(async () => (await seeks()).at(-1), { message: "a click on the timeout's row goes to it" }).toBe("marker/timeout");
+});

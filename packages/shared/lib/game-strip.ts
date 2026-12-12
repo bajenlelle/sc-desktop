@@ -234,3 +234,33 @@ export function runSpanText(from: { period: number; clock: string | null }, to: 
   if (to.period !== from.period) return `${at(from)} to ${at(to)}`;
   return from.clock && to.clock ? `${at(from)} to ${to.clock}` : at(from);
 }
+
+/**
+ * The strip's layers a coach can hide for a calmer timeline ("Show on
+ * timeline"), in the menu's order. The score graph, the quarters, the
+ * playhead and what the coach asked for (a filter's marks, a player's stints,
+ * the playlist's dots) are always drawn: hiding them would leave no timeline,
+ * or hide an answer to a question just asked.
+ */
+export const TIMELINE_LAYERS = ["runs", "timeouts", "lead", "clutch"] as const;
+export type TimelineLayer = (typeof TIMELINE_LAYERS)[number];
+
+/** The layers kept hidden, from what was stored (a JSON list of names): anything unreadable hides nothing. */
+export function readHiddenLayers(raw: string | null): ReadonlySet<TimelineLayer> {
+  if (!raw) return new Set();
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return new Set();
+  }
+  if (!Array.isArray(parsed)) return new Set();
+  return new Set(TIMELINE_LAYERS.filter((layer) => parsed.includes(layer)));
+}
+
+/** Whether Page Up and Page Down stop at a place of this kind: not at a timeout or a run the strip doesn't show. */
+export function jumpShown(kind: string, hidden: ReadonlySet<TimelineLayer>): boolean {
+  if (kind === "timeout") return !hidden.has("timeouts");
+  if (kind === "run") return !hidden.has("runs");
+  return true;
+}

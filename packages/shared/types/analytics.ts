@@ -166,6 +166,7 @@ export type AnalyticsEvent =
   // Game view (desktop /matches/:id: the whole game, its plays and its timeline; docs/game-view.md)
   | "game_view_opened" // plays, synced, video (ok | missing | unreadable | none | remote), score (plays | feed | none), timeouts, entry (library | details | link | tab | library_tab: a game marked Open in the Library | picker: the tab bar's + | search: the search over the space), restored (came back with filters or a quarter zoom), is_demo
   | "game_view_seeked" // via (row | timeline | key | marker | quarter | transport | now_bar | scrubber: the player's own bar | timeline_drag | wheel: a sideways swipe), kind (play | time | timeout | period | run), period; a drag or a swipe is one event, sent when it ends
+  | "game_timeline_layer_toggled" // layer (runs | timeouts | lead | clutch), shown (after the toggle), via (button | menu): Show on timeline in the game view
   | "game_view_filtered" // team, moment, groups (the Filter bar's active fields: types, players, shots, situations, quarters, moment, labels), on_court, picked (the plays behind a number in Stats), visible
   | "plays_filtered" // surface (team_plays | add_clips), groups (the Filter bar's active fields), visible: a filter change in a list of plays other than the game view's, once the coach has stopped changing it
   | "game_view_closed" // seconds_played, clips_added, labels_applied

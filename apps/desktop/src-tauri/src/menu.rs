@@ -98,11 +98,25 @@ fn menu_act(id: &str, main_in_front: bool) -> MenuAct {
     MenuAct::ToPage
 }
 
+/// View > Show on Timeline: the game timeline's layers a coach can hide, in
+/// the order of packages/shared/lib/game-strip.ts `TIMELINE_LAYERS`. The id is
+/// `timeline-` and the layer's name there; the page keeps which are hidden
+/// (lib/timeline-layers.ts) and the checks follow it (`menu_sync_timeline`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TIMELINE_ITEMS: [(&str, &str); 4] = [
+    ("timeline-runs", "Runs"),
+    ("timeline-timeouts", "Timeouts"),
+    ("timeline-lead", "Largest Lead"),
+    ("timeline-clutch", "Clutch Time"),
+];
+
 /// Handles to every item the frontend can mutate after startup.
 #[cfg(target_os = "macos")]
 pub struct MenuHandles {
     items: HashMap<&'static str, MenuItem<Wry>>,
     appearance: HashMap<&'static str, CheckMenuItem<Wry>>,
+    /// View > Show on Timeline's items, with their ids (`TIMELINE_ITEMS`).
+    timeline: Vec<(&'static str, CheckMenuItem<Wry>)>,
     /// The File menu, and whether Close Tab is in it now (`menu_game_tabs`).
     file: Submenu<Wry>,
     close_tab_shown: std::sync::atomic::AtomicBool,
@@ -243,6 +257,16 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     // Player fullscreen (stage + clip controls) — distinct from the
     // predefined window fullscreen below, which just resizes the window.
     let fullscreen_player = item("fullscreen-player", "Fullscreen Player", Some("CmdOrCtrl+Shift+F"))?;
+    // The game timeline's layers, checked while shown; on only in the game view (`menu_sync_timeline`).
+    let mut timeline: Vec<(&'static str, CheckMenuItem<Wry>)> = Vec::new();
+    for (id, label) in TIMELINE_ITEMS {
+        timeline.push((id, CheckMenuItemBuilder::with_id(id, label).checked(true).enabled(false).build(app)?));
+    }
+    let mut timeline_menu = SubmenuBuilder::new(app, "Show on Timeline");
+    for (_, item) in &timeline {
+        timeline_menu = timeline_menu.item(item);
+    }
+    let timeline_menu = timeline_menu.build()?;
     let zoom_in = item("zoom-in", "Zoom In", Some("CmdOrCtrl+="))?;
     let zoom_out = item("zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?;
     let zoom_reset = item("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?;
@@ -250,6 +274,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .item(&toggle_sidebar)
         .item(&toggle_browser)
         .item(&fullscreen_player)
+        .item(&timeline_menu)
         .separator()
         .item(&appearance_menu)
         .separator()
@@ -350,6 +375,7 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
     app.manage(MenuHandles {
         items,
         appearance,
+        timeline,
         file: file_menu,
         close_tab_shown: std::sync::atomic::AtomicBool::new(false),
         window: window_menu,
@@ -580,9 +606,36 @@ pub fn menu_sync_theme(app: tauri::AppHandle, theme: String) {
     }
 }
 
+/// The game timeline's layers as the page has them: each item checked while
+/// its layer is shown, and on only while the game view is on screen.
+#[tauri::command]
+pub fn menu_sync_timeline(app: tauri::AppHandle, hidden: Vec<String>, enabled: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(handles) = app.try_state::<MenuHandles>() {
+            for (id, item) in &handles.timeline {
+                let layer = id.trim_start_matches("timeline-");
+                let _ = item.set_checked(!hidden.iter().any(|h| h == layer));
+                let _ = item.set_enabled(enabled);
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, hidden, enabled);
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn show_on_timeline_names_the_layers_the_page_keeps() {
+        // packages/shared/lib/game-strip.ts TIMELINE_LAYERS, in its order: the page reads the layer off the id.
+        let ids: Vec<&str> = TIMELINE_ITEMS.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, ["timeline-runs", "timeline-timeouts", "timeline-lead", "timeline-clutch"]);
+    }
 
     #[test]
     fn close_tab_and_close_window_are_for_the_window_in_front() {

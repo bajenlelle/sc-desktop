@@ -2015,7 +2015,8 @@ pub fn run() {
             menu::menu_open_games,
             menu::menu_set_go_keys,
             menu::menu_remove_go_item,
-            menu::menu_sync_theme
+            menu::menu_sync_theme,
+            menu::menu_sync_timeline
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

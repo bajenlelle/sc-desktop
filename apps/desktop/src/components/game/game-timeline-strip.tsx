@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { animate, motion, useMotionValue } from "framer-motion";
-import { ChevronLeft } from "lucide-react";
+import { AnimatePresence, animate, motion, useMotionValue } from "framer-motion";
+import { ChevronLeft, Layers2 } from "lucide-react";
 import { describePlay, formatGameClock, periodLabel } from "@scoutable/shared/lib/events";
 import { flowChart, scoreAfter, type CourtStint, type GameFlow, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import {
@@ -13,10 +13,12 @@ import {
   runsOnStrip,
   stripShowsPlays,
   stripTargetAt,
+  TIMELINE_LAYERS,
   type StripRun,
   type StripTarget,
   type StripTimeout,
   type StripZone,
+  type TimelineLayer,
 } from "@scoutable/shared/lib/game-strip";
 import { describeShiftSeconds } from "@scoutable/shared/lib/sync-check";
 import { gameScale, playIndexAt, type GameScale, type GameTimeline, type ScaleSegment, type TimedPlay } from "@scoutable/shared/lib/game-timeline";
@@ -26,6 +28,10 @@ import type { GameMarks } from "@scoutable/shared/types/game-marks";
 import { useFrameSeek } from "@/components/editor/use-frame-seek";
 import { springs, useReducedMotionSafe } from "@/lib/motion";
 import { cn } from "@/lib/utils";
+import { quietControl, quietState } from "@/components/ui/filter-button";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { markStripShown, toggleLayer } from "@/lib/timeline-layers";
 import { teamTints, type TeamTints } from "./team-tints";
 import { useWheelScrub } from "./use-wheel-scrub";
 
@@ -100,6 +106,32 @@ const RUNS_SHOWN = 6;
 
 /** A word on the graph keeps a rim of the page's colour, so the line it crosses doesn't strike it through. */
 const HALO = { paintOrder: "stroke", stroke: "var(--background)", strokeWidth: 3, strokeLinejoin: "round" } as const;
+
+/** The names of the layers a coach can hide, as Show on timeline lists them. */
+const LAYER_NAMES: Record<TimelineLayer, string> = { runs: "Runs", timeouts: "Timeouts", lead: "Largest lead", clutch: "Clutch time" };
+
+/**
+ * A layer of the strip a coach can hide (Show on timeline): it fades in and
+ * out, and once out it is gone from the drawing. A hidden layer's figures leave
+ * their rows to the others at once; only the fade takes its time.
+ */
+function Layer({ shown, reduced, children }: { shown: boolean; reduced: boolean; children: ReactNode }) {
+  return (
+    <AnimatePresence initial={false}>
+      {shown && (
+        <motion.g
+          key="layer"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: reduced ? 0 : 0.15, ease: "easeOut" }}
+        >
+          {children}
+        </motion.g>
+      )}
+    </AnimatePresence>
+  );
+}
 
 function formatVideoTime(seconds: number): string {
   const s = Math.max(0, Math.round(seconds));
@@ -195,6 +227,11 @@ function useZoomedScale(timeline: GameTimeline, width: number, zoomPeriod: numbe
  *
  * No mark per play for the whole unfiltered game: at that width they are a
  * mark every other pixel, and the list beside the strip names every one.
+ *
+ * The runs, the timeouts, the largest lead and the clutch stretch are layers
+ * the coach can hide (Show on timeline): the runs and the timeouts come here
+ * already left out, so nothing is placed around them, and each layer fades as
+ * it goes and comes (`Layer`).
  */
 const StripDrawing = memo(function StripDrawing({
   scale,
@@ -212,6 +249,8 @@ const StripDrawing = memo(function StripDrawing({
   zoomed,
   patternId,
   syncParts,
+  hidden,
+  reduced,
 }: {
   scale: GameScale;
   timeline: GameTimeline;
@@ -234,6 +273,10 @@ const StripDrawing = memo(function StripDrawing({
   patternId: string;
   /** The sync row's parts, where they are; null when the game has no sync to check. */
   syncParts: readonly PlacedPart[] | null;
+  /** The layers the coach has hidden; the runs and the timeouts are left out of `runs` and `timeouts` already. */
+  hidden: ReadonlySet<TimelineLayer>;
+  /** Reduced motion: a layer comes and goes without a fade. */
+  reduced: boolean;
 }) {
   const width = scale.width;
   const height = Y.height + (syncParts ? Y.syncRow : 0);
@@ -283,8 +326,9 @@ const StripDrawing = memo(function StripDrawing({
       : flow.largestLead.away
         ? { side: 2 as const, ...flow.largestLead.away }
         : null;
-  // Zoomed into another quarter, the peak isn't on the strip.
-  const peakAt = peak ? xOfEvent(peak.eventId) : null;
+  // Zoomed into another quarter, the peak isn't on the strip; hidden, it is placed nowhere.
+  const showPeak = !hidden.has("lead");
+  const peakAt = peak && showPeak ? xOfEvent(peak.eventId) : null;
   const peakX = peakAt !== null && inside(peakAt) ? peakAt : null;
 
   // Past the folded stretch before tip-off, when the strip starts with one.
@@ -364,47 +408,54 @@ const StripDrawing = memo(function StripDrawing({
 
       <g clipPath={`url(#${patternId}-clip)`}>
         {/* Clutch time: a line under its stretch of the period band. */}
-        {clutch && scale.xOf(clutch.to) - scale.xOf(clutch.from) > 2 && (
-          <line
-            x1={scale.xOf(clutch.from)}
-            x2={scale.xOf(clutch.to)}
-            y1={Y.periods + Y.periodsH + 1.5}
-            y2={Y.periods + Y.periodsH + 1.5}
-            strokeWidth="1.5"
-            style={{ stroke: "var(--muted-foreground)" }}
-          />
-        )}
+        <Layer shown={!hidden.has("clutch")} reduced={reduced}>
+          {clutch && scale.xOf(clutch.to) - scale.xOf(clutch.from) > 2 && (
+            <line
+              data-strip="clutch"
+              x1={scale.xOf(clutch.from)}
+              x2={scale.xOf(clutch.to)}
+              y1={Y.periods + Y.periodsH + 1.5}
+              y2={Y.periods + Y.periodsH + 1.5}
+              strokeWidth="1.5"
+              style={{ stroke: "var(--muted-foreground)" }}
+            />
+          )}
+        </Layer>
 
         {/* The score difference: home above the line, away below. */}
         <g transform={`translate(0 ${Y.chart})`}>
           {/* A timeout's hairline through the graph, under everything else on it: the figures' rims break it, so it
               never strikes one through. Whether a timeout ended a run is read off the line and the run's stretch. */}
-          {timeouts.map((t) => (
-            <line key={t.id} data-strip="timeout-line" x1={t.x} x2={t.x} y1={0} y2={Y.chartH} strokeWidth="1" style={{ stroke: "var(--separator-strong)" }} />
-          ))}
+          <Layer shown={!hidden.has("timeouts")} reduced={reduced}>
+            {timeouts.map((t) => (
+              <line key={t.id} data-strip="timeout-line" x1={t.x} x2={t.x} y1={0} y2={Y.chartH} strokeWidth="1" style={{ stroke: "var(--separator-strong)" }} />
+            ))}
+          </Layer>
           {chart ? (
             <>
               {/* Runs: the stretch a team scored unanswered, shaded in its colour over the graph's whole height, as a
                   chart marks a period. Its score is printed further down, over the line. */}
-              {runs.map((run) => (
-                <rect
-                  key={run.id}
-                  data-strip="run"
-                  data-id={run.id}
-                  data-team={run.team}
-                  x={run.x0}
-                  y={0}
-                  width={run.x1 - run.x0}
-                  height={Y.chartH}
-                  rx="3"
-                  fill={run.team === 1 ? tints.home : tints.away}
-                  // A little under the side's own fill: a grey away side is fainter to begin with, and stays so.
-                  fillOpacity={(run.team === 1 ? tints.homeOpacity : tints.awayOpacity) * 0.75}
-                />
-              ))}
-              {/* Where the two sides' colours can't be told apart, the away side's runs are hatched as its area is. */}
-              {tints.awayHatch &&
-                runs.filter((run) => run.team === 2).map((run) => <rect key={run.id} data-strip="run-hatch" x={run.x0} y={0} width={run.x1 - run.x0} height={Y.chartH} rx="3" fill={`url(#${patternId}-away)`} />)}
+              <Layer shown={!hidden.has("runs")} reduced={reduced}>
+                {runs.map((run) => (
+                  <rect
+                    key={run.id}
+                    data-strip="run"
+                    data-id={run.id}
+                    data-team={run.team}
+                    x={run.x0}
+                    y={0}
+                    width={run.x1 - run.x0}
+                    height={Y.chartH}
+                    rx="3"
+                    fill={run.team === 1 ? tints.home : tints.away}
+                    // A little under the side's own fill: a grey away side is fainter to begin with, and stays so.
+                    fillOpacity={(run.team === 1 ? tints.homeOpacity : tints.awayOpacity) * 0.75}
+                  />
+                ))}
+                {/* Where the two sides' colours can't be told apart, the away side's runs are hatched as its area is. */}
+                {tints.awayHatch &&
+                  runs.filter((run) => run.team === 2).map((run) => <rect key={run.id} data-strip="run-hatch" x={run.x0} y={0} width={run.x1 - run.x0} height={Y.chartH} rx="3" fill={`url(#${patternId}-away)`} />)}
+              </Layer>
               <path d={chart.home} fill={tints.home} fillOpacity={tints.homeOpacity} />
               <path d={chart.away} fill={tints.away} fillOpacity={tints.awayOpacity} />
               {tints.awayHatch && <path d={chart.away} fill={`url(#${patternId}-away)`} />}
@@ -412,39 +463,43 @@ const StripDrawing = memo(function StripDrawing({
               <path d={chart.line} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" strokeLinecap="round" />
 
               {/* The one number worth printing: the largest lead, at its peak. */}
-              {peak && peakLabel && (
-                <text
-                  data-strip="peak"
-                  x={peakLabel.x}
-                  // On the zero line's side of the peak, inside the area: the edges belong to the runs and the timeouts
-                  // (under a timeout's mark, a row further in).
-                  y={
-                    peak.side === 1
-                      ? Math.max(chart.yOf(peak.lead) + 12, peakLabel.row ? 27 : 0)
-                      : Math.min(chart.yOf(-peak.lead) - 5, peakLabel.row ? Y.chartH - 19 : Y.chartH)
-                  }
-                  textAnchor="middle"
-                  className="text-caption font-semibold nums"
-                  style={{ fill: "var(--foreground)", ...HALO }}
-                >
-                  +{peak.lead}
-                </text>
-              )}
+              <Layer shown={showPeak} reduced={reduced}>
+                {peak && peakLabel && (
+                  <text
+                    data-strip="peak"
+                    x={peakLabel.x}
+                    // On the zero line's side of the peak, inside the area: the edges belong to the runs and the timeouts
+                    // (under a timeout's mark, a row further in).
+                    y={
+                      peak.side === 1
+                        ? Math.max(chart.yOf(peak.lead) + 12, peakLabel.row ? 27 : 0)
+                        : Math.min(chart.yOf(-peak.lead) - 5, peakLabel.row ? Y.chartH - 19 : Y.chartH)
+                    }
+                    textAnchor="middle"
+                    className="text-caption font-semibold nums"
+                    style={{ fill: "var(--foreground)", ...HALO }}
+                  >
+                    +{peak.lead}
+                  </text>
+                )}
+              </Layer>
 
               {/* A run reads as its score, on the running side's edge (a row in where a team name stands). */}
-              {runScores.map((score) => (
-                <text
-                  key={score.id}
-                  data-strip="run-score"
-                  x={score.x}
-                  y={score.team === 1 ? 11 + score.row * 14 : Y.chartH - 4 - score.row * 14}
-                  textAnchor="middle"
-                  className="text-caption font-semibold nums"
-                  style={{ fill: "var(--foreground)", ...HALO }}
-                >
-                  {pointsOfRun.get(score.id)}–0
-                </text>
-              ))}
+              <Layer shown={!hidden.has("runs")} reduced={reduced}>
+                {runScores.map((score) => (
+                  <text
+                    key={score.id}
+                    data-strip="run-score"
+                    x={score.x}
+                    y={score.team === 1 ? 11 + score.row * 14 : Y.chartH - 4 - score.row * 14}
+                    textAnchor="middle"
+                    className="text-caption font-semibold nums"
+                    style={{ fill: "var(--foreground)", ...HALO }}
+                  >
+                    {pointsOfRun.get(score.id)}–0
+                  </text>
+                ))}
+              </Layer>
             </>
           ) : (
             <text x={width / 2} y={Y.chartH / 2 + 4} textAnchor="middle" className="text-callout" style={{ fill: "var(--muted-foreground)" }}>
@@ -454,18 +509,20 @@ const StripDrawing = memo(function StripDrawing({
 
           {/* Timeouts: play stopped, so a pause mark, on the calling side's edge (the officials' on the line), over
               its hairline. */}
-          {timeouts.map((t) => {
-            const row = timeoutRows.get(t.id) ?? 0;
-            const y = t.team === 1 ? 1 + row * 13 : t.team === 2 ? Y.chartH - 9 - row * 13 : Y.chartH / 2 - 4;
-            const bar = { fill: "var(--muted-foreground)" };
-            return (
-              <g key={t.id} data-strip="timeout" data-id={t.id}>
-                <rect data-strip="timeout-mark" x={t.x - 5.5} y={y - 1.5} width={11} height={11} rx="3" style={{ fill: "var(--background)" }} />
-                <rect x={t.x - 3.6} y={y} width={2.6} height={8} rx="1" style={bar} />
-                <rect x={t.x + 1} y={y} width={2.6} height={8} rx="1" style={bar} />
-              </g>
-            );
-          })}
+          <Layer shown={!hidden.has("timeouts")} reduced={reduced}>
+            {timeouts.map((t) => {
+              const row = timeoutRows.get(t.id) ?? 0;
+              const y = t.team === 1 ? 1 + row * 13 : t.team === 2 ? Y.chartH - 9 - row * 13 : Y.chartH / 2 - 4;
+              const bar = { fill: "var(--muted-foreground)" };
+              return (
+                <g key={t.id} data-strip="timeout" data-id={t.id}>
+                  <rect data-strip="timeout-mark" x={t.x - 5.5} y={y - 1.5} width={11} height={11} rx="3" style={{ fill: "var(--background)" }} />
+                  <rect x={t.x - 3.6} y={y} width={2.6} height={8} rx="1" style={bar} />
+                  <rect x={t.x + 1} y={y} width={2.6} height={8} rx="1" style={bar} />
+                </g>
+              );
+            })}
+          </Layer>
         </g>
 
         {/* A chosen player's stints on the floor. */}
@@ -643,7 +700,10 @@ const zoneOf = (y: number): StripZone => (y < Y.chart ? "band" : y < Y.stint - 2
  * without having moved and it was a click on what the pointer was on: a
  * run or a timeout (the place Page Down stops at), a play's mark (that play
  * from its pre-roll, exactly as its row would), else that second.
- * Double-click a quarter to give it the whole strip.
+ * Double-click a quarter to give it the whole strip. The button at the start
+ * of the line under the track hides the runs, the timeouts, the largest lead
+ * or the clutch stretch for a calmer strip (Show on timeline): a hidden run or
+ * timeout is no longer there to click, and a click there is on its second.
  */
 export function GameTimelineStrip({
   timeline,
@@ -669,6 +729,7 @@ export function GameTimelineStrip({
   syncParts,
   onCheckPart,
   syncControl,
+  hidden,
   className,
   handleRef,
 }: {
@@ -705,6 +766,8 @@ export function GameTimelineStrip({
   onCheckPart?: (index: number) => void;
   /** At the end of the line under the track: the sync's state, its fixes and the way to check it. */
   syncControl?: ReactNode;
+  /** The layers the coach keeps hidden (lib/timeline-layers.ts): not drawn, and not there to click. */
+  hidden: ReadonlySet<TimelineLayer>;
   className?: string;
   handleRef?: Ref<GameTimelineHandle>;
 }) {
@@ -727,6 +790,7 @@ export function GameTimelineStrip({
   // What was clicked last, where and when: the second click of a double-click is the same visit.
   const lastClick = useRef<{ what: string; x: number; at: number } | null>(null);
   const frameSeek = useFrameSeek(video, onSeek);
+  const reduced = useReducedMotionSafe();
 
   useLayoutEffect(() => {
     const el = trackRef.current;
@@ -766,7 +830,10 @@ export function GameTimelineStrip({
     [timeline, inTarget, scale, width],
   );
   // The runs on the strip: all of them in one quarter, the largest at the whole game's width.
+  const runsHidden = hidden.has("runs");
+  const timeoutsHidden = hidden.has("timeouts");
   const stripRuns = useMemo<StripRun[]>(() => {
+    if (runsHidden) return [];
     const shown = zoomed ? flow.runs : [...flow.runs].sort((a, b) => b.points - a.points).slice(0, RUNS_SHOWN);
     return runsOnStrip(
       shown.flatMap((run) => {
@@ -776,16 +843,16 @@ export function GameTimelineStrip({
       }),
       width,
     );
-  }, [flow, playByEvent, scale, width, zoomed]);
+  }, [flow, playByEvent, scale, width, zoomed, runsHidden]);
   const stripTimeouts = useMemo<StripTimeout[]>(
     () =>
-      (marks?.timeouts ?? []).flatMap((t) => {
+      (timeoutsHidden ? [] : (marks?.timeouts ?? [])).flatMap((t) => {
         const time = timeline.timeOf(t.realWorldTime, t.period);
         if (time === null) return [];
         const x = scale.xOf(time);
         return x > 0.5 && x < width - 0.5 ? [{ id: t.eventId, team: t.teamNumber ?? 0, x }] : [];
       }),
-    [marks, timeline, scale, width],
+    [marks, timeline, scale, width, timeoutsHidden],
   );
 
   // The sync row's parts on the strip: a quarter's first part starts with its band, each later one at its cut.
@@ -1272,6 +1339,8 @@ export function GameTimelineStrip({
             zoomed={zoomedIn}
             patternId={patternId}
             syncParts={placedParts}
+            hidden={hidden}
+            reduced={reduced}
           />
         )}
 
@@ -1334,6 +1403,7 @@ export function GameTimelineStrip({
 
       {/* Under the track, as a chart's legend is: the game in a line (on a first visit, how the timeline works, in the same place) and the sync's control. */}
       <div className="mt-1 flex h-7 items-center gap-3">
+        <LayersMenu hidden={hidden} />
         {hint && typeof hint !== "string" ? (
           hint
         ) : (
@@ -1346,5 +1416,55 @@ export function GameTimelineStrip({
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * Show on timeline: one quiet button at the start of the line under the track,
+ * at the other end from the sync's control so it never reads as part of the
+ * sync. Its menu stays open while layers are switched, so the strip above
+ * shows each change as it is made; a dot on the button says something is
+ * hidden, so a strip without timeouts never reads as a game without them.
+ */
+function LayersMenu({ hidden }: { hidden: ReadonlySet<TimelineLayer> }) {
+  const anyHidden = hidden.size > 0;
+  // While it is on screen, View > Show on Timeline is on (not on the game's Details or Stats).
+  useEffect(() => markStripShown(), []);
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              data-strip="layers"
+              data-hidden={anyHidden ? [...hidden].join(" ") : undefined}
+              aria-label="Show on timeline"
+              className={cn(quietControl, quietState(anyHidden), "relative -ml-1 w-7 justify-center px-0 [&_svg]:size-4")}
+            >
+              <Layers2 aria-hidden />
+              {anyHidden && <span data-strip="layers-dot" aria-hidden className="absolute top-1 right-1 size-[5px] rounded-full bg-foreground" />}
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>Show on timeline</TooltipContent>
+      </Tooltip>
+      {/* Focus back on the button would bring its tooltip up over the strip just shown. */}
+      <DropdownMenuContent align="start" side="top" className="min-w-44" onCloseAutoFocus={(e) => e.preventDefault()}>
+        <DropdownMenuLabel>Show on timeline</DropdownMenuLabel>
+        {TIMELINE_LAYERS.map((layer) => (
+          <DropdownMenuCheckboxItem
+            key={layer}
+            data-layer={layer}
+            checked={!hidden.has(layer)}
+            // Stays open: the strip above shows each change as it is made.
+            onSelect={(e) => e.preventDefault()}
+            onCheckedChange={() => toggleLayer(layer, "button")}
+          >
+            {LAYER_NAMES[layer]}
+          </DropdownMenuCheckboxItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
