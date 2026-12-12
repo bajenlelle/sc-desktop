@@ -15,6 +15,7 @@ import {
   customClipTitle,
   lengthWords,
   draftWho,
+  spansPossessions,
   newDraft,
   periodAt,
   personOf,
@@ -845,7 +846,15 @@ export function GameWatchView({
   // The play the clip being made is about: it names the clip until the coach does, and its player is Who until
   // the coach says who (draftWho).
   const draftKey = useMemo(() => (draft ? keyPlayAmong(timeline.plays, draft.start, draft.end, ourSide) : null), [draft, timeline.plays, ourSide]);
-  const shownDraft = useMemo(() => (draft && !draft.whoSet ? { ...draft, players: draftWho(draft, draftKey?.event ?? null) } : draft), [draft, draftKey]);
+  // Over more than one possession (an I/O recording, say) nobody is suggested: the coach adds whoever it's about.
+  const draftSpans = useMemo(
+    () => (draft && !draft.whoSet ? spansPossessions(possessionTimeline, draft, draftKey) : false),
+    [draft, draftKey, possessionTimeline],
+  );
+  const shownDraft = useMemo(
+    () => (draft && !draft.whoSet ? { ...draft, players: draftWho(draft, draftSpans ? null : (draftKey?.event ?? null)) } : draft),
+    [draft, draftKey, draftSpans],
+  );
   const shownDraftRef = useRef(shownDraft);
   shownDraftRef.current = shownDraft;
 
@@ -1049,7 +1058,8 @@ export function GameWatchView({
           setCustomNowKey(customClips.clips.find((c) => c.clip.id === d.clipId)?.key ?? null);
           if (andAdd) {
             const clip = customClips.clips.find((c) => c.clip.id === d.clipId);
-            if (clip) collect.add([{ ...clip, start: d.start, end: d.end }], "composer", filters.play.moment, addButtonRef.current);
+            // After the frame that swaps the composer for the clip's Now bar: its Add is where the picker grows from.
+            if (clip) requestAnimationFrame(() => collect.add([{ ...clip, start: d.start, end: d.end }], "composer", filters.play.moment, addButtonRef.current));
           }
         }
         return;
@@ -1060,7 +1070,8 @@ export function GameWatchView({
       if (!saved) return;
       setCustomNowKey(saved.key);
       if (andAdd) {
-        collect.add([saved], "composer", filters.play.moment, addButtonRef.current);
+        // As above: once the clip's Now bar has replaced the play's, so the picker grows from the Add on screen.
+        requestAnimationFrame(() => collect.add([saved], "composer", filters.play.moment, addButtonRef.current));
         return;
       }
       toast("Clip saved", {

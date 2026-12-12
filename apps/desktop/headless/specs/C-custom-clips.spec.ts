@@ -185,3 +185,29 @@ test("I records past the stretch of play, the end running on with the footage, u
   expect(saved[0].edges_set).toBe(true);
   expect(Number(saved[0].end_s)).toBeGreaterThan(proposedEnd + 4);
 });
+
+test("Save and add with no playlist chosen opens the picker from the clip's Add, not a corner", async ({ page }) => {
+  await openSampleGame(page);
+  await deleteOwnClips(page);
+  const rows = playRows(page);
+  await rows.nth(Math.floor((await rows.count()) / 3)).click();
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")?.paused)).toBe(true);
+  await page.keyboard.press("c");
+  await expect(composerBar(page)).toBeVisible();
+  await page.getByLabel("Clip name").fill(`${NAME} picker`);
+  const saveAndAdd = composerBar(page).getByRole("button", { name: /^Save and add to / });
+  test.skip((await saveAndAdd.getAttribute("aria-label")) !== "Save and add to a playlist", "the game already adds to a playlist");
+  await saveAndAdd.click();
+
+  const search = page.getByPlaceholder("Search or create…");
+  await expect(search, "the picker asks where to add it").toBeVisible();
+  await page.waitForTimeout(300); // its opening animation
+  const picker = (await search.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(picker.x + picker.width / 2, "not in the left corner").toBeGreaterThan(viewport.width / 2);
+  expect(picker.y, "not at the top edge").toBeGreaterThan(40);
+  await shot(page, "composer-save-and-add-picker");
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveCount(0);
+});

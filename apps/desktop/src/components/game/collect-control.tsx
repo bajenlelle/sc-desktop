@@ -30,8 +30,20 @@ import type { Collect } from "./use-collect";
 export function CollectControl({ collect, highlight }: { collect: Collect; highlight?: boolean }) {
   const { target, candidates, loading, pickerOpen, pickerAnchor, setPickerOpen, held, shipStatuses } = collect;
   const tight = useToolbarTight();
-  // Asked for by a row's plus or the Now bar's Add, the picker grows from that control, not from here.
-  const anchorRef = React.useMemo(() => ({ current: pickerAnchor }), [pickerAnchor]);
+  // Asked for by a row's plus or the Now bar's Add, the picker grows from that control, not from here. A control
+  // gone from the page by the time it is measured (its row redrawn) reads as 0,0: the picker grows from here then.
+  const ownButton = React.useRef<HTMLButtonElement | null>(null);
+  const anchorRef = React.useMemo(
+    () => ({
+      current: pickerAnchor
+        ? {
+            getBoundingClientRect: () =>
+              (pickerAnchor.isConnected ? pickerAnchor : ownButton.current)?.getBoundingClientRect() ?? pickerAnchor.getBoundingClientRect(),
+          }
+        : null,
+    }),
+    [pickerAnchor],
+  );
   const [search, setSearch] = React.useState("");
   const [creating, setCreating] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -79,6 +91,7 @@ export function CollectControl({ collect, highlight }: { collect: Collect; highl
         {pickerAnchor && <PopoverAnchor virtualRef={anchorRef} />}
         <PopoverTrigger asChild>
           <button
+            ref={ownButton}
             type="button"
             aria-label={
               target

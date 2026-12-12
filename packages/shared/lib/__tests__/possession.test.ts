@@ -11,6 +11,7 @@ import {
   type PossessionPlay,
   type PossessionTimeline,
 } from "../possession";
+import { spansPossessions } from "../clip-composer";
 
 let nextId = 1;
 /** A play at `time` seconds into the video. */
@@ -311,5 +312,28 @@ describe("clipAnchor", () => {
     expect(clipAnchor(p, 1541)).toEqual({ play: p }); // the basket just scored
     expect(clipAnchor(p, null)).toEqual({ play: p }); // no footage
     expect(clipAnchor(null, null)).toBeNull();
+  });
+});
+
+describe("spansPossessions (who a clip suggests)", () => {
+  // Their basket, then ours 20 s later, then theirs again: three possessions.
+  const theirs = made(1100, 2);
+  const ours = made(1120, 1);
+  const again = made(1140, 2);
+  const tl = timeline([theirs, ours, again]);
+
+  it("a clip of one possession keeps its key play's player", () => {
+    const around = possessionAround(tl, { play: ours });
+    expect(spansPossessions(tl, around, ours)).toBe(false);
+  });
+
+  it("a clip that runs into the next possession suggests nobody", () => {
+    expect(spansPossessions(tl, { start: 1101, end: 1145 }, ours)).toBe(true);
+  });
+
+  it("says nothing where the feed can't split possessions, or with no key play", () => {
+    const unsplit = timeline([theirs, ours, again], undefined, false);
+    expect(spansPossessions(unsplit, { start: 1090, end: 1150 }, ours)).toBe(false);
+    expect(spansPossessions(tl, { start: 1090, end: 1150 }, null)).toBe(false);
   });
 });
