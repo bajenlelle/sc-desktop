@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { defaultOpponent, isReportItem, type ReportDraft, type ReportItem } from "@scoutable/shared/lib/report-draft";
+import { reportGameVideo } from "@scoutable/shared/lib/report-clip-source";
 import type { ReportSeasonSnapshot } from "@scoutable/shared/lib/scouting-report";
 import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
 import { type PlayByPlayEvent, type Playlist, type PlaylistItem, type StoredMatch } from "@/types/match";
@@ -19,7 +20,6 @@ import { listCustomClipsByIds } from "@/lib/custom-clips-db";
 import type { ClipItemPatch } from "@/lib/use-clip-edit";
 import { getMyScoutingReport, type MyScoutingReport } from "@/lib/scouting-reports-db";
 import { buildShipSegments, DEFAULT_POST_ROLL, DEFAULT_PRE_ROLL, demoShipBlockReason } from "@/lib/ship-clips";
-import { isLocalPath } from "@/lib/stream";
 import { useClipLabels } from "@/lib/use-clip-labels";
 import { probeMatches, type VideoFileStatus } from "@/lib/video-probe";
 
@@ -273,13 +273,9 @@ export function useReportWorkspace(playlistId: string) {
       cancelled = true;
     };
   }, [games, probeTick]);
+  // The game's own video a clip plays from: its file while it is here, or a cloud game's copy (reportGameVideo).
   const localVideoPath = useCallback(
-    (matchId: string) => {
-      const url = matchLookup.get(matchId)?.videoUrl;
-      if (!url || !isLocalPath(url)) return null;
-      const status = video.get(matchId);
-      return status === "missing" || status === "unreadable" ? null : url;
-    },
+    (matchId: string) => reportGameVideo(matchLookup.get(matchId)?.videoUrl, video.get(matchId)),
     [matchLookup, video],
   );
 

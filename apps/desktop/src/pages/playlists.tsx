@@ -68,6 +68,7 @@ import { createReportFromPlaylist } from "@/lib/team-report";
 import { getMyScoutingReport, type MyScoutingReport } from "@/lib/scouting-reports-db";
 import { isLiveReport, sharedStatusLabel } from "@scoutable/shared/lib/scouting-reports-db";
 import { defaultOpponent, type ReportDraft } from "@scoutable/shared/lib/report-draft";
+import { reportGameVideo } from "@scoutable/shared/lib/report-clip-source";
 import { addClipsGames } from "@scoutable/shared/lib/archived-games";
 import { dropFuture, emptyHistory, itemsDiff, materialize, pasteIndexAfter, pasteItems, recordEdit, restoreItems, takeRedo, takeUndo, type History, type ItemsEdit } from "@scoutable/shared/lib/playlist-history";
 import { customClipKey, parseClipKey } from "@scoutable/shared/lib/clip-key";
@@ -6007,16 +6008,12 @@ export function PlaylistsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- clipMatches is fully represented by videoPathSignature for probing purposes
   }, [videoPathSignature, probeTick]);
 
-  // The scouting report plays a clip from the game's own file while it is on
-  // this computer (as the export gate below: not found missing or unreadable;
-  // not probed yet counts as here), else from the clip's uploaded copy.
+  // The scouting report plays a clip from the game's own video while it is
+  // there (its file, as the export gate below: not found missing or unreadable,
+  // not probed yet counts as here; or a cloud game's copy), else from the
+  // clip's uploaded copy (reportGameVideo).
   const reportLocalVideoPath = useCallback(
-    (matchId: string) => {
-      const url = matchLookup.get(matchId)?.videoUrl;
-      if (!url || !isLocalPath(url)) return null;
-      const status = videoStatusByMatch.get(matchId);
-      return status === "missing" || status === "unreadable" ? null : url;
-    },
+    (matchId: string) => reportGameVideo(matchLookup.get(matchId)?.videoUrl, videoStatusByMatch.get(matchId)),
     [matchLookup, videoStatusByMatch],
   );
 

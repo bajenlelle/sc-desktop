@@ -337,7 +337,8 @@ every clip in place.
   frames. A placeholder shows the clip's first frame as a still
   (`reportFirstFrame`, 0.3 s in, past an uploaded copy's fade-in), asked for
   once the tile comes within 400 px of the screen (`lib/report-frames.ts`):
-  from the game's own video with ffmpeg (`grab_frames`, three at a time), or,
+  from the game's own video with ffmpeg (`grab_frames`, three at a time; a
+  cloud game's through its signed URL), or,
   when the video isn't on this computer, from the uploaded copy through one
   hidden video at a time drawn on a canvas and let go at once (the media host
   sends `Access-Control-Allow-Origin: *`). Stills are kept for the session by
@@ -348,9 +349,10 @@ every clip in place.
   frame stays with Replay; ✕ (Stop), Esc, or the clip leaving the report or
   its section stops it. What plays is `reportClipSource`
   (`packages/shared/lib/report-clip-source.ts`), in this order: the game's own
-  video while it is on this computer (the playlists page's file probe hasn't
-  found it missing or unreadable) and the play can be placed in it (the game
-  is synced), over the clip's window
+  video while it is there (`reportGameVideo`: its file while the playlists
+  page's file probe hasn't found it missing or unreadable, or a cloud game's
+  copy, played from its signed URL) and the play can be placed in it (the
+  game is synced), over the clip's window
   (`clipBounds`, the window exports and uploads are cut with, so with the
   playlist's pre- and post-roll and the clip's own trim); else the clip's
   uploaded copy (`r2Url`, cleared whenever the trim changes, so a present one
@@ -666,7 +668,8 @@ document; Linear keeps one line per item in shared columns).
 
 Ship the clips in the report that have no hosted file yet (Clip & Ship,
 idempotent; left-out clips aren't cut), cut a
-640 px poster per clip from the local game video (`extract_clip_poster`) and
+640 px poster per clip from the game's own video (`extract_clip_poster`; a
+cloud game's through its signed URL) and
 upload it as the coach's own `highlights/<user>/<uuid>.jpg` (best effort), then
 publish. A clip the coach drew on gets the drawn frame as its poster: the first
 drawing its uploaded file shows (`reportPosterDrawing`: the players' rule over

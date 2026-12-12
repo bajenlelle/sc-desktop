@@ -8,15 +8,32 @@ import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, SyncPoint }
 import type { DrawingShape } from "./clip-drawing";
 import { clipBounds, computeVideoTime, shippedCustomWindow } from "./clip-timing";
 import { customItemWindow, type CustomClip } from "./custom-clip";
+import { cloudVideoKey } from "./cloud-games";
 import { clipWatchEffects, customWatchEffects, type WatchDrawing, type WatchSlow } from "./watch-queue";
 
 export type ReportClipSource =
-  /** The game's video on this computer, from `start` to `end` (seconds into the file). */
+  /**
+   * The game's own video, from `start` to `end` (seconds into it): its file on this computer, or a cloud
+   * game's `cloud:<key>`, which the desktop signs before it plays or reads it (lib/cloud-video.ts).
+   */
   | { kind: "local"; path: string; start: number; end: number }
   /** The clip's uploaded copy, played from its start to its end. */
   | { kind: "shared"; url: string }
   /** Nothing to play: the game's video isn't on this computer, or the game isn't synced to it. */
   | { kind: "none"; reason: "no_video" | "no_sync" };
+
+/**
+ * The game's own video a report clip can play from: its file while it isn't known to be missing or
+ * unreadable (not probed yet counts as here), or a cloud game's `cloud:<key>`, which is never on this
+ * computer and always there. Anything else (a remote copy such as the sample game's, no video) is
+ * null, and the clip plays from its uploaded copy if it has one.
+ */
+export function reportGameVideo(videoUrl: string | null | undefined, status: string | undefined): string | null {
+  if (!videoUrl) return null;
+  if (cloudVideoKey(videoUrl) !== null) return videoUrl;
+  if (videoUrl.startsWith("http://") || videoUrl.startsWith("https://")) return null;
+  return status === "missing" || status === "unreadable" ? null : videoUrl;
+}
 
 /**
  * Where a report clip plays from, in this order:
@@ -30,8 +47,7 @@ export type ReportClipSource =
  * 3. Neither: why not. A missing video comes first; a video that is here but
  *    can't be placed means the game isn't synced.
  *
- * `videoPath` is the game's local file when it is present on this computer,
- * else null.
+ * `videoPath` is the game's own video (`reportGameVideo`), else null.
  */
 export function reportClipSource(args: {
   item: Pick<PlaylistClipItem, "preRollOffset" | "postRollOffset" | "r2Url">;

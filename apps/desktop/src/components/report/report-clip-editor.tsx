@@ -28,7 +28,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { trackEvent } from "@/lib/analytics";
-import { streamFileSrc } from "@/lib/stream";
+import { useVideoSrc } from "@/lib/stream";
 import { useClipEffects, type EffectDrawing } from "@/lib/use-clip-effects";
 import type { useClipEdit } from "@/lib/use-clip-edit";
 import type { League } from "@scoutable/shared/types/league";
@@ -90,7 +90,9 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
     if (isOwn) return ownClip ? customItemWindow(clip, ownClip, match?.events ?? [], match?.syncPoint) : null;
     return eventTime === null ? null : clipBounds(eventTime, preRoll, postRoll, clip.preRollOffset, clip.postRollOffset);
   }, [isOwn, ownClip, clip, match?.events, match?.syncPoint, eventTime, preRoll, postRoll]);
-  const src = videoPath && span ? streamFileSrc(videoPath) : null;
+  // The game's file through the stream protocol, or a cloud game's signed copy (null while it is signed).
+  const signedSrc = useVideoSrc(videoPath);
+  const src = span ? signedSrc : null;
   const why = !videoPath ? "The game’s video isn’t on this computer." : isOwn ? null : eventTime === null ? "This game isn’t synced to its video yet." : null;
 
   const draw = useDrawSession();
@@ -426,7 +428,8 @@ export function ReportClipEditor(props: ReportClipEditorProps) {
           </div>
         ) : (
           <div className="flex aspect-video items-center justify-center rounded-window bg-fill-2 p-6 text-center ring-1 ring-separator">
-            <p className="max-w-[34ch] text-callout text-muted-foreground [text-wrap:balance]">{why ?? "This clip can’t play here."}</p>
+            {/* No message while a cloud game's copy is being signed. */}
+            {(why || !(videoPath && span)) && <p className="max-w-[34ch] text-callout text-muted-foreground [text-wrap:balance]">{why ?? "This clip can’t play here."}</p>}
           </div>
         )}
 

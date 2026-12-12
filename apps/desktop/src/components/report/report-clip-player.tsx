@@ -4,7 +4,7 @@ import { VideoPlayer } from "@/components/video-player";
 import { ClipScrubber } from "@/components/editor/clip-scrubber";
 import { ControlButton } from "@/components/editor/transport-bar";
 import { DrawingLayer } from "@/components/player/drawing-layer";
-import { streamFileSrc } from "@/lib/stream";
+import { useVideoSrc } from "@/lib/stream";
 import { useClipEffects } from "@/lib/use-clip-effects";
 import { cn } from "@/lib/utils";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
@@ -67,8 +67,11 @@ export function ReportClipPlayer({
   /** On the tile's box: the selection's and the side panel's ring. */
   className?: string;
 }) {
+  // The game's own video through the stream protocol, or a cloud game's signed copy (null while it is signed).
+  const ownSrc = useVideoSrc(source.kind === "local" ? source.path : null);
   if (source.kind === "none") return <NothingToPlay message={NONE_MESSAGE[source.reason]} onClose={onClose} autoFocus={autoFocus} className={className} />;
-  const src = source.kind === "local" ? streamFileSrc(source.path) : source.url;
+  const src = source.kind === "local" ? ownSrc : source.url;
+  if (!src) return <NothingToPlay message={null} onClose={onClose} autoFocus={autoFocus} className={className} />;
   const clip = source.kind === "local" ? { start: source.start, end: source.end } : null;
   // A new source is a new player: the old element is released, the new one starts at the top.
   return (
@@ -85,7 +88,8 @@ export function ReportClipPlayer({
   );
 }
 
-function NothingToPlay({ message, onClose, autoFocus, className }: { message: string; onClose: () => void; autoFocus: boolean; className?: string }) {
+/** The tile with nothing to play, and why; with no message while a cloud game's copy is being signed. */
+function NothingToPlay({ message, onClose, autoFocus, className }: { message: string | null; onClose: () => void; autoFocus: boolean; className?: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (autoFocus) ref.current?.focus({ preventScroll: true });
@@ -99,7 +103,7 @@ function NothingToPlay({ message, onClose, autoFocus, className }: { message: st
         className,
       )}
     >
-      <p className="max-w-[30ch] text-callout text-muted-foreground [text-wrap:balance]">{message}</p>
+      {message && <p className="max-w-[30ch] text-callout text-muted-foreground [text-wrap:balance]">{message}</p>}
       <StopButton onClose={onClose} />
     </div>
   );

@@ -4,7 +4,8 @@
  *
  * Only the playing tile holds a <video> (WKWebView purges paused videos under
  * memory pressure, see release-video.ts), so the others show images:
- *   - from the game's own video, with ffmpeg (grab_frames), three at a time;
+ *   - from the game's own video, with ffmpeg (grab_frames), three at a time
+ *     (a cloud game's from its signed copy);
  *   - from the clip's uploaded copy when the video isn't on this computer,
  *     one at a time, through a hidden video drawn on a canvas and let go at
  *     once (the media host sends Access-Control-Allow-Origin *, so the canvas
@@ -15,6 +16,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { reportFrameKey, type ReportFrameRequest } from "@scoutable/shared/lib/report-clip-source";
 import { releaseVideo } from "@/lib/release-video";
+import { resolveVideoInput } from "@/lib/stream";
 import { grabFrames } from "@/lib/video-frames";
 
 type Entry = { state: "pending" } | { state: "ready"; url: string } | { state: "failed" };
@@ -48,7 +50,8 @@ function settle(key: string, entry: Entry) {
 }
 
 async function grabLocal(request: LocalFrame): Promise<string> {
-  const [frame] = await grabFrames(request.path, { kind: "times", times: [request.at] }, { kind: "jpeg", width: WIDTH, quality: JPEG_QUALITY, crop: null });
+  // A cloud game's copy is read from its signed URL; the key stays on `cloud:<key>`, so a new signature makes no new still.
+  const [frame] = await grabFrames(await resolveVideoInput(request.path), { kind: "times", times: [request.at] }, { kind: "jpeg", width: WIDTH, quality: JPEG_QUALITY, crop: null });
   if (!frame) throw new Error("no frame");
   return `data:image/jpeg;base64,${frame.dataBase64}`;
 }
