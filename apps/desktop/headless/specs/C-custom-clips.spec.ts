@@ -98,6 +98,13 @@ test("Clip proposes the stretch of play, and its edges, name and Save make a cli
   const row = customRows(page).filter({ hasText: NAME });
   await expect(row, "the clip is a row of its own in the list").toHaveCount(1);
   await expect(page.getByText("Clip saved")).toBeVisible();
+  // Scissors where a play has its dot, never its key play's colour (it has a name of its own now), lined up with the plays' dots.
+  const mark = row.getByLabel("Your clip");
+  await expect(mark).toHaveCount(1);
+  await expect(row.locator("span.size-\\[7px\\].rounded-full")).toHaveCount(0);
+  const playDot = page.getByRole("list", { name: "Plays" }).locator('[data-row-key]:not([data-row-kind="custom"]):not([data-row-key^="period:"]):not([data-row-key^="end:"]):not([data-row-key^="timeout:"]):not([data-row-key^="run:"]) span.size-\\[7px\\]').first();
+  const [markBox, dotBox] = await Promise.all([mark.locator("..").boundingBox(), playDot.boundingBox()]);
+  expect(Math.abs(markBox!.x + markBox!.width / 2 - (dotBox!.x + dotBox!.width / 2)), "the mark sits where the plays' dots do").toBeLessThanOrEqual(1);
   await expect(page.locator('[data-now="custom"]'), "the Now bar names the clip while it plays").toContainText(NAME);
   await shot(page, "composer-saved");
 

@@ -533,15 +533,14 @@ export function buildScoutingReport(input: BuildReportInput): BuiltReport {
 
 /**
  * A coach's own clip as the report names it: its name, else its key play's
- * kind ("3PT made", custom-clip.ts keyPlayOf), coloured as that play is,
- * else "Clip" (its labels are the coach's own words, never its title); and
- * where it is in the game, dated as a play is: its key play's period and
- * clock, else where its file ends, read through the game's plays and the
- * clock's whistles as the players' list reads it (watch-queue's
- * gameMomentAt): the period and the clock, the period alone where the clock
- * can't be read, neither without a synced game. Only a clip without a key
- * play is marked as the coach's own (CUSTOM_REPORT_CLIP_TYPE): one with a
- * key play reads as that play.
+ * kind ("3PT made", custom-clip.ts keyPlayOf), else "Clip" (its labels are the
+ * coach's own words, never its title); and where it is in the game, dated as a
+ * play is: its key play's period and clock, else where its file ends, read
+ * through the game's plays and the clock's whistles as the players' list reads
+ * it (watch-queue's gameMomentAt): the period and the clock, the period alone
+ * where the clock can't be read, neither without a synced game. Always marked
+ * as the coach's own (CUSTOM_REPORT_CLIP_TYPE), never coloured as its key play:
+ * a renamed clip would wear a kind of play it isn't called.
  */
 export function customClipWords(
   item: Parameters<typeof customItemWindow>[0],
@@ -549,24 +548,16 @@ export function customClipWords(
   r2Url: string | undefined,
   game: WatchGame | undefined,
 ): Pick<ReportClip, "label" | "type" | "subType" | "made" | "period" | "clock"> {
+  const own = { type: CUSTOM_REPORT_CLIP_TYPE, subType: "", made: false };
   const key = keyPlayOf(clip, game?.events);
   if (key) {
-    return {
-      label: customClipTitle(clip, eventLabel(key)),
-      type: key.type,
-      subType: key.subType ?? "",
-      made: !!key.isSuccessful,
-      period: periodLabel(key.period),
-      clock: formatGameClock(key.gameClockTime),
-    };
+    return { ...own, label: customClipTitle(clip, eventLabel(key)), period: periodLabel(key.period), clock: formatGameClock(key.gameClockTime) };
   }
   const end = (r2Url ? shippedCustomWindow(r2Url)?.end : undefined) ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).end;
   const at = gameMomentAt(game, end);
   return {
+    ...own,
     label: customClipTitle(clip),
-    type: CUSTOM_REPORT_CLIP_TYPE,
-    subType: "",
-    made: false,
     period: at ? periodLabel(at.period) : "",
     clock: at && at.clock !== null ? clockWords(at.clock).padStart(5, "0") : "",
   };

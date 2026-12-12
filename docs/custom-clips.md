@@ -110,9 +110,11 @@ plays: the game view (`gameRows`, `timeCustomClips` by end), Add clips and Teams
 Plays (`withClipsByAnchor`: after its key play and the plays logged at the same
 moment, an assist after its basket). A possession clipped from before two plays
 that ends after them sits after both, and its clock (its key play's) reads in
-order with theirs. Its row has a play's columns: its key play's team and dot,
-what it is called, who is in it, then scissors and its length where a play's row
-has nothing. The count line counts it apart: "464 plays · 1 clip".
+order with theirs. Its row has a play's columns: its key play's team, scissors
+where a play has its dot (`OwnClipMark`, in the dot's width so the text lines up),
+what it is called, who is in it, then its length where a play's row has nothing.
+Never the key play's colour: a clip the coach renamed would wear a kind of play
+it isn't called. The count line counts it apart: "464 plays · 1 clip".
 
 ### Its row in a playlist
 
@@ -342,8 +344,8 @@ updated" with Undo. Every save, change and delete shares one toast
 
 **In the list.** Saved clips are rows of their own among the plays, where each
 ends (see "Where a clip is listed"; `gameRows` with `customs`, `timeCustomClips`):
-its key play's clock, team and dot, what it is called, who is in it, its labels,
-scissors and its length, Label and the playlist slot. A row plays its clip, and ⌘ or Shift pick it
+its key play's clock and team, scissors, what it is called, who is in it, its labels,
+its length, Label and the playlist slot. A row plays its clip, and ⌘ or Shift pick it
 into the selection like a play. Its menu has the collect items, **Edit clip…**
 and **Delete clip**. While a clip plays it has its own Now bar
 (`CustomClipNowBar`: Edit E, Label G, Add A). The Filter's **Kind is Your clips**
@@ -371,8 +373,8 @@ shared playlist's background send.
 ## In the playlist editor (`apps/desktop/src/pages/playlists.tsx`)
 
 A custom row is a row like a play's: its key play's clock (else the clock where
-it ends, `gameClockAt` through the whistles), what it is called with the key
-play's dot, who is in it, scissors and its length. **Trim here…** trims this
+it ends, `gameClockAt` through the whistles), scissors, what it is called, who is
+in it and its length. **Trim here…** trims this
 playlist's row only (its offsets); **Edit clip…** opens its game with the
 composer on the clip (`?edit=<id>`), where a change reaches every playlist and
 report that holds it. The clips are read by id as the playlist opens
@@ -416,8 +418,8 @@ list the coach's own clips of the games shown among their plays
 `timedClipsOf`, `ownClipWords`). There are no video times to sort by there, so a
 clip goes after its key play and the plays logged with it (`withClipsByAnchor`;
 "Where a clip is listed"). On the shared play row (`PlayRowCells`' `ownClip`): a
-play's columns with its key play's dot, what it is called, who is in it,
-scissors and its length; the count line counts clips apart. Filtered where a filter can apply (quarters,
+play's columns with scissors where a play has its dot, what it is called, who is
+in it and its length; the count line counts clips apart. Filtered where a filter can apply (quarters,
 players in Who, labels), played from their own stretch, labelled ("Label this
 clip"), added as clips of their own. In Teams Plays a clip is on the side of
 whoever is in it (either side when it names no one) and never among picked plays
@@ -472,13 +474,13 @@ draft"), keyed `<match>:c:<id>` in `placements` and `order`.
   where it starts. Edit clip edits its row (trim from its own ends,
   note, drawings, slow motion, labels). New report from a playlist and Duplicate
   copy them.
-- **Published** as a `kind: "clip"` block (`customClipWords`): with a key play,
-  as that play (its kind for `label` unless it has a name, its `type`, `subType`
-  and `made`, so the page and the phones colour its badge as the play's); without
-  one, `type: "custom"` (`isCustomReportClip`), its name or "Clip" for `label`,
-  never its labels, and no play's badge. `period` and `clock` are where its file
-  starts (`gameMomentAt`; the period alone where the clock can't be read, neither
-  without a synced game).
+- **Published** as a `kind: "clip"` block (`customClipWords`), always
+  `type: "custom"` (`isCustomReportClip`): its name, else its key play's kind,
+  else "Clip" for `label`, never its labels, and never a play's badge or colour
+  (a renamed clip would wear a kind of play it isn't called; the outline's strip
+  is neutral for the same reason). `period` and `clock` are its key play's, else
+  where its file starts (`gameMomentAt`; the period alone where the clock can't
+  be read, neither without a synced game).
 - **A report's games must carry their plays** (`lib/use-report-workspace.ts`
   merges `listEventsForMatchesChecked` into each game). Without them a custom
   clip's tile and outline row have no clock and the published page has none
