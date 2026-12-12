@@ -50,7 +50,10 @@ federation can feel what a Solidsport partnership would be like.
    and an http URL (`lib/stream.ts`, `lib/cloud-video.ts`): players get the
    signed URL (`useVideoSrc`, `resolveVideoSrc`), and Clip & Ship, export and
    the re-cut after a sync change hand ffmpeg the signed URL
-   (`resolveVideoInput`). The Games row has a cloud. Cut scans, first basket
+   (`resolveVideoInput`). A scouting report counts a cloud game's video as the
+   game's own (`reportGameVideo`): its clips play in their tiles, show their
+   first frame and get their posters on the shared page from the signed URL,
+   as a clip from a file on the computer does. The Games row has a cloud. Cut scans, first basket
    and the tip-off suggestion skip cloud games (they would read the whole
    file; the job has synced them), and so do highlights for now. Desktops
    released before this see "Video file not found".

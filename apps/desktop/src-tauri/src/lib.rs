@@ -1577,8 +1577,8 @@ fn clip_poster_args(seek: f64, video: &str, overlay_png: Option<&str>, out: &str
 
 /// One frame of the coach's own game video at `at_seconds`, as a 640 px JPEG:
 /// the poster of a clip in a scouting report (a video doesn't print, its
-/// poster does). The input must be a real file (no URL or protocol reaches
-/// ffmpeg: the path is resolved first); the output must be inside the temp
+/// poster does). The input is a real file or a cloud game's signed https URL
+/// (`poster_video_arg`); the output must be inside the temp
 /// dir, like every file this app writes for upload. If the second asked for is
 /// past the end, an earlier one is tried, so a clip near the end still gets one.
 ///
@@ -1586,6 +1586,22 @@ fn clip_poster_args(seek: f64, video: &str, overlay_png: Option<&str>, out: &str
 /// the drawing is burned into that frame: the poster of a clip the coach drew
 /// on is the drawn frame, which is what the report's PDF prints. Only that
 /// exact second will do then; the app falls back to a plain poster.
+/// What ffmpeg reads for a poster: a cloud game's signed copy (an https URL, as
+/// grab_frames and the exports take it), or a file, resolved first so no other
+/// URL or protocol reaches ffmpeg.
+fn poster_video_arg(video_path: &str) -> Result<String, String> {
+    if video_path.starts_with("https://") {
+        return Ok(video_path.to_string());
+    }
+    let video = std::path::Path::new(video_path)
+        .canonicalize()
+        .map_err(|e| format!("extract_clip_poster: cannot resolve video: {e}"))?;
+    if !video.is_file() {
+        return Err("extract_clip_poster: video is not a file".into());
+    }
+    Ok(video.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 async fn extract_clip_poster(
     app: tauri::AppHandle,
@@ -1598,15 +1614,9 @@ async fn extract_clip_poster(
     if !at_seconds.is_finite() || at_seconds < 0.0 {
         return Err("extract_clip_poster: bad time".into());
     }
-    let video = std::path::Path::new(&video_path)
-        .canonicalize()
-        .map_err(|e| format!("extract_clip_poster: cannot resolve video: {e}"))?;
-    if !video.is_file() {
-        return Err("extract_clip_poster: video is not a file".into());
-    }
+    let video_arg = poster_video_arg(&video_path)?;
     let output = resolve_output_within(&output_path, &std::env::temp_dir(), "extract_clip_poster")?;
 
-    let video_arg = video.to_string_lossy().to_string();
     let output_arg = output.to_string_lossy().to_string();
 
     // The drawing goes to disk next to the output (inside the temp dir), and
@@ -2096,6 +2106,26 @@ fn mime_for_path(path: &str) -> &'static str {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    // ── poster_video_arg ─────────────────────────────────────────────────────
+
+    #[test]
+    fn poster_video_arg_takes_a_cloud_games_signed_url_as_it_is() {
+        let url = "https://acct.eu.r2.cloudflarestorage.com/videos/cloud-games/a.mp4?X-Amz-Signature=abc&X-Amz-Expires=43200";
+        assert_eq!(poster_video_arg(url).unwrap(), url);
+    }
+
+    #[test]
+    fn poster_video_arg_resolves_a_file_and_refuses_what_isnt_one() {
+        let file = std::env::temp_dir().join("sc_poster_arg_test.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(poster_video_arg(&file.to_string_lossy()).unwrap(), file.canonicalize().unwrap().to_string_lossy());
+        std::fs::remove_file(&file).unwrap();
+        assert!(poster_video_arg(&file.to_string_lossy()).is_err());
+        assert!(poster_video_arg(&std::env::temp_dir().to_string_lossy()).is_err());
+        assert!(poster_video_arg("cloud:nbmrujmazvdoaldirpyx/cloud-games/a.mp4").is_err());
+        assert!(poster_video_arg("http://example.com/a.mp4").is_err());
+    }
 
     // ── sidecar_error ────────────────────────────────────────────────────────
 

@@ -1,11 +1,38 @@
 import { describe, expect, it } from "vitest";
 import type { SyncPoint } from "../../types/match";
-import { FIRST_FRAME_SECONDS, reportClipEffects, reportClipSource, reportFirstFrame, reportFrameKey, reportPosterDrawing } from "../report-clip-source";
+import { FIRST_FRAME_SECONDS, reportClipEffects, reportClipSource, reportFirstFrame, reportFrameKey, reportGameVideo, reportPosterDrawing } from "../report-clip-source";
 
 const sync: SyncPoint = { syncVideoTime: 100, syncRealWorldTime: "2026-10-04T18:00:00Z" };
 const path = "/Users/coach/Movies/game.mp4";
 const url = "https://media.scoutable.se/clips/m1/42_pre8.0_post4.0_s152.0.mp4";
 const event = { realWorldTime: "2026-10-04T18:01:00Z" };
+
+describe("reportGameVideo", () => {
+  const cloud = "cloud:nbmrujmazvdoaldirpyx/cloud-games/basketettan-herr/aaaa1111.mp4";
+
+  it("is the file on this computer while it isn't known to be missing", () => {
+    expect(reportGameVideo(path, "ok")).toBe(path);
+    expect(reportGameVideo(path, undefined)).toBe(path);
+    expect(reportGameVideo("C:\\Users\\coach\\game.mp4", "ok")).toBe("C:\\Users\\coach\\game.mp4");
+  });
+
+  it("is nothing when the file is missing or unreadable", () => {
+    expect(reportGameVideo(path, "missing")).toBeNull();
+    expect(reportGameVideo(path, "unreadable")).toBeNull();
+  });
+
+  it("is a cloud game's own video, whatever the probe said", () => {
+    expect(reportGameVideo(cloud, undefined)).toBe(cloud);
+    expect(reportGameVideo(cloud, "ok")).toBe(cloud);
+    expect(reportGameVideo(cloud, "missing")).toBe(cloud);
+  });
+
+  it("is nothing for a remote copy or no video", () => {
+    expect(reportGameVideo(url, "ok")).toBeNull();
+    expect(reportGameVideo(null, "ok")).toBeNull();
+    expect(reportGameVideo(undefined, undefined)).toBeNull();
+  });
+});
 
 describe("reportClipSource", () => {
   it("plays the game's own video around the play", () => {

@@ -36,6 +36,7 @@ import type { ReportSeasonSnapshot } from "@scoutable/shared/lib/scouting-report
 import { buildScoutingReport, clampReportTitle, type MissingClip } from "@scoutable/shared/lib/scouting-report";
 import { scoutingReportUrl } from "@scoutable/shared/lib/scouting-reports-db";
 import type { ClipShipFailure, ClipShipResult } from "@scoutable/shared/lib/ship-result";
+import { resolveVideoInput } from "@/lib/stream";
 import { type PlayByPlayEvent, type Playlist, type PlaylistItem, type SyncPoint } from "@/types/match";
 
 export type ReportStage = "clips" | "posters" | "publishing";
@@ -183,7 +184,7 @@ export async function generateScoutingReport(args: GenerateReportArgs): Promise<
     if (result.failures.length > 0 && !args.allowMissing) return { kind: "clips_failed", failures: result.failures, shipped };
   }
 
-  // 2. A poster per clip, cut from the coach's local video.
+  // 2. A poster per clip, cut from the game's own video (its file, or a cloud game's signed copy).
   const first = build();
   const clips = first.report.sections.flatMap((s) => s.blocks).filter((b) => b.kind === "clip");
   const left = new Set(first.missing.map((m) => m.key));
@@ -220,19 +221,21 @@ export async function generateScoutingReport(args: GenerateReportArgs): Promise<
       if (source && at !== null) {
         const tempPath = `${tempDir}/sc_poster_${crypto.randomUUID()}.jpg`;
         try {
+          // The game's file, or a cloud game's signed copy.
+          const videoPath = await resolveVideoInput(source.videoPath);
           // The drawn frame when the coach drew on the clip; the play's moment otherwise, or if that fails.
           const drawing = reportPosterDrawing(item);
           let drawn = false;
           if (drawing) {
             try {
               const overlayPngBase64 = await clipDrawingPngBase64(drawing.shapes, "16:9");
-              await invoke("extract_clip_poster", { videoPath: source.videoPath, atSeconds: drawing.t, outputPath: tempPath, overlayPngBase64 });
+              await invoke("extract_clip_poster", { videoPath, atSeconds: drawing.t, outputPath: tempPath, overlayPngBase64 });
               drawn = true;
             } catch (e) {
               if (signal.aborted || isExportCancelled(e)) throw e;
             }
           }
-          if (!drawn) await invoke("extract_clip_poster", { videoPath: source.videoPath, atSeconds: at, outputPath: tempPath });
+          if (!drawn) await invoke("extract_clip_poster", { videoPath, atSeconds: at, outputPath: tempPath });
           const posterKey = `highlights/${user.id}/${crypto.randomUUID()}.jpg`;
           await uploadToR2(tempPath, posterKey, "image/jpeg", signal);
           posters.set(key, posterKey);
