@@ -19,7 +19,9 @@ game" (docs/scouting-reports.md, "Starting from a team").
   on the league chosen last in this space (localStorage
   `scoutable_teams_league:<orgId>`), else the space's "Your team"'s, else the
   league of the coach's newest Genius game, else the first
-  (`packages/shared/lib/teams-league.ts`).
+  (`packages/shared/lib/teams-league.ts`). Until the library and Your team
+  are read, the league shown last in the space (`scoutable_teams_league_shown:<orgId>`)
+  stands in for their pick, so the page doesn't draw a league it's about to leave.
 - **`/teams/:competitionId/:teamId`:** a team, by the ids the season uses
   (Genius gives a team a new id each season).
 - **`/teams/find/:leagueTeamId`:** a stable team (`league_teams`) to its newest
@@ -197,9 +199,13 @@ Pairs, On/off, the scout lines and Watch all in the first version.
   competition with play-by-play upstream (`TeamGameRow.importable`), read
   through the `genius` function's `match` action (its `genius_match_cache`;
   an uncached game costs the Warehouse one or two calls once, a league season
-  a few hundred), four at a time, newest first, mapped with
+  a few hundred), four reads out at a time (the next starts as one lands, so a
+  slow game holds up no other), newest first, mapped with
   `normalizeGeniusActions` and kept in memory for the app session (80 games,
-  `use-team-lineups.ts`). Nothing is written. The team's side is the
+  `use-team-lineups.ts`). Reads of one game asked for at once share one request
+  (`readMatch` in league-data.ts: the team's newest game is read for shirt
+  numbers too), and the function keeps a competition's fixture list a minute in
+  memory for the existence check, so a season's reads don't each load it. Nothing is written. The team's side is the
   fixture's, never a name.
 - **Counted** by `seasonLineups` from each game's `gameLineups`, so the season
   says what its games say: a five's games, minutes, possessions (the box
@@ -270,9 +276,8 @@ sidebar, after Open games (`apps/desktop/src/components/shell/open-teams.tsx`).
 ## Data
 
 Two answers of the `genius` function, both already cached server-side, read
-together per competition and kept half an hour in memory
-(`apps/desktop/src/lib/league-data.ts`, which the Stats view's season context
-shares):
+together per competition (`apps/desktop/src/lib/league-data.ts`, which the
+Stats view's season context and reports share):
 
 - the **season** (`action: "season"`, part 2's): every game's team totals and
   the standings, with each team's group (`poolNumber`);
@@ -280,6 +285,28 @@ shares):
   since this step each fixture's group name and number (`phaseName`,
   `poolNumber` in `trimFixture`). A function without them titles groups
   "Group 1", "Group 2".
+
+### What it reads and when
+
+Nothing on these pages waits on the Warehouse once a league has been read by
+anyone, and nothing waits on the network once this device has seen it:
+
+- **On the device:** league-data.ts keeps each competition's season and
+  fixtures in memory and in localStorage (`scoutable_league_data_v1:<id>`,
+  `packages/shared/lib/league-data-cache.ts`; the newest 8, about 200 KB
+  each, league-wide data only). `useLeague` draws a league seen before in the
+  same render that asks for it, with no skeleton, after a restart too. A copy
+  older than half an hour is read again behind the table and swaps in only
+  when it differs; a read that fails keeps what is on screen, and "Couldn't
+  load the league." shows only with nothing to show.
+- **The league menu:** opening it starts reading every league in it, so the
+  one picked is usually in by the click.
+- **The function:** a stale season, and a stale fixture list asked for with
+  `staleOk` (every display read; never the importer, which waits for the fresh
+  list to find last night's game), is served at once and refreshed behind the
+  response. One reader claims the refresh (`fetched_at` compare-and-set, two
+  minutes), so readers arriving together spend the Warehouse quota once. Only a
+  competition never read waits for the Warehouse.
 
 The players' season lines come from Genius's hosted season page, as stats cards
 read them; `SeasonLine` gained `ftaPg` (optional) for free throws a game. No

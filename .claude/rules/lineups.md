@@ -24,6 +24,8 @@ How it works: docs/game-view.md ("Lineups", in Stats) and docs/teams.md ("Lineup
   with five minutes together or more (`LIST_MIN_SECONDS`), with a line saying how many it left out.
 - Season lineups read every played game of the team through the `genius` function's `match`
   action (server-cached), not only the coach's imports. Reads only; never write plays or games.
+  Four reads out at a time as a pool, not batches (a batch waits for its slowest game), merged
+  into state once a frame; photos are asked for once the season is in.
 - "Closed" = played most of the last five minutes of the fourth and overtime; a close game is
   within `CLOSE_GAME_MARGIN` with five minutes left.
 - Season numbers and the coach's video never mix: Watch counts games in the coach's library and

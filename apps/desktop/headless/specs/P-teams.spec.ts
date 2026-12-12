@@ -243,6 +243,43 @@ test("a game with play-by-play offers Import even when the league isn't in the c
   await expect(games.getByText("No play-by-play")).toHaveCount(0);
 });
 
+test("a league seen once opens again at once, and what lands later replaces it", async ({ page }) => {
+  await mockLeague(page, madeUpLeague());
+  await page.goto("/teams");
+  await expect(page.getByRole("table").getByRole("row")).toHaveCount(7, { timeout: 30_000 });
+  // The league shown is remembered once the library and Your team are in, and opens first next time.
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("scoutable_teams_league_shown:"))), { timeout: 15_000 }).toBe(true);
+  // As after a restart: nothing in memory, the league on the device. The function answers late and differently.
+  await page.addInitScript(() => {
+    const w = window as unknown as { __skeleton: boolean };
+    w.__skeleton = false;
+    new MutationObserver(() => {
+      if (document.querySelector("[data-page-scroller] .animate-pulse")) w.__skeleton = true;
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const later = madeUpLeague({ groups: { Norra: [1, 2, 3], Södra: [4, 5, 6] } });
+  await page.unroute("**/functions/v1/genius");
+  await page.route("**/functions/v1/genius", async (route) => {
+    await new Promise((r) => setTimeout(r, 1500));
+    const body = route.request().postDataJSON() as { action?: string } | null;
+    if (body?.action === "season") return route.fulfill({ status: 200, json: later.season });
+    if (body?.action === "fixtures") return route.fulfill({ status: 200, json: { fixtures: later.fixtures } });
+    return route.fallback();
+  });
+  // Older than the half hour league-data.ts keeps a read for: drawn from the device, read again behind it.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage).filter((k) => k.startsWith("scoutable_league_data_v1:"))) {
+      const kept = JSON.parse(localStorage.getItem(key)!);
+      localStorage.setItem(key, JSON.stringify({ ...kept, at: kept.at - 60 * 60 * 1000 }));
+    }
+  });
+  await page.reload();
+  await expect(page.getByRole("table")).toHaveCount(1, { timeout: 30_000 });
+  await expect(page.getByRole("table").getByRole("row")).toHaveCount(7);
+  expect(await page.evaluate(() => (window as unknown as { __skeleton: boolean }).__skeleton)).toBe(false);
+  await expect(page.getByRole("table")).toHaveCount(2, { timeout: 10_000 }); // the later answer: two groups
+});
+
 test("a failed read and an older function say so", async ({ page }) => {
   await mockLeague(page, { season: "fail", fixtures: [] });
   await page.goto("/teams");

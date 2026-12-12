@@ -51,7 +51,8 @@ export function TeamLineupsSection({
 }) {
   const [tab, setTab] = useState<LineupsTab>("fives");
   const { season, people } = lineups;
-  const photos = usePlayerPhotos(useMemo(() => [...people.keys()].map(String), [people]));
+  // Asked for once the season is in, not as each game lands: one read, not one per game.
+  const photos = usePlayerPhotos(useMemo(() => (season ? [...people.keys()].map(String) : []), [season, people]));
   const nameOf = (id: number) => people.get(id)?.family || "Unknown";
 
   let body: React.ReactNode;

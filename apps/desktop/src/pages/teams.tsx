@@ -18,23 +18,28 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
+import { prefetchLeague } from "@/lib/league-data";
 import { useLeague } from "@/lib/use-league";
 import { useLeagues } from "@/lib/use-leagues";
 import { useLibraryGames } from "@/lib/use-library-games";
+import { useMyTeam } from "@/lib/my-team";
 import { useMyTeamIds, useSpaceTeam } from "@/lib/use-my-team-ids";
 import { useTeamReport } from "@/lib/use-team-report";
 import { TeamReportButton } from "@/components/report/team-report-button";
 
 const rememberKey = (orgId: string) => `scoutable_teams_league:${orgId}`;
+const shownKey = (orgId: string) => `scoutable_teams_league_shown:${orgId}`;
 
-function readRemembered(orgId: string | null): string | null {
+function readKey(key: (orgId: string) => string, orgId: string | null): string | null {
   if (!orgId) return null;
   try {
-    return localStorage.getItem(rememberKey(orgId));
+    return localStorage.getItem(key(orgId));
   } catch {
     return null;
   }
 }
+
+const readRemembered = (orgId: string | null) => readKey(rememberKey, orgId);
 
 function remember(orgId: string | null, choice: LeagueChoice): void {
   if (!orgId) return;
@@ -56,18 +61,30 @@ export function TeamsPage() {
   const choices = useMemo(() => leagueChoices(leagues), [leagues]);
   const library = useLibraryGames();
   const spaceTeam = useSpaceTeam();
+  const { loaded: myTeamLoaded } = useMyTeam();
   const [chosen, setChosen] = useState<string | null>(() => readRemembered(activeOrgId));
   useEffect(() => setChosen(readRemembered(activeOrgId)), [activeOrgId]);
+  // Until the library and Your team are read, the league shown last in this space stands in for their pick, so
+  // the page doesn't draw (and read) a league it's about to leave. It decides nothing once they're in.
+  const hintsIn = library.ready && myTeamLoaded;
 
   const choice = useMemo(
     () =>
       pickTeamsLeague(choices, {
-        remembered: chosen,
+        remembered: chosen ?? (hintsIn ? null : readKey(shownKey, activeOrgId)),
         myTeam: spaceTeam ? { leagueId: spaceTeam.leagueId, seasonId: spaceTeam.seasonId } : null,
         newestGameLeagueId: library.newestLeagueId,
       }),
-    [choices, chosen, spaceTeam, library.newestLeagueId],
+    [choices, chosen, hintsIn, activeOrgId, spaceTeam, library.newestLeagueId],
   );
+  useEffect(() => {
+    if (!choice || !hintsIn || !activeOrgId) return;
+    try {
+      localStorage.setItem(shownKey(activeOrgId), choiceKey(choice));
+    } catch {
+      // A convenience only.
+    }
+  }, [choice, hintsIn, activeOrgId]);
   const competitionId = choice?.competitionId ?? null;
   const { status, payload, fixtures, league, retry } = useLeague(competitionId);
   const mine = useMyTeamIds(competitionId, leagues);
@@ -94,7 +111,9 @@ export function TeamsPage() {
         title="Teams"
         principal={
           choice ? (
-            <DropdownMenu>
+            // Opening the menu starts reading every league in it, so the one picked is usually in by the click
+            // (free for a league read in the last half hour, league-data.ts).
+            <DropdownMenu onOpenChange={(open) => open && choices.forEach((c) => prefetchLeague(c.competitionId))}>
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="sm">
                   {choice.label}
