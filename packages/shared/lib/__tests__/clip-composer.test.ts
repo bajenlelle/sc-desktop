@@ -12,6 +12,7 @@ import {
   moveEdge,
   periodAt,
   personOf,
+  recordingWindow,
   setEdgeAt,
   snapTo,
   timeCustomClips,
@@ -94,6 +95,29 @@ describe("the edges of a clip being made", () => {
     // Against the video's own start or end there is nothing to move to.
     expect(composerWindowStale({ start: 1, end: 30 }, { from: 0, to: 60 }, 60)).toBe(false);
     expect(composerWindowStale({ start: 30, end: 59 }, { from: 0, to: 60 }, 60)).toBe(false);
+  });
+
+  it("gives a recording room ahead to run into, and moves less often as it grows", () => {
+    // Just started: ten seconds before, half a minute ahead.
+    expect(recordingWindow({ start: 40, end: 41 }, 1000)).toEqual({ from: 30, to: 71 });
+    // Each time the end comes near the strip's end, the next stretch puts it about three fifths along.
+    let range = { start: 40, end: 41 };
+    let win = recordingWindow(range, 1000);
+    const moves: number[] = [];
+    for (let end = 41; end < 400; end += 0.25) {
+      range = { start: 40, end };
+      if (!composerWindowStale(range, win, 1000)) continue;
+      moves.push(end);
+      win = recordingWindow(range, 1000);
+      const along = (end - win.from) / (win.to - win.from);
+      expect(along).toBeGreaterThan(0.55);
+      expect(along).toBeLessThan(0.65);
+    }
+    const gaps = moves.slice(1).map((m, i) => m - moves[i]);
+    expect(gaps.every((g, i) => i === 0 || g >= gaps[i - 1]), "further apart each time").toBe(true);
+    expect(moves.length, "a handful of moves over six minutes").toBeLessThan(8);
+    // Never past the video's end.
+    expect(recordingWindow({ start: 100, end: 115 }, 120)).toEqual({ from: 85, to: 120 });
   });
 });
 

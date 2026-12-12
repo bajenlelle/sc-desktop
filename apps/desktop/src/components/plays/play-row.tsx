@@ -51,6 +51,15 @@ export function ActiveRowPill() {
 }
 
 /**
+ * A long list's row (a game's hundreds of plays) skips its layout and paint while it is out of the list's view: the
+ * browser keeps a 32-px box in its place. Not on the current row, whose pill (ActiveRowPill) springs in from the row
+ * before: the paint containment this brings would cut the spring off at the row's edge.
+ */
+export function offscreenRowClass(current: boolean): string {
+  return current ? "" : "[content-visibility:auto] [contain-intrinsic-size:auto_32px]";
+}
+
+/**
  * The row element's classes: one line, a container its cells measure (a narrow
  * row gives way in a set order), and the neutral hover, pressed and selected
  * fills. `selected` is the list's selection, what the pill's Add acts on: a

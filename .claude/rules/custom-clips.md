@@ -56,6 +56,10 @@ read the section you need.
 - Restrictive policies keep someone else's clip out of a playlist row or a label: keep them when
   touching `playlist_clips` or `clip_label_assignments` policies. Watched marks live in
   `custom_clip_views`, never `clip_views` (released players upsert its primary key).
+- **Nothing per frame in React** in the composer: the strip's playhead and a recording's end are
+  set on the elements from the video's clock; a dragged edge reaches the view at most once a frame
+  (`pushRange`). The game list's rows are memoised: hand them stable props (`useStableCallback`),
+  or every row redraws on every update (`docs/game-view.md`, the list).
 - Reports, layouts and exports take the clips read (`customClips`) as an argument; without it
   custom rows silently drop out. A report's games must carry their plays, or a clip has no clock.
 - `customClipsEnabled()` gates making clips only; it is **off in release builds** until the

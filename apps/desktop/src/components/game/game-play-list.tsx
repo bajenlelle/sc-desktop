@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { periodLabel } from "@scoutable/shared/lib/events";
@@ -48,7 +48,7 @@ const LOOKAHEAD_PX = 64;
  * `selected`; what can be done with them is the count line over the list
  * (PlaysCountLine's selection), which leaves the rows uncovered.
  */
-export function GamePlayList({
+export const GamePlayList = memo(function GamePlayList({
   rows,
   hasPlays,
   activeKey,
@@ -284,6 +284,12 @@ export function GamePlayList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.nonce]);
 
+  // Where the current row is, read once a frame at most while the list scrolls (the reading is a layout): a scroll
+  // can send several events a frame.
+  const scrollRaf = useRef(0);
+  const whereRef = useRef(whereIsActive);
+  whereRef.current = whereIsActive;
+  useEffect(() => () => cancelAnimationFrame(scrollRaf.current), []);
   function onScroll() {
     const now = performance.now();
     if (scrollerRef.current) lastScroll.current.top = scrollerRef.current.scrollTop;
@@ -292,10 +298,14 @@ export function GamePlayList({
       ownScrollUntil.current = Math.max(ownScrollUntil.current, now + OWN_SCROLL_GRACE_MS);
       return;
     }
-    const where = whereIsActive();
-    setAway(where);
-    // Scrolled away: stop following. Scrolled back to the current row: follow again.
-    setFollowing(where === null);
+    if (scrollRaf.current) return;
+    scrollRaf.current = requestAnimationFrame(() => {
+      scrollRaf.current = 0;
+      const where = whereRef.current();
+      setAway(where);
+      // Scrolled away: stop following. Scrolled back to the current row: follow again.
+      setFollowing(where === null);
+    });
   }
 
   if (rows.length === 0) {
@@ -367,7 +377,8 @@ export function GamePlayList({
                     inClip={inClip?.has(row.key) ?? false}
                     playing={active && playing}
                     teamCodes={teamCodes}
-                    score={point ? { home: point.home, away: point.away } : null}
+                    // The flow's own point, the same object from render to render: a new one would draw the row again.
+                    score={point ?? null}
                     scored={point?.team ?? null}
                     labels={labelsByKey.get(row.key) ?? NO_LABELS}
                     collect={statusOf(row.key)}
@@ -443,6 +454,8 @@ export function GamePlayList({
                   onClick={() => onMarker(row)}
                   className={cn(
                     "flex h-7 w-full items-center gap-2 px-3 text-subheadline text-muted-foreground outline-none transition-colors duration-100 hover:bg-fill-1 hover:text-foreground active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
+                    // Out of view it skips its layout and paint, as the rows do (offscreenRowClass).
+                    "[content-visibility:auto] [contain-intrinsic-size:auto_28px]",
                     row.kind === "period_end" && "mt-1 mb-2",
                   )}
                 >
@@ -482,7 +495,7 @@ export function GamePlayList({
       </AnimatePresence>
     </div>
   );
-}
+});
 
 /** A row between the plays that marks a moment of the game: a timeout, a run, a period's end. */
 export type MarkerRow = Exclude<GameRow, { kind: "play" } | { kind: "period" } | { kind: "custom" }>;

@@ -4,7 +4,7 @@ import { SITUATION_OPTIONS } from "@scoutable/shared/lib/clip-filters";
 import type { GameFlow, Score } from "@scoutable/shared/lib/game-flow";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import type { Label } from "@scoutable/shared/types/labels";
-import { ActiveRowPill, PlayRowCells, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip } from "@/components/plays/play-row";
+import { ActiveRowPill, offscreenRowClass, PlayRowCells, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip } from "@/components/plays/play-row";
 import { pressable } from "@/lib/pressable";
 
 /** The feed's qualifiers in words, as the Add clips filters name them. */
@@ -126,7 +126,7 @@ export const GamePlayRow = memo(function GamePlayRow({
       data-selected={selected || undefined}
       aria-current={active || undefined}
       title={outside ?? undefined}
-      className={`${playRowClass({ selected, menuOpen, inClip })} scroll-my-16`}
+      className={`${playRowClass({ selected, menuOpen, inClip })} ${offscreenRowClass(active)} scroll-my-16`}
     >
       {active && !selected && <ActiveRowPill />}
       <PlayRowCells

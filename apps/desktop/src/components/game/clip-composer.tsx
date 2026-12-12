@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactElement, type ReactNode, type Ref } from "react";
 import { Check, ChevronDown, Pencil, Plus, Scissors, Tag, Users, X } from "lucide-react";
-import { composerWindow, composerWindowStale, moveEdge, snapTo, type ClipDraft, type ClipEdge } from "@scoutable/shared/lib/clip-composer";
-import { personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
+import { composerWindow, composerWindowStale, moveEdge, recordingWindow, snapTo, type ClipDraft, type ClipEdge } from "@scoutable/shared/lib/clip-composer";
+import { CUSTOM_CLIP_MAX_SECONDS, personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import { clamp } from "@scoutable/shared/lib/motion-math";
 import type { Label } from "@scoutable/shared/types/labels";
@@ -38,34 +38,19 @@ const FAR_STEP_SECONDS = 5;
 
 const keyWord = (mac: string, other: string) => (IS_MACOS ? mac : other);
 
-/** The video's position as state, for a strip drawn from it: every frame while it plays, on each seek while it doesn't. */
-function useVideoClock(video: HTMLVideoElement): number {
-  const [t, setT] = useState(video.currentTime);
+/** Whether the video is playing, as state: it changes on play and pause only, not with each frame. */
+function useVideoPlaying(video: HTMLVideoElement): boolean {
+  const [playing, setPlaying] = useState(() => !video.paused && !video.ended);
   useEffect(() => {
-    let raf = 0;
-    const read = () => setT(video.currentTime);
-    const tick = () => {
-      read();
-      raf = requestAnimationFrame(tick);
-    };
-    const sync = () => {
-      if (!video.paused && !video.ended) {
-        if (!raf) raf = requestAnimationFrame(tick);
-        return;
-      }
-      if (raf) cancelAnimationFrame(raf);
-      raf = 0;
-      read();
-    };
-    sync();
-    const events = ["play", "playing", "pause", "ended", "seeking", "seeked", "timeupdate"] as const;
-    for (const ev of events) video.addEventListener(ev, sync);
+    const read = () => setPlaying(!video.paused && !video.ended);
+    read();
+    const events = ["play", "playing", "pause", "ended"] as const;
+    for (const ev of events) video.addEventListener(ev, read);
     return () => {
-      for (const ev of events) video.removeEventListener(ev, sync);
-      if (raf) cancelAnimationFrame(raf);
+      for (const ev of events) video.removeEventListener(ev, read);
     };
   }, [video]);
-  return t;
+  return playing;
 }
 
 /** How quickly the strip's window settles on a new stretch: Apple's response for a move, critically damped. */
@@ -411,6 +396,7 @@ export function ClipComposerStrip({
   duration,
   plays,
   clockWordsAt,
+  recording = false,
   onRange,
   onSeek,
   onEdgeDrag,
@@ -424,6 +410,8 @@ export function ClipComposerStrip({
   plays: readonly TimedPlay[];
   /** The game clock at a second, "4:52"; null where the feed keeps none. */
   clockWordsAt: (t: number) => string | null;
+  /** The end runs on with the footage (I): drawn at the playhead every frame, while the clip itself moves by the second. */
+  recording?: boolean;
   onRange: (range: { start: number; end: number }) => void;
   onSeek: (t: number) => void;
   /** An edge was taken hold of (`edge`), or let go (null, with the edge it was). */
@@ -431,13 +419,39 @@ export function ClipComposerStrip({
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
-  const t = useVideoClock(video);
+  const playing = useVideoPlaying(video);
+  // An edge under the pointer is drawn from here, at once; the clip it belongs to hears of it once a frame at most
+  // (pushRange), so the view around the strip is drawn again at most once a frame, never once a pointer move.
+  const [live, setLive] = useState<{ start: number; end: number } | null>(null);
+  const range = live ?? draft;
   // The stretch the strip is going to: set when the composer opens, and moved only when an edge leaves it or comes
   // near its end (composerWindowStale), never under a held handle except to run with it. The strip glides there.
   const [target, setTarget] = useState(() => composerWindow(draft, duration));
   const win = useSpringWindow(target);
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
+  const draftRef = useRef(range);
+  draftRef.current = range;
+  const pendingRange = useRef<{ start: number; end: number } | null>(null);
+  const rangeRaf = useRef(0);
+  function pushRange(next: { start: number; end: number }) {
+    setLive(next);
+    pendingRange.current = next;
+    if (!rangeRaf.current)
+      rangeRaf.current = requestAnimationFrame(() => {
+        rangeRaf.current = 0;
+        const p = pendingRange.current;
+        pendingRange.current = null;
+        if (p) onRange(p);
+      });
+  }
+  /** The edge is let go: the clip has its last place now, and the strip draws the clip again. */
+  function settleRange() {
+    cancelAnimationFrame(rangeRaf.current);
+    rangeRaf.current = 0;
+    const p = pendingRange.current;
+    pendingRange.current = null;
+    if (p) onRange(p);
+    setLive(null);
+  }
   const drag = useRef<{ edge: ClipEdge; grab: number; pointerId: number; x: number; alt: boolean } | null>(null);
   const runRaf = useRef(0);
   const scrubbing = useRef(false);
@@ -454,12 +468,20 @@ export function ClipComposerStrip({
   }, []);
 
   // A clip that moved past what is shown or near its end (I or O far away, a nudge at the edge, a clip being
-  // recorded growing past it, the mode menu) brings the window with it.
+  // recorded growing past it, the mode menu) brings the window with it. While recording, the end runs on into room
+  // kept ahead of it (recordingWindow), so the strip moves seldom.
+  const windowFor = (r: { start: number; end: number }) => (recording ? recordingWindow(r, duration) : composerWindow(r, duration));
   useEffect(() => {
     if (drag.current) return;
-    if (composerWindowStale(draft, target, duration)) setTarget(composerWindow(draft, duration));
-  }, [draft, duration, target]);
-  useEffect(() => () => cancelAnimationFrame(runRaf.current), []);
+    if (composerWindowStale(draft, target, duration)) setTarget(recording ? recordingWindow(draft, duration) : composerWindow(draft, duration));
+  }, [draft, duration, target, recording]);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(runRaf.current);
+      cancelAnimationFrame(rangeRaf.current);
+    },
+    [],
+  );
 
   const span = Math.max(1, win.to - win.from);
   const pxPerSecond = Math.max(1, width) / span;
@@ -470,7 +492,13 @@ export function ClipComposerStrip({
   const step = Math.max(1, Math.ceil(FRAME_MIN_PX / pxPerSecond));
   // Frames for the stretch the strip is going to, in ten-second steps, so a gliding or running strip asks for
   // frames only as it reaches new footage.
-  const frames = useFilmstrip(file, Math.floor(target.from / 10) * 10, Math.ceil(target.to / 10) * 10);
+  // Not while a recording plays: reading frames is ffmpeg decoding the same video beside the player, which then
+  // stutters. The new stretch's frames are read when it stops or pauses.
+  const filmFrom = Math.floor(target.from / 10) * 10;
+  const filmTo = Math.ceil(target.to / 10) * 10;
+  const film = useRef({ from: filmFrom, to: filmTo });
+  if (!(recording && playing)) film.current = { from: filmFrom, to: filmTo };
+  const frames = useFilmstrip(file, film.current.from, film.current.to);
   const shownFrames = useMemo(() => frames.filter((f) => Math.round(f.t) % step === 0), [frames, step]);
 
   const near = useMemo(() => plays.filter((p) => p.reach === "in" && p.time >= win.from - 1 && p.time <= win.to + 1), [plays, win]);
@@ -482,11 +510,18 @@ export function ClipComposerStrip({
     if (e.button !== 0) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    const edgeX = xOf(edge === "start" ? draft.start : draft.end);
-    drag.current = { edge, grab: pointerX(e.clientX) - edgeX, pointerId: e.pointerId, x: pointerX(e.clientX), alt: e.altKey };
+    // A recording's end is taken where it is drawn, at the footage, which can be up to a second past the clip's.
+    const from = { start: range.start, end: range.end };
+    if (edge === "end" && recording && !video.paused) from.end = clamp(video.currentTime, range.end, Math.min(range.start + CUSTOM_CLIP_MAX_SECONDS, duration ?? Infinity));
+    if (from.end !== range.end) {
+      draftRef.current = from;
+      setLive(from);
+    }
+    const at = edge === "start" ? from.start : from.end;
+    drag.current = { edge, grab: pointerX(e.clientX) - xOf(at), pointerId: e.pointerId, x: pointerX(e.clientX), alt: e.altKey };
     setHeld(edge);
     onEdgeDrag(edge);
-    frameSeek.schedule(edge === "start" ? draft.start : draft.end);
+    frameSeek.schedule(at);
   }
 
   function moveEdgeTo(e: ReactPointerEvent<HTMLElement>) {
@@ -501,8 +536,9 @@ export function ClipComposerStrip({
     }
     const raw = clamp(timeOf(d.x - d.grab), win.from, win.to);
     const at = e.altKey ? raw : snapTo(raw, snapTimes, SNAP_PX / pxPerSecond);
-    const next = moveEdge(draft, d.edge, at, duration);
-    onRange(next);
+    const next = moveEdge(draftRef.current, d.edge, at, duration);
+    draftRef.current = next;
+    pushRange(next);
     frameSeek.schedule(d.edge === "start" ? next.start : next.end);
   }
 
@@ -530,7 +566,8 @@ export function ClipComposerStrip({
       const speed = Math.sign(out) * Math.min(EDGE_SCROLL_MAX, 3 + Math.abs(out) * 0.25) * ease;
       const at = (d.edge === "start" ? cur.start : cur.end) + speed * dt;
       const next = moveEdge(cur, d.edge, at, duration);
-      onRange(next);
+      draftRef.current = next;
+      pushRange(next);
       frameSeek.schedule(d.edge === "start" ? next.start : next.end);
       const edgeAt = d.edge === "start" ? next.start : next.end;
       setTarget((w) => {
@@ -554,14 +591,16 @@ export function ClipComposerStrip({
     cancelAnimationFrame(runRaf.current);
     runRaf.current = 0;
     setHeld(null);
+    const last = draftRef.current;
+    settleRange();
     frameSeek.settle();
     // The strip stays put unless the clip has come near its end: then it glides to the clip.
-    if (composerWindowStale(draftRef.current, target, duration)) setTarget(composerWindow(draftRef.current, duration));
+    if (composerWindowStale(last, target, duration)) setTarget(windowFor(last));
     onEdgeDrag(null, d.edge);
   }
 
   function nudge(edge: ClipEdge, by: number) {
-    const next = moveEdge(draft, edge, (edge === "start" ? draft.start : draft.end) + by, duration);
+    const next = moveEdge(range, edge, (edge === "start" ? range.start : range.end) + by, duration);
     onRange(next);
     onSeek(edge === "start" ? next.start : Math.max(next.start, next.end - 2));
   }
@@ -575,18 +614,68 @@ export function ClipComposerStrip({
     }
   }
 
-  const x1 = xOf(draft.start);
-  const x2 = xOf(draft.end);
-  const playheadX = clamp(xOf(t), 0, width);
-  const startWords = clockWordsAt(draft.start);
-  const endWords = clockWordsAt(draft.end);
+  const x1 = xOf(range.start);
+  const x2 = xOf(range.end);
+  const startWords = clockWordsAt(range.start);
+  const endWords = clockWordsAt(range.end);
+
+  // ---- Drawn every frame, outside React --------------------------------------------------------------------------
+  // The playhead (and, while recording, the clip's end at it) is set on the elements straight from the video's clock:
+  // as state it drew the strip again sixty times a second, and the footage stuttered beside it.
+  const headRefs = useRef<(SVGLineElement | null)[]>([]);
+  const clipRef = useRef<HTMLDivElement | null>(null);
+  const endHandleRef = useRef<HTMLDivElement | null>(null);
+  const afterRef = useRef<HTMLDivElement | null>(null);
+  const paintRef = useRef<() => void>(() => {});
+  paintRef.current = () => {
+    const now = video.currentTime;
+    const x = clamp(xOf(now), 0, width);
+    for (const line of headRefs.current) {
+      line?.setAttribute("x1", String(x));
+      line?.setAttribute("x2", String(x));
+    }
+    trackRef.current?.setAttribute("aria-valuenow", String(Math.round(now)));
+    if (!recording || drag.current || video.paused) return;
+    // The end where the footage is, between the clip's own moves (a second at a time).
+    const end = clamp(now, range.end, Math.min(range.start + CUSTOM_CLIP_MAX_SECONDS, duration ?? Infinity));
+    const ex = xOf(end);
+    if (clipRef.current) clipRef.current.style.width = `${Math.max(0, ex - x1)}px`;
+    if (endHandleRef.current) endHandleRef.current.style.transform = `translateX(${ex}px)`;
+    if (afterRef.current) afterRef.current.style.left = `${Math.max(0, ex)}px`;
+  };
+  // After every render (the strip moved or the clip changed): the playhead where the video is.
+  useLayoutEffect(() => paintRef.current());
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      paintRef.current();
+      raf = requestAnimationFrame(tick);
+    };
+    const sync = () => {
+      paintRef.current();
+      if (!video.paused && !video.ended) {
+        if (!raf) raf = requestAnimationFrame(tick);
+      } else if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    sync();
+    const events = ["play", "playing", "pause", "ended", "seeking", "seeked", "timeupdate"] as const;
+    for (const ev of events) video.addEventListener(ev, sync);
+    return () => {
+      for (const ev of events) video.removeEventListener(ev, sync);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [video]);
 
   const handle = (edge: ClipEdge) => {
-    const at = edge === "start" ? draft.start : draft.end;
+    const at = edge === "start" ? range.start : range.end;
     const x = edge === "start" ? x1 - HANDLE_W : x2;
     const words = edge === "start" ? startWords : endWords;
     return (
       <div
+        ref={edge === "end" ? endHandleRef : undefined}
         role="slider"
         tabIndex={0}
         aria-label={edge === "start" ? "Clip start" : "Clip end"}
@@ -621,7 +710,6 @@ export function ClipComposerStrip({
         aria-label="Position near the clip"
         aria-valuemin={Math.round(win.from)}
         aria-valuemax={Math.round(win.to)}
-        aria-valuenow={Math.round(t)}
         onMouseDown={(e) => e.preventDefault()}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
@@ -661,9 +749,10 @@ export function ClipComposerStrip({
             </div>
             {/* Outside the clip, the footage stands back. */}
             <div aria-hidden className="absolute top-0 left-0 bg-background/65" style={{ width: Math.max(0, x1), height: FILM_H }} />
-            <div aria-hidden className="absolute top-0 bg-background/65" style={{ left: Math.max(0, x2), right: 0, height: FILM_H }} />
+            <div ref={afterRef} aria-hidden className="absolute top-0 bg-background/65" style={{ left: Math.max(0, x2), right: 0, height: FILM_H }} />
             {/* The clip: a firm frame round the footage it keeps. */}
             <div
+              ref={clipRef}
               aria-hidden
               data-composer="clip"
               className="absolute top-0 z-10 border-y-[3px] border-foreground"
@@ -676,12 +765,12 @@ export function ClipComposerStrip({
               <line x1={0} x2={width} y1={LANE_Y} y2={LANE_Y} strokeWidth="1" style={{ stroke: "var(--separator-strong)" }} />
               {near.map((p) => {
                 const made = (p.event.type === "2pt" || p.event.type === "3pt") && p.event.isSuccessful === 1;
-                const inside = p.time >= draft.start && p.time <= draft.end;
+                const inside = p.time >= range.start && p.time <= range.end;
                 return <circle key={p.key} cx={xOf(p.time)} cy={LANE_Y} r={made ? 3.5 : 2.5} fill="currentColor" fillOpacity={inside ? (made ? 0.9 : 0.6) : 0.3} />;
               })}
               {/* The playhead, over everything. */}
-              <line x1={playheadX} x2={playheadX} y1={0} y2={LANE_Y + 8} strokeWidth="4" strokeLinecap="round" style={{ stroke: "var(--background)" }} strokeOpacity={0.7} />
-              <line data-composer="playhead" x1={playheadX} x2={playheadX} y1={0} y2={LANE_Y + 8} strokeWidth="2" strokeLinecap="round" stroke="currentColor" />
+              <line ref={(el) => void (headRefs.current[0] = el)} y1={0} y2={LANE_Y + 8} strokeWidth="4" strokeLinecap="round" style={{ stroke: "var(--background)" }} strokeOpacity={0.7} />
+              <line ref={(el) => void (headRefs.current[1] = el)} data-composer="playhead" y1={0} y2={LANE_Y + 8} strokeWidth="2" strokeLinecap="round" stroke="currentColor" />
             </svg>
 
             {/* Each edge's game clock, under it. */}

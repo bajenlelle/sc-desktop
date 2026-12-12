@@ -306,6 +306,22 @@ past the other edge move the clip whole, its length kept, instead of turning it
 inside out. A press elsewhere takes the playhead there. Let go while playing, a
 start plays from itself and an end from 3 s before it.
 
+While a clip is **recorded** the strip keeps room ahead of the end for it to run
+into (`recordingWindow`: the end about three fifths along, at least 30 s ahead),
+so it moves seldom, and reads no new frames while the recording plays (that is
+ffmpeg decoding the same video beside the player): they come when it pauses or
+stops.
+
+**What is drawn every frame, and what isn't** (measured 2026-12-12: a dragged
+edge cost ~280 ms a pointer move in `tauri dev` before this). The strip's
+playhead, and while recording the clip's end at the playhead, are set on the
+elements from the video's clock in a frame loop, never as React state. A
+dragged edge is drawn from the strip's own state at once; the clip in the view
+around it hears of it at most once a frame (`pushRange`), and the list's tint of
+the plays inside follows it deferred (`useDeferredValue`). A recording's clip
+moves a second at a time (`RECORDING_STEP_SECONDS`) and catches up when the
+footage pauses, a handle takes the end, or it is saved.
+
 **Keys while composing**: Return saves, A saves and adds, Escape or ⌥X cancels
 (with "Clip discarded · Undo" when the coach had moved an edge, named, labelled
 or said who), I starts a recording from the playhead and O ends it there, [ and ]

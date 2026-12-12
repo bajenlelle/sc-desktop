@@ -20,7 +20,16 @@
  * highlight editor's Timeline view added about 150 MB that never came back,
  * and the paused preview went black after a quarter of an hour (2026-12-05;
  * a production build of the same page stayed at 260 MB). Nothing in the app
- * reads them, so in development the call does nothing.
+ * reads them.
+ *
+ * The track also costs time, not only memory: for each component it draws
+ * React diffs the props it was given and records a measure, about a fifth of
+ * the game view's script time in `tauri dev` (2026-12-12, measured: a dragged
+ * clip edge, a list of 460 plays). React decides once, as react-dom loads,
+ * whether to keep the track at all: only when `console.timeStamp` is a
+ * function. Taking it away here, before react-dom loads (main.tsx imports this
+ * first), turns the whole track off in development. The measures above are
+ * still dropped for anything else that records one.
  */
 export function dropMeasuresAsRecorded(perf: Performance = performance): void {
   const measure = perf.measure.bind(perf);
@@ -33,5 +42,5 @@ export function dropMeasuresAsRecorded(perf: Performance = performance): void {
 
 if (import.meta.env.DEV) {
   dropMeasuresAsRecorded();
-  console.timeStamp = () => {};
+  (console as { timeStamp?: unknown }).timeStamp = undefined;
 }

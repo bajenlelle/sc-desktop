@@ -3,7 +3,7 @@ import { Check, Play, Scissors } from "lucide-react";
 import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import type { Label } from "@scoutable/shared/types/labels";
 import { LabelChip } from "@/components/labels/LabelChip";
-import { ActiveRowPill, EventDot, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip, sized } from "@/components/plays/play-row";
+import { ActiveRowPill, EventDot, offscreenRowClass, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip, sized } from "@/components/plays/play-row";
 import { eventLabel } from "@scoutable/shared/lib/events";
 import { teamCode } from "@scoutable/shared/lib/play-row";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
@@ -83,7 +83,7 @@ export const GameCustomRow = memo(function GameCustomRow({
       data-row-kind="custom"
       data-selected={selected || undefined}
       aria-current={active || undefined}
-      className={`${playRowClass({ selected, menuOpen })} scroll-my-16`}
+      className={`${playRowClass({ selected, menuOpen })} ${offscreenRowClass(active)} scroll-my-16`}
     >
       {active && !selected && <ActiveRowPill />}
       <span className={cn(cell, "flex w-4 shrink-0 items-center justify-center")}>
