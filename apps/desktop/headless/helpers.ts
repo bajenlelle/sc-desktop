@@ -1309,28 +1309,41 @@ export async function failPlaysReads(page: Page): Promise<() => Promise<void>> {
 /**
  * Answers the genius function's `season` action (the Stats view's season
  * context) with `answer(matchId)`, where `matchId` is the Genius id of the game
- * whose plays the page read last; "fail" answers as an upstream failure does,
- * "unknown" as a function that predates the action.
- * Every other genius action goes through. Call before the first navigation.
+ * open in the page (`/matches/<id>`); "fail" answers as an upstream failure
+ * does (as does a page with no Genius game open), "unknown" as a function that
+ * predates the action. Every other genius action goes through. Call before the
+ * first navigation.
  */
 export async function mockSeason(page: Page, answer: (matchId: number) => SeasonPayload | "fail" | "unknown"): Promise<void> {
-  let matchId: number | null = null;
+  // Each game's Genius id, by its own id, from every read of games: the Games list's and the open game's own. Which
+  // game is the newest doesn't matter: the season is answered for the game the page has open.
+  const geniusIds = new Map<string, number>();
   page.on("response", async (response) => {
     const request = response.request();
-    if (request.method() !== "GET" || !request.url().includes("/rest/v1/matches") || !request.url().includes("play_by_play_events")) return;
+    if (request.method() !== "GET" || !request.url().includes("/rest/v1/matches")) return;
     try {
       const body = await response.json();
-      const row = Array.isArray(body) ? body[0] : body;
-      if (row?.source_game_id && /^\d+$/.test(row.source_game_id)) matchId = Number(row.source_game_id);
+      for (const row of Array.isArray(body) ? body : [body]) {
+        if (typeof row?.id === "string" && typeof row.source_game_id === "string" && /^\d+$/.test(row.source_game_id)) {
+          geniusIds.set(row.id, Number(row.source_game_id));
+        }
+      }
     } catch {
       // Not JSON (a failed read): nothing to learn.
     }
   });
+  const openGame = () => /^\/matches\/([^/]+)/.exec(new URL(page.url()).pathname)?.[1] ?? null;
   await page.route("**/functions/v1/genius", async (route) => {
     const body = route.request().postDataJSON() as { action?: string } | null;
     if (body?.action !== "season") return route.fallback();
-    // The season is asked for once the game is open, so its plays have been read; wait out the response handler.
-    for (let i = 0; matchId === null && i < 100; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    // The season is asked for once the game is open, so it has been read; wait out the response handler.
+    let matchId: number | null = null;
+    for (let i = 0; i < 100; i++) {
+      const id = openGame();
+      matchId = id === null ? null : (geniusIds.get(id) ?? null);
+      if (matchId !== null) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     const result = matchId === null ? "fail" : answer(matchId);
     if (result === "fail") return route.fulfill({ status: 502, json: { error: "upstream_failed" } });
     // A genius function deployed before the season action.
