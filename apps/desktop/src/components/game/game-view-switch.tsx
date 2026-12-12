@@ -10,6 +10,10 @@ export type GameViewMode = "game" | "stats" | "details";
  * centred, for the reason the playlist's Clips | Report switch is
  * (playlist-view-switch.tsx): the game view's toolbar carries a wide "Adding
  * to" control and a long title, which leave no stable centre.
+ *
+ * Each view draws its own toolbar, so the switch is a new control after every
+ * click: its fill keeps one name (`layoutId`) and springs over from the pill it
+ * left, as the team page's does within one toolbar.
  */
 export function GameViewSwitch({ value, onChange }: { value: GameViewMode; onChange: (view: GameViewMode) => void }) {
   const compact = useToolbarNavCompact();
@@ -17,6 +21,7 @@ export function GameViewSwitch({ value, onChange }: { value: GameViewMode; onCha
   return (
     <SegmentedControl
       size="md"
+      layoutId="game-view-switch-fill"
       aria-label="View"
       value={value}
       onValueChange={onChange}

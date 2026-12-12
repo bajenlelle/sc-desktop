@@ -241,3 +241,62 @@ test("a game without positions or fives says so instead of drawing them", async 
   await expect(page.getByRole("group", { name: /: shot chart$/ })).toHaveCount(0);
   await shot(page, `${browserName}-O-stats-old-shape`);
 });
+
+/**
+ * Clicks a view in the switch and samples every frame for a moment: whether the switch is on screen, and where
+ * the ink fill is (its left edge). Each view draws its own toolbar, so this is what tells a fill that travels
+ * from pill to pill, as on the team page, from one that jumps or a toolbar that blinks out.
+ */
+async function switchFrames(page: Page, view: string) {
+  return page.evaluate(
+    (label) =>
+      new Promise<{ switch: boolean; x: number | null }[]>((resolve) => {
+        const frames: { switch: boolean; x: number | null }[] = [];
+        const sample = () => {
+          const group = document.querySelector('[role="radiogroup"][aria-label="View"]');
+          const fill = group?.querySelector("[data-segment-fill]");
+          frames.push({ switch: !!group, x: fill ? Math.round(fill.getBoundingClientRect().left) : null });
+        };
+        const radio = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"][aria-label="View"] [role="radio"]')].find(
+          (r) => r.textContent?.trim() === label,
+        );
+        sample();
+        radio!.click();
+        // Long enough for the Game view to mount after a re-read, which holds the main thread for a moment.
+        const end = performance.now() + 1500;
+        const tick = () => {
+          sample();
+          if (performance.now() < end) requestAnimationFrame(tick);
+          else resolve(frames);
+        };
+        requestAnimationFrame(tick);
+      }),
+    view,
+  );
+}
+
+test("the view switch stays put and its fill travels between Game, Stats and Details", async ({ page }) => {
+  await openFirstGame(page);
+  // Stats has a Game | Season switch of its own: only the page's View switch is meant here.
+  const radio = (view: string) => page.getByRole("radiogroup", { name: "View" }).getByRole("radio", { name: view });
+  const pillX = async (view: string) => Math.round((await radio(view).boundingBox())!.x);
+  // The game opens on whichever view suits it; from there every pair is crossed both ways.
+  const views = ["Game", "Stats", "Details"];
+  let from = "";
+  for (const v of views) if ((await radio(v).getAttribute("aria-checked")) === "true") from = v;
+  const order = from === "Details" ? ["Stats", "Game", "Details", "Game", "Stats", "Details"] : ["Stats", "Details", "Stats", "Game", "Details", "Game"];
+  for (const to of order) {
+    await expect(radio(from)).toHaveAttribute("aria-checked", "true", { timeout: 30_000 });
+    const [a, b] = [await pillX(from), await pillX(to)];
+    const frames = await switchFrames(page, to);
+    expect(frames.every((f) => f.switch), `${from} → ${to}: the switch is on screen in every frame`).toBe(true);
+    const xs = frames.map((f) => f.x).filter((x): x is number => x !== null);
+    // Within a pixel or two: the Game view's toolbar is laid out a hair differently (variant="static").
+    expect(Math.abs(xs.at(-1)! - b), `${from} → ${to}: the fill ends on ${to} (${xs.at(-1)} vs ${b})`).toBeLessThanOrEqual(2);
+    const lo = Math.min(a, b) + 4;
+    const hi = Math.max(a, b) - 4;
+    expect(xs.some((x) => x > lo && x < hi), `${from} → ${to}: the fill passes between the pills (${xs.join(" ")})`).toBe(true);
+    await expect(radio(to)).toHaveAttribute("aria-checked", "true");
+    from = to;
+  }
+});

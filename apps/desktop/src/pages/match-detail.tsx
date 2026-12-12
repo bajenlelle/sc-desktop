@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { Film, Loader2, TriangleAlert } from "lucide-react";
+import { Film, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { parseISO } from "date-fns";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -41,6 +41,7 @@ import { VideoStep, type MovedSearch, type VideoFacts } from "@/components/game/
 import { Page, PageContent } from "@/components/shell/page";
 import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
 import { Toolbar } from "@/components/shell/toolbar";
+import { DelayedSpinner } from "@/components/ui/delayed-spinner";
 import { Button } from "@/components/ui/button";
 import { FormRow, GroupRow, GroupedList } from "@/components/ui/group";
 import { Input } from "@/components/ui/input";
@@ -118,9 +119,12 @@ const NO_EVENTS: [] = [];
  */
 export function MatchDetailPage({
   viewSwitch,
+  knownTitle,
   onOpenGame,
 }: {
   viewSwitch?: ReactNode;
+  /** The game's name as the page already knows it, for the toolbar while Details reads the game. */
+  knownTitle?: string;
   /** Shows the Game view of this game (the page's switch does the same). */
   onOpenGame?: () => void;
 } = {}) {
@@ -427,8 +431,11 @@ export function MatchDetailPage({
     return (
       <Page>
         <Toolbar
-          title="Game"
+          compactBelow="auto"
+          // While it reads, the same toolbar as when it has: the switch holds still between views.
+          title={!notFound && knownTitle ? <GameTitle title={knownTitle} /> : "Game"}
           back={GAMES_FALLBACK}
+          leading={notFound ? undefined : viewSwitch}
         />
         <PageContent width="narrow" scrollSlot="game-details">
           {notFound ? (
@@ -443,10 +450,7 @@ export function MatchDetailPage({
               }
             />
           ) : (
-            <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              Loading…
-            </div>
+            <DelayedSpinner label="Loading…" />
           )}
         </PageContent>
       </Page>
