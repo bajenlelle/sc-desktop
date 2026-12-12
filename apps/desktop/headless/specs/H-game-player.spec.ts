@@ -7,7 +7,7 @@
  * that game's marks once, as any visit does).
  */
 import type { Locator, Page } from "@playwright/test";
-import { filterSection, expect, filterButton, filterPopover, openLibraryGame, openSampleGame, patchGameReads, playRows, recordAnalytics, shot, showGameView, test, videoTime } from "../helpers";
+import { FIXTURE_VIDEO, filterSection, expect, filterButton, filterPopover, openLibraryGame, openSampleGame, patchGameReads, playRows, recordAnalytics, shot, showGameView, test, videoTime } from "../helpers";
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -337,9 +337,13 @@ test("the first visit's playlist chooser is tinted, not ringed like keyboard foc
 });
 
 test("a switch's thumb stays in its track while the page around it settles", async ({ page }) => {
-  // A league game's Details has the quarter switch (the sample game's doesn't).
+  // A league game's Details has the quarter switch (the sample game's doesn't), with its sync's Adjust open, which
+  // needs a video the page can read: every game read has the test video (the account is never written to).
+  await patchGameReads(page, { videoUrl: FIXTURE_VIDEO });
   await openLibraryGame(page, 0);
   await page.getByRole("radio", { name: "Details" }).click();
+  const adjust = page.getByRole("button", { name: "Adjust", exact: true });
+  await adjust.click({ timeout: 30_000 });
   await expect(page.locator("#breaks-cut")).toBeVisible({ timeout: 30_000 });
   await showGameView(page);
 
@@ -366,6 +370,7 @@ test("a switch's thumb stays in its track while the page around it settles", asy
       }),
   );
   await page.getByRole("radio", { name: "Details" }).click();
+  await adjust.click({ timeout: 30_000 });
   const worst = await watching;
   expect(worst, "the switch came back").not.toBe(-1);
   expect(worst, "how far (px) the thumb was ever outside its track").toBeLessThanOrEqual(0.5);
