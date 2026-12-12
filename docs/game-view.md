@@ -510,7 +510,17 @@ released app lists each row there as a clip.
   colour so the line doesn't strike them through, and the team names start
   where the first quarter does, clear of the playhead when a game opens.
 - `game-play-list.tsx`, `game-play-row.tsx`: rows are memoised, not
-  windowed (one game's plays). Add clips, which lists every play of up to ten
+  windowed (one game's plays). The memo only holds if every prop keeps its
+  identity: the view hands the list its handlers through `useStableCallback`
+  (`hooks/use-stable-callback.ts`), a basket's score is the flow's own point,
+  and the list itself is memoised, so a render of the view that changes nothing
+  listed doesn't touch it. A new function or object per render draws every row
+  again: ~100 ms a time in `tauri dev` with 460 plays, which made playback, the
+  clip strip and the scroll stutter (2026-12-12). Nothing in the view keeps the
+  video's time as state either (the clip on screen lets go from a listener). A
+  row out of the list's view skips its layout and paint
+  (`offscreenRowClass`: `content-visibility: auto`), except the current one,
+  whose pill springs in from the row before. Add clips, which lists every play of up to ten
   games, draws only the rows near the view (`lib/use-list-window.ts`, rows of
   one height). The current row follows playback until the coach
   scrolls; "Jump to now", any seek, or scrolling back resumes it. A row has

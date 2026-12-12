@@ -181,6 +181,24 @@ export function composerWindow(range: { start: number; end: number }, duration: 
   return { from, to: Math.max(to, from + 1) };
 }
 
+/** Room a recording's strip keeps ahead of the clip's end, at least: the end runs on into it. */
+export const RECORDING_AHEAD_MIN_SECONDS = 30;
+
+/**
+ * The strip's stretch while a clip is being recorded (its end running on with
+ * the footage): the usual room before the start, and room ahead of the end for
+ * the recording to run into, so the end sits about three fifths along and the
+ * strip moves seldom (each move is a glide and frames to read), further each
+ * time as the clip grows.
+ */
+export function recordingWindow(range: { start: number; end: number }, duration: number | null): { from: number; to: number } {
+  const before = Math.min(COMPOSER_PAD_MAX_SECONDS, Math.max(COMPOSER_PAD_MIN_SECONDS, range.end - range.start));
+  const from = Math.max(0, range.start - before);
+  const ahead = Math.max(RECORDING_AHEAD_MIN_SECONDS, (range.end - from) * (2 / 3));
+  const to = duration !== null ? Math.min(duration, range.end + ahead) : range.end + ahead;
+  return { from, to: Math.max(to, from + 1) };
+}
+
 /**
  * Whether the strip should move to keep the clip in view: an edge is outside
  * the stretch shown, or within `margin` of its span from an end (where the

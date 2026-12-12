@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Keyboard, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -493,6 +493,12 @@ export function LabelPickerPopover({
     );
   };
 
+  // The rows are made only while the picker is open: closed, a picker sits on every play's bar and line, and making
+  // its whole list again each time those are drawn cost the game view time on every frame of a dragged edge. While it
+  // fades out it shows the rows it last had.
+  const lists = useRef<{ recent: ReactNode[]; all: ReactNode[] }>({ recent: [], all: [] });
+  if (open) lists.current = { recent: rows.filter((r) => r.recent).map(renderRow), all: rows.filter((r) => !r.recent).map(renderRow) };
+
   return (
     <>
     {/* Modal, so its list scrolls inside the Add clips sheet (see components/ui/popover.tsx). */}
@@ -588,7 +594,7 @@ export function LabelPickerPopover({
               Recent
             </p>
           )}
-          {rows.filter((r) => r.recent).map(renderRow)}
+          {lists.current.recent}
           {order.recent.length > 0 && (
             <>
               <div role="presentation" className="mx-2 my-1 h-px bg-separator" />
@@ -597,7 +603,7 @@ export function LabelPickerPopover({
               </p>
             </>
           )}
-          {rows.filter((r) => !r.recent).map(renderRow)}
+          {lists.current.all}
         </div>
 
         {/* Create row */}
