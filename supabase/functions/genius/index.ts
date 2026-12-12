@@ -5,7 +5,11 @@
 // backend with caching (20k calls/month quota), so every response is cached in
 // genius_fixture_cache / genius_match_cache and repeat requests cost nothing
 // upstream. Three actions:
-//   { action: "fixtures", competitionId }          → fixture list, 6h TTL
+//   { action: "fixtures", competitionId, staleOk? } → fixture list, 6h TTL;
+//                                                    with staleOk a stale list
+//                                                    is served at once and
+//                                                    refreshed behind the
+//                                                    response
 //   { action: "match", competitionId, matchId }    → actions + players, cached
 //                                                    forever (COMPLETE matches
 //                                                    are immutable upstream)
@@ -13,8 +17,10 @@
 //                                                    totals and the standings
 //                                                    (season-payload.ts), 12h
 //                                                    TTL (30 days once every
-//                                                    fixture is played), stale
-//                                                    on failure
+//                                                    fixture is played); a
+//                                                    stale one is served at
+//                                                    once and rebuilt behind
+//                                                    the response
 //   { action: "competitions" }                     → raw competition list,
 //                                                    platform-admin only; the
 //                                                    once-a-season maintenance
@@ -352,10 +358,52 @@ async function runSeasonAudit(): Promise<Json> {
 // club id. It runs after every fresh fixture fetch, in the weekly audit, and
 // through the platform-admin `sync_teams` action (the one-off backfill).
 
-/** A competition's fixtures from the cache, refreshed from upstream when older than the TTL. */
+declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
+
+/** Runs after the response is sent where the runtime supports it; never lets it reject. */
+function background(p: Promise<unknown>): void {
+  const safe = p.catch((e) => console.error("[genius] background task failed:", e instanceof Error ? e.message : String(e)));
+  if (typeof EdgeRuntime !== "undefined" && EdgeRuntime) EdgeRuntime.waitUntil(safe);
+}
+
+/** How long a background refresh holds its claim on a stale row; one that fails is tried again after it. */
+const REFRESH_CLAIM_MS = 2 * 60 * 1000;
+
+/**
+ * Claims the refresh of a stale cache row for the one reader that should do it: moves `fetched_at` so the row
+ * reads fresh for REFRESH_CLAIM_MS, only if nobody moved it since `seenAt`. Others serve the stale row meanwhile,
+ * so readers arriving together spend the upstream quota once. A successful refresh writes the real `fetched_at`.
+ */
+async function claimRefresh(
+  admin: SupabaseClient,
+  table: "genius_fixture_cache" | "genius_season_cache",
+  competitionId: number,
+  seenAt: string,
+  ttlMs: number,
+): Promise<boolean> {
+  const until = new Date(Date.now() - ttlMs + REFRESH_CLAIM_MS).toISOString();
+  const { data, error } = await admin
+    .from(table)
+    .update({ fetched_at: until })
+    .eq("competition_id", competitionId)
+    .eq("fetched_at", seenAt)
+    .select("competition_id");
+  if (error) {
+    console.error(`[genius] ${table} refresh claim failed:`, error.message);
+    return false;
+  }
+  return (data?.length ?? 0) > 0;
+}
+
+/**
+ * A competition's fixtures from the cache, refreshed from upstream when older than the TTL. With `staleOk`
+ * (pages that show a league: Teams, a team, a report) a stale list is served at once and refreshed behind the
+ * response; without it (the importer, which needs last night's game) the caller waits for the fresh list.
+ */
 async function loadFixtures(
   admin: SupabaseClient,
   competitionId: number,
+  opts: { staleOk?: boolean } = {},
 ): Promise<{ fixtures: Json[]; fresh: boolean }> {
   const { data: cached } = await admin
     .from("genius_fixture_cache")
@@ -363,9 +411,30 @@ async function loadFixtures(
     .eq("competition_id", competitionId)
     .maybeSingle();
 
-  const stale = !cached || Date.now() - new Date(cached.fetched_at).getTime() > FIXTURES_TTL_MS;
-  if (!stale) return { fixtures: (cached.payload as Json[]) ?? [], fresh: false };
+  // A claimed row (its refresh running behind another reader's response) reads as just under the TTL. A caller
+  // that can't take a stale list (the importer, a season rebuild) doesn't trust that band and reads upstream.
+  const age = cached ? Date.now() - new Date(cached.fetched_at).getTime() : Infinity;
+  const stale = age > (opts.staleOk ? FIXTURES_TTL_MS : FIXTURES_TTL_MS - REFRESH_CLAIM_MS);
+  if (!stale) return { fixtures: (cached!.payload as Json[]) ?? [], fresh: false };
+  if (cached && opts.staleOk) {
+    background(
+      (async () => {
+        if (!(await claimRefresh(admin, "genius_fixture_cache", competitionId, cached.fetched_at, FIXTURES_TTL_MS))) return;
+        const { fixtures, fresh } = await refreshFixtures(admin, competitionId, cached);
+        if (fresh) await syncTeams(admin, competitionId, fixtures);
+      })(),
+    );
+    return { fixtures: (cached.payload as Json[]) ?? [], fresh: false };
+  }
+  return refreshFixtures(admin, competitionId, cached);
+}
 
+/** Reads the fixture list upstream and caches it; the cached one over an upstream error, when there is one. */
+async function refreshFixtures(
+  admin: SupabaseClient,
+  competitionId: number,
+  cached: { payload: unknown } | null,
+): Promise<{ fixtures: Json[]; fresh: boolean }> {
   try {
     const fixtures = await geniusAll(`/competitions/${competitionId}/matches`);
     const { error: upsertError } = await admin
@@ -375,6 +444,7 @@ async function loadFixtures(
         { onConflict: "competition_id" },
       );
     if (upsertError) console.error("[genius] fixture cache upsert failed:", upsertError.message);
+    fixtureLookups.delete(competitionId);
     return { fixtures, fresh: true };
   } catch (e) {
     // Serve stale data over an error when we have it.
@@ -385,10 +455,10 @@ async function loadFixtures(
 }
 
 /**
- * A competition's season (season-payload.ts) from the cache, rebuilt from
- * upstream when older than the TTL: every page of the per-team game
- * statistics, the standings and the fixture list (its own 6 h cache). About
- * three calls a refresh. Stale data is served over an upstream error.
+ * A competition's season (season-payload.ts) from the cache. A stale one is served at once and rebuilt behind
+ * the response (a season some hours old reads the same), so only a competition never read waits for upstream.
+ * A rebuild reads every page of the per-team game statistics, the standings and the fixture list (its own 6 h
+ * cache): about three calls.
  */
 async function loadSeason(admin: SupabaseClient, competitionId: number): Promise<Json> {
   const { data: cached, error: readError } = await admin
@@ -398,35 +468,65 @@ async function loadSeason(admin: SupabaseClient, competitionId: number): Promise
     .maybeSingle();
   // Without the cache (the table missing, the database down) every open would spend quota: fail instead.
   if (readError) throw new Error(`season cache read failed: ${readError.message}`);
-  const ttl = (cached?.payload as Json | undefined)?.complete ? SEASON_DONE_TTL_MS : SEASON_TTL_MS;
-  if (cached && Date.now() - new Date(cached.fetched_at).getTime() <= ttl) return cached.payload as Json;
-
-  try {
-    const [{ fixtures, fresh }, rows, standings] = await Promise.all([
-      loadFixtures(admin, competitionId),
-      geniusAll(`/statistics/teammatch/competitions/${competitionId}`),
-      geniusAll(`/competitions/${competitionId}/standings`),
-    ]);
-    const fetchedAt = new Date().toISOString();
-    const payload = seasonPayload(rows, fixtures, standings, fetchedAt);
-    const { error: upsertError } = await admin
-      .from("genius_season_cache")
-      .upsert({ competition_id: competitionId, payload, fetched_at: fetchedAt }, { onConflict: "competition_id" });
-    if (upsertError) console.error("[genius] season cache upsert failed:", upsertError.message);
-    // A fresh fixture list keeps the league team catalogue current, as the fixtures action does.
-    if (fresh) {
-      try {
-        await syncTeams(admin, competitionId, fixtures);
-      } catch (e) {
-        console.error("[genius] team sync failed:", e instanceof Error ? e.message : String(e));
-      }
-    }
-    return payload;
-  } catch (e) {
-    if (!cached) throw e;
-    console.error("[genius] season refresh failed, serving stale:", e instanceof Error ? e.message : String(e));
-    return cached.payload as Json;
+  if (!cached) return rebuildSeason(admin, competitionId);
+  const ttl = (cached.payload as Json | undefined)?.complete ? SEASON_DONE_TTL_MS : SEASON_TTL_MS;
+  if (Date.now() - new Date(cached.fetched_at).getTime() > ttl) {
+    background(
+      (async () => {
+        if (await claimRefresh(admin, "genius_season_cache", competitionId, cached.fetched_at, ttl)) await rebuildSeason(admin, competitionId);
+      })(),
+    );
   }
+  return cached.payload as Json;
+}
+
+/** Builds a competition's season from upstream and caches it. */
+async function rebuildSeason(admin: SupabaseClient, competitionId: number): Promise<Json> {
+  const [{ fixtures, fresh }, rows, standings] = await Promise.all([
+    loadFixtures(admin, competitionId),
+    geniusAll(`/statistics/teammatch/competitions/${competitionId}`),
+    geniusAll(`/competitions/${competitionId}/standings`),
+  ]);
+  const fetchedAt = new Date().toISOString();
+  const payload = seasonPayload(rows, fixtures, standings, fetchedAt);
+  const { error: upsertError } = await admin
+    .from("genius_season_cache")
+    .upsert({ competition_id: competitionId, payload, fetched_at: fetchedAt }, { onConflict: "competition_id" });
+  if (upsertError) console.error("[genius] season cache upsert failed:", upsertError.message);
+  // A fresh fixture list keeps the league team catalogue current, as the fixtures action does.
+  if (fresh) background(syncTeams(admin, competitionId, fixtures));
+  return payload;
+}
+
+/**
+ * The match action's existence check reads a competition's whole cached fixture list (up to 1.7 MB). A season's
+ * games are read one after another (a team's lineups read a dozen), so the list is kept a minute per isolate.
+ * A match it doesn't hold reads the list afresh before it is refused: a refresh may have just added it.
+ */
+const FIXTURE_LOOKUP_MS = 60_000;
+const FIXTURE_LOOKUP_KEEP = 4;
+const fixtureLookups = new Map<number, { at: number; byId: Promise<Map<number, Json>> }>();
+
+async function cachedFixture(admin: SupabaseClient, competitionId: number, matchId: number): Promise<Json | undefined> {
+  const read = () => {
+    const byId = (async () => {
+      const { data } = await admin.from("genius_fixture_cache").select("payload").eq("competition_id", competitionId).maybeSingle();
+      return new Map(((data?.payload as Json[]) ?? []).map((m) => [Number(m.matchId), m] as [number, Json]));
+    })();
+    fixtureLookups.delete(competitionId);
+    fixtureLookups.set(competitionId, { at: Date.now(), byId });
+    while (fixtureLookups.size > FIXTURE_LOOKUP_KEEP) fixtureLookups.delete(fixtureLookups.keys().next().value!);
+    byId.catch(() => {
+      if (fixtureLookups.get(competitionId)?.byId === byId) fixtureLookups.delete(competitionId);
+    });
+    return byId;
+  };
+  const hit = fixtureLookups.get(competitionId);
+  if (hit && Date.now() - hit.at <= FIXTURE_LOOKUP_MS) {
+    const found = (await hit.byId).get(matchId);
+    if (found) return found;
+  }
+  return (await read()).get(matchId);
 }
 
 /**
@@ -887,7 +987,7 @@ Deno.serve(async (req) => {
   const { data: userData, error: userError } = await admin.auth.getUser(jwt);
   if (userError || !userData?.user) return err(401, "not_authenticated");
 
-  let payload: { action?: string; competitionId?: number; matchId?: number; personId?: string | number };
+  let payload: { action?: string; competitionId?: number; matchId?: number; personId?: string | number; staleOk?: boolean };
   try {
     payload = await req.json();
   } catch {
@@ -928,14 +1028,8 @@ Deno.serve(async (req) => {
     }
 
     if (payload.action === "fixtures") {
-      const { fixtures, fresh } = await loadFixtures(admin, competitionId);
-      if (fresh) {
-        try {
-          await syncTeams(admin, competitionId, fixtures);
-        } catch (e) {
-          console.error("[genius] team sync failed:", e instanceof Error ? e.message : String(e));
-        }
-      }
+      const { fixtures, fresh } = await loadFixtures(admin, competitionId, { staleOk: payload.staleOk === true });
+      if (fresh) background(syncTeams(admin, competitionId, fixtures));
       return ok({ fixtures: fixtures.map(trimFixture) });
     }
 
@@ -1026,14 +1120,7 @@ Deno.serve(async (req) => {
 
       // The fixture row doubles as the existence/authorization check: only
       // matches of allowlisted competitions can ever be fetched.
-      const { data: fixtureCache } = await admin
-        .from("genius_fixture_cache")
-        .select("payload")
-        .eq("competition_id", competitionId)
-        .maybeSingle();
-      const fixtureRaw = ((fixtureCache?.payload as Json[]) ?? []).find(
-        (m) => m.matchId === matchId,
-      );
+      const fixtureRaw = await cachedFixture(admin, competitionId, matchId);
       if (!fixtureRaw) return err(404, "match_not_available");
 
       const { data: cached } = await admin

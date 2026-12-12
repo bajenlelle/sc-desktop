@@ -48,13 +48,19 @@ async function invokeGenius<T>(
 export function getGeniusFixtures(
   supabase: SupabaseClient,
   competitionId: number,
+  /**
+   * staleOk: a list past the function's 6 h cache is fine, served at once and refreshed behind (pages that show
+   * a league). The importer leaves it off: it waits for the fresh list, to find last night's game.
+   */
+  opts?: { staleOk?: boolean },
 ): Promise<GeniusResult<{ fixtures: GeniusFixture[] }>> {
-  return invokeGenius(supabase, { action: "fixtures", competitionId });
+  return invokeGenius(supabase, { action: "fixtures", competitionId, ...(opts?.staleOk ? { staleOk: true } : {}) });
 }
 
 /**
  * A competition's season for the Stats view: every game's per-team totals and
- * today's standings (season-payload.ts). Cached 12 hours server-side.
+ * today's standings (season-payload.ts). Cached 12 hours server-side; past that the cached season is served at
+ * once and rebuilt behind the response.
  */
 export function getGeniusSeason(supabase: SupabaseClient, competitionId: number): Promise<GeniusResult<SeasonPayload>> {
   return invokeGenius(supabase, { action: "season", competitionId });

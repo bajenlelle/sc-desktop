@@ -32,11 +32,10 @@ import {
   teamReportName,
   withGameNumbers,
 } from "@scoutable/shared/lib/team-report";
-import { getGeniusMatch } from "@scoutable/shared/lib/genius-client";
 import { meeting, nextGame, teamGameRows, teamGroupLabel, teamNames } from "@scoutable/shared/lib/team-schedule";
 import type { League } from "@scoutable/shared/types/league";
 import { trackEvent } from "@/lib/analytics";
-import { loadFixtures, loadSeason } from "@/lib/league-data";
+import { loadFixtures, loadSeason, readMatch } from "@/lib/league-data";
 import { announcePlaylistsChanged } from "@/lib/playlist-events";
 import { appendClips, createPlaylist, deletePlaylist, getPlaylist, updatePlaylist } from "@/lib/playlists-db";
 import type { Playlist } from "@/types/match";
@@ -184,7 +183,7 @@ async function startingPlayers(competitionId: number, teamId: number, teamName: 
 export async function latestGameNumbers(competitionId: number, teamId: number): Promise<Map<string, string>> {
   const latest = latestPlayedGame(await loadFixtures(competitionId), teamId);
   if (!latest) return new Map();
-  const res = await getGeniusMatch(createClient(), competitionId, latest.matchId);
+  const res = await readMatch(competitionId, latest.matchId);
   return res.ok ? gameShirtNumbers(res.data.players ?? [], teamId) : new Map();
 }
 

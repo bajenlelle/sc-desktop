@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getGeniusMatch } from "@scoutable/shared/lib/genius-client";
 import { homeCompetitor, normalizeGeniusActions } from "@scoutable/shared/lib/genius";
 import { seasonLineups, type SeasonGame, type SeasonLineups } from "@scoutable/shared/lib/season-lineups";
 import type { TeamGameRow } from "@scoutable/shared/lib/team-schedule";
 import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import type { LineupPeople, LineupPerson } from "@/components/game/stats/lineup-parts";
-import { createClient } from "@/lib/supabase/client";
+import { readMatch } from "@/lib/league-data";
 
-/** Games read at once: the newest land first and a long season never waits on one read. */
-const BATCH = 4;
+/** Reads out at once; the next starts as one lands, so a slow game holds up no other. Newest first. */
+const READS = 4;
 /** Games kept in memory; a game played is the same game forever, so only room limits it. */
 const KEEP = 80;
 
@@ -30,7 +29,7 @@ function readGame(competitionId: number, matchId: number): Promise<ReadGame | nu
     return hit;
   }
   const read = (async () => {
-    const res = await getGeniusMatch(createClient(), competitionId, matchId);
+    const res = await readMatch(competitionId, matchId);
     if (!res.ok) throw new Error(`match: ${res.error}`);
     const { fixture, actions, players, pbpStatus } = res.data;
     if (pbpStatus === "empty" || actions.length === 0) return null;
@@ -71,7 +70,7 @@ export interface TeamLineups {
 
 /**
  * A team's season of lineups (docs/teams.md, "Lineups"): the play-by-play of
- * every game it has played in this competition, read four at a time, newest
+ * every game it has played in this competition, four reads out at a time, newest
  * first, through the `genius` function, added up by `seasonLineups` once all
  * are in. A read for a team the page has left never lands.
  */
@@ -96,24 +95,43 @@ export function useTeamLineups(competitionId: number | null, rows: readonly Team
     const live = () => !cancelled && keyNow.current === key;
     setState((s) => (s.key === key ? { ...s, failed: new Set() } : { key, landed: new Map(), failed: new Set() }));
     const todo = ids.split(",").map(Number);
-    (async () => {
-      for (let i = 0; i < todo.length; i += BATCH) {
-        const batch = todo.slice(i, i + BATCH);
-        const results = await Promise.allSettled(batch.map((id) => readGame(competitionId, id)));
-        if (!live()) return;
-        setState((s) => {
-          const landed = new Map(s.landed);
-          const failed = new Set(s.failed);
-          results.forEach((r, j) => {
-            if (r.status === "fulfilled") landed.set(batch[j], r.value);
-            else failed.add(batch[j]);
-          });
-          return { key, landed, failed };
-        });
+    // What landed since the last frame, merged into state once a frame (games already read land together).
+    let landedNow: Array<[number, ReadGame | null | "failed"]> = [];
+    let frame = 0;
+    const flush = () => {
+      frame = 0;
+      if (!live() || landedNow.length === 0) return;
+      const batch = landedNow;
+      landedNow = [];
+      setState((s) => {
+        const landed = new Map(s.landed);
+        const failed = new Set(s.failed);
+        for (const [id, game] of batch) {
+          if (game === "failed") failed.add(id);
+          else landed.set(id, game);
+        }
+        return { key, landed, failed };
+      });
+    };
+    const land = (id: number, game: ReadGame | null | "failed") => {
+      landedNow.push([id, game]);
+      if (!frame) frame = requestAnimationFrame(flush);
+    };
+    let next = 0;
+    const reader = async () => {
+      while (next < todo.length && live()) {
+        const id = todo[next++];
+        try {
+          land(id, await readGame(competitionId, id));
+        } catch {
+          land(id, "failed");
+        }
       }
-    })();
+    };
+    for (let i = 0; i < Math.min(READS, todo.length); i++) void reader();
     return () => {
       cancelled = true;
+      if (frame) cancelAnimationFrame(frame);
     };
   }, [competitionId, ids, key, attempt]);
 
