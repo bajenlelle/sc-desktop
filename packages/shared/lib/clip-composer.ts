@@ -6,7 +6,7 @@
  * apps/desktop/src/components/game/clip-composer.tsx.
  */
 import type { PlayByPlayEvent, SyncPoint } from "../types/match";
-import { periodLabel } from "./events";
+import { isBookkeepingEvent, periodLabel } from "./events";
 import { clockSeconds } from "./game-flow";
 import {
   CUSTOM_CLIP_MAX_SECONDS,
@@ -17,6 +17,7 @@ import {
   type CustomClip,
   type CustomClipPerson,
 } from "./custom-clip";
+import { possessionAround, type PossessionPlay, type PossessionTimeline } from "./possession";
 
 /** A coach's own clip where it is in the video now, beside the plays in a game's list. */
 export interface TimedCustomClip {
@@ -104,6 +105,20 @@ export function newDraft(prefill: ClipPrefill, range: { start: number; end: numb
     labelIds: fields.labelIds ?? [],
     whoSet: fields.players !== undefined,
   };
+}
+
+/**
+ * Whether a clip runs over more than one possession: it holds a play outside the stretch of play around its key
+ * play (possessionAround). Its Who then starts empty: a run of possessions is rarely one player's. False where the
+ * feed can't split possessions, or with no key play.
+ */
+export function spansPossessions(tl: PossessionTimeline, range: { start: number; end: number }, keyPlay: PossessionPlay | null): boolean {
+  if (!keyPlay) return false;
+  const around = possessionAround(tl, { play: keyPlay });
+  if (around.kind !== "possession") return false;
+  return tl.plays.some(
+    (p) => p.time >= range.start && p.time <= range.end && (p.time < around.start || p.time > around.end) && !isBookkeepingEvent(p.event),
+  );
 }
 
 /** Who a draft holds until the coach sets it: its key play's player (custom-clip.ts keyPlayAmong), else nobody. */

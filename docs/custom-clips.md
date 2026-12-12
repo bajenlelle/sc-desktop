@@ -86,7 +86,11 @@ else; the latest of equals. So a whole possession is named by how it ended.
   its custom row).
 - **Who starts as the key play's player** (`draftWho`): until the coach touches
   Who (`ClipDraft.whoSet`), it follows the key play as the edges move, shown
-  quieter in the composer ("Suggested from the play"); Save keeps it. A cut saved
+  quieter in the composer ("Suggested from the play"); Save keeps it. A clip that
+  runs over more than one possession (a play in it lies outside the stretch
+  around its key play, `spansPossessions`; an I/O recording, say) suggests
+  nobody: Who starts empty and the coach adds whoever it's about. Clicking a
+  suggested player takes them out, so a clip can be saved with nobody in Who. A cut saved
   from the highlight editor gets the same. Editing a saved clip keeps its people.
   A suggestion that was saved can't be told from a choice later; the side rule
   above keeps it the coach's player.
