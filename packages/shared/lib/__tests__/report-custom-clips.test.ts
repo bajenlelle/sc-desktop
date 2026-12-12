@@ -243,16 +243,16 @@ describe("a coach's own clip in the published report", () => {
     expect(clipsOf(built)[0]).toMatchObject({ label: "Clip", labels: ["Press"] });
   });
 
-  it("reads as its key play without a name: that play's kind and colours", () => {
+  it("takes its key play's kind without a name, never its colours", () => {
     // Anchored to the three at 110 s, inside the clip (112–130 saved, so 108–130 here).
     const keyed = new Map(customClips);
     keyed.set(C3, customClip(C3, { start: 108, anchorEventId: 5, anchorAt: 110, anchorIsKey: true }));
     const built = build([custom(C3)], { customClips: keyed });
-    expect(clipsOf(built)[0]).toMatchObject({ label: "3PT made", type: "3pt", subType: "jumpshot", made: true });
-    expect(isCustomReportClip(clipsOf(built)[0])).toBe(false);
-    // Its name still wins, coloured as its play.
+    expect(clipsOf(built)[0]).toMatchObject({ label: "3PT made", type: "custom", subType: "", made: false });
+    expect(isCustomReportClip(clipsOf(built)[0])).toBe(true);
+    // Renamed, it is called its name, still marked as the coach's own and not as a made three.
     keyed.set(C3, customClip(C3, { start: 108, anchorEventId: 5, anchorAt: 110, anchorIsKey: true, name: "Corner three" }));
-    expect(clipsOf(build([custom(C3)], { customClips: keyed }))[0]).toMatchObject({ label: "Corner three", type: "3pt" });
+    expect(clipsOf(build([custom(C3)], { customClips: keyed }))[0]).toMatchObject({ label: "Corner three", type: "custom", made: false });
   });
 
   it("gives the period alone where the clock can't be read, and nothing without a synced game", () => {
