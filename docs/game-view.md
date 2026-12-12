@@ -25,7 +25,13 @@ stretch where a game turned.
   own, and two decoders on one file is how paused frames go black. The game is
   read again when Game is entered from Details or from outside (Games, a
   link), so a sync changed in Details shows; a tab switch serves the copy read
-  on this visit until any `matches-changed`, or for 10 minutes.
+  on this visit until any `matches-changed`, or for 10 minutes. Stats shows
+  the copy it has while that read runs; Game waits for it.
+- **The switch holds still across views.** Each view draws its own toolbar, so
+  every loading state draws the same one (the game's title, the switch) and
+  shows its spinner only after 300 ms (`DelayedSpinner`); the switch's fill has
+  one fixed `layoutId`, so it springs from the pill it left to the new one as
+  in a single toolbar.
 - A game comes back as it was left: its position across launches
   (`localStorage`, `scoutable_game_positions`, the thirty games left last), and
   for the app session its filters, quarter zoom, list scroll and (on a switch

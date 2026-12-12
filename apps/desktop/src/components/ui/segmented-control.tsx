@@ -17,7 +17,8 @@ export interface SegmentedOption<T extends string> {
  * one is filled with ink, and the fill springs from pill to pill (one shared
  * layout element); the others sit on a quiet fill. No recessed track: each
  * pill is its own target. Under reduced motion every pill keeps its own fill
- * and the choice cross-fades, nothing travels.
+ * and the choice cross-fades, nothing travels. `data-segment-fill` marks the
+ * chosen fill for the headless specs.
  */
 export function SegmentedControl<T extends string>({
   value,
@@ -25,6 +26,7 @@ export function SegmentedControl<T extends string>({
   options,
   className,
   size = "sm",
+  layoutId,
   "aria-label": ariaLabel,
 }: {
   value: T
@@ -32,9 +34,15 @@ export function SegmentedControl<T extends string>({
   options: SegmentedOption<T>[]
   className?: string
   size?: "sm" | "md"
+  /**
+   * Names the fill for good, for a control that is drawn anew with each choice (one toolbar per view, as on the
+   * game page): the new control's fill then springs from where the last one's was, instead of appearing in place.
+   */
+  layoutId?: string
   "aria-label"?: string
 }) {
-  const id = React.useId()
+  const ownId = React.useId()
+  const thumbId = layoutId ?? `${ownId}-thumb`
   const reduced = useReducedMotionSafe()
   return (
     <ToggleGroupPrimitive.Root
@@ -61,6 +69,7 @@ export function SegmentedControl<T extends string>({
             {reduced ? (
               <motion.span
                 aria-hidden
+                data-segment-fill={on ? "" : undefined}
                 initial={false}
                 animate={{ opacity: on ? 1 : 0 }}
                 transition={{ duration: 0.15, ease: "easeOut" }}
@@ -70,7 +79,8 @@ export function SegmentedControl<T extends string>({
               on && (
                 <motion.span
                   aria-hidden
-                  layoutId={`${id}-thumb`}
+                  data-segment-fill=""
+                  layoutId={thumbId}
                   transition={springs.snappy}
                   // Set as a style so framer keeps the ends round while the fill stretches between pills.
                   style={{ borderRadius: 999 }}

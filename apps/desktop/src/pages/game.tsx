@@ -5,12 +5,12 @@ import { GameStatsView } from "@/components/game/stats/game-stats-view";
 import type { OpenKind, PlaySet } from "@/components/game/stats/stat-cell";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { recentOpensScope, rememberOpened } from "@/lib/recent-opens";
-import { Loader2 } from "lucide-react";
-import { GAMES_FALLBACK } from "@/components/game/game-toolbar-parts";
+import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
 import { GameViewSwitch, type GameViewMode } from "@/components/game/game-view-switch";
 import { GameWatchView } from "@/components/game/game-watch-view";
 import { Page, PageContent } from "@/components/shell/page";
 import { Toolbar } from "@/components/shell/toolbar";
+import { DelayedSpinner } from "@/components/ui/delayed-spinner";
 import { useAuth } from "@/lib/auth-context";
 import {
   forgetGameTab,
@@ -112,7 +112,9 @@ export function GamePage() {
     }
     if (fromCache.current) return;
     let cancelled = false;
-    setLoaded(null);
+    // Stats shows the copy already read while the fresh one comes (Details changes little it counts); the Game
+    // view waits for it, since its video and sync are what Details changes.
+    setLoaded((was) => (view === "stats" && was?.match.id === matchId ? was : null));
     void (async () => {
       try {
         const match = await getMatch(matchId);
@@ -232,17 +234,28 @@ export function GamePage() {
   const viewSwitch = <GameViewSwitch value={view ?? "game"} onChange={(next) => show(next)} />;
 
   // A game that isn't there is the Details view's to say (it has the empty state).
-  if (view === "details" || missing) return <MatchDetailPage viewSwitch={missing ? undefined : viewSwitch} onOpenGame={() => show("game")} />;
+  if (view === "details" || missing)
+    return (
+      <MatchDetailPage
+        viewSwitch={missing ? undefined : viewSwitch}
+        knownTitle={loaded?.match.title ?? knownTitle}
+        onOpenGame={() => show("game")}
+      />
+    );
 
   if (!loaded || view === null) {
+    // The same toolbar the views have, switch included, so a re-read between views leaves it where it is.
+    const loadingTitle = loaded?.match.title ?? knownTitle;
     return (
       <Page>
-        <Toolbar title="Game" back={GAMES_FALLBACK} />
+        <Toolbar
+          compactBelow="auto"
+          title={loadingTitle ? <GameTitle title={loadingTitle} /> : "Game"}
+          back={GAMES_FALLBACK}
+          leading={view ? viewSwitch : undefined}
+        />
         <PageContent width="narrow" scrollSlot="game-loading">
-          <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            Loading the game…
-          </div>
+          <DelayedSpinner label="Loading the game…" />
         </PageContent>
       </Page>
     );
