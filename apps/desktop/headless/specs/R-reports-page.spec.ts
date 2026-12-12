@@ -70,7 +70,7 @@ test("the next game leads the page; its report starts there, and a player's numb
   await shot(page, "report-player-number-set");
   await expect
     .poll(async () => {
-      const [row] = await selectRows<{ content: { sections: { number?: string | null }[] } }>(page, "scouting_report_drafts", "content", { playlist_id: made });
+      const [row] = await selectRows<{ content: { sections: { number?: string | null }[] } }>(page, "scouting_report_drafts", "content", { playlist_id: made! });
       return row?.content.sections[0]?.number;
     }, { timeout: 15_000 })
     .toBe("98");

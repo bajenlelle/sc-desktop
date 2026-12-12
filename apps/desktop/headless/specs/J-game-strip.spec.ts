@@ -545,9 +545,16 @@ test("the line under the track keeps its words inside itself, in the smallest wi
 test("with two team colours that are close, the away side's runs are hatched as its area is", async ({ page }) => {
   // No game on the account has such colours: the page is told these two.
   await patchGameReads(page, { colors: ["#1d4ed8", "#1e40af"] });
-  await openLeagueGame(page);
-  const away = await timeline(page).locator('[data-strip="run"][data-team="2"]').count();
-  expect(away, "the game has a run by the away side among those shown").toBeGreaterThan(0);
+  // Not every game has a run by the away side (the newest may not): the first of the account's league games that does.
+  let away = 0;
+  for (let row = 0; row < 4 && !away; row++) {
+    await openLibraryGame(page, row);
+    await showGameView(page);
+    await expect(track(page)).toBeVisible();
+    const runs = timeline(page).locator('[data-strip="run"][data-team="2"]');
+    away = await runs.first().waitFor({ state: "attached", timeout: 5_000 }).then(() => runs.count(), () => 0);
+  }
+  expect(away, "one of the account's games has a run by the away side among those shown").toBeGreaterThan(0);
   await expect(drawn(page, "run-hatch"), "each of them is hatched").toHaveCount(away);
 });
 
