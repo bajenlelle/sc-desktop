@@ -602,7 +602,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     // Each game's own clips among its plays, before the play each follows.
     return chosenGames.flatMap((m) =>
       withClipsByAnchor(
-        m.events.map((e) => e.eventId),
+        m.events,
         plays.filter((x) => x.matchId === m.id),
         (x) => x.event.eventId,
         clips.filter((c) => c.matchId === m.id),
@@ -1511,7 +1511,8 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     {/* The count line every list of plays has (PlaysCountLine). */}
     <PlaysCountLine
       className="border-b border-separator px-4"
-      count={filtered.length}
+      count={filtered.filter((x) => !isClipEntry(x)).length}
+      clips={filtered.filter(isClipEntry).length}
       total={allEvents.length}
       filtered={anyFilter}
       onClear={() => setFilters(EMPTY_PLAY_FILTERS)}

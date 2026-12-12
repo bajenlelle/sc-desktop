@@ -23,7 +23,7 @@ import {
   type ClipPrefill,
   type TimedCustomClip,
 } from "@scoutable/shared/lib/clip-composer";
-import { keyPlayAmong, keyPlayOf, personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
+import { CUSTOM_CLIP_MAX_SECONDS, CUSTOM_CLIP_MIN_SECONDS, keyPlayAmong, keyPlayOf, personKeyOf, type CustomClipPerson } from "@scoutable/shared/lib/custom-clip";
 import { customClipsEnabled } from "@/lib/release-flags";
 import { GAME_MOMENTS, afterTimeoutPlays, gameFlow, gameMoments, onCourtStints, scoreAfter, type GameMoment } from "@scoutable/shared/lib/game-flow";
 import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepCustomClip, keepPlay, type GameFilters } from "@scoutable/shared/lib/game-list";
@@ -57,12 +57,14 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { trackEvent } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth-context";
+import { useSpaceTeam } from "@/lib/use-my-team-ids";
+import { teamSideIn } from "@scoutable/shared/lib/league-teams";
 import { GAMES_FALLBACK, GameTitle } from "@/components/game/game-toolbar-parts";
 import { recallGamePosition, recallGameView, rememberGamePosition, rememberGameView } from "@/lib/game-tabs";
 import { useHotkeys, useKeyScope, useSpaceToPlay } from "@/lib/key-scope";
 import { togglePlayerMuted } from "@/lib/player-sound";
 import { getGameTimelineTipSeen, setGameTimelineTipSeen } from "@/lib/prefs";
-import { isLocalPath, streamFileSrc, useVideoSrc } from "@/lib/stream";
+import { isLocalPath, resolveVideoInput, streamFileSrc, useVideoSrc } from "@/lib/stream";
 import { useVideoCuts } from "@/lib/video-cut-scan";
 import { useKeepLibrarySummary } from "@/lib/use-library-check";
 import { useClipLabels } from "@/lib/use-clip-labels";
@@ -79,7 +81,7 @@ import { GameLabelKeys } from "./game-label-keys";
 import { GameNowBar, betweenPlays } from "./game-now-bar";
 import { GameSyncBar } from "./game-sync-bar";
 import { GamePlayList, type MarkerRow } from "./game-play-list";
-import { ClipComposerBar, ClipComposerStrip, CustomClipNowBar, WhoPicker, type ClipPersonOption } from "./clip-composer";
+import { ClipComposerBar, ClipComposerStrip, CustomClipNowBar, WhoPicker, type ClipPersonOption, type ComposerMode } from "./clip-composer";
 import { CUSTOM_CLIP_TOAST, useCustomClips } from "./use-custom-clips";
 import { playDetails } from "./game-play-row";
 import { GamePlayMenuContent } from "./game-play-menu";
@@ -148,6 +150,7 @@ export function GameWatchView({
   startFilters,
   autoPlay = false,
   startComposer = false,
+  startEditClipId = null,
   onOpenDetails,
   onSyncChange,
 }: {
@@ -166,6 +169,8 @@ export function GameWatchView({
   autoPlay?: boolean;
   /** Open the clip composer on the start play (or where the game opens): the editor's "New clip from game…". */
   startComposer?: boolean;
+  /** Open the clip composer on this clip of the coach's own: the editor's Edit clip…. */
+  startEditClipId?: string | null;
   onOpenDetails: (opts?: { openQuarters?: boolean }) => void;
   /** The game's sync was changed here (Check sync, Fix sync): the page's copy of the game follows. */
   onSyncChange: (next: SyncPoint) => void;
@@ -252,7 +257,11 @@ export function GameWatchView({
   // ---- The coach's own clips (docs/custom-clips.md) ---------------------------------
   // Made from the footage and kept in its seconds: with no footage here there is nothing to clip, or to play one from.
   const clipsOn = useMemo(() => customClipsEnabled(), []) && !!activeOrgId && footage && timeline.axis === "video";
+  // The coach's team in this game ("Your team" of the space): a clip of their steal is their "Steal".
+  const spaceTeam = useSpaceTeam();
+  const ourSide = useMemo(() => teamSideIn(match, spaceTeam?.name), [match, spaceTeam?.name]);
   const customClips = useCustomClips({
+    ourSide,
     orgId: activeOrgId,
     matchId: match.id,
     events: match.events,
@@ -787,10 +796,39 @@ export function GameWatchView({
   const [whoOpen, setWhoOpen] = useState(false);
   /** An edge is held: the footage follows the handle, and the loop rests. */
   const edgeHeld = useRef(false);
+  /**
+   * Recording: I put the start at the playhead and the end follows the footage as it plays, past the stretch of
+   * play, past the plays, until O puts it at the playhead (or a handle takes it, or ten minutes, the most a clip
+   * runs). The loop rests meanwhile.
+   */
+  const [recording, setRecordingState] = useState(false);
+  const recordingRef = useRef(false);
+  const setRecording = useCallback((on: boolean) => {
+    recordingRef.current = on;
+    setRecordingState(on);
+  }, []);
   const composing = draft !== null;
+  // What the strip's frames are read from: the file on this computer, or a cloud game's signed copy (ffmpeg reads
+  // it over https), signed when the composer opens.
+  const [stripFile, setStripFile] = useState<string | null>(null);
+  useEffect(() => {
+    const url = match.videoUrl;
+    if (!composing || !url) return;
+    if (isLocalPath(url)) {
+      setStripFile(url);
+      return;
+    }
+    let cancelled = false;
+    resolveVideoInput(url)
+      .then((signed) => !cancelled && setStripFile(signed))
+      .catch(() => !cancelled && setStripFile(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [composing, match.videoUrl]);
   // The play the clip being made is about: it names the clip until the coach does, and its player is Who until
   // the coach says who (draftWho).
-  const draftKey = useMemo(() => (draft ? keyPlayAmong(timeline.plays, draft.start, draft.end) : null), [draft, timeline.plays]);
+  const draftKey = useMemo(() => (draft ? keyPlayAmong(timeline.plays, draft.start, draft.end, ourSide) : null), [draft, timeline.plays, ourSide]);
   const shownDraft = useMemo(() => (draft && !draft.whoSet ? { ...draft, players: draftWho(draft, draftKey?.event ?? null) } : draft), [draft, draftKey]);
   const shownDraftRef = useRef(shownDraft);
   shownDraftRef.current = shownDraft;
@@ -845,8 +883,10 @@ export function GameWatchView({
       const t = video.currentTime;
       const w = possessionAround(possessionTimeline, { time: t });
       openComposer("io", setEdgeAt(w, edge, t, duration), "io");
+      // I starts a recording: the clip runs on from here, past the stretch of play, until O.
+      if (edge === "start") setRecording(true);
     },
-    [video, possessionTimeline, openComposer, duration],
+    [video, possessionTimeline, openComposer, duration, setRecording],
   );
   /** X: the play on screen's own clip, its pre-roll to a moment after it. */
   const clipAroundPlay = useCallback(() => {
@@ -860,18 +900,48 @@ export function GameWatchView({
     },
     [labels.assignments, openComposer],
   );
+  // The editor's Edit clip…: once the footage is placed and the clip is read, the composer opens on it.
+  const editStarted = useRef(false);
+  useEffect(() => {
+    if (!startEditClipId || editStarted.current || !clipsOn || duration === null || !placed.current) return;
+    const clip = customClips.clips.find((c) => c.clip.id === startEditClipId);
+    if (!clip) return;
+    editStarted.current = true;
+    editClip(clip);
+  }, [startEditClipId, clipsOn, duration, customClips.clips, editClip]);
   const closeComposer = useCallback(() => {
     setDraft(null);
     setDraftLabelsOpen(false);
     setWhoOpen(false);
+    setRecording(false);
     edgeHeld.current = false;
-  }, []);
+  }, [setRecording]);
   const cancelComposer = useCallback(() => {
     const d = draftRef.current;
     if (!d) return;
-    trackEvent("custom_clip_cancelled", { prefill: d.prefill, seconds_open: Math.round((performance.now() - composerMeta.current.since) / 1000) });
+    // Work the coach did (an edge moved, a name, labels, who) is one Undo away: Escape is pressed out of habit.
+    const changed =
+      Math.abs(d.start - d.proposed.start) >= 0.25 ||
+      Math.abs(d.end - d.proposed.end) >= 0.25 ||
+      (!d.clipId && (d.name.trim() !== "" || d.labelIds.length > 0 || d.whoSet));
+    trackEvent("custom_clip_cancelled", { prefill: d.prefill, seconds_open: Math.round((performance.now() - composerMeta.current.since) / 1000), changed });
+    const meta = composerMeta.current;
     closeComposer();
-  }, [closeComposer]);
+    if (!changed) return;
+    toast(d.clipId ? "Changes discarded" : "Clip discarded", {
+      id: CUSTOM_CLIP_TOAST,
+      duration: 5000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          setDraft(d);
+          composerMeta.current = meta;
+          playback.seekTo(d.start, { play: true, jump: true });
+          trackEvent("custom_clip_restored");
+        },
+      },
+    });
+  }, [closeComposer, playback]);
 
   // The footage loops over the clip being made: past its end it starts again from its start. Read every frame while
   // it plays, so the loop lands on the end and not a quarter of a second past it.
@@ -882,7 +952,18 @@ export function GameWatchView({
     const tick = () => {
       const d = draftRef.current;
       const t = video.currentTime;
-      if (d && !edgeHeld.current && !video.seeking && last < d.end && t >= d.end) video.currentTime = d.start;
+      if (d && recordingRef.current) {
+        // Recording: no loop; the end follows the footage, a quarter of a second at a time, up to ten minutes.
+        if (!edgeHeld.current && !video.seeking && t > d.end + 0.25) {
+          const cap = Math.min(d.start + CUSTOM_CLIP_MAX_SECONDS, duration ?? Infinity);
+          setDraft((x) => (x ? { ...x, end: Math.min(t, cap) } : x));
+          if (t >= d.start + CUSTOM_CLIP_MAX_SECONDS) {
+            setRecording(false);
+            video.pause();
+            toast("A clip runs ten minutes at most", { id: CUSTOM_CLIP_TOAST, description: "It ends here. Save it, then press I to start the next one." });
+          }
+        }
+      } else if (d && !edgeHeld.current && !video.seeking && last < d.end && t >= d.end) video.currentTime = d.start;
       last = video.currentTime;
       raf = requestAnimationFrame(tick);
     };
@@ -904,7 +985,7 @@ export function GameWatchView({
       video.removeEventListener("seeked", sync);
       if (raf) cancelAnimationFrame(raf);
     };
-  }, [composing, footage, video]);
+  }, [composing, footage, video, duration, setRecording]);
 
   /** A handle taken or let go: held, the footage waits on the frame under it; let go, it plays the edge it was. */
   const wasPlayingAtGrab = useRef(false);
@@ -912,6 +993,8 @@ export function GameWatchView({
     (edge: "start" | "end" | null, released?: "start" | "end") => {
       if (edge) {
         edgeHeld.current = true;
+        // A handle takes the end from a recording: the coach sets it now.
+        if (edge === "end") setRecording(false);
         wasPlayingAtGrab.current = !video.paused;
         video.pause();
         return;
@@ -927,8 +1010,14 @@ export function GameWatchView({
 
   const saveDraft = useCallback(
     async (andAdd: boolean) => {
-      const d = draftRef.current;
-      if (!d || saving) return;
+      const held = draftRef.current;
+      if (!held || saving) return;
+      // Saved while recording: it ends where the footage is.
+      const d =
+        recordingRef.current && video.currentTime > held.start + 1
+          ? { ...held, end: Math.min(video.currentTime, held.start + CUSTOM_CLIP_MAX_SECONDS, duration ?? Infinity) }
+          : held;
+      setRecording(false);
       if (d.clipId) {
         setSaving(true);
         const ok = await customClips.update(d, composerMeta.current.labelsBefore);
@@ -958,7 +1047,43 @@ export function GameWatchView({
         action: { label: "Undo", onClick: () => void customClips.unsave(saved.clip) },
       });
     },
-    [saving, customClips, closeComposer, collect, filters.play.moment],
+    [saving, customClips, closeComposer, collect, filters.play.moment, video, duration, setRecording],
+  );
+
+  /**
+   * The mode menu (and [ ]): propose the stretch again as the whole possession or around the play it is about, or
+   * take in the possession before or after it. A new clip's proposal moves with it, so it still counts as one.
+   */
+  const composerMode = useCallback(
+    (mode: ComposerMode) => {
+      const d = draftRef.current;
+      if (!d) return;
+      const max = duration ?? Infinity;
+      let range: { start: number; end: number } | null = null;
+      let prefill: ClipPrefill = d.prefill;
+      if (mode === "possession") {
+        const w = possessionAround(possessionTimeline, draftKey ? { play: draftKey } : { time: (d.start + d.end) / 2 });
+        range = { start: w.start, end: w.end };
+        prefill = w.kind === "fixed" ? "fixed" : "possession";
+      } else if (mode === "play") {
+        if (!draftKey) return;
+        range = { start: draftKey.start, end: draftKey.time + FIXED_CLIP_TAIL_SECONDS };
+        prefill = "play";
+      } else if (mode === "before") {
+        const w = possessionAround(possessionTimeline, { time: Math.max(0, d.start - 1.5) });
+        range = { start: Math.min(w.start, d.start), end: d.end };
+      } else {
+        const w = possessionAround(possessionTimeline, { time: d.end + 1.5 });
+        range = { start: d.start, end: Math.max(w.end, d.end) };
+      }
+      const start = Math.max(0, Math.min(range.start, max - 1));
+      const end = Math.min(Math.max(start + 1, range.end), max, start + CUSTOM_CLIP_MAX_SECONDS);
+      setDraft({ ...d, start, end, ...(d.clipId ? {} : { prefill, proposed: { start, end } }) });
+      setRecording(false);
+      trackEvent("custom_clip_mode", { mode });
+      playback.seekTo(start, { play: true, jump: true });
+    },
+    [duration, possessionTimeline, draftKey, playback, setRecording],
   );
 
   // What the composer and the clips' rows say.
@@ -969,13 +1094,15 @@ export function GameWatchView({
       const names = [...(labels.assignments.get(c.key) ?? [])].flatMap((id) => labelNameById.get(id) ?? []).sort();
       const key = keyPlayOf(c.clip, match.events);
       const period = c.period;
-      const startClock = period === null ? null : where.clockAt(c.start, period);
+      // Dated as a play is, so the column lines up where it is listed (where it ends): its key play's clock, else
+      // the clock where it ends.
+      const endClock = key || period === null ? null : where.clockAt(c.end, period);
       return {
-        // As the plays' clocks read ("06:41"), so the column lines up.
-        clock: startClock !== null ? clockWords(startClock).padStart(5, "0") : period !== null ? periodLabel(period) : "",
+        clock: key ? formatGameClock(key.gameClockTime) : endClock !== null ? clockWords(endClock).padStart(5, "0") : period !== null ? periodLabel(period) : "",
         title: customClipTitle(c.clip, key ? eventLabel(key) : null, names),
-        titleIsLabels: !c.clip.name?.trim() && !key && names.length > 0,
+        titleIsLabels: !c.clip.name?.trim() && names.length > 0,
         length: lengthWords(c.end - c.start),
+        keyPlay: key,
       };
     },
     [labels.assignments, labelNameById, where, match.events],
@@ -991,6 +1118,11 @@ export function GameWatchView({
     }
     return [...byKey.values()].sort((a, b) => a.person.teamNumber - b.person.teamNumber || (a.person.pno ?? 999) - (b.person.pno ?? 999));
   }, [match.events, teams]);
+  // The plays inside the clip being made: the list tints them, so it reads as the map of what the clip holds.
+  const draftPlayKeys = useMemo(
+    () => (draft ? new Set(timeline.plays.filter((p) => p.time >= draft.start && p.time <= draft.end).map((p) => p.key)) : undefined),
+    [draft, timeline.plays],
+  );
   const inDraft = useMemo(() => {
     const out = new Set<string>();
     if (!draft) return out;
@@ -1220,10 +1352,25 @@ export function GameWatchView({
         void saveDraft(true);
         return;
       }
+      // [ and ] take in the possession before or after (the keys, whichever keyboard types them).
+      if (!e.metaKey && !e.ctrlKey && (e.key === "[" || e.key === "]")) {
+        e.preventDefault();
+        composerMode(e.key === "[" ? "before" : "after");
+        return;
+      }
       if (plain && (e.code === "KeyI" || e.code === "KeyO")) {
         e.preventDefault();
         const t = video.currentTime;
-        setDraft((d) => (d ? { ...d, ...setEdgeAt(d, e.code === "KeyI" ? "start" : "end", t, duration) } : d));
+        const isIn = e.code === "KeyI";
+        // I starts a recording from the playhead (the end runs on with the footage); O ends it at the playhead.
+        // A recording's end isn't kept to the stretch: O can be anywhere after the start.
+        setDraft((d) => {
+          if (!d) return d;
+          if (!isIn && t > d.start) return { ...d, end: Math.min(Math.max(t, d.start + CUSTOM_CLIP_MIN_SECONDS), d.start + CUSTOM_CLIP_MAX_SECONDS) };
+          return { ...d, ...setEdgeAt(d, isIn ? "start" : "end", t, duration) };
+        });
+        setRecording(isIn);
+        if (isIn && video.paused) void video.play().catch(() => {});
         return;
       }
       if (plain && e.code === "KeyG") {
@@ -1632,8 +1779,9 @@ export function GameWatchView({
               periods={timeline.bands.map((b) => b.period)}
               players={playerGroups}
               labels={labels.labels}
-              visible={listed.length}
-              total={timeline.byTime.length + customClips.clips.length}
+              visible={listed.filter((c) => !("clip" in c)).length}
+              visibleClips={listed.filter((c) => "clip" in c).length}
+              total={timeline.byTime.length}
               clips={clipsOn ? customClips.clips.length : undefined}
               filtered={filtered}
               addable={addable}
@@ -1669,6 +1817,7 @@ export function GameWatchView({
               hasPlays={timeline.plays.length > 0}
               activeKey={listActiveKey}
               selected={selected}
+              inClip={draftPlayKeys}
               playing={footage}
               showTeam={filters.team === 0}
               flow={flow}
@@ -1838,6 +1987,19 @@ export function GameWatchView({
                 </div>
                 {!sync.active && shownDraft && (
                   <ClipComposerBar
+                    recording={recording}
+                    whoSuggested={!!draft && !draft.whoSet && shownDraft.players.length > 0}
+                    // What the row will say until it is named: its labels, else its key play's kind (customClipTitle).
+                    autoName={
+                      shownDraft.labelIds.length > 0
+                        ? shownDraft.labelIds.flatMap((id) => labelNameById.get(id) ?? []).sort().join(", ") || null
+                        : draftKey
+                          ? eventLabel(draftKey.event)
+                          : null
+                    }
+                    onName={(name) => setDraft((d) => (d ? { ...d, name } : d))}
+                    onMode={composerMode}
+                    canAroundPlay={!!draftKey}
                     draft={shownDraft}
                     range={draftRange}
                     labels={labels.labels}
@@ -1938,7 +2100,7 @@ export function GameWatchView({
                 ) : draft ? (
                   <ClipComposerStrip
                     video={video}
-                    file={match.videoUrl && isLocalPath(match.videoUrl) ? match.videoUrl : null}
+                    file={stripFile}
                     draft={draft}
                     duration={duration}
                     plays={timeline.plays}
@@ -1946,9 +2108,6 @@ export function GameWatchView({
                     onRange={(range) => setDraft((d) => (d ? { ...d, ...range } : d))}
                     onSeek={(t) => playback.seekTo(t)}
                     onEdgeDrag={onEdgeDrag}
-                    autoName={draftKey ? eventLabel(draftKey.event) : null}
-                    onName={(name) => setDraft((d) => (d ? { ...d, name } : d))}
-                    onSubmit={() => void saveDraft(false)}
                   />
                 ) : (
                 <GameTimelineStrip

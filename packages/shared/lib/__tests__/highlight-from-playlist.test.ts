@@ -27,7 +27,7 @@ const run = (items: PlaylistItem[], format: "16:9" | "9:16" = "16:9", customClip
 
 /** A coach's own clip around the shot, saved when the shot was at 157: a resync has moved the shot 3 s later since. */
 const own = (over: Partial<CustomClip> = {}): CustomClip => ({
-  id: "cc-1", userId: "u1", orgId: "o1", matchId: "m1", start: 150, end: 170, anchorEventId: shot.eventId, anchorAt: 157,
+  id: "cc-1", userId: "u1", orgId: "o1", matchId: "m1", start: 150, end: 170, anchorEventId: shot.eventId, anchorAt: 157, anchorIsKey: true, edgesSet: false,
   name: "Press break", players: [], createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", ...over,
 });
 

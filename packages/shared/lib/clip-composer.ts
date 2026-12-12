@@ -13,6 +13,7 @@ import {
   CUSTOM_CLIP_MIN_SECONDS,
   customClipKey,
   customClipWindow,
+  keyPlayOf,
   type CustomClip,
   type CustomClipPerson,
 } from "./custom-clip";
@@ -48,7 +49,11 @@ export function periodAt(bands: readonly ClipBand[], t: number): number | null {
   return (last ?? bands[0]).period;
 }
 
-/** The game's clips where they are now, by start. */
+/**
+ * The game's clips where they are now, by where they end: a clip is listed
+ * after the plays it holds (docs/custom-clips.md, "Where a clip is listed").
+ * Its period is its key play's, else the one it ends in.
+ */
 export function timeCustomClips(
   clips: readonly CustomClip[],
   events: readonly PlayByPlayEvent[],
@@ -58,9 +63,10 @@ export function timeCustomClips(
   return clips
     .map((clip) => {
       const { start, end } = customClipWindow(clip, events, sync);
-      return { kind: "custom" as const, key: customClipKey(clip.matchId, clip.id), clip, start, end, period: periodAt(bands, start) };
+      const period = keyPlayOf(clip, events)?.period ?? periodAt(bands, end) ?? periodAt(bands, start);
+      return { kind: "custom" as const, key: customClipKey(clip.matchId, clip.id), clip, start, end, period };
     })
-    .sort((a, b) => a.start - b.start || a.clip.createdAt.localeCompare(b.clip.createdAt));
+    .sort((a, b) => a.end - b.end || a.clip.createdAt.localeCompare(b.clip.createdAt));
 }
 
 /** How a clip being made started: the stretch around a play or a second, a fixed length, I or O, a play's own clip, or a saved clip opened again. */
@@ -159,14 +165,32 @@ export function snapTo(t: number, candidates: readonly number[], tolerance: numb
   return best;
 }
 
-/** How far the composer's strip reaches on each side of the clip. */
-export const COMPOSER_PAD_SECONDS = 30;
+/** How far the composer's strip reaches on each side of the clip, at least and at most: the clip's own length between. */
+export const COMPOSER_PAD_MIN_SECONDS = 10;
+export const COMPOSER_PAD_MAX_SECONDS = 60;
 
-/** The stretch of video the composer's strip shows: the clip with half a minute on each side, inside the video. */
-export function composerWindow(range: { start: number; end: number }, duration: number | null, pad = COMPOSER_PAD_SECONDS): { from: number; to: number } {
-  const from = Math.max(0, range.start - pad);
-  const to = duration !== null ? Math.min(duration, range.end + pad) : range.end + pad;
+/**
+ * The stretch of video the composer's strip shows: the clip with as much
+ * again on each side (10 s at least, a minute at most), inside the video, so
+ * the clip takes about a third of the strip and its handles are big targets.
+ */
+export function composerWindow(range: { start: number; end: number }, duration: number | null, pad?: number): { from: number; to: number } {
+  const side = pad ?? Math.min(COMPOSER_PAD_MAX_SECONDS, Math.max(COMPOSER_PAD_MIN_SECONDS, range.end - range.start));
+  const from = Math.max(0, range.start - side);
+  const to = duration !== null ? Math.min(duration, range.end + side) : range.end + side;
   return { from, to: Math.max(to, from + 1) };
+}
+
+/**
+ * Whether the strip should move to keep the clip in view: an edge is outside
+ * the stretch shown, or within `margin` of its span from an end (where the
+ * video goes on past it). The strip moves only then, not after every drag.
+ */
+export function composerWindowStale(range: { start: number; end: number }, win: { from: number; to: number }, duration: number | null, margin = 0.08): boolean {
+  const room = (win.to - win.from) * margin;
+  const roomBefore = win.from > 0 ? room : 0;
+  const roomAfter = duration === null || win.to < duration ? room : 0;
+  return range.start < win.from + roomBefore || range.end > win.to - roomAfter;
 }
 
 /** A play on the axis, as far as the clock needs it. */
@@ -276,26 +300,36 @@ export function clipRangeWords(
 
 /**
  * A game's plays (in game order) with the coach's own clips among them, where
- * there are no video times to go by (Add clips, Teams Plays): each clip just
- * before the play it follows (its anchor, the play nearest its middle), or
- * before the next play listed after that one when the anchor itself isn't
- * listed; a clip whose anchor isn't among the game's plays goes last. Clips
- * with the same place keep their order (by start).
+ * there are no video times to go by (Add clips, Teams Plays): each clip after
+ * its anchor (its key play, which is where the stretch ends) and after the
+ * plays logged at the same moment (an assist after its basket), so a clip
+ * sits where it ends, as in the game view. When that place isn't listed, it
+ * goes before the next play listed after it; a clip whose anchor isn't among
+ * the game's plays goes last. Clips with the same place keep their order.
  */
 export function withClipsByAnchor<P, C extends { clip: Pick<CustomClip, "anchorEventId"> }>(
-  allPlayIds: readonly number[],
+  allPlays: readonly Pick<PlayByPlayEvent, "eventId" | "period" | "gameClockTime">[],
   listed: readonly P[],
   playIdOf: (p: P) => number,
   clips: readonly C[],
 ): (P | C)[] {
-  const order = new Map(allPlayIds.map((id, i) => [id, i]));
-  const at = (c: C) => (c.clip.anchorEventId !== null ? (order.get(c.clip.anchorEventId) ?? Infinity) : Infinity);
-  const pending = [...clips].map((c, i) => ({ c, i, at: at(c) })).sort((a, b) => a.at - b.at || a.i - b.i);
+  const order = new Map(allPlays.map((e, i) => [e.eventId, i]));
+  /** The last play of the anchor's moment: the anchor and the plays after it on the same clock. */
+  const slot = (c: C): number => {
+    const i = c.clip.anchorEventId !== null ? order.get(c.clip.anchorEventId) : undefined;
+    if (i === undefined) return Infinity;
+    const a = allPlays[i];
+    let j = i;
+    if (!a.gameClockTime) return j;
+    while (j + 1 < allPlays.length && allPlays[j + 1].period === a.period && allPlays[j + 1].gameClockTime === a.gameClockTime) j++;
+    return j;
+  };
+  const pending = [...clips].map((c, i) => ({ c, i, at: slot(c) })).sort((a, b) => a.at - b.at || a.i - b.i);
   const out: (P | C)[] = [];
   let k = 0;
   for (const p of listed) {
     const here = order.get(playIdOf(p)) ?? Infinity;
-    while (k < pending.length && pending[k].at <= here) out.push(pending[k++].c);
+    while (k < pending.length && pending[k].at < here) out.push(pending[k++].c);
     out.push(p);
   }
   while (k < pending.length) out.push(pending[k++].c);
@@ -303,15 +337,16 @@ export function withClipsByAnchor<P, C extends { clip: Pick<CustomClip, "anchorE
 }
 
 /**
- * What a clip is called in a list: its name; else its key play's kind
- * ("3PT made", custom-clip.ts keyPlayOf), as that play's own row is called;
- * else, with no play inside it, its labels (the coach's lists only); else "Clip".
+ * What a clip is called in a list: its name; else, in the coach's lists, its
+ * labels (what the coach said about it; a key play is only a guess); else
+ * its key play's kind ("3PT made", custom-clip.ts keyPlayOf), as that play's
+ * own row is called; else "Clip". Players' lists and reports pass no labels.
  */
 export function customClipTitle(clip: Pick<CustomClip, "name">, keyPlayWords: string | null = null, labelNames: readonly string[] = []): string {
   const name = clip.name?.trim();
   if (name) return name;
-  if (keyPlayWords) return keyPlayWords;
   if (labelNames.length > 0) return labelNames.join(", ");
+  if (keyPlayWords) return keyPlayWords;
   return "Clip";
 }
 

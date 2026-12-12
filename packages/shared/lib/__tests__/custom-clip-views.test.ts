@@ -131,6 +131,8 @@ describe("the feed counts custom clips", () => {
     end: 9,
     anchorEventId: null,
     anchorAt: null,
+    anchorIsKey: false,
+    edgesSet: false,
     name: null,
     players: [],
     createdAt: "",

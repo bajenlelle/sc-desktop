@@ -290,6 +290,8 @@ function customClip(id: string, partial: Partial<CustomClip> = {}): CustomClip {
     end: 130,
     anchorEventId: null,
     anchorAt: null,
+    anchorIsKey: false,
+    edgesSet: false,
     name: null,
     players: [],
     createdAt: "2026-12-10T10:00:00Z",
@@ -350,14 +352,22 @@ describe("buildWatchItems with custom clips", () => {
     expect(item.slowMotion).toEqual([{ id: "s1", at: 15, length: 5, rate: 0.5 }]);
   });
 
-  it("places the clip in its game where its plays and sync tell", () => {
+  it("dates a clip without a key play by where its file ends, as its plays and sync tell", () => {
     const sync = { syncVideoTime: 100, syncRealWorldTime: "2026-09-20T17:00:00Z" };
     // A play 10 s into the video's game: Q1 9:50.
     const near: PlayByPlayEvent = { ...event(5), gameClockTime: "09:50", realWorldTime: "2026-09-20T17:00:10Z" };
     const game = { id: "m1", events: [near], syncPoint: sync, gameMarks: undefined };
     const items = buildWatchItems(playlist([customItem(C1)]), events, { byId, gameFor: () => game });
-    // The file starts at 110, right on the play.
-    expect(items[0]).toMatchObject({ kind: "custom", at: { period: 1, clock: 590 } });
+    // The file runs 110–130: it ends 20 s after the play, at 9:30.
+    expect(items[0]).toMatchObject({ kind: "custom", at: { period: 1, clock: 570 }, keyPlay: null });
+  });
+
+  it("dates a clip with a key play as that play: its period and clock", () => {
+    const key: PlayByPlayEvent = { ...event(7), period: 2, gameClockTime: "04:31" };
+    const keyed = new Map(byId);
+    keyed.set(C1, customClip(C1, { anchorEventId: 7, anchorAt: 120, anchorIsKey: true }));
+    const items = buildWatchItems(playlist([customItem(C1)]), new Map([...events, ["m1:7", key]]), { byId: keyed });
+    expect(items[0]).toMatchObject({ kind: "custom", at: { period: 2, clock: 271 }, keyPlay: key });
   });
 
   it("has no place without a game, or a game without a sync", () => {

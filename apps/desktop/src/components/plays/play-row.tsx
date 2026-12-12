@@ -58,11 +58,12 @@ export function ActiveRowPill() {
  * read alike, with the row's check (PlayRowCells' `check`) saying it outright.
  * `menuOpen` outlines the row a menu is about, as Finder does.
  */
-export function playRowClass({ selected, menuOpen = false }: { selected: boolean; menuOpen?: boolean }): string {
+export function playRowClass({ selected, menuOpen = false, inClip = false }: { selected: boolean; menuOpen?: boolean; inClip?: boolean }): string {
   return cn(
     "group @container/row relative flex h-8 w-full shrink-0 cursor-default select-none items-center gap-1.5 pr-1.5 pl-1 text-left text-sm outline-none transition-colors duration-100",
     "focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-selection",
-    selected ? "bg-row-checked text-foreground" : "hover:bg-fill-1 active:bg-fill-2",
+    // In the clip being made: the list is the map of what it holds, in the same neutral fill as hover.
+    selected ? "bg-row-checked text-foreground" : inClip ? "bg-fill-1 hover:bg-fill-2 active:bg-fill-2" : "hover:bg-fill-1 active:bg-fill-2",
     menuOpen && "ring-2 ring-inset ring-selection",
   );
 }
@@ -191,7 +192,15 @@ export interface PlayRowCellsProps {
    * A coach's own clip in the row instead of a play (docs/custom-clips.md): the clock it starts at, what it is
    * called (its name, its labels, or "Clip") beside scissors, and how long it runs.
    */
-  ownClip?: { clock: string; title: string; length: string; titleIsLabels?: boolean; people?: string };
+  ownClip?: {
+    clock: string;
+    title: string;
+    length: string;
+    titleIsLabels?: boolean;
+    people?: string;
+    /** The play it is about, when the title is that play's kind: the row then reads as that play's, with its team and dot. */
+    keyPlay?: PlayByPlayEvent | null;
+  };
   /** "Q1 09:47" where the list has no quarter headers; "09:47" under them. */
   clock: "with-period" | "clock-only";
   /** The play on screen: ▶ in the Now slot. */
@@ -268,7 +277,7 @@ export function PlayRowCells(props: PlayRowCellsProps) {
 }
 
 /** A coach's own clip's cells, in the same columns as a play's. */
-function OwnClipCells({ ownClip, now, strong, labels, context, dim = false, lead, pill, marks, check, actions }: PlayRowCellsProps) {
+function OwnClipCells({ ownClip, now, strong, team, labels, context, dim = false, lead, pill, marks, check, actions }: PlayRowCellsProps) {
   const clip = ownClip ?? { clock: "", title: "Clip", length: "" };
   const shown = clip.titleIsLabels ? [] : labels.slice(0, 2);
   // Faded as a play's row is where its game can't play here (Teams Plays).
@@ -288,19 +297,44 @@ function OwnClipCells({ ownClip, now, strong, labels, context, dim = false, lead
       <span className={cn(cell, sized, "shrink-0 whitespace-nowrap text-muted-foreground nums", faded)} data-sizer={WIDEST_CLOCK}>
         {clip.clock}
       </span>
+      {/* The team column, as a play's: its key play's team, so the column the eye scans stays whole. */}
+      {team && (
+        <span className={cn(cell, sized, "max-w-16 shrink-0 text-muted-foreground @max-[300px]/row:hidden", faded)} data-sizer={team.join("\n")}>
+          <span className="truncate">{clip.keyPlay ? (teamCode(clip.keyPlay) ?? "") : ""}</span>
+        </span>
+      )}
       {pill && <span className={cn(cell, "shrink-0")}>{pill}</span>}
-      {/* The name keeps room of its own: in a list of several games the game's name gives way first. Who is in it
-          follows, quieter, as a play's player follows its kind. */}
-      <span className={cn(cell, "flex min-w-24 flex-1 items-center gap-1.5 overflow-hidden", faded)} title={[clip.title, clip.people].filter(Boolean).join(" · ")}>
-        <Scissors aria-label="Your clip" className="size-3 shrink-0 text-muted-foreground" />
-        <span className={cn("min-w-0 shrink-0 truncate", clip.people && "max-w-[60%]", strong && "font-medium")}>{clip.title}</span>
-        {clip.people && <span className="min-w-0 truncate text-muted-foreground">{clip.people}</span>}
-        {shown.map((l) => (
-          <LabelChip key={l.id} label={l} variant="quiet" />
-        ))}
-      </span>
+      {clip.keyPlay && clip.title === eventLabel(clip.keyPlay) ? (
+        // Named by its key play: in a play's columns, its kind with the play's dot, then who is in it.
+        <>
+          <span className={cn(cell, "flex w-24 shrink-0 items-center gap-1.5 @max-[370px]/row:w-20", faded)} title={clip.title}>
+            <EventDot event={clip.keyPlay} />
+            <span className="truncate text-muted-foreground">{clip.title}</span>
+          </span>
+          <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5", faded)}>
+            <span className={cn("min-w-0 truncate", strong && "font-medium")}>{clip.people ?? ""}</span>
+            {shown.map((l) => (
+              <LabelChip key={l.id} label={l} variant="quiet" />
+            ))}
+          </span>
+        </>
+      ) : (
+        // A name or labels of the coach's own: the name keeps room of its own, who is in it follows, quieter.
+        <span className={cn(cell, "flex min-w-24 flex-1 items-center gap-1.5 overflow-hidden", faded)} title={[clip.title, clip.people].filter(Boolean).join(" · ")}>
+          {clip.keyPlay && <EventDot event={clip.keyPlay} />}
+          <span className={cn("min-w-0 shrink-0 truncate", clip.people && "max-w-[60%]", strong && "font-medium")}>{clip.title}</span>
+          {clip.people && <span className="min-w-0 truncate text-muted-foreground">{clip.people}</span>}
+          {shown.map((l) => (
+            <LabelChip key={l.id} label={l} variant="quiet" />
+          ))}
+        </span>
+      )}
       {context !== undefined && <span className={cn(cell, "min-w-0 max-w-40 shrink-[3] truncate text-muted-foreground")}>{context ?? ""}</span>}
-      <span className={cn(cell, "shrink-0 text-muted-foreground nums @max-[370px]/row:hidden", faded)}>{clip.length}</span>
+      {/* What tells it from a play: scissors and how long it runs, where a play's row has nothing. */}
+      <span className={cn(cell, "flex shrink-0 items-center gap-1 text-muted-foreground nums", faded)}>
+        <Scissors aria-label="Your clip" className="size-3 shrink-0" />
+        <span className="@max-[370px]/row:hidden">{clip.length}</span>
+      </span>
       {marks && <span className={cn(cell, "flex shrink-0 items-center gap-1")}>{marks}</span>}
       <span className={cn(cell, "flex shrink-0 items-center gap-0.5")} onClick={(ev) => ev.stopPropagation()}>
         {actions}

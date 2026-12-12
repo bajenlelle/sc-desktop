@@ -7,6 +7,7 @@ import type { GameFlow, ScorePoint } from "@scoutable/shared/lib/game-flow";
 import type { GameRow } from "@scoutable/shared/lib/game-list";
 import type { TimedPlay } from "@scoutable/shared/lib/game-timeline";
 import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
+import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import { customClipPeopleWords } from "@scoutable/shared/lib/custom-clip";
 import type { Label } from "@scoutable/shared/types/labels";
 import { Button } from "@/components/ui/button";
@@ -52,6 +53,7 @@ export function GamePlayList({
   hasPlays,
   activeKey,
   selected,
+  inClip,
   playing,
   showTeam,
   flow,
@@ -83,6 +85,8 @@ export function GamePlayList({
   activeKey: string | null;
   /** The plays picked into the selection, by key. */
   selected: ReadonlySet<string>;
+  /** The plays inside the clip being made, tinted while the composer is open. */
+  inClip?: ReadonlySet<string>;
   /** Footage is on the stage: the current row is playing, not merely selected. */
   playing: boolean;
   /** Both teams are listed: each row names its team. */
@@ -116,7 +120,7 @@ export function GamePlayList({
   selecting: boolean;
   /** The coach's own clips among the plays (docs/custom-clips.md): how each reads, and what its row does. */
   custom?: {
-    words: (clip: TimedCustomClip) => { clock: string; title: string; titleIsLabels: boolean; length: string };
+    words: (clip: TimedCustomClip) => { clock: string; title: string; titleIsLabels: boolean; length: string; keyPlay: PlayByPlayEvent | null };
     onPress: (clip: TimedCustomClip, mods: { shift: boolean; toggle: boolean }) => void;
     onAdd: (clip: TimedCustomClip, anchor: HTMLElement) => void;
     onRemove: (clip: TimedCustomClip) => void;
@@ -360,6 +364,7 @@ export function GamePlayList({
                     play={row.play}
                     active={active}
                     selected={selected.has(row.key)}
+                    inClip={inClip?.has(row.key) ?? false}
                     playing={active && playing}
                     teamCodes={teamCodes}
                     score={point ? { home: point.home, away: point.away } : null}
@@ -389,6 +394,7 @@ export function GamePlayList({
                     titleIsLabels={words.titleIsLabels}
                     length={words.length}
                     people={customClipPeopleWords(row.clip.clip.players)}
+                    keyPlay={words.keyPlay}
                     teamCodes={teamCodes}
                     active={active}
                     selected={selected.has(row.key)}

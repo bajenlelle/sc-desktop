@@ -39,12 +39,16 @@ read the section you need.
   (`customClipViewKey`); file `clips/<match>/c-<uuid>_s<start>_e<end>.mp4` (`customClipShipKey`).
   A new file key shape needs presign-upload's `CLIP_KEY` and the SQL regex in
   `20261217100000` (media_deletions, `_queue_media_deletion`, `publish_scouting_report`) together.
-- **A resync moves a clip by its anchor** (`customClipWindow`): always place a clip through it (or
-  `customItemWindow` for a playlist row), never from `start`/`end` raw. A range change takes a new
-  anchor (`anchorFor`).
-- **The anchor is the key play** that names an unnamed clip (`keyPlayIn`, `keyPlayId`): titles read
-  it through `customClipTitle` / `customWatchTitle`, never a stored kind. Players read that one play
-  through `current_user_visible_clip_keys` (`20261218100000`); keep it there.
+- **Place a clip through `customClipWindow`** (or `customItemWindow` for a playlist row), never from
+  `start`/`end` raw. A proposal follows the game's sync by its anchor; a clip with `edges_set` (moved
+  edges, I/O, a recording, Edit, a highlight cut) never moves; a play's own place (`playTimes`)
+  never moves any clip (`anchorBaseTime`). Set `edgesSet` whenever the coach sets an edge by hand.
+- **The anchor is the key play** when `anchor_is_key` (`keyPlayIn`, `keyPlayId`): titles read it
+  through `customClipTitle` / `customWatchTitle`, never a stored kind; it dates the clip (period,
+  clock, score) everywhere. Players read that one play through `current_user_visible_clip_keys`
+  (`20261219100000`); keep it there.
+- **A clip is listed where it ends**: after its plays (`gameRows` by end, `withClipsByAnchor` after
+  the key play's moment). Count it apart from plays ("464 plays · 1 clip").
 - A shipped file is current while each end is within **0.051 s** of the row's window now (the key
   keeps a tenth); a range or trim change lets the file go and re-sends shared playlists.
 - **Reads that players' apps share** (`listCustomClipsByIds`, `buildWatchItems`,

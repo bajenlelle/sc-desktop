@@ -137,3 +137,51 @@ test("Clip proposes the stretch of play, and its edges, name and Save make a cli
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(row, "Undo brings it back").toHaveCount(1);
 });
+
+test("I records past the stretch of play, the end running on with the footage, until O", async ({ page }) => {
+  await openSampleGame(page);
+  await deleteOwnClips(page);
+  const rows = playRows(page);
+  await rows.nth(Math.floor((await rows.count()) / 3)).click();
+  await page.keyboard.press("Space");
+  await expect.poll(() => page.evaluate(() => document.querySelector("video")?.paused)).toBe(true);
+
+  // I: the start at the playhead, and a recording (the footage plays on).
+  const from = await videoTime(page);
+  await page.keyboard.press("i");
+  await expect(composerBar(page)).toBeVisible();
+  await expect(composerBar(page).getByRole("status", { name: /Recording/ }), "I says it is recording").toBeVisible();
+  const end = composerStrip(page).getByRole("slider", { name: "Clip end" });
+  const proposedEnd = Number(await end.getAttribute("aria-valuenow"));
+  expect(Math.abs(Number(await composerStrip(page).getByRole("slider", { name: "Clip start" }).getAttribute("aria-valuenow")) - from)).toBeLessThanOrEqual(1);
+
+  // Played on past the stretch of play (fast, to keep the test short): no loop back, the end follows.
+  await page.evaluate(() => {
+    const v = document.querySelector("video")!;
+    v.playbackRate = 4;
+    void v.play();
+  });
+  await expect.poll(() => videoTime(page), { message: "the footage plays on past the stretch's end", timeout: 30_000 }).toBeGreaterThan(proposedEnd + 6);
+  await expect.poll(async () => Number(await end.getAttribute("aria-valuenow")), { message: "the end runs on with it" }).toBeGreaterThan(proposedEnd + 4);
+  await shot(page, "composer-recording");
+
+  // O: the end at the playhead, the recording over (paused first, so the playhead holds still to be read).
+  await page.evaluate(() => document.querySelector("video")!.pause());
+  const at = await videoTime(page);
+  await page.keyboard.press("o");
+  await expect(composerBar(page).getByRole("status", { name: /Recording/ })).toHaveCount(0);
+  expect(Math.abs(Number(await end.getAttribute("aria-valuenow")) - at), "O puts the end at the playhead").toBeLessThanOrEqual(1);
+
+  await page.getByLabel("Clip name").fill(NAME);
+  await page.getByLabel("Clip name").press("Enter");
+  await expect(customRows(page).filter({ hasText: NAME })).toHaveCount(1);
+  // Set against the footage: it keeps its edges when the sync changes (read once the server has it).
+  await expect(page.getByText("Clip saved")).toBeVisible();
+  const saved = await withAppModule<string, { start_s: number; end_s: number; edges_set: boolean }[]>(page, "/src/lib/supabase/client.ts", `
+    const { data } = await mod.createClient().from("custom_clips").select("start_s, end_s, edges_set").eq("name", arg);
+    return data ?? [];
+  `, NAME);
+  expect(saved).toHaveLength(1);
+  expect(saved[0].edges_set).toBe(true);
+  expect(Number(saved[0].end_s)).toBeGreaterThan(proposedEnd + 4);
+});

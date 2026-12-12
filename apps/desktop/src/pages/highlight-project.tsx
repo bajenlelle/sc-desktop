@@ -123,6 +123,7 @@ import { customClipsEnabled, highlightFramingEnabled } from "@/lib/release-flags
 import { createCustomClip } from "@/lib/custom-clips-db";
 import { anchorFor, CUSTOM_CLIP_MAX_SECONDS, CUSTOM_CLIP_MIN_SECONDS, keyPlayOf } from "@scoutable/shared/lib/custom-clip";
 import { personOf } from "@scoutable/shared/lib/clip-composer";
+import { computeVideoTime } from "@scoutable/shared/lib/clip-timing";
 import { Sentry } from "@/lib/sentry";
 import { useBridgeStills } from "@/lib/use-bridge-stills";
 import { useHighlightGames } from "@/lib/use-highlight-games";
@@ -550,16 +551,22 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
    * sample game). A failed save never stops the cut: reported, and the id taken off again (out of the history).
    * Returns the new clip's id, or null when none is saved.
    */
-  const saveCutAsClip = (cut: HighlightClipItem, match: (typeof g.games)[number] | undefined): string | null => {
+  const saveCutAsClip = (
+    cut: HighlightClipItem,
+    match: (typeof g.games)[number] | undefined,
+    anchor: ReturnType<typeof anchorFor> | null,
+  ): string | null => {
     const length = cut.out - cut.in;
     if (!customClipsEnabled() || !activeOrgId || !match || match.isDemo) return null;
     if (length < CUSTOM_CLIP_MIN_SECONDS || length > CUSTOM_CLIP_MAX_SECONDS) return null;
     const id = crypto.randomUUID();
-    const { matchId, anchorEventId, anchorAt } = cut.source;
-    // Who is in it: its key play's player (the anchor, when inside the cut), as the game view's composer starts it.
-    const key = keyPlayOf({ start: cut.in, end: cut.out, anchorEventId, anchorAt }, match.events);
+    const { matchId } = cut.source;
+    const own = anchor ?? { anchorEventId: null, anchorAt: null, anchorIsKey: false };
+    // Who is in it: its key play's player, as the game view's composer starts it.
+    const key = keyPlayOf(own, match.events);
     const who = key ? personOf(key) : null;
-    createCustomClip({ id, orgId: activeOrgId, matchId, start: cut.in, end: cut.out, anchorEventId, anchorAt, players: who ? [who] : [] })
+    // Cut by hand against the footage: it keeps its edges when the sync changes (custom-clip.ts customClipWindow).
+    createCustomClip({ id, orgId: activeOrgId, matchId, start: cut.in, end: cut.out, ...own, edgesSet: true, players: who ? [who] : [] })
       .then(() => trackEvent("custom_clip_created", { via: "highlight_cut", length_s: Math.round(length) }))
       .catch((err) => {
         Sentry.captureException(err, { tags: { feature: "highlights", step: "save_cut_clip" } });
@@ -574,10 +581,13 @@ function HighlightProjectEditor({ projectId }: { projectId: string }) {
     const now = player.time();
     const from = cutting.from ?? Math.max(0, (cutting.to ?? now) - 6);
     const to = Math.max(cutting.to ?? (cutting.from !== null ? Math.max(cutting.from + 1, now) : now), from + 1);
-    // One anchor for the cut and the coach's own clip it saves, so a resync moves both alike.
+    // The cut's anchor is the play the coach's own clip names it by; the cut follows a resync by that play's place
+    // now (rebaseProject), while the clip keeps the edges cut by hand.
     const anchor = match ? anchorFor(from, to, match.events, match.syncPoint) : null;
-    const cut = customClip(cutting.matchId, from, to, anchor?.anchorEventId != null ? { eventId: anchor.anchorEventId, at: anchor.anchorAt } : null, newId());
-    const saved = saveCutAsClip(cut, match);
+    const anchorEvent = anchor?.anchorEventId != null ? match?.events.find((e) => e.eventId === anchor.anchorEventId) : undefined;
+    const anchorNow = anchorEvent && match?.syncPoint ? computeVideoTime(anchorEvent, match.syncPoint) : null;
+    const cut = customClip(cutting.matchId, from, to, anchorEvent && anchorNow !== null ? { eventId: anchorEvent.eventId, at: Math.round(anchorNow * 1000) / 1000 } : null, newId());
+    const saved = saveCutAsClip(cut, match, anchor);
     const clip: HighlightClipItem = saved ? { ...cut, source: { ...cut.source, customClipId: saved } } : cut;
     const after = selected ? (doc?.items.findIndex((i) => i.id === selected) ?? -1) : -1;
     p.edit("Cut a clip", (d) => addClip(d, clip, after >= 0 ? after + 1 : undefined));

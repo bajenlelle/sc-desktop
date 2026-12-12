@@ -28,13 +28,15 @@ interface CustomClipRow {
   end_s: number | string;
   anchor_event_id: number | string | null;
   anchor_at: number | string | null;
+  anchor_is_key: boolean | null;
+  edges_set: boolean | null;
   name: string | null;
   players: unknown;
   created_at: string;
   updated_at: string;
 }
 
-const COLUMNS = "id, user_id, org_id, match_id, start_s, end_s, anchor_event_id, anchor_at, name, players, created_at, updated_at";
+const COLUMNS = "id, user_id, org_id, match_id, start_s, end_s, anchor_event_id, anchor_at, anchor_is_key, edges_set, name, players, created_at, updated_at";
 
 /** PostgREST's and Postgres's "no such table": a database the migration hasn't reached. */
 const MISSING_TABLE = new Set(["PGRST205", "42P01"]);
@@ -58,6 +60,8 @@ export function rowToCustomClip(r: CustomClipRow): CustomClip | null {
     end,
     anchorEventId: anchored ? anchorEventId : null,
     anchorAt: anchored ? anchorAt : null,
+    anchorIsKey: anchored && r.anchor_is_key === true,
+    edgesSet: r.edges_set === true,
     name: r.name,
     players: normalizePeople(r.players),
     createdAt: r.created_at,
@@ -117,6 +121,9 @@ export interface NewCustomClip {
   end: number;
   anchorEventId: number | null;
   anchorAt: number | null;
+  anchorIsKey?: boolean;
+  /** The coach set its edges by hand: it stays put when the sync changes (custom-clip.ts customClipWindow). */
+  edgesSet?: boolean;
   name?: string | null;
   players?: CustomClipPerson[];
 }
@@ -150,6 +157,8 @@ export async function createCustomClip(supabase: SupabaseClient, clip: NewCustom
       end_s: round3(clip.end),
       anchor_event_id: clip.anchorEventId,
       anchor_at: clip.anchorAt,
+      anchor_is_key: clip.anchorIsKey ?? false,
+      edges_set: clip.edgesSet ?? false,
       name: cleanName(clip.name),
       players: clip.players ?? [],
     })
@@ -167,6 +176,8 @@ export interface CustomClipChange {
   end?: number;
   anchorEventId?: number | null;
   anchorAt?: number | null;
+  anchorIsKey?: boolean;
+  edgesSet?: boolean;
   name?: string | null;
   players?: CustomClipPerson[];
 }
@@ -181,6 +192,8 @@ export async function updateCustomClip(supabase: SupabaseClient, clip: Pick<Cust
   if (change.end !== undefined) patch.end_s = round3(change.end);
   if (change.anchorEventId !== undefined) patch.anchor_event_id = change.anchorEventId;
   if (change.anchorAt !== undefined) patch.anchor_at = change.anchorAt;
+  if (change.anchorIsKey !== undefined) patch.anchor_is_key = change.anchorIsKey;
+  if (change.edgesSet !== undefined) patch.edges_set = change.edgesSet;
   if (change.name !== undefined) patch.name = cleanName(change.name);
   if (change.players !== undefined) patch.players = change.players;
   const { data, error } = await supabase.from("custom_clips").update(patch).eq("id", clip.id).select(COLUMNS).single();

@@ -171,8 +171,12 @@ export type AnalyticsEvent =
   // edited: length_s, range_changed, labels, players, named. deleted: via (row | key | menu | now_bar), in_playlists.
   | "custom_clip_edited"
   | "custom_clip_deleted"
-  // The composer closed without saving: prefill, seconds_open.
+  // The composer closed without saving: prefill, seconds_open, changed (the coach had moved an edge, named, labelled or said who).
   | "custom_clip_cancelled"
+  // A discarded clip brought back with its toast's Undo.
+  | "custom_clip_restored"
+  // The composer's mode menu or [ ]: mode (possession | play | before | after).
+  | "custom_clip_mode"
   | "game_view_seeked" // via (row | timeline | key | marker | quarter | transport | now_bar | scrubber: the player's own bar | timeline_drag | wheel: a sideways swipe), kind (play | time | timeout | period | run), period; a drag or a swipe is one event, sent when it ends
   | "game_timeline_layer_toggled" // layer (runs | timeouts | lead | clutch), shown (after the toggle), via (button | menu): Show on timeline in the game view
   | "game_view_filtered" // team, moment, groups (the Filter bar's active fields: types, players, shots, situations, quarters, moment, labels), on_court, picked (the plays behind a number in Stats), visible
@@ -183,7 +187,7 @@ export type AnalyticsEvent =
   | "game_stats_season_shown" // the players' table switched to the league's season averages
   | "game_tab_switched" // via (sidebar: a row of Open games | key: ⌃Tab | menu: Show Next/Previous Game Tab, Close Tab | picker: the + chose an open game | title_menu: the game title's menu with the sidebar hidden | window_menu: a game in the Window menu), tabs (how many are open), from_game (false: from another page, back to a game)
   | "game_tab_closed" // via (button: the row's × | middle_click | menu: Close Tab, ⌘W or Ctrl+W | key: Delete on the row | tab_menu: the row's own menu | close_others: every other tab, one event), tabs (how many are left), from_game
-  | "game_opened_from_playlist" // via (subtitle: the editor's one game named | subtitle_menu: one of its "N games" | clip_menu: a row's Show in Game | menu: Go > Show Clip in Game, ⌘G | watch_caption: the game under a shared playlist's footage), at_play (opened at the clip's play), games (in the playlist)
+  | "game_opened_from_playlist" // via (subtitle: the editor's one game named | subtitle_menu: one of its "N games" | clip_menu: a row's Show in Game | menu: Go > Show Clip in Game, ⌘G | watch_caption: the game under a shared playlist's footage | new_clip | edit_clip: a coach's own clip's Edit clip…), at_play (opened at the clip's play), games (in the playlist)
   // Search over a space (desktop ⌘K or Ctrl+K; docs/search.md). What was typed is never sent.
   | "search_opened" // via (shortcut: ⌘K, Ctrl+K or Go > Search… | sidebar)
   | "search_result_opened" // kind (playlist | report | game | team), from (recent | newest: nothing opened here yet | results), position (row from the top, 0 first), query_length

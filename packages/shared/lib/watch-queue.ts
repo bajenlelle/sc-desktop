@@ -14,7 +14,7 @@ import { shippedCustomWindow, shippedStart, shippedTotals } from "./clip-timing"
 import { clockAt, clockWords, gameClockAt, periodAt } from "./clip-composer";
 import { customClipKey } from "./clip-key";
 import { customItemWindow, keyPlayId, personKeyOf, type CustomClip } from "./custom-clip";
-import { personKey, playerName } from "./events";
+import { parseGameClock, personKey, playerName } from "./events";
 import { buildGameTimeline } from "./game-timeline";
 import { placeWhistles } from "./possession";
 import { isClipItem } from "../types/match";
@@ -70,7 +70,7 @@ export type WatchItem =
       clip: CustomClip;
       matchId: string;
       r2Url: string;
-      /** Where the uploaded file starts in its game; null when the game can't tell (gameMomentAt). */
+      /** Where it is in its game: its key play's period and clock, else where its file ends (gameMomentAt); null when the game can't tell. */
       at: GameMoment | null;
       /** The play it is about, which names it when it has no name (custom-clip.ts keyPlayId); null without one, or unread. */
       keyPlay: PlayByPlayEvent | null;
@@ -214,18 +214,20 @@ export function buildWatchItems(playlist: Playlist, eventByKey: Map<string, Play
       if (!item.r2Url || !clip) continue;
       const game = custom?.gameFor?.(item.matchId);
       const keyId = keyPlayId(clip);
-      // The file's own start (its key), else where the row's clip is now.
-      const start = shippedCustomWindow(item.r2Url)?.start ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).start;
+      const keyPlay = keyId === null ? null : (eventByKey.get(clipKey(item.matchId, keyId)) ?? null);
+      // Dated as a play is: by its key play; without one, by where the file ends (its key), else the row's clip now.
+      const end = shippedCustomWindow(item.r2Url)?.end ?? customItemWindow(item, clip, game?.events ?? [], game?.syncPoint).end;
       let momentOf = moments.get(item.matchId);
       if (!momentOf) moments.set(item.matchId, (momentOf = momentsOf(game)));
+      const keyClock = keyPlay ? parseGameClock(keyPlay.gameClockTime) : -1;
       items.push({
         kind: "custom",
         key: customClipKey(item.matchId, item.clipId),
         clip,
         matchId: item.matchId,
         r2Url: item.r2Url,
-        at: momentOf(start),
-        keyPlay: keyId === null ? null : (eventByKey.get(clipKey(item.matchId, keyId)) ?? null),
+        at: keyPlay ? { period: keyPlay.period, clock: keyClock >= 0 ? keyClock : null } : momentOf(end),
+        keyPlay,
         note: item.note,
         ...customWatchEffects(item, item.r2Url),
       });
@@ -314,7 +316,7 @@ export function customWatchTitle(
 }
 
 /**
- * Where a custom clip starts in its game, in a play's words: the period ("P2") and the clock as a play's reads
+ * Where a custom clip is in its game (its `at`), in a play's words: the period ("P2") and the clock as a play's reads
  * ("01:55", formatGameClock), the clock null where the game can't tell it; null when the period isn't known either.
  */
 export function customWatchWhen(at: GameMoment | null, period: (n: number) => string): { period: string; clock: string | null } | null {

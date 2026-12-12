@@ -305,7 +305,7 @@ export function teamPlayRows(
         );
     if (kept.length + clips.length === 0) continue;
     out.push({ kind: "game", game: g.game, plays: kept.length + clips.length });
-    const all = sortPlaysChronologically(g.events).map((e) => e.eventId);
+    const all = sortPlaysChronologically(g.events);
     for (const x of withClipsByAnchor(all, kept, (p) => p.event.eventId, clips)) {
       if ("clip" in x) out.push({ kind: "custom", key: x.key, game: g.game, clip: x });
       else out.push({ kind: "play", key: x.key, game: g.game, event: x.event });

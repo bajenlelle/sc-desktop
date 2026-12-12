@@ -5,6 +5,7 @@ import {
   clockAt,
   clockWords,
   composerWindow,
+  composerWindowStale,
   customClipTitle,
   filterKeyOf,
   lengthWords,
@@ -36,6 +37,8 @@ const clip = (id: string, start: number, end: number, over: Partial<CustomClip> 
   end,
   anchorEventId: null,
   anchorAt: null,
+  anchorIsKey: false,
+  edgesSet: false,
   name: null,
   players: [],
   createdAt: "2026-12-11T10:00:00Z",
@@ -76,9 +79,21 @@ describe("the edges of a clip being made", () => {
     expect(snapTo(12, [8, 10], 0.5)).toBe(12);
   });
 
-  it("shows half a minute either side of the clip, inside the video", () => {
+  it("shows the clip's length again either side of it (10 s to a minute), inside the video", () => {
     expect(composerWindow({ start: 100, end: 130 }, 1000)).toEqual({ from: 70, to: 160 });
+    expect(composerWindow({ start: 100, end: 105 }, 1000)).toEqual({ from: 90, to: 115 });
+    expect(composerWindow({ start: 100, end: 300 }, 1000)).toEqual({ from: 40, to: 360 });
     expect(composerWindow({ start: 10, end: 40 }, 50)).toEqual({ from: 0, to: 50 });
+  });
+
+  it("moves the strip only when an edge leaves it or comes near its end", () => {
+    const win = { from: 70, to: 170 };
+    expect(composerWindowStale({ start: 100, end: 130 }, win, 1000)).toBe(false);
+    expect(composerWindowStale({ start: 100, end: 165 }, win, 1000)).toBe(true);
+    expect(composerWindowStale({ start: 72, end: 130 }, win, 1000)).toBe(true);
+    // Against the video's own start or end there is nothing to move to.
+    expect(composerWindowStale({ start: 1, end: 30 }, { from: 0, to: 60 }, 60)).toBe(false);
+    expect(composerWindowStale({ start: 30, end: 59 }, { from: 0, to: 60 }, 60)).toBe(false);
   });
 });
 
@@ -152,9 +167,10 @@ describe("a coach's own clips beside the plays", () => {
     expect(timeCustomClips([saved], [e], moved, bands)[0]).toMatchObject({ start: 320, end: 350 });
   });
 
-  it("is called by its name, else its key play, else its labels, else Clip", () => {
+  it("is called by its name, else its labels, else its key play, else Clip", () => {
     expect(customClipTitle({ name: "Press break" }, "3PT made", ["Defence"])).toBe("Press break");
-    expect(customClipTitle({ name: "  " }, "3PT made", ["Defence"])).toBe("3PT made");
+    expect(customClipTitle({ name: "  " }, "3PT made", ["Defence"])).toBe("Defence");
+    expect(customClipTitle({ name: "  " }, "3PT made")).toBe("3PT made");
     expect(customClipTitle({ name: "  " }, null, ["Defence", "Zone"])).toBe("Defence, Zone");
     expect(customClipTitle({ name: null })).toBe("Clip");
   });
@@ -198,10 +214,17 @@ describe("the game's list with the coach's own clips", () => {
   const rows = (filters: GameFilters, labelsOf?: (key: string) => ReadonlySet<string> | undefined) =>
     gameRows({ timeline, keep: keepPlay(filters, { moments: new Map(), labelsOf }), filters, flow, customs, keepCustom: keepCustomClip(filters, { labelsOf }) });
 
-  it("lists each clip where it starts among the plays, and counts it in its period's header", () => {
+  it("lists each clip where it ends, after the plays it holds, and counts it in its period's header", () => {
     const out = rows(EMPTY_GAME_FILTERS);
-    expect(out.map((r) => r.key)).toEqual(["period:1", "m:1", `m:c:${CLIP_A}`, "m:2", "end:1", "period:2", "m:3", `m:c:${CLIP_B}`, "end:2"]);
+    // Clip A starts at 120, before the play at 140, and ends at 150: it is listed after that play.
+    expect(out.map((r) => r.key)).toEqual(["period:1", "m:1", "m:2", `m:c:${CLIP_A}`, "end:1", "period:2", "m:3", `m:c:${CLIP_B}`, "end:2"]);
     expect(out[0]).toMatchObject({ plays: 2, clips: 1 });
+  });
+
+  it("lists a clip that ends before a play ahead of it, whenever it starts", () => {
+    const early = [timed(CLIP_A, 100, 130, 1)];
+    const out = gameRows({ timeline, keep: () => true, filters: EMPTY_GAME_FILTERS, flow, customs: early });
+    expect(out.map((r) => r.key).slice(0, 4)).toEqual(["period:1", "m:1", `m:c:${CLIP_A}`, "m:2"]);
   });
 
   it("lists clips alone under Kind is Your clips", () => {

@@ -4,6 +4,7 @@ import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistIte
 import { customClipKey, isCustomClipKey, parseClipKey } from "../clip-key";
 import { anchorFor, customClipPeopleWords, customClipWindow, keyPlayAmong, keyPlayId, keyPlayIn, keyPlayOf, normalizePeople } from "../custom-clip";
 import { draftWho, newDraft } from "../clip-composer";
+import { teamSideIn } from "../league-teams";
 import { customClipKeyPlays, holdsPlays, mergePlays } from "../playlist-matches";
 import { rowToCustomClip } from "../custom-clips-db";
 import { itemKey } from "../playlist-edits";
@@ -59,10 +60,15 @@ describe("customClipWindow", () => {
     expect(customClipWindow(clip, events, sync(100))).toEqual({ start: 150, end: 170 });
   });
 
-  it("moves with its anchor play when the sync changes", () => {
+  it("moves with its anchor play when the game's sync changes", () => {
     expect(customClipWindow(clip, events, sync(104.5))).toEqual({ start: 154.5, end: 174.5 });
-    // The play given a place of its own (Fix sync): the clip follows that too.
-    expect(customClipWindow(clip, events, { ...sync(100), playTimes: { "10": 150 } })).toEqual({ start: 140, end: 160 });
+  });
+
+  it("stays put when one play is given a place of its own, or when the coach set its edges", () => {
+    // Fix sync's "Only this play" on the anchor: the footage didn't move, so neither does the clip.
+    expect(customClipWindow(clip, events, { ...sync(100), playTimes: { "10": 150 } })).toEqual({ start: 150, end: 170 });
+    // Edges set against the footage: a corrected tip-off moves the plays, not the clip.
+    expect(customClipWindow({ ...clip, edgesSet: true }, events, sync(104.5))).toEqual({ start: 150, end: 170 });
   });
 
   it("stays put without an anchor, or when the anchor can't be placed", () => {
@@ -72,9 +78,9 @@ describe("customClipWindow", () => {
   });
 
   it("anchors a new clip on its key play", () => {
-    expect(anchorFor(200, 240, events, sync(100))).toEqual({ anchorEventId: 11, anchorAt: 220 });
-    expect(anchorFor(150, 170, events, sync(100))).toEqual({ anchorEventId: 10, anchorAt: 160 });
-    expect(anchorFor(150, 170, events, null)).toEqual({ anchorEventId: null, anchorAt: null });
+    expect(anchorFor(200, 240, events, sync(100))).toEqual({ anchorEventId: 11, anchorAt: 220, anchorIsKey: true });
+    expect(anchorFor(150, 170, events, sync(100))).toEqual({ anchorEventId: 10, anchorAt: 160, anchorIsKey: true });
+    expect(anchorFor(150, 170, events, null)).toEqual({ anchorEventId: null, anchorAt: null, anchorIsKey: false });
   });
 });
 
@@ -121,17 +127,43 @@ describe("key play", () => {
     expect(keyPlayAmong([{ event: books[0], time: 110 }], 105, 120)).toBeNull();
   });
 
-  it("anchors a clip to its key play, else to the play nearest its middle", () => {
-    expect(anchorFor(105, 135, possession, sync(100))).toEqual({ anchorEventId: 5, anchorAt: 131 });
-    expect(anchorFor(140, 150, possession, sync(100))).toEqual({ anchorEventId: 6, anchorAt: 132 });
+  it("names an and-one by its basket, not the free throw after it", () => {
+    const andOne = [play(1, 110, "2pt"), play(2, 111, "foulon"), play(3, 125, "freethrow")];
+    expect(keyPlayIn(105, 130, andOne, sync(100))?.event.eventId).toBe(1);
   });
 
-  it("names a clip by its anchor only when the anchor was inside it", () => {
-    expect(keyPlayId({ start: 105, end: 135, anchorEventId: 5, anchorAt: 131 })).toBe(5);
-    expect(keyPlayId({ start: 140, end: 150, anchorEventId: 6, anchorAt: 132 })).toBeNull();
-    expect(keyPlayId({ start: 140, end: 150, anchorEventId: null, anchorAt: null })).toBeNull();
-    expect(keyPlayOf({ start: 105, end: 135, anchorEventId: 5, anchorAt: 131 }, possession)?.type).toBe("3pt");
-    expect(keyPlayOf({ start: 105, end: 135, anchorEventId: 5, anchorAt: 131 }, [])).toBeNull();
+  it("takes the coach's team's half of a moment: their steal, their block, the foul they drew", () => {
+    const by = (team: 1 | 2) => ({ player: { playerId: team * 10, pno: team, firstName: "P", familyName: String(team), teamNumber: team } });
+    const steal = [play(1, 110, "turnover", 1, by(2)), play(2, 111, "steal", 1, by(1))];
+    expect(keyPlayIn(105, 120, steal, sync(100), 1)?.event.eventId).toBe(2);
+    expect(keyPlayIn(105, 120, steal, sync(100), 2)?.event.eventId).toBe(1);
+    expect(keyPlayIn(105, 120, steal, sync(100))?.event.eventId).toBe(1);
+    const block = [play(1, 110, "2pt", 0, by(2)), play(2, 110, "block", 1, by(1))];
+    expect(keyPlayIn(105, 120, block, sync(100), 1)?.event.eventId).toBe(2);
+    const drawn = [play(1, 110, "foul", 1, by(2)), play(2, 110, "foulon", 1, by(1))];
+    expect(keyPlayIn(105, 120, drawn, sync(100), 1)?.event.eventId).toBe(2);
+    // A basket is the basket, whoever's.
+    const basket = [play(1, 110, "3pt", 1, by(2))];
+    expect(keyPlayIn(105, 120, basket, sync(100), 1)?.event.eventId).toBe(1);
+  });
+
+  it("anchors a clip to its key play, else to the play nearest its middle", () => {
+    expect(anchorFor(105, 135, possession, sync(100))).toEqual({ anchorEventId: 5, anchorAt: 131, anchorIsKey: true });
+    expect(anchorFor(140, 150, possession, sync(100))).toEqual({ anchorEventId: 6, anchorAt: 132, anchorIsKey: false });
+    expect(anchorFor(105, 135, possession, null)).toEqual({ anchorEventId: null, anchorAt: null, anchorIsKey: false });
+  });
+
+  it("measures the anchor under the game's sync, never by a play's own place", () => {
+    // The basket given its own place at 129: the clip is still about it, and its second is the game's (131).
+    expect(anchorFor(105, 135, possession, { ...sync(100), playTimes: { "5": 129 } })).toEqual({ anchorEventId: 5, anchorAt: 131, anchorIsKey: true });
+  });
+
+  it("names a clip by its anchor only when that is its key play", () => {
+    expect(keyPlayId({ anchorEventId: 5, anchorIsKey: true })).toBe(5);
+    expect(keyPlayId({ anchorEventId: 6, anchorIsKey: false })).toBeNull();
+    expect(keyPlayId({ anchorEventId: null, anchorIsKey: false })).toBeNull();
+    expect(keyPlayOf({ anchorEventId: 5, anchorIsKey: true }, possession)?.type).toBe("3pt");
+    expect(keyPlayOf({ anchorEventId: 5, anchorIsKey: true }, [])).toBeNull();
   });
 
   it("puts the key play's player in a new clip until the coach says who", () => {
@@ -153,9 +185,9 @@ describe("key play", () => {
 
   it("reads the key plays with the plays behind the clips", () => {
     const clips = [
-      { matchId: "m1", start: 105, end: 135, anchorEventId: 5, anchorAt: 131 },
-      { matchId: "m1", start: 140, end: 150, anchorEventId: 6, anchorAt: 132 },
-      { matchId: "m2", start: 10, end: 20, anchorEventId: 9, anchorAt: 12 },
+      { matchId: "m1", anchorEventId: 5, anchorIsKey: true },
+      { matchId: "m1", anchorEventId: 6, anchorIsKey: false },
+      { matchId: "m2", anchorEventId: 9, anchorIsKey: true },
     ];
     const keys = customClipKeyPlays(clips);
     expect(keys).toEqual(new Map([["m1", new Set([5])], ["m2", new Set([9])]]));
@@ -176,12 +208,14 @@ describe("rows", () => {
       end_s: "171.000",
       anchor_event_id: "10",
       anchor_at: "160.000",
+      anchor_is_key: true,
+      edges_set: null,
       name: "Press break",
       players: [{ teamNumber: 1, playerId: 7, pno: 4, name: "Ida" }, { teamNumber: 3, playerId: 1 }, "x"],
       created_at: "t",
       updated_at: "t",
     });
-    expect(clip).toMatchObject({ start: 150.5, end: 171, anchorEventId: 10, anchorAt: 160, name: "Press break" });
+    expect(clip).toMatchObject({ start: 150.5, end: 171, anchorEventId: 10, anchorAt: 160, anchorIsKey: true, edgesSet: false, name: "Press break" });
     expect(clip?.players).toEqual([{ teamNumber: 1, playerId: 7, pno: 4, name: "Ida" }]);
   });
 
@@ -354,5 +388,15 @@ describe("a custom clip's row in a playlist", async () => {
     expect(findItem(items, { kind: "custom", matchId: "m1", clipId: CLIP })).toBe(items[1]);
     expect(findItem(items, { kind: "play", matchId: "m1", eventId: 4 })).toBe(items[0]);
     expect(findItem(items, { kind: "custom", matchId: "m1", clipId: OTHER })).toBeUndefined();
+  });
+});
+
+describe("the coach's side of a game", () => {
+  const game = { homeTeam: { name: "Alviks Basketbollklubb" }, awayTeam: { name: "Fryshuset Basketbollklubb" } };
+  it("is the side named as the space's team, accents and case aside", () => {
+    expect(teamSideIn(game, "Alviks Basketbollklubb")).toBe(1);
+    expect(teamSideIn(game, "fryshuset  basketbollklubb")).toBe(2);
+    expect(teamSideIn(game, "AIK")).toBeNull();
+    expect(teamSideIn(game, null)).toBeNull();
   });
 });

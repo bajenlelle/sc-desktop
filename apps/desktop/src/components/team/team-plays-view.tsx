@@ -615,7 +615,8 @@ export function TeamPlaysView({
             />
             <PlaysCountLine
               className="border-b border-separator px-4"
-              count={playCount}
+              count={playRows.filter((r) => r.kind === "play").length}
+              clips={playRows.filter((r) => r.kind === "custom").length}
               detail={`in ${gameCount} ${gameCount === 1 ? "game" : "games"}`}
               filtered={filtered || !!pick}
               onClear={clearAll}
