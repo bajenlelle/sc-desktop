@@ -27,7 +27,7 @@ async function gameView(page: Page): Promise<void> {
   await showGameView(page);
 }
 
-const count = (page: Page) => page.getByRole("status").filter({ hasText: /^\d+( of \d+)? plays?$/ });
+const count = (page: Page) => page.getByRole("status").filter({ hasText: /^\d+( of \d+)? plays?( · \d+ clips?)?$/ });
 
 test("the menu lists its fields; a field's page has its values, and a value goes on at once and stays on", { tag: "@smoke" }, async ({ page, browserName }) => {
   await gameView(page);

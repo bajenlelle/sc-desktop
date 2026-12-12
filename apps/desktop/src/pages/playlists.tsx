@@ -32,6 +32,7 @@ import {
   Tag,
   VideoOff,
   X,
+  Pencil,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { VideoPlaceholder } from "@/components/video-placeholder";
@@ -5379,6 +5380,18 @@ export function PlaylistsPage() {
     void commitItemsEdit(selected, normalizeGroups(selected.items.filter((i) => i !== card)), "Remove text card", "Text card removed");
   }
 
+  /** What players will see for the playlist's own clips without a name: their key play's kind, else "Clip". */
+  const unnamedOwnClips = useMemo(() => {
+    if (!selected) return [];
+    return selected.items.flatMap((item) => {
+      if (item.type !== "custom") return [];
+      const clip = customClipById.get(item.clipId);
+      if (!clip || clip.name?.trim()) return [];
+      const key = keyPlayOf(clip, matchLookup.get(item.matchId)?.events);
+      return [customClipTitle(clip, key ? eventLabel(key) : null)];
+    });
+  }, [selected, customClipById, matchLookup]);
+
   /** A row as text for the system clipboard: "Q2 04:31 · 3PT Made · Alva Berg", or a card's text. */
   function rowText(item: PlaylistItem): string {
     if (item.type === "custom") {
@@ -5511,17 +5524,25 @@ export function PlaylistsPage() {
     const row = selected ? findItem(selected.items, refOfQueue(qi)) : undefined;
     const w = customItemWindow(row?.type === "custom" ? row : qi.custom, qi.clip, m?.events ?? [], m?.syncPoint);
     const game = clockPlaysByGame(qi.matchId);
-    const at = gameClockAt(w.start, game.plays, game.whistles);
     const names = [...(clipAssignments.get(itemKey(qi)) ?? [])].flatMap((id) => labels.find((l) => l.id === id)?.name ?? []).sort();
     const anchorPeriod = qi.clip.anchorEventId !== null ? m?.events?.find((e) => e.eventId === qi.clip.anchorEventId)?.period : undefined;
     const key = keyPlayOf(qi.clip, m?.events);
+    // Dated as a play is: its key play's clock, else the clock where it ends.
+    const at = key ? null : gameClockAt(w.end, game.plays, game.whistles);
     return {
       // As the other lists say it: the quarter alone (its anchor play's) where the game's clock can't be read there.
-      clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : anchorPeriod ? periodLabel(anchorPeriod) : "",
+      clock: key
+        ? `${periodLabel(key.period)} ${formatGameClock(key.gameClockTime)}`
+        : at
+          ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}`
+          : anchorPeriod
+            ? periodLabel(anchorPeriod)
+            : "",
       title: customClipTitle(qi.clip, key ? eventLabel(key) : null, names),
-      titleIsLabels: !qi.clip.name?.trim() && !key && names.length > 0,
+      titleIsLabels: !qi.clip.name?.trim() && names.length > 0,
       length: lengthWords(w.end - w.start),
       people: customClipPeopleWords(qi.clip.players),
+      keyPlay: key,
     };
   };
 
@@ -6123,13 +6144,21 @@ export function PlaylistsPage() {
 
   const gamesInPlaylist = useMemo(() => (selected ? playlistGames(selected.items, matchLookup) : []), [selected, matchLookup]);
   const openGame = useCallback(
-    (matchId: string, eventId: number | null, via: "subtitle" | "subtitle_menu" | "clip_menu" | "clip_row" | "menu" | "new_clip", opts: { compose?: boolean } = {}) => {
+    (
+      matchId: string,
+      eventId: number | null,
+      via: "subtitle" | "subtitle_menu" | "clip_menu" | "clip_row" | "menu" | "new_clip" | "edit_clip",
+      opts: { compose?: boolean; editClipId?: string } = {},
+    ) => {
       const pl = selectedRef.current;
       if (!pl || !matchLookup.has(matchId)) return;
       setCollectTarget(matchId, pl.id);
       trackEvent("game_opened_from_playlist", { via, at_play: eventId !== null, games: gamesInPlaylist.length });
       // `clip=1`: the game view opens its clip composer there (docs/custom-clips.md); Save and add puts the clip here.
-      const params = [eventId !== null ? `play=${eventId}` : null, opts.compose ? "clip=1" : null].filter(Boolean).join("&");
+      // `edit=<id>`: the game view opens that clip of the coach's own in its composer (Edit clip…).
+      const params = [eventId !== null ? `play=${eventId}` : null, opts.compose ? "clip=1" : null, opts.editClipId ? `edit=${opts.editClipId}` : null]
+        .filter(Boolean)
+        .join("&");
       navigate(`/matches/${matchId}${params ? `?${params}` : ""}`, { state: { from: { playlistId: pl.id, title: pl.name } } });
     },
     [matchLookup, navigate, gamesInPlaylist.length],
@@ -6474,14 +6503,33 @@ export function PlaylistsPage() {
                         onClick={startTrim}
                       >
                         <Scissors />
-                        Trim…
+                        {activeRef?.kind === "custom" ? "Trim here…" : "Trim…"}
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent className="flex items-center gap-1.5">
-                      Drag the clip's start and end on the player
+                      {activeRef?.kind === "custom" ? "In this playlist only: the clip itself stays as it is" : "Drag the clip's start and end on the player"}
                       <Kbd>T</Kbd>
                     </TooltipContent>
                   </Tooltip>
+                  {/* A coach's own clip is changed in its game, and changes everywhere it is used (Trim is this row's). */}
+                  {activeRef?.kind === "custom" && matchLookup.get(activeRef.matchId)?.videoUrl && (
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          disabled={!!trim || cropMode}
+                          onClick={() =>
+                            openGame(activeRef.matchId, customClipById.get(activeRef.clipId)?.anchorEventId ?? null, "edit_clip", { editClipId: activeRef.clipId })
+                          }
+                        >
+                          <Pencil />
+                          Edit clip…
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Change the clip in its game: everywhere it is used</TooltipContent>
+                    </Tooltip>
+                  )}
                   {/* A coach's own clip follows the play it was made around: there is no sync of its own to fix. */}
                   {activeRef?.kind === "play" && (
                   <Tooltip>
@@ -7588,6 +7636,16 @@ export function PlaylistsPage() {
                           <DialogTitle>Share playlist</DialogTitle>
                           <DialogDescription>Pick the teams and members who should see it.</DialogDescription>
                         </DialogHeader>
+                        {unnamedOwnClips.length > 0 && (
+                          // Named only when others will read them: what players will see for the coach's unnamed clips.
+                          <p className="flex items-start gap-2 rounded-md bg-fill-1 px-3 py-2 text-callout text-muted-foreground">
+                            <Info className="mt-0.5 size-3.5 shrink-0" />
+                            <span>
+                              {unnamedOwnClips.length === 1 ? "One of your own clips has no name" : `${unnamedOwnClips.length} of your own clips have no name`}
+                              {`: players see ${[...new Set(unnamedOwnClips)].slice(0, 3).map((t) => `"${t}"`).join(", ")}. Name them with Edit clip… if that says too little.`}
+                            </span>
+                          </p>
+                        )}
                         <ShareRecipients
                           teams={userTeams}
                           members={shareableMembers}

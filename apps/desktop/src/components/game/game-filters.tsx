@@ -38,6 +38,7 @@ export function GameFilterBar({
   players,
   labels,
   visible,
+  visibleClips = 0,
   total,
   filtered,
   addable,
@@ -65,6 +66,8 @@ export function GameFilterBar({
   labels: readonly Label[];
   /** Plays listed now. */
   visible: number;
+  /** The coach's own clips listed now: counted apart from the plays ("464 plays · 1 clip"). */
+  visibleClips?: number;
   /** Plays in the game, for "24 of 430 plays". */
   total: number;
   filtered: boolean;
@@ -171,22 +174,23 @@ export function GameFilterBar({
       <PlaysCountLine
         className="h-7"
         count={visible}
+        clips={visibleClips}
         total={total}
         filtered={filtered}
         onClear={() => onChange(EMPTY_GAME_FILTERS)}
         selection={selection}
         trail={
           filtered &&
-          visible > 0 && (
+          visible + visibleClips > 0 && (
             <Button
               variant="outline"
               size="xs"
               disabled={addable === 0}
               onClick={(e) => onAddAll(e.currentTarget)}
-              title={addable === 0 ? `All ${visible} are in ${targetName ?? "the playlist"}` : undefined}
+              title={addable === 0 ? `All ${visible + visibleClips} are in ${targetName ?? "the playlist"}` : undefined}
             >
               {addable === 0 ? <Check /> : <Plus />}
-              {addable === 0 ? "All added" : addable === visible ? `Add all ${visible}` : `Add the other ${addable}`}
+              {addable === 0 ? "All added" : addable === visible + visibleClips ? `Add all ${visible + visibleClips}` : `Add the other ${addable}`}
             </Button>
           )
         }

@@ -3,7 +3,10 @@ import { Check, Play, Scissors } from "lucide-react";
 import type { TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import type { Label } from "@scoutable/shared/types/labels";
 import { LabelChip } from "@/components/labels/LabelChip";
-import { ActiveRowPill, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip, sized } from "@/components/plays/play-row";
+import { ActiveRowPill, EventDot, playRowClass, RowLabelButton, RowPlaylistSlot, RowTip, sized } from "@/components/plays/play-row";
+import { eventLabel } from "@scoutable/shared/lib/events";
+import { teamCode } from "@scoutable/shared/lib/play-row";
+import type { PlayByPlayEvent } from "@scoutable/shared/types/match";
 import { pressable } from "@/lib/pressable";
 import { cn } from "@/lib/utils";
 import type { CollectStatus } from "./game-play-row";
@@ -12,8 +15,9 @@ const cell = "relative z-10";
 
 /**
  * One of the coach's own clips in the game's list (docs/custom-clips.md),
- * where it starts among the plays: the clock it starts at, scissors and its
- * name (or its labels, or "Clip"), its labels, how long it runs, and the two
+ * where it ends among the plays, in a play's columns: its key play's clock,
+ * team and dot, what it is called (its name, its labels, its key play's kind
+ * or "Clip"), who is in it, its labels, scissors and how long it runs, and the two
  * things to do with it, label it and add it. The row plays it; ⌘ and Shift
  * pick it into the selection, as a play's row does. Its menu (right-click)
  * changes or deletes it.
@@ -25,6 +29,7 @@ export const GameCustomRow = memo(function GameCustomRow({
   titleIsLabels,
   length,
   people,
+  keyPlay,
   teamCodes,
   active,
   selected,
@@ -40,7 +45,7 @@ export const GameCustomRow = memo(function GameCustomRow({
   onLabel,
 }: {
   clip: TimedCustomClip;
-  /** The game clock it starts at ("4:52"), or the period where the feed keeps none. */
+  /** Its key play's game clock ("04:52"), else where it ends; the period where the feed keeps none. */
   clock: string;
   title: string;
   /** The title is the clip's labels (it has no name): the chips would say it twice. */
@@ -49,7 +54,9 @@ export const GameCustomRow = memo(function GameCustomRow({
   length: string;
   /** Who is in it, as a play's row names its player: "Ali Kılıç, Sam Berg"; empty when it names nobody. */
   people: string;
-  /** The list's team column (both teams listed): kept empty here, so the clip's name lines up with the plays'. */
+  /** The play it is about (custom-clip.ts keyPlayOf): its team in the team column and its dot, as its own row has; null without one. */
+  keyPlay: PlayByPlayEvent | null;
+  /** The list's team column (both teams listed): the key play's team, else empty, so the columns line up with the plays'. */
   teamCodes: readonly string[] | null;
   active: boolean;
   selected: boolean;
@@ -89,16 +96,41 @@ export const GameCustomRow = memo(function GameCustomRow({
         ) : null}
       </span>
       <span className={cn(cell, "w-10 shrink-0 whitespace-nowrap text-muted-foreground nums")}>{clock}</span>
-      {teamCodes && <span aria-hidden className={cn(cell, sized, "max-w-16 shrink-0 @max-[300px]/row:hidden")} data-sizer={teamCodes.join("\n")} />}
-      <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")} title={[title, people].filter(Boolean).join(" · ")}>
-        <Scissors aria-label="Your clip" className="size-3 shrink-0 text-muted-foreground" />
-        <span className={cn("min-w-0 shrink-0 truncate", people && "max-w-[60%]", active && "font-medium")}>{title}</span>
-        {people && <span className="min-w-0 truncate text-muted-foreground">{people}</span>}
-        {chips.map((l) => (
-          <LabelChip key={l.id} label={l} variant="quiet" />
-        ))}
+      {teamCodes && (
+        <span className={cn(cell, sized, "max-w-16 shrink-0 text-muted-foreground @max-[300px]/row:hidden")} data-sizer={teamCodes.join("\n")}>
+          <span className="truncate">{keyPlay ? (teamCode(keyPlay) ?? "") : ""}</span>
+        </span>
+      )}
+      {keyPlay && title === eventLabel(keyPlay) ? (
+        // Named by its key play: in a play's columns, its kind with the play's dot, then who is in it.
+        <>
+          <span className={cn(cell, "flex w-24 shrink-0 items-center gap-1.5 @max-[370px]/row:w-20")} title={title}>
+            <EventDot event={keyPlay} />
+            <span className="truncate text-muted-foreground">{title}</span>
+          </span>
+          <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")}>
+            <span className={cn("min-w-0 truncate", active && "font-medium")}>{people}</span>
+            {chips.map((l) => (
+              <LabelChip key={l.id} label={l} variant="quiet" />
+            ))}
+          </span>
+        </>
+      ) : (
+        // A name or labels of the coach's own: the name keeps room of its own, who is in it follows, quieter.
+        <span className={cn(cell, "flex min-w-0 flex-1 items-center gap-1.5")} title={[title, people].filter(Boolean).join(" · ")}>
+          {keyPlay && <EventDot event={keyPlay} />}
+          <span className={cn("min-w-0 shrink-0 truncate", people && "max-w-[60%]", active && "font-medium")}>{title}</span>
+          {people && <span className="min-w-0 truncate text-muted-foreground">{people}</span>}
+          {chips.map((l) => (
+            <LabelChip key={l.id} label={l} variant="quiet" />
+          ))}
+        </span>
+      )}
+      {/* What tells it from a play: scissors and how long it runs, where a play's row has nothing. */}
+      <span className={cn(cell, "flex shrink-0 items-center justify-end gap-1 text-muted-foreground nums")}>
+        <Scissors aria-label="Your clip" className="size-3 shrink-0" />
+        <span className="@max-[370px]/row:hidden">{length}</span>
       </span>
-      <span className={cn(cell, "w-9 shrink-0 text-right text-muted-foreground nums @max-[370px]/row:hidden")}>{length}</span>
       <span className={cn(cell, "flex shrink-0 items-center gap-0.5")} onClick={(ev) => ev.stopPropagation()}>
         {labelPicker ?? (
           <RowTip label="Label" keyHint="G">

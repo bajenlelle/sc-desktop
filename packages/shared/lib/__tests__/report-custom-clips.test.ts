@@ -73,6 +73,8 @@ function customClip(id: string, over: Partial<CustomClip> = {}): CustomClip {
     end: 130,
     anchorEventId: null,
     anchorAt: null,
+    anchorIsKey: false,
+    edgesSet: false,
     name: null,
     players: [],
     createdAt: "2026-12-10T10:00:00Z",
@@ -225,7 +227,7 @@ describe("a coach's own clip in the published report", () => {
         subType: "",
         made: false,
         period: "Q1",
-        clock: "09:50",
+        clock: "09:30",
         game: null,
         note: "Watch the weak side",
         labels: ["Rebound", "Effort"],
@@ -244,12 +246,12 @@ describe("a coach's own clip in the published report", () => {
   it("reads as its key play without a name: that play's kind and colours", () => {
     // Anchored to the three at 110 s, inside the clip (112–130 saved, so 108–130 here).
     const keyed = new Map(customClips);
-    keyed.set(C3, customClip(C3, { start: 108, anchorEventId: 5, anchorAt: 110 }));
+    keyed.set(C3, customClip(C3, { start: 108, anchorEventId: 5, anchorAt: 110, anchorIsKey: true }));
     const built = build([custom(C3)], { customClips: keyed });
     expect(clipsOf(built)[0]).toMatchObject({ label: "3PT made", type: "3pt", subType: "jumpshot", made: true });
     expect(isCustomReportClip(clipsOf(built)[0])).toBe(false);
     // Its name still wins, coloured as its play.
-    keyed.set(C3, customClip(C3, { start: 108, anchorEventId: 5, anchorAt: 110, name: "Corner three" }));
+    keyed.set(C3, customClip(C3, { start: 108, anchorEventId: 5, anchorAt: 110, anchorIsKey: true, name: "Corner three" }));
     expect(clipsOf(build([custom(C3)], { customClips: keyed }))[0]).toMatchObject({ label: "Corner three", type: "3pt" });
   });
 

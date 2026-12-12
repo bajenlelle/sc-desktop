@@ -146,7 +146,7 @@ export function gameRows(input: {
   filters: GameFilters;
   flow: GameFlow;
   marks?: GameMarks | null;
-  /** The coach's own clips (by start), listed where each starts among the plays; `keepCustom` says which. */
+  /** The coach's own clips (by end), each listed where it ends: after the plays it holds; `keepCustom` says which. */
   customs?: readonly TimedCustomClip[];
   keepCustom?: (clip: TimedCustomClip) => boolean;
 }): GameRow[] {
@@ -182,7 +182,7 @@ export function gameRows(input: {
 
   for (const period of periods) {
     const plays = byPeriod.get(period) ?? [];
-    const clips = [...(clipsByPeriod.get(period) ?? [])].sort((a, b) => a.start - b.start);
+    const clips = [...(clipsByPeriod.get(period) ?? [])].sort((a, b) => a.end - b.end);
     rows.push({
       kind: "period",
       key: `period:${period}`,
@@ -204,7 +204,7 @@ export function gameRows(input: {
     // A clip and a timeout waiting for the same play go in the order they happened; a timeout with no place first.
     const timeoutFirst = (clip: TimedCustomClip) => {
       const t = timeouts[nextTimeout];
-      return t.time === null || t.time <= clip.start;
+      return t.time === null || t.time <= clip.end;
     };
     const pushTimeout = () => {
       const { timeout } = timeouts[nextTimeout++];
@@ -218,7 +218,8 @@ export function gameRows(input: {
     for (const play of plays) {
       for (;;) {
         const timeoutDue = nextTimeout < timeouts.length && isBefore(timeouts[nextTimeout], play);
-        const clipDue = nextClip < clips.length && clips[nextClip].start <= play.time;
+        // A clip goes after every play up to where it ends: its key play, the assist logged with it.
+        const clipDue = nextClip < clips.length && clips[nextClip].end < play.time;
         if (timeoutDue && (!clipDue || timeoutFirst(clips[nextClip]))) pushTimeout();
         else if (clipDue) pushClip();
         else break;

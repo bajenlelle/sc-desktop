@@ -68,6 +68,7 @@ export const GamePlayRow = memo(function GamePlayRow({
   play,
   active,
   selected,
+  inClip = false,
   playing,
   teamCodes,
   score,
@@ -86,6 +87,8 @@ export const GamePlayRow = memo(function GamePlayRow({
   active: boolean;
   /** In the list's selection. */
   selected: boolean;
+  /** Inside the clip being made (the composer is open): tinted, so the list shows what the clip holds. */
+  inClip?: boolean;
   /** The current play, with footage on the stage (not merely selected). */
   playing: boolean;
   /** Both teams are listed: the row names its team, in a column as wide as the widest of these codes. Null: no column. */
@@ -123,7 +126,7 @@ export const GamePlayRow = memo(function GamePlayRow({
       data-selected={selected || undefined}
       aria-current={active || undefined}
       title={outside ?? undefined}
-      className={`${playRowClass({ selected, menuOpen })} scroll-my-16`}
+      className={`${playRowClass({ selected, menuOpen, inClip })} scroll-my-16`}
     >
       {active && !selected && <ActiveRowPill />}
       <PlayRowCells

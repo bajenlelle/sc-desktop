@@ -62,7 +62,7 @@ export function collectReferencedCustomGames(playlists: Playlist[]): string[] {
  * match: read with the plays behind the clips, so a row says "Trea i" and
  * not "Klipp". A player may read them (current_user_visible_clip_keys).
  */
-export function customClipKeyPlays(clips: readonly Pick<CustomClip, 'matchId' | 'start' | 'end' | 'anchorEventId' | 'anchorAt'>[]): Map<string, Set<number>> {
+export function customClipKeyPlays(clips: readonly Pick<CustomClip, 'matchId' | 'anchorEventId' | 'anchorIsKey'>[]): Map<string, Set<number>> {
   const plays = new Map<string, Set<number>>();
   for (const clip of clips) {
     const id = keyPlayId(clip);

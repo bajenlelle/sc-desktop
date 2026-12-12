@@ -105,7 +105,7 @@ export function orderForAdd(
     const plays = sortPlaysChronologically(m.events);
     const picked = plays.filter((e) => wanted.has(`${m.id}:${e.eventId}`));
     const clips = customs.filter((c) => c.matchId === m.id && wantedClips.has(c.id)).map((c) => ({ clip: c }));
-    for (const x of withClipsByAnchor(plays.map((e) => e.eventId), picked, (e) => e.eventId, clips)) {
+    for (const x of withClipsByAnchor(plays, picked, (e) => e.eventId, clips)) {
       out.push("clip" in x ? { type: "custom", matchId: m.id, clipId: x.clip.id } : { type: "clip", matchId: m.id, eventId: x.eventId });
     }
   }

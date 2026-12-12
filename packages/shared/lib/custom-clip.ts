@@ -5,10 +5,13 @@
  * the stretch a new clip starts as is possession.ts.
  *
  * A clip is saved in the video's seconds with its key play as its anchor
- * (the play it is about: keyPlayIn), else the play nearest its middle. A resync moves the plays; the clip moves with its anchor,
- * by as much as the anchor moved (the highlight editor's hand cuts do the
- * same: rebaseProject). Without an anchor (a game with no play placed) it
- * stays where it was saved.
+ * (the play it is about: keyPlayIn), else the play nearest its middle. A clip
+ * the composer proposed and the coach saved as it was follows the game's sync
+ * by its anchor (a corrected tip-off moves the plays, and the proposal was
+ * made from them). One whose edges the coach set against the footage
+ * (`edgesSet`) stays where it was saved: the footage doesn't move when the
+ * sync is corrected. A single play's own place (Fix sync's "Only this play")
+ * never moves a clip. Without an anchor it stays where it was saved.
  */
 import type { PlayByPlayEvent, PlaylistCustomItem, SyncPoint } from "../types/match";
 import { computeVideoTime } from "./clip-timing";
@@ -35,9 +38,16 @@ export interface CustomClip {
   /** Seconds in the video when it was saved. */
   start: number;
   end: number;
-  /** The play it follows when the sync changes, and that play's second when it was saved. */
+  /**
+   * The play it follows when the sync changes, and that play's second when it was saved under the game's
+   * sync, not counting a place of the play's own (anchorBaseTime).
+   */
   anchorEventId: number | null;
   anchorAt: number | null;
+  /** The anchor is the play inside it that it is about, which names it (keyPlayIn); false for the nearest play to a clip with none inside. */
+  anchorIsKey: boolean;
+  /** The coach moved its edges against the footage (or cut it by hand): it stays where it is when the sync changes. */
+  edgesSet: boolean;
   name: string | null;
   players: CustomClipPerson[];
   createdAt: string;
@@ -53,11 +63,13 @@ export const CUSTOM_CLIP_NAME_MAX = 120;
 
 /**
  * Where the clip is in the video now: where it was saved, moved by as much as
- * its anchor play has moved since (a resync, the play given a place of its
- * own). As saved when it has no anchor or the anchor can't be placed now.
+ * its anchor play has moved under the game's sync since (a corrected tip-off,
+ * a quarter's own sync, a cut), never by a play's own place. As saved when its
+ * edges were set by hand, when it has no anchor, or when the anchor can't be
+ * placed now.
  */
 export function customClipWindow(
-  clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt">,
+  clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt"> & { edgesSet?: boolean },
   events: readonly PlayByPlayEvent[],
   sync: SyncPoint | null | undefined,
 ): { start: number; end: number } {
@@ -66,14 +78,22 @@ export function customClipWindow(
 }
 
 function anchorShift(
-  clip: Pick<CustomClip, "anchorEventId" | "anchorAt">,
+  clip: Pick<CustomClip, "anchorEventId" | "anchorAt"> & { edgesSet?: boolean },
   events: readonly PlayByPlayEvent[],
   sync: SyncPoint | null | undefined,
 ): number {
-  if (clip.anchorEventId === null || clip.anchorAt === null || !sync) return 0;
+  if (clip.edgesSet || clip.anchorEventId === null || clip.anchorAt === null || !sync) return 0;
   const anchor = events.find((e) => e.eventId === clip.anchorEventId);
-  const now = anchor ? computeVideoTime(anchor, sync) : null;
+  const now = anchor ? anchorBaseTime(anchor, sync) : null;
   return now === null ? 0 : now - clip.anchorAt;
+}
+
+/**
+ * A play's second under the game's sync (its period's, a cut's), not counting a place of its own: what an anchor
+ * is measured by, so fixing one play's place ("Only this play") moves no clip.
+ */
+export function anchorBaseTime(event: Pick<PlayByPlayEvent, "realWorldTime" | "period">, sync: SyncPoint): number | null {
+  return computeVideoTime({ realWorldTime: event.realWorldTime, period: event.period }, sync);
 }
 
 /**
@@ -106,11 +126,13 @@ export function customItemOffsets(
 }
 
 /**
- * How much a play says what a stretch is about, lower first: a basket, a
- * miss, a turnover, a steal or block, a foul, a rebound, anything else.
+ * How much a play says what a stretch is about, lower first: a basket (a field
+ * goal before a free throw, so an and-one is named by its basket), a miss, a
+ * turnover, a steal or block, a foul, a rebound, anything else.
  */
 function keyRank(e: PlayByPlayEvent): number {
-  if (e.type === "2pt" || e.type === "3pt" || e.type === "freethrow") return e.isSuccessful ? 0 : 1;
+  if (e.type === "2pt" || e.type === "3pt") return e.isSuccessful ? 0 : 1;
+  if (e.type === "freethrow") return e.isSuccessful ? 0.5 : 1;
   switch (e.type) {
     case "turnover":
       return 2;
@@ -137,6 +159,7 @@ export function keyPlayIn(
   end: number,
   events: readonly PlayByPlayEvent[],
   sync: SyncPoint | null | undefined,
+  ourSide: 1 | 2 | null = null,
 ): { event: PlayByPlayEvent; time: number } | null {
   if (!sync) return null;
   const placed: { event: PlayByPlayEvent; time: number }[] = [];
@@ -144,11 +167,41 @@ export function keyPlayIn(
     const time = computeVideoTime(event, sync);
     if (time != null) placed.push({ event, time });
   }
-  return keyPlayAmong(placed, start, end);
+  return keyPlayAmong(placed, start, end, ourSide);
 }
 
-/** keyPlayIn over plays already placed in the video (a game timeline's). */
-export function keyPlayAmong<P extends { event: PlayByPlayEvent; time: number }>(plays: readonly P[], start: number, end: number): P | null {
+/** The side a play is by: its player's team, else its team's; null when it names neither. */
+function sideOfPlay(e: PlayByPlayEvent): 1 | 2 | null {
+  const n = e.player?.teamNumber ?? e.eventTeam?.teamNumber;
+  return n === 1 || n === 2 ? n : null;
+}
+
+/** The plays that are one moment seen from the other side: a turnover and its steal, a miss and its block, a foul and the foul drawn. */
+function pairedTypes(e: PlayByPlayEvent): readonly string[] {
+  if (e.type === "turnover") return ["steal"];
+  if (e.type === "steal") return ["turnover"];
+  if ((e.type === "2pt" || e.type === "3pt") && !e.isSuccessful) return ["block"];
+  if (e.type === "block") return ["2pt", "3pt"];
+  if (e.type === "foul") return ["foulon"];
+  if (e.type === "foulon") return ["foul"];
+  return [];
+}
+
+/** How near in the video a paired play is logged: the feed stamps a steal and its turnover a moment apart at most. */
+const PAIR_SECONDS = 2;
+
+/**
+ * keyPlayIn over plays already placed in the video (a game timeline's). With
+ * `ourSide`, the coach's team: when the key play is the other side's half of a
+ * moment the coach's team made (their steal, their block, the foul they drew),
+ * that half is the key play, so a clip of our steal is "Steal" with our player.
+ */
+export function keyPlayAmong<P extends { event: PlayByPlayEvent; time: number }>(
+  plays: readonly P[],
+  start: number,
+  end: number,
+  ourSide: 1 | 2 | null = null,
+): P | null {
   let best: P | null = null;
   let bestRank = Infinity;
   for (const p of plays) {
@@ -159,41 +212,50 @@ export function keyPlayAmong<P extends { event: PlayByPlayEvent; time: number }>
       bestRank = rank;
     }
   }
-  return best;
+  if (!best || ourSide === null || sideOfPlay(best.event) === ourSide) return best;
+  const pairs = pairedTypes(best.event);
+  if (pairs.length === 0) return best;
+  const ours = plays.find(
+    (p) =>
+      p !== best &&
+      pairs.includes(p.event.type) &&
+      sideOfPlay(p.event) === ourSide &&
+      Math.abs(p.time - best!.time) <= PAIR_SECONDS &&
+      p.time >= start - PAIR_SECONDS &&
+      p.time <= end + PAIR_SECONDS,
+  );
+  return ours ?? best;
 }
 
 /**
- * The play a new clip follows, rounded to the millisecond as it is stored:
- * its key play (keyPlayIn), which also names it; else, with no play inside
- * it, the one nearest its middle.
+ * The play a new clip follows: its key play (keyPlayIn, from `ourSide`'s side
+ * when the coach has a team), which also names it; else, with no play inside
+ * it, the one nearest its middle. Its second is measured under the game's sync
+ * (anchorBaseTime) and rounded to the millisecond as it is stored.
  */
 export function anchorFor(
   start: number,
   end: number,
   events: readonly PlayByPlayEvent[],
   sync: SyncPoint | null | undefined,
-): { anchorEventId: number; anchorAt: number } | { anchorEventId: null; anchorAt: null } {
-  const key = keyPlayIn(start, end, events, sync);
-  const near = key ? { eventId: key.event.eventId, at: key.time } : nearestPlay(events, sync ?? undefined, (start + end) / 2);
-  return near ? { anchorEventId: near.eventId, anchorAt: Math.round(near.at * 1000) / 1000 } : { anchorEventId: null, anchorAt: null };
+  ourSide: 1 | 2 | null = null,
+): { anchorEventId: number; anchorAt: number; anchorIsKey: boolean } | { anchorEventId: null; anchorAt: null; anchorIsKey: false } {
+  const none = { anchorEventId: null, anchorAt: null, anchorIsKey: false as const };
+  if (!sync) return none;
+  const key = keyPlayIn(start, end, events, sync, ourSide);
+  const nearId = key ? key.event.eventId : nearestPlay(events, sync, (start + end) / 2)?.eventId;
+  const anchor = nearId === undefined ? undefined : events.find((e) => e.eventId === nearId);
+  const at = anchor ? anchorBaseTime(anchor, sync) : null;
+  return anchor && at !== null ? { anchorEventId: anchor.eventId, anchorAt: Math.round(at * 1000) / 1000, anchorIsKey: !!key } : none;
 }
 
-/**
- * The play a clip is named by when it has no name: its anchor, when the
- * anchor was inside the clip as saved (anchorFor anchors a clip to its key
- * play). Both moved together since, so the stored seconds still tell. Null
- * for a clip with no play inside it.
- */
-export function keyPlayId(clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt">): number | null {
-  if (clip.anchorEventId === null || clip.anchorAt === null) return null;
-  return clip.anchorAt >= clip.start - 0.05 && clip.anchorAt <= clip.end + 0.05 ? clip.anchorEventId : null;
+/** The play a clip is named by when it has no name: its anchor, when that is its key play (anchorFor); null for a clip with no play inside it. */
+export function keyPlayId(clip: Pick<CustomClip, "anchorEventId" | "anchorIsKey">): number | null {
+  return clip.anchorIsKey ? clip.anchorEventId : null;
 }
 
 /** A clip's key play among a game's plays (keyPlayId); null without one, or when the plays don't hold it. */
-export function keyPlayOf(
-  clip: Pick<CustomClip, "start" | "end" | "anchorEventId" | "anchorAt">,
-  events: readonly PlayByPlayEvent[] | undefined,
-): PlayByPlayEvent | null {
+export function keyPlayOf(clip: Pick<CustomClip, "anchorEventId" | "anchorIsKey">, events: readonly PlayByPlayEvent[] | undefined): PlayByPlayEvent | null {
   const id = keyPlayId(clip);
   return id === null ? null : (events?.find((e) => e.eventId === id) ?? null);
 }

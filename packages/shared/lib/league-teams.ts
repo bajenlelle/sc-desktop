@@ -34,6 +34,21 @@ export function foldForSearch(text: string): string {
   return text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Which side of a game the space's team is: 1 home, 2 away, by name (the
+ * league's own names on both); null without a team or when neither side is it.
+ */
+export function teamSideIn(game: { homeTeam: { name: string }; awayTeam: { name: string } }, teamName: string | null | undefined): 1 | 2 | null {
+  if (!teamName) return null;
+  const want = foldForSearch(teamName);
+  if (!want) return null;
+  const home = foldForSearch(game.homeTeam.name);
+  const away = foldForSearch(game.awayTeam.name);
+  if (home === want) return 1;
+  if (away === want) return 2;
+  return null;
+}
+
 /** Teams whose name, club or league contain every word of the query. */
 export function searchTeams(teams: LeagueTeam[], query: string): LeagueTeam[] {
   const words = foldForSearch(query).split(' ').filter(Boolean);

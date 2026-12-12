@@ -45,7 +45,10 @@ export function useCustomClips({
   enabled,
   labels,
   onRangeChanged,
+  ourSide = null,
 }: {
+  /** The coach's team in this game, 1 home or 2 away: a clip's key play is taken from their side of a moment (anchorFor). */
+  ourSide?: 1 | 2 | null;
   /**
    * A saved clip's range changed: the playlists whose shared file of it was let go (cut from the old stretch), for
    * the host to send again. Called after the change is saved.
@@ -131,7 +134,11 @@ export function useCustomClips({
     async (draft: ClipDraft, meta: { via: string; andAdd: boolean }): Promise<TimedCustomClip | null> => {
       if (!orgId) return null;
       const id = crypto.randomUUID();
-      const anchor = anchorFor(draft.start, draft.end, events, sync);
+      const anchor = anchorFor(draft.start, draft.end, events, sync, ourSide);
+      // Edges the coach moved (or put at the playhead with I and O) were set against the footage: the clip keeps them.
+      const inMoved = Math.abs(draft.start - draft.proposed.start) >= 0.25;
+      const outMoved = Math.abs(draft.end - draft.proposed.end) >= 0.25;
+      const edgesSet = inMoved || outMoved || draft.prefill === "io";
       const now = new Date().toISOString();
       const shown: CustomClip = {
         id,
@@ -141,6 +148,7 @@ export function useCustomClips({
         start: draft.start,
         end: draft.end,
         ...anchor,
+        edgesSet,
         name: draft.name.trim() || null,
         players: [...draft.players],
         createdAt: now,
@@ -150,7 +158,7 @@ export function useCustomClips({
       const target = { matchId, clipId: id };
       if (draft.labelIds.length > 0) void labelsRef.current.set(target, draft.labelIds, false);
       try {
-        const saved = await createCustomClip({ id, orgId, matchId, start: draft.start, end: draft.end, ...anchor, name: draft.name, players: [...draft.players] });
+        const saved = await createCustomClip({ id, orgId, matchId, start: draft.start, end: draft.end, ...anchor, edgesSet, name: draft.name, players: [...draft.players] });
         setClips((prev) => prev.map((c) => (c.id === id ? saved : c)));
         // The labels go on once the clip is there to hold them.
         if (draft.labelIds.length > 0) await labelsRef.current.set(target, draft.labelIds).catch(() => {
@@ -160,8 +168,8 @@ export function useCustomClips({
           via: meta.via,
           prefill: draft.prefill,
           length_s: Math.round(draft.end - draft.start),
-          in_moved: Math.abs(draft.start - draft.proposed.start) >= 0.25,
-          out_moved: Math.abs(draft.end - draft.proposed.end) >= 0.25,
+          in_moved: inMoved,
+          out_moved: outMoved,
           labels: draft.labelIds.length,
           players: draft.players.length,
           named: draft.name.trim().length > 0,
@@ -176,18 +184,19 @@ export function useCustomClips({
         return null;
       }
     },
-    [orgId, matchId, events, sync, bands],
+    [orgId, matchId, events, sync, bands, ourSide],
   );
 
   /** Saves a change to a clip: its range (with the anchor that goes with it), name, people and labels. Undo puts it back. */
   const update = useCallback(
-    async (draft: ClipDraft, labelsBefore: readonly string[], opts: { undoable?: boolean } = {}): Promise<boolean> => {
+    async (draft: ClipDraft, labelsBefore: readonly string[], opts: { undoable?: boolean; edgesSet?: boolean } = {}): Promise<boolean> => {
       const before = clips.find((c) => c.id === draft.clipId);
       if (!before || !orgId) return false;
       const rangeChanged = Math.abs(before.start - draft.start) >= 0.01 || Math.abs(before.end - draft.end) >= 0.01;
-      const anchor = rangeChanged ? anchorFor(draft.start, draft.end, events, sync) : {};
+      const anchor = rangeChanged ? anchorFor(draft.start, draft.end, events, sync, ourSide) : {};
+      // A range changed in the composer is set against the footage: from now on the clip keeps it.
       const change = {
-        ...(rangeChanged ? { start: draft.start, end: draft.end, ...anchor } : {}),
+        ...(rangeChanged ? { start: draft.start, end: draft.end, ...anchor, edgesSet: opts.edgesSet ?? true } : {}),
         name: draft.name.trim() || null,
         players: [...draft.players],
       };
@@ -198,12 +207,15 @@ export function useCustomClips({
         const saved = await updateCustomClip(before, change);
         setClips((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
         // Files players have show the old stretch: let them go, and have them sent again (cut from the new one).
+        let resent = 0;
         if (rangeChanged) {
-          void clearShippedCustomClip(saved.id)
-            .then((ids) => {
-              if (ids.length > 0) onRangeChangedRef.current?.(saved.id, ids);
-            })
-            .catch((e) => Sentry.captureException(e));
+          try {
+            const ids = await clearShippedCustomClip(saved.id);
+            resent = ids.length;
+            if (ids.length > 0) onRangeChangedRef.current?.(saved.id, ids);
+          } catch (e) {
+            Sentry.captureException(e);
+          }
         }
         if (labelsChanged) await labelsRef.current.set(target, draft.labelIds);
         trackEvent("custom_clip_edited", {
@@ -214,16 +226,19 @@ export function useCustomClips({
           named: change.name !== null,
         });
         if (opts.undoable !== false) {
+          // It changes everywhere it is used: say so where players will see it.
           toast("Clip updated", {
             id: CUSTOM_CLIP_TOAST,
             duration: 4000,
+            description:
+              resent > 0 ? `Sent again to ${resent === 1 ? "the playlist you've shared it in" : `the ${resent} playlists you've shared it in`}.` : undefined,
             action: {
               label: "Undo",
               onClick: () => {
                 void update(
                   { ...draft, start: before.start, end: before.end, name: before.name ?? "", players: before.players, labelIds: labelsBefore },
                   draft.labelIds,
-                  { undoable: false },
+                  { undoable: false, edgesSet: before.edgesSet },
                 );
               },
             },
@@ -238,7 +253,7 @@ export function useCustomClips({
         return false;
       }
     },
-    [clips, orgId, events, sync],
+    [clips, orgId, events, sync, ourSide],
   );
 
   /** Takes a clip away at once; it is deleted when its Undo has had its time. `inPlaylists` is how many playlists hold it. */

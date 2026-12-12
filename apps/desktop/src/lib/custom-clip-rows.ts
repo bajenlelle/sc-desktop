@@ -9,8 +9,8 @@ import { listCustomClips } from "@/lib/custom-clips-db";
 import { placeWhistles } from "@scoutable/shared/lib/possession";
 import { clockWords, customClipTitle, gameClockAt, lengthWords, timeCustomClips, type ClipBand, type ClockPlay, type ClockWhistle, type TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import { customClipPeopleWords, keyPlayOf, type CustomClip } from "@scoutable/shared/lib/custom-clip";
-import { eventLabel, periodLabel } from "@scoutable/shared/lib/events";
-import type { StoredMatch } from "@/types/match";
+import { eventLabel, formatGameClock, periodLabel } from "@scoutable/shared/lib/events";
+import type { PlayByPlayEvent, StoredMatch } from "@/types/match";
 
 type Game = Pick<StoredMatch, "id" | "events" | "syncPoint" | "gameMarks">;
 
@@ -46,7 +46,7 @@ export function ownClipMoment(m: Game | undefined, t: number): { period: number;
 }
 
 export interface OwnClipWords {
-  /** "Q2 04:52": the quarter and the game clock it starts at. */
+  /** "Q2 04:52": the quarter and the game clock of its key play, else where it ends. */
   clock: string;
   /** Its name, else its key play's kind ("3PT made"), else its labels, else "Clip". */
   title: string;
@@ -55,20 +55,32 @@ export interface OwnClipWords {
   length: string;
   /** Who is in it, as a play's row names its player: "#8 Ali Kılıç, #5 Sam Berg"; empty when it names nobody. */
   people: string;
+  /** The play it is about (custom-clip.ts keyPlayOf); null without one. */
+  keyPlay: PlayByPlayEvent | null;
 }
 
-/** How a clip's row reads in a list of several games' plays. `window`: the stretch it plays, when a row trims it. */
+/**
+ * How a clip's row reads in a list of several games' plays. `window`: the stretch it plays, when a row trims it.
+ * Dated as a play is: its key play's clock, else the clock where it ends (it is listed where it ends).
+ */
 export function ownClipWords(m: Game | undefined, c: TimedCustomClip, labelNames: readonly string[], window: { start: number; end: number } = c): OwnClipWords {
   const axis = m ? axisOf(m) : null;
-  const at = axis ? gameClockAt(window.start, axis.plays, axis.whistles) : null;
   const names = [...labelNames].sort();
   const key = keyPlayOf(c.clip, m?.events);
+  const at = key ? null : axis ? gameClockAt(window.end, axis.plays, axis.whistles) : null;
   return {
-    clock: at ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}` : c.period !== null ? periodLabel(c.period) : "",
+    clock: key
+      ? `${periodLabel(key.period)} ${formatGameClock(key.gameClockTime)}`
+      : at
+        ? `${periodLabel(at.period)}${at.clock !== null ? ` ${clockWords(at.clock).padStart(5, "0")}` : ""}`
+        : c.period !== null
+          ? periodLabel(c.period)
+          : "",
     title: customClipTitle(c.clip, key ? eventLabel(key) : null, names),
-    titleIsLabels: !c.clip.name?.trim() && !key && names.length > 0,
+    titleIsLabels: !c.clip.name?.trim() && names.length > 0,
     length: lengthWords(window.end - window.start),
     people: customClipPeopleWords(c.clip.players),
+    keyPlay: key,
   };
 }
 

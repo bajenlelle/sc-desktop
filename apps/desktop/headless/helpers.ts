@@ -748,8 +748,8 @@ export async function openAddClips(page: Page, playlistId: string) {
 
 /** The sheet's count line: how many plays the filters leave. */
 export async function eventCount(sheet: Locator): Promise<number> {
-  // The count line: "432 plays", or "24 of 432 plays" while filters narrow the list.
-  const text = await sheet.getByText(/^\d+ (of \d+ )?plays?$/).innerText();
+  // The count line: "432 plays", or "24 of 432 plays" while filters narrow the list; "· 1 clip" after it for the coach's own clips.
+  const text = await sheet.getByText(/^\d+ (of \d+ )?plays?( · \d+ clips?)?$/).innerText();
   return Number(text.split(" ")[0]);
 }
 

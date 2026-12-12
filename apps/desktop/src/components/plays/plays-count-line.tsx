@@ -31,6 +31,7 @@ export function PlaysCountLine({
   count,
   total,
   noun = ["play", "plays"],
+  clips = 0,
   detail,
   filtered,
   onClear,
@@ -44,6 +45,8 @@ export function PlaysCountLine({
   total?: number;
   /** Singular and plural: the editor lists clips. */
   noun?: readonly [string, string];
+  /** The coach's own clips listed with the plays: counted apart, "464 plays · 1 clip", never as plays. */
+  clips?: number;
   /** After the count: "in 3 games". */
   detail?: string;
   filtered: boolean;
@@ -94,6 +97,7 @@ export function PlaysCountLine({
         <>
           <span role="status" className="min-w-0 truncate">
             {filtered && total !== undefined && total !== count ? `${count} of ${total} ${word}` : `${count} ${word}`}
+            {clips > 0 ? ` · ${clips} ${clips === 1 ? "clip" : "clips"}` : ""}
             {detail ? ` ${detail}` : ""}
           </span>
           {filtered && onClear && (

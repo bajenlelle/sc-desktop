@@ -264,9 +264,13 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const ownWords = useCallback(
     (item: PlaylistCustomItem, clip: CustomClip) => {
       const m = matchLookup.get(item.matchId);
-      const at = ownClipMoment(m, customItemWindow(item, clip, m?.events ?? [], m?.syncPoint).start);
-      const parts = at ? [periodLabel(at.period), at.clock !== null ? clockWords(at.clock) : null].filter((p): p is string => !!p) : [];
       const key = keyPlayOf(clip, m?.events);
+      // Dated as a play is (and as the published page says it): its key play's clock, else where it ends.
+      const at = key
+        ? { period: key.period, clock: null as number | null, words: formatGameClock(key.gameClockTime).replace(/^0/, "") }
+        : ownClipMoment(m, customItemWindow(item, clip, m?.events ?? [], m?.syncPoint).end);
+      const clockText = at && "words" in at ? at.words : at && at.clock !== null ? clockWords(at.clock) : null;
+      const parts = at ? [periodLabel(at.period), clockText].filter((p): p is string => !!p) : [];
       return { title: customClipTitle(clip, key ? eventLabel(key) : null), when: parts.join(" · "), clock: parts.join(" ") };
     },
     [matchLookup],

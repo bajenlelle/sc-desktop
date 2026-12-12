@@ -31,56 +31,84 @@ model, 3 the game view's composer, 4 playlists, 5 Add clips and Teams Plays,
   beside `event_id` (exactly one of the two; `cla_clip_check`). One kind of label,
   shown to the coach only, never to players.
 
-### A resync moves the clip: the anchor
+### When the sync changes: the anchor and edges set by hand
 
 A clip is saved in video seconds, but the coach's sync can change after it is
-made (a Fix sync, a new tip-off, a quarter's own sync). So each clip keeps an
-**anchor**: `anchor_event_id`, its **key play** when it was saved (below), else,
-with no play inside it, the play nearest its middle; and `anchor_at`, that
-play's second then (`anchorFor`, rounded to the millisecond as stored; both null
-or both set, `custom_clips_anchor_check`).
+made (a Fix sync, a new tip-off, a quarter's own sync). The footage never moves
+when the sync is corrected; only where the plays are placed on it does. So:
 
-- `customClipWindow(clip, events, sync)`: where the clip is now, its saved range
-  moved by as much as its anchor play has moved since (`computeVideoTime` of the
-  anchor now minus `anchor_at`). With no anchor, no sync, or an anchor that
-  can't be placed now, it stays where it was saved.
+- Each clip keeps an **anchor**: `anchor_event_id`, its **key play** when it was
+  saved (below), else, with no play inside it, the play nearest its middle; and
+  `anchor_at`, that play's second then **under the game's sync**, not counting a
+  place of the play's own (`anchorBaseTime`; `anchorFor`, rounded to the
+  millisecond as stored; both null or both set, `custom_clips_anchor_check`).
+- **A proposal saved as it was follows the sync** (`customClipWindow`): it was
+  made from the plays, so a corrected tip-off or quarter sync moves it by as much
+  as its anchor moved. With no anchor, no sync, or an anchor that can't be placed
+  now, it stays where it was saved.
+- **Edges set by hand stay put** (`edges_set`, 20261219100000): an edge the coach
+  moved, I and O, a recording, a range changed in Edit, a cut in the highlight
+  editor were set against the footage, and a sync change doesn't move them.
+- **A single play's own place ("Only this play") never moves a clip**: the anchor
+  is measured without it. Fixing the basket a clip ends on leaves the clip where
+  it is.
 - A change of range in the composer takes a new anchor (`anchorFor` again);
   a name or Who change keeps it.
-- The highlight editor's hand cuts follow the same rule (`rebaseProject`), and a
-  cut saved as a clip shares its anchor (see Highlights).
+- Gap: a hand-set clip doesn't follow when the game's video is swapped for a
+  different cut of the game (relink, a cloud copy with another start). The coach
+  sets it again.
+- The highlight editor's own cuts follow `rebaseProject` (the anchor's place now,
+  own places included); the clip a cut saves keeps its edges.
 
 ### Its key play: what it is called without a name
 
 A clip the coach hasn't named is called by the play it is about, as that play's
 own row is ("3PT made" in the desktop, "Trea i" for a Swedish player). The **key
 play** is the play inside the clip that ranks first (`keyPlayIn` /
-`keyPlayAmong`): a basket, a miss, a turnover, a steal or block, a foul, a
-rebound, anything else; the latest of equals. So a whole possession is named by
-how it ended (the basket, the last free throw), and its player is the clip's.
+`keyPlayAmong`): a field goal made, a free throw made (so an and-one is named by
+its basket), a miss, a turnover, a steal or block, a foul, a rebound, anything
+else; the latest of equals. So a whole possession is named by how it ended.
 
-- The anchor **is** the key play, so nothing more is stored: `keyPlayId` reads it
-  back as the anchor when `anchor_at` was inside the clip's saved range (both
-  move together, so the stored seconds still tell); a clip with no play inside it
-  has none and is called "Clip" / "Klipp".
-- **Titles everywhere**: its name, else its key play's kind, else (the coach's
-  lists only) its labels, else "Clip" (`customClipTitle`, `customWatchTitle`).
-  The kind is read off the play in the reader's language each time, never stored.
+- **From the coach's side**: with a "Your team" in the space (`teamSideIn`), a
+  moment the coach's team made is named by their half of it: their steal (not
+  the other side's turnover), their block (not the miss), the foul they drew.
+  Its player is theirs.
+- `anchor_is_key` says the anchor is the key play (`keyPlayId`); a clip with no
+  play inside it has none.
+- **Titles**: its name, else (the coach's lists only) its labels, else its key
+  play's kind, else "Clip" (`customClipTitle`, `customWatchTitle`). Labels go
+  before the key play because they are what the coach said about it; the key play
+  is a guess. The kind is read off the play in the reader's language each time.
+- **Dated as a play is**: its key play's period and clock, else where it ends, in
+  every list, the players' rows and the report (`buildWatchItems`' `at`,
+  `customClipWords`, `ownClipWords`). Players' rows and cards show the score its
+  key play left, as a play's do (the phone's play rows show none, so neither does
+  its custom row).
 - **Who starts as the key play's player** (`draftWho`): until the coach touches
-  Who (`ClipDraft.whoSet`), it follows the key play as the edges move; Save keeps
-  what it shows. A cut saved from the highlight editor gets the same. Editing a
-  saved clip keeps its people.
-- The composer's name field shows the key play's kind as its placeholder: what
-  the clip will be called.
-- **Players read the key play**: `current_user_visible_clip_keys`
-  (`20261218100000_custom_clips_key_play.sql`) counts the anchor play of each
-  custom clip in a playlist they can read, one play per clip and nothing else of
-  the game. The apps read the custom clips' games with the plays
-  (`collectReferencedCustomGames`) and read a game again, once, when a key play
-  is missing from a cached read (`customClipKeyPlays`, `holdsPlays`).
-- Clips saved before key plays were anchored to the play nearest their middle:
-  that play names them when it was inside the clip.
-- A playlist with both a play and a whole-possession clip that ends in it shows
-  two rows with the same title; the coach can name one.
+  Who (`ClipDraft.whoSet`), it follows the key play as the edges move, shown
+  quieter in the composer ("Suggested from the play"); Save keeps it. A cut saved
+  from the highlight editor gets the same. Editing a saved clip keeps its people.
+  A suggestion that was saved can't be told from a choice later; the side rule
+  above keeps it the coach's player.
+- **Players read the key play**: `current_user_visible_clip_keys` counts the key
+  play of each custom clip in a playlist they can read (only when `anchor_is_key`),
+  one play per clip and nothing else of the game. The apps read the custom clips'
+  games with the plays (`collectReferencedCustomGames`) and read a game again,
+  once, when a key play is missing from a cached read (`customClipKeyPlays`,
+  `holdsPlays`).
+- Sharing a playlist with unnamed clips says what players will see for them
+  ("players see \"3PT made\"") in the share dialog.
+
+### Where a clip is listed: where it ends
+
+A clip is listed **after the plays it holds**, where it ends, in every list of
+plays: the game view (`gameRows`, `timeCustomClips` by end), Add clips and Teams
+Plays (`withClipsByAnchor`: after its key play and the plays logged at the same
+moment, an assist after its basket). A possession clipped from before two plays
+that ends after them sits after both, and its clock (its key play's) reads in
+order with theirs. Its row has a play's columns: its key play's team and dot,
+what it is called, who is in it, then scissors and its length where a play's row
+has nothing. The count line counts it apart: "464 plays · 1 clip".
 
 ### Its row in a playlist
 
@@ -232,25 +260,43 @@ clip's start, looping over it:
   possession", or "New clip" for a fixed one).
 - **Clip whole possession** in a play's row menu (right-click): the stretch
   around that play.
-- **I** or **O**: the stretch around the playhead with that edge at the playhead
-  (`setEdgeAt`).
+- **I**: a **recording**. The start goes at the playhead and the footage plays
+  on; the end follows it (no loop) past the stretch of play and past the plays,
+  until **O** puts it at the playhead. A handle taking the end, the mode menu or
+  Save end it too; Save while recording ends the clip at the playhead. Ten
+  minutes is the most a clip runs (the table's check): there it stops and says
+  so. The bar says "● Recording O". I with the composer open starts a recording
+  from the playhead the same way.
+- **O**: the stretch around the playhead, ending at the playhead (`setEdgeAt`).
 - **X**: the play on screen's own clip, its pre-roll to 3 s after it ("Around
   the play").
 - **E** on a saved clip on screen, or its row's **Edit clip…** ("Edit clip").
 - The editor's **New clip from game…** (`?clip=1`, below).
 
-**The bar** takes the Now bar's place: what it is, where it runs in the game's
+**The bar** takes the Now bar's place. First what the clip will be called: its
+name, typed in place, with what it is called until then as the placeholder (its
+labels, else its key play's kind). Then how it was proposed as a menu ("Whole
+possession", "Around the play", "Add the possession before" [, "Add the
+possession after" ]), then where it runs in the game's
 clock ("Q2 4:52 → 4:09 · 31 s", `clipRangeWords`; the period at each end when it
 crosses one; the period and length where the feed keeps no clock), its labels
 (Label, G, and the label keys ⌥1–⌥9), **Who** (optional: the players in the
 clip's own plays first, then everyone the plays name by team; a click puts
-someone in or out and the picker stays open), Cancel, **Save and add** (A, to the
-playlist the game's adds go to) and **Save** (Return). The clock at a second
+someone in or out and the picker stays open; the key play's player is shown
+quieter until the coach chooses), Cancel (an ✕ before Save and add loses its
+words), **Save and add** (A, to the
+playlist the game's adds go to) and **Save** (Return). While it is open the list
+tints the plays inside the clip, the map of what it holds. The clock at a second
 comes from the whistles where the game has them, else from the plays around it
 (`clockAt`, `gameClockAt`).
 
-**The strip** takes the timeline's place: the clip with 30 s of footage on each
-side (`COMPOSER_PAD_SECONDS`, `composerWindow`), the footage's frames along the
+**The strip** takes the timeline's place: the clip with its own length of
+footage again on each side, 10 s to a minute (`composerWindow`), so it takes
+about a third of the strip; the strip moves only when an edge leaves it or comes
+near its end (`composerWindowStale`), gliding there on a critically damped spring
+(Reduce Motion: at once), and a handle pulled past the strip's end runs the strip
+along with it, faster the further out, easing to a stop at the video's start or
+end. The footage's frames (a cloud game's too, read from its signed copy) along the
 top, the plays as dots under them, the clip as the bright stretch between two
 handles. A handle follows the pointer 1:1 and the footage shows the frame under
 it; it snaps to a play within 7 px (`snapTo`; Option held lets go of them); the
@@ -260,8 +306,10 @@ past the other edge move the clip whole, its length kept, instead of turning it
 inside out. A press elsewhere takes the playhead there. Let go while playing, a
 start plays from itself and an end from 3 s before it.
 
-**Keys while composing**: Return saves, A saves and adds, Escape or ⌥X cancels,
-I and O set an edge at the playhead, G and the label keys label it; the keys that
+**Keys while composing**: Return saves, A saves and adds, Escape or ⌥X cancels
+(with "Clip discarded · Undo" when the coach had moved an edge, named, labelled
+or said who), I starts a recording from the playhead and O ends it there, [ and ]
+take in the possession before or after, G and the label keys label it; the keys that
 move the footage work as ever, and the ones that would leave the clip (another
 play, a quarter, a marker) rest.
 
@@ -273,10 +321,9 @@ updated" with Undo. Every save, change and delete shares one toast
 (`CUSTOM_CLIP_TOAST`), so only the latest Undo is on offer.
 
 **In the list.** Saved clips are rows of their own among the plays, where each
-starts, in time order within its period (`gameRows` with `customs`;
-`timeCustomClips` places them, `game-list.ts`): the clock it starts at, scissors,
-its name (else its key play's kind, else its labels, else "Clip", `customClipTitle`), its labels, its
-length, Label and the playlist slot. A row plays its clip, and ⌘ or Shift pick it
+ends (see "Where a clip is listed"; `gameRows` with `customs`, `timeCustomClips`):
+its key play's clock, team and dot, what it is called, who is in it, its labels,
+scissors and its length, Label and the playlist slot. A row plays its clip, and ⌘ or Shift pick it
 into the selection like a play. Its menu has the collect items, **Edit clip…**
 and **Delete clip**. While a clip plays it has its own Now bar
 (`CustomClipNowBar`: Edit E, Label G, Add A). The Filter's **Kind is Your clips**
@@ -290,7 +337,8 @@ filters apply where a clip can pass them (quarters, players in Who, labels:
 rows and labels, which the database would have deleted with it. The toast says
 how many playlists it is taken out of.
 
-**A changed range** lets go of every shared file cut from the old stretch
+**A changed range** is set by hand from then on (`edges_set`), and its toast says
+which shared playlists it is sent again to. It lets go of every shared file cut from the old stretch
 (`clearShippedCustomClip`, `r2_url` cleared on the coach's playlists) and sends
 those playlists again (`useCollect().resendCustomClip`), cut from the new one. A
 send of the old stretch still running is followed by this one, which sees the
@@ -302,9 +350,12 @@ shared playlist's background send.
 
 ## In the playlist editor (`apps/desktop/src/pages/playlists.tsx`)
 
-A custom row is a row like a play's: scissors, its name or labels, the game clock
-it starts at (`gameClockAt`, through the whistles as the game view reads it) and
-its length. The clips are read by id as the playlist opens
+A custom row is a row like a play's: its key play's clock (else the clock where
+it ends, `gameClockAt` through the whistles), what it is called with the key
+play's dot, who is in it, scissors and its length. **Trim here…** trims this
+playlist's row only (its offsets); **Edit clip…** opens its game with the
+composer on the clip (`?edit=<id>`), where a change reaches every playlist and
+report that holds it. The clips are read by id as the playlist opens
 (`listCustomClipsByIds`), and the list waits for them as it waits for the plays.
 It **needs a video, never a sync**: without a sync it plays where it was saved.
 
@@ -343,9 +394,10 @@ report's Add clips and a team's Plays (`components/team/team-plays-view.tsx`)
 list the coach's own clips of the games shown among their plays
 (`lib/custom-clip-rows.ts`: one read of the games' clips, `useOwnClipsOf`;
 `timedClipsOf`, `ownClipWords`). There are no video times to sort by there, so a
-clip goes just before the play it follows, its anchor (`withClipsByAnchor`). On
-the shared play row (`PlayRowCells`' `ownClip`): scissors, its name or labels,
-the clock it starts at, its length. Filtered where a filter can apply (quarters,
+clip goes after its key play and the plays logged with it (`withClipsByAnchor`;
+"Where a clip is listed"). On the shared play row (`PlayRowCells`' `ownClip`): a
+play's columns with its key play's dot, what it is called, who is in it,
+scissors and its length; the count line counts clips apart. Filtered where a filter can apply (quarters,
 players in Who, labels), played from their own stretch, labelled ("Label this
 clip"), added as clips of their own. In Teams Plays a clip is on the side of
 whoever is in it (either side when it names no one) and never among picked plays
@@ -430,10 +482,10 @@ draft"), keyed `<match>:c:<id>` in `placements` and `order`.
 ## Cloud games
 
 A cloud game (`cloud:<key>` video, docs/cloud-games.md) takes custom clips the
-same way: the clip is in its video's seconds and follows its sync. The one
-difference is the composer's strip: its filmstrip is drawn by ffmpeg from a file
-on this computer, so a cloud game's strip has no frames (`file` is null unless the
-video is a local path).
+same way: the clip is in its video's seconds and follows its sync as any clip
+does. The composer's filmstrip reads a cloud game's frames over https from its
+signed copy (`resolveVideoInput`; `grab_frames` takes an https URL), signed when
+the composer opens.
 
 ## The release flag (`apps/desktop/src/lib/release-flags.ts`)
 
@@ -472,6 +524,10 @@ mobile OTA (the players' side); then the desktop release that turns the flag on.
 - New clip from game… appends the new clip at the end of the playlist, not after
   the selected clip.
 - No composer inside the editor itself: a clip is made in the game view.
+- A hand-set clip stays where it was saved when the game's video is swapped for a
+  different cut (see "When the sync changes").
+- The composer's draft lives in the game view: a held handle draws the view again
+  on every move. Not measured on a long game; profile before turning the flag on.
 - The desktop's players' page doesn't play custom clips (above).
 
 ## Checking it
