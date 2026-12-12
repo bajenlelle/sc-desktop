@@ -1,7 +1,7 @@
 // Scoutable — cloud games (the Basketettan pilot). Two actions:
 //
 //   ingest   (the batch bot, from scripts/cloud-games, with x-cloud-games-secret)
-//            { baskettvSlug, key, geniusMatchId, match, events, librarySummary?, finalScore?, onlyUserId? }
+//            { baskettvSlug, key, geniusMatchId, match, events, librarySummary?, finalScore?, gameMarks?, onlyUserId? }
 //            → one `matches` row per coach in app_config.cloud_games_pilot's
 //              recipients, with its plays, video_url = `cloud:<key>`. Matches
 //              are owner-only (RLS), so every coach gets a row of their own;
@@ -11,7 +11,10 @@
 //              library_summary (packages/shared/lib/library-summary.ts: what
 //              the Games page shows before the game is opened), and so does a
 //              row whose sync is still the job's own; a coach's own sync gets
-//              its readings from their desktop. Every row gets final_score.
+//              its readings from their desktop. Every row gets final_score, and
+//              the league's game_marks (packages/shared/lib/game-marks.ts), so
+//              a game the job couldn't sync still knows when Q1 started on the
+//              clock, which a tip-off set in Details is measured from.
 //   read_url (the bot, with the secret) { key } → { url }: a presigned GET of
 //            one copy, so the job can search a copy it made before it kept
 //            cuts (docs/cloud-games.md).
@@ -228,6 +231,20 @@ async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Pro
   const score = body.finalScore as Record<string, unknown> | undefined;
   const finalScore =
     score && Number.isInteger(score.home) && Number.isInteger(score.away) ? { home: score.home as number, away: score.away as number } : null;
+  // Shape only, as for the summary: the desktop reads them with resolveGameMarks and the league's facts are the same
+  // for every coach, so they go on every copy, synced or not.
+  const marks = body.gameMarks as Record<string, unknown> | null | undefined;
+  const gameMarks =
+    marks &&
+    typeof marks === "object" &&
+    marks.v === 1 &&
+    marks.source === "genius" &&
+    marks.periods !== null &&
+    typeof marks.periods === "object" &&
+    Array.isArray(marks.timeouts) &&
+    JSON.stringify(marks).length < 32_000
+      ? marks
+      : null;
   if (!ownKey(key)) return err(400, "invalid_key");
   if (!Number.isInteger(geniusMatchId) || geniusMatchId <= 0) return err(400, "invalid_game");
   if (!match || typeof match !== "object" || typeof match.title !== "string") return err(400, "invalid_match");
@@ -283,6 +300,7 @@ async function ingest(admin: SupabaseClient, body: Record<string, unknown>): Pro
     if (keptSync || row.sync_point == null) delete row.sync_point;
     if (jobsSync && librarySummary) row.library_summary = librarySummary;
     if (finalScore) row.final_score = finalScore;
+    if (gameMarks) row.game_marks = gameMarks;
     const { error: matchError } = await admin.from("matches").upsert(row, { onConflict: "id" });
     if (matchError) {
       console.error("[cloud-games] match upsert failed:", matchError.message);

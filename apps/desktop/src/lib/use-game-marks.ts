@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { gameMarksStale, resolveGameMarks } from "@scoutable/shared/lib/game-marks";
 import { geniusGameId } from "@scoutable/shared/lib/game-marks-fill";
 import type { GameMarks } from "@scoutable/shared/types/game-marks";
@@ -18,36 +18,54 @@ const readThisSession = new Map<string, GameMarks>();
 const failures = new Map<string, number>();
 const MAX_FAILURES = 2;
 
+/** One read of a game's marks from the feed, remembered for this run of the app (or counted as a failure). */
+async function readMarks(match: StoredMatch, competitionId: number | null) {
+  const fill = await fillGameMarks(match, competitionId);
+  if (fill.outcome === "failed") failures.set(match.id, (failures.get(match.id) ?? 0) + 1);
+  else if (fill.marks) readThisSession.set(match.id, fill.marks);
+  if (fill.outcome !== "fresh") {
+    trackEvent("game_marks_filled", {
+      outcome: fill.outcome,
+      timeouts: fill.marks?.timeouts.length ?? 0,
+      ...(fill.error ? { error: fill.error } : {}),
+    });
+  }
+  return fill;
+}
+
 /**
- * A game's timeouts and period bounds for the game view. Stored marks are
+ * A game's timeouts and period bounds: for the game view, and for Details,
+ * where a tip-off is measured from Q1's start on the clock. Stored marks are
  * used as they are; a game that has none (or was imported again since) is
- * read from the league feed once, when its view opens, and never as a sweep
+ * read from the league feed once, when its page opens, and never as a sweep
  * (lib/game-marks-fill.ts says why). `reading` is true while that read is
- * out; a game the feed can't answer for simply has no timeouts.
+ * out; a game the feed can't answer for simply has no timeouts. `readNow`
+ * asks once more, whatever happened before, and answers with the marks (null
+ * when the feed can't give them): for a save that can't go without them.
+ * `canRead` says whether the feed could answer for the game at all.
+ * `match` may be null while the page is still reading the game.
  */
-export function useGameMarks(match: StoredMatch): { marks: GameMarks | null; reading: boolean } {
+export function useGameMarks(match: StoredMatch | null): {
+  marks: GameMarks | null;
+  reading: boolean;
+  /** Whether the league feed can answer for this game at all (a Genius game of a known season). */
+  canRead: boolean;
+  readNow: () => Promise<GameMarks | null>;
+} {
   const leagues = useLeagues();
-  const competitionId = seasonOf(match, leagues)?.competitionId ?? null;
+  const competitionId = match ? (seasonOf(match, leagues)?.competitionId ?? null) : null;
   const [read, setRead] = useState<{ matchId: string; marks: GameMarks } | null>(null);
   const [reading, setReading] = useState(false);
 
-  const stale = gameMarksStale(match.gameMarks, match.events);
-  const canRead = geniusGameId(match) !== null && competitionId !== null;
+  const stale = match ? gameMarksStale(match.gameMarks, match.events) : false;
+  const canRead = !!match && geniusGameId(match) !== null && competitionId !== null;
+  const id = match?.id ?? null;
 
   useEffect(() => {
-    if (!stale || !canRead || readThisSession.has(match.id) || (failures.get(match.id) ?? 0) >= MAX_FAILURES) return;
+    if (!match || !stale || !canRead || readThisSession.has(match.id) || (failures.get(match.id) ?? 0) >= MAX_FAILURES) return;
     let cancelled = false;
     setReading(true);
-    void fillGameMarks(match, competitionId).then((fill) => {
-      if (fill.outcome === "failed") failures.set(match.id, (failures.get(match.id) ?? 0) + 1);
-      else if (fill.marks) readThisSession.set(match.id, fill.marks);
-      if (fill.outcome !== "fresh") {
-        trackEvent("game_marks_filled", {
-          outcome: fill.outcome,
-          timeouts: fill.marks?.timeouts.length ?? 0,
-          ...(fill.error ? { error: fill.error } : {}),
-        });
-      }
+    void readMarks(match, competitionId).then((fill) => {
       if (cancelled) return;
       setReading(false);
       if (fill.marks && fill.outcome !== "failed") setRead({ matchId: match.id, marks: fill.marks });
@@ -57,9 +75,22 @@ export function useGameMarks(match: StoredMatch): { marks: GameMarks | null; rea
     };
     // The read is keyed by the game and its plays, not by the match object.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [match.id, stale, canRead, competitionId]);
+  }, [id, stale, canRead, competitionId]);
 
+  const readNow = useCallback(async () => {
+    if (!match) return null;
+    if (!stale) return resolveGameMarks(match);
+    const known = readThisSession.get(match.id);
+    if (known) return known;
+    if (!canRead) return null;
+    const fill = await readMarks(match, competitionId);
+    if (!fill.marks || fill.outcome === "failed") return null;
+    setRead({ matchId: match.id, marks: fill.marks });
+    return fill.marks;
+  }, [match, stale, canRead, competitionId]);
+
+  if (!match) return { marks: null, reading: false, canRead, readNow };
   const fresh = read?.matchId === match.id ? read.marks : (readThisSession.get(match.id) ?? null);
   const marks = stale ? (fresh ?? resolveGameMarks(match)) : resolveGameMarks(match);
-  return { marks, reading: reading && !fresh };
+  return { marks, reading: reading && !fresh, canRead, readNow };
 }

@@ -412,8 +412,8 @@ released app lists each row there as a clip.
   periods, timeouts[], basis}`; a timeout has its team (or officials), period,
   clock, wall-clock time, the restart time when the feed gives one, and the
   score.
-- **Filled when a coach opens the game**, never as a sweep (`fillGameMarks`,
-  called by `apps/desktop/src/lib/use-game-marks.ts`): one call to the
+- **Filled when a coach opens the game** (its Game view or Details), never as
+  a sweep (`fillGameMarks`, called by `apps/desktop/src/lib/use-game-marks.ts`): one call to the
   `genius` function's `match` action, which answers from its cache for any
   imported game and touches no import allowance. Staging and production share
   Genius's monthly quota, which is why nothing walks a library.
@@ -426,9 +426,15 @@ released app lists each row there as a clip.
   session only (outcome `unsaved`). The sample game, older imports with no
   feed id and other providers are skipped; feeds that keep timeouts as rows
   are read from the plays (`gameMarksFromEvents`).
-- **The game view is the only writer.** The importer writes them itself after
-  `feat/cloud-game-videos` has merged, since an import must never fail on a
-  column that isn't there yet.
+- **Writers: the desktop and the cloud job.** The desktop writes them when a
+  game is opened; the cloud job writes them on every copy it makes, synced or
+  not (`loadGeniusGame`'s `gameMarks`, the value `fillGameMarks` would store).
+  A desktop import still doesn't: it must never fail on a column a database
+  hasn't got.
+- **A tip-off needs Q1's start on the clock.** Details measures a tip-off (or
+  a first basket) from the sync's own clock time, else Q1's start in the marks,
+  read there and then when the game has none. Without one nothing is saved
+  ("Tip-off not saved"): a sync with an empty clock time places no play.
 
 ## The desktop pieces (`apps/desktop/src/components/game/`)
 

@@ -125,22 +125,27 @@ export function gameMarksFromEvents(events: readonly PlayByPlayEvent[]): GameMar
   return { v: 1, source: "events", periods: {}, timeouts };
 }
 
-/** What marks are read against: how many plays, and the first and last play's time. */
+/**
+ * What marks are read against: how many plays, and the first and last play's time. The feed's own stamps
+ * (`loggedAt` when a late play was placed elsewhere on read, lib/late-plays.ts), so the same plays give the same
+ * basis whether the cloud job read them from the feed or the desktop from the database.
+ */
 export function gameMarksBasis(events: readonly PlayByPlayEvent[]): GameMarksBasis {
   let first = "";
   let last = "";
   let firstMs = Infinity;
   let lastMs = -Infinity;
   for (const e of events) {
-    const t = msOf(e.realWorldTime);
+    const stamp = e.loggedAt || e.realWorldTime;
+    const t = msOf(stamp);
     if (!Number.isFinite(t)) continue;
     if (t < firstMs) {
       firstMs = t;
-      first = e.realWorldTime;
+      first = stamp;
     }
     if (t > lastMs) {
       lastMs = t;
-      last = e.realWorldTime;
+      last = stamp;
     }
   }
   return { plays: events.length, first, last };
@@ -156,7 +161,9 @@ export function gameMarksStale(marks: GameMarks | undefined | null, events: read
   // Read before the clock's stops were kept: the feed has them (custom clips start and end at them).
   if (marks.source === "genius" && !marks.whistles) return true;
   const now = gameMarksBasis(events);
-  return marks.basis.plays !== now.plays || marks.basis.first !== now.first || marks.basis.last !== now.last;
+  // As instants: the job's stamps end in "Z", the database gives "+00:00" back.
+  const same = (a: string, b: string) => a === b || (Number.isFinite(msOf(a)) && msOf(a) === msOf(b));
+  return marks.basis.plays !== now.plays || !same(marks.basis.first, now.first) || !same(marks.basis.last, now.last);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

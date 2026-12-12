@@ -211,6 +211,20 @@ describe("basis and staleness", () => {
     // A feed that keeps its timeouts among its plays has no clock to read.
     expect(gameMarksStale({ v: 1, source: "events", periods: {}, timeouts: [], basis: gameMarksBasis(plays) }, plays)).toBe(false);
   });
+
+  it("holds for the same plays read back from the database, whose times come as +00:00", () => {
+    // The cloud job reads them from the feed ("…Z"); the desktop from play_by_play_events ("…+00:00").
+    const marks = { ...findGeniusGameMarks([], HOME), basis: gameMarksBasis(plays) };
+    const readBack = plays.map((p) => ({ ...p, realWorldTime: p.realWorldTime.replace("Z", "+00:00") }));
+    expect(gameMarksStale(marks, readBack)).toBe(false);
+  });
+
+  it("is measured on the feed's own stamps, not where a late play was placed on read", () => {
+    const marks = { ...findGeniusGameMarks([], HOME), basis: gameMarksBasis(plays) };
+    // The last play was logged late: on read it is placed earlier, and its own stamp kept as loggedAt (lib/late-plays.ts).
+    const placed = [plays[0], plays[1], { ...plays[2], realWorldTime: "2026-01-10T18:20:00Z", loggedAt: plays[2].realWorldTime }];
+    expect(gameMarksStale(marks, placed)).toBe(false);
+  });
 });
 
 describe("normalizeGameMarks", () => {

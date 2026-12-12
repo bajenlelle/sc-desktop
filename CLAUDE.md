@@ -116,10 +116,12 @@ playlists, and share them with teams; players watch on web/mobile.
 - **Game marks**: a game's timeouts and period bounds live in
   `matches.game_marks` (`packages/shared/lib/game-marks.ts`), not in
   `play_by_play_events`, where every released app lists each row as a clip.
-  They are read from the league feed when a coach opens the game view
-  (`fillGameMarks`, through the `genius` function's cache: no import
-  allowance), never as a sweep over a library, and the game view is the only
-  writer. Everything that reads them works without them.
+  They are read from the league feed when a coach opens the game view or
+  Details (`fillGameMarks`, through the `genius` function's cache: no import
+  allowance), never as a sweep over a library; the cloud job also writes them
+  on every copy it makes (`docs/cloud-games.md`). Everything that reads them
+  works without them, except a tip-off set in Details on a game with no sync:
+  it is measured from Q1's start in them, and isn't saved without it.
 - **Sync**: plays are placed in the video by the league's wall-clock stamps
   and `matches.sync_point` (`packages/shared/lib/clip-timing.ts`): the tip-off,
   a quarter's own sync, cuts inside a quarter, and since the game view's Fix

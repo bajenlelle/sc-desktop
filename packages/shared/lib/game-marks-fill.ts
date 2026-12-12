@@ -7,9 +7,10 @@
  * is asked only when that game's cache is cold). Never run it as a sweep over
  * a library: staging and production share Genius's monthly quota.
  *
- * The game view is the only writer for now. The importer writes them itself
- * once feat/cloud-game-videos has merged (the importer is where the branches
- * differ), and an import must never fail on a column that isn't there yet.
+ * The desktop writes them when a game's Game view or Details opens; the cloud
+ * job writes the same value on every copy it makes (loadGeniusGame's
+ * `gameMarks`), so a game it couldn't sync still knows when Q1 started. A
+ * desktop import doesn't: it must never fail on a column that isn't there.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { GameMarks } from "../types/game-marks";

@@ -55,6 +55,7 @@ import { useTeamCatalog } from "@/lib/my-team";
 import { listPlaylists } from "@/lib/playlists-db";
 import { isLocalPath } from "@/lib/stream";
 import { useSpaceTeam } from "@/lib/use-my-team-ids";
+import { useGameMarks } from "@/lib/use-game-marks";
 import { PROFIXIO_IMPORT, useLeagues } from "@/lib/use-leagues";
 import { useTipoffSuggestion } from "@/lib/use-tipoff-suggestion";
 import { forgetLoadedGame } from "@/lib/game-tabs";
@@ -237,13 +238,30 @@ export function MatchDetailPage({
     else openPeriod(nextUnset(1, s) ?? 2, s);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openQuartersRequested, storedMatch?.id, storedMatch?.syncPoint, videoStatus]);
-  // When the game's first quarter started on the wall clock: what a basket or the first points are measured from.
-  // A game with no sync yet (a cloud game whose broadcast lost the tip-off) takes it from the league's game marks.
+  // When the game's first quarter started on the wall clock: what a tip-off, a basket or the first points are
+  // measured from. A game with no sync yet (a cloud game whose broadcast lost the tip-off) takes it from the
+  // league's game marks, read here when the game doesn't have them yet, as the game view does.
+  const gameMarks = useGameMarks(storedMatch);
   const q1Start =
     storedMatch?.syncPoint?.syncRealWorldTime ||
     storedMatch?.syncPoint?.marks?.["1"]?.anchor.realWorldTime ||
-    storedMatch?.gameMarks?.periods?.["1"]?.startRealWorldTime ||
+    gameMarks.marks?.periods?.["1"]?.startRealWorldTime ||
     null;
+  /**
+   * Q1's start on the clock for a sync about to be saved: the one the page has, else one more read of the league's
+   * marks. Null when there is none to have: a sync saved without it places no play at all, so it isn't saved.
+   */
+  async function tipoffClock(what: "Tip-off" | "Basket"): Promise<string | null> {
+    const clock = q1Start ?? (await gameMarks.readNow())?.periods?.["1"]?.startRealWorldTime ?? null;
+    if (!clock) {
+      toast.error(`${what} not saved`, {
+        description: gameMarks.canRead
+          ? "Couldn't read this game's times from the league, and its plays are placed from them. Check your connection and set it again."
+          : "The league has no start time for this game, and its plays are placed from it.",
+      });
+    }
+    return clock;
+  }
   // A Profixio game syncs on its first basket: its protocol has no tip-off (lib/profixio-import.ts).
   const basketFirst = !!storedMatch && matchProvider(storedMatch) === "profixio";
   // Shared hints for the linked recording; the detector only runs while the game has no tip-off.
@@ -424,7 +442,9 @@ export function MatchDetailPage({
 
   async function saveSyncPoint(secs: number) {
     if (!storedMatch) return false;
-    return saveSync(withTipoff(storedMatch.syncPoint, secs, q1Start));
+    const clock = await tipoffClock("Tip-off");
+    if (!clock) return false;
+    return saveSync(withTipoff(storedMatch.syncPoint, secs, clock));
   }
 
   if (notFound || !storedMatch) {
@@ -824,7 +844,9 @@ export function MatchDetailPage({
                           const r = await firstBasket.set(secs);
                           if (!r || eventId == null) return;
                           // The basket is kept beside the tip-off it gives: the page shows and adjusts the basket.
-                          const next = withBasket(storedMatch.syncPoint, r.tip, { eventId, videoTime: secs }, q1Start);
+                          const clock = await tipoffClock("Basket");
+                          if (!clock) return;
+                          const next = withBasket(storedMatch.syncPoint, r.tip, { eventId, videoTime: secs }, clock);
                           if (r.footageStart !== null) next.footageStart = r.footageStart;
                           else delete next.footageStart;
                           if (await saveSync(next)) {

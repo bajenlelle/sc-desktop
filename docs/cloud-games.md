@@ -39,8 +39,11 @@ federation can feel what a Solidsport partnership would be like.
      rerun updates in place, `video_url = cloud:<key>`, plus the plays and
      `final_score`. A coach who has set the sync keeps it. A row whose sync is
      still the job's own gets the job's `library_summary`; a coach's own sync
-     gets its readings from their desktop. Matches are owner-only (RLS), which is why every coach
-     gets a row of their own.
+     gets its readings from their desktop. Every row gets the league's
+     `game_marks` (timeouts and each quarter's start and end on the clock,
+     `loadGeniusGame`), synced or not: a tip-off set in Details is measured
+     from Q1's start there, and without it would place no play. Matches are
+     owner-only (RLS), which is why every coach gets a row of their own.
    - `upload_*` (bot + secret): the multipart upload into the private bucket.
    - `read_url` (bot + secret): a presigned GET of one copy, for the job's
      search of copies made before it kept cuts.
@@ -91,7 +94,8 @@ shared object.
   games in `games` again for their cuts and record them, nothing else). A game whose tip-off isn't found (a
   broadcast that starts after it) still goes into the libraries, the whole
   replay and not synced: its row says Not synced and it opens on Details, where
-  the coach sets the tip-off or a basket. `tipoff` (seconds into the replay,
+  the coach sets the tip-off or a basket (measured from Q1's start in the copy's
+  `game_marks`). `tipoff` (seconds into the replay,
   with that one game) syncs it for everyone instead. Locally: `npm run cloud-games -- --games <slug>`
   with the same env (and `WORK_DIR` with ~12 GB free).
 - **What starts it.** The prod pg_cron job `cloud-games-dispatch` (at :07,
