@@ -13,6 +13,8 @@ import {
   type ScheduleGame,
 } from "../genius";
 import { importedMatch, importGame, loadGeniusGame, type ImportInput } from "../genius-import";
+import { findGeniusGameMarks, gameMarksBasis } from "../game-marks";
+import { fillGameMarks } from "../game-marks-fill";
 import sample from "./fixtures/genius-sample.json";
 
 const T = "2026-10-12T17:00:00Z";
@@ -115,9 +117,32 @@ describe("loadGeniusGame", () => {
       events: normalizeGeniusActions(actions, home.teamId),
       tipoffRealWorldTime: findTipoff(actions),
       periodMarks: findGeniusPeriodMarks(actions),
+      gameMarks: { ...findGeniusGameMarks(actions, home.teamId), basis: gameMarksBasis(normalizeGeniusActions(actions, home.teamId)) },
       pbpStatus: "ok",
     });
     expect(data.events.length).toBeGreaterThan(0);
+  });
+
+  it("gives the game's marks exactly as the game view would store them, so a game saved with them isn't read again", async () => {
+    const answer = { data: { fixture, actions, players, pbpStatus: "ok" }, error: null };
+    const client = { functions: { invoke: vi.fn().mockResolvedValue(answer) } } as unknown as SupabaseClient;
+    const data = await loadGeniusGame(client, 41539, game);
+    expect(data.gameMarks?.periods["1"]?.startRealWorldTime, "Q1's start on the clock, what a tip-off is measured from").toBeTruthy();
+
+    const updates: unknown[] = [];
+    const builder: Record<string, unknown> = {};
+    builder.update = (row: unknown) => (updates.push(row), builder);
+    builder.eq = () => builder;
+    builder.select = () => builder;
+    builder.then = (resolve: (v: unknown) => void) => resolve({ data: [{ id: "g" }], error: null });
+    const viewClient = { functions: { invoke: vi.fn().mockResolvedValue(answer) }, from: () => builder } as unknown as SupabaseClient;
+    const game1 = { id: "g", events: data.events, sourceGameId: "2668882", leagueId: "sbl-herr" };
+    const filled = await fillGameMarks(viewClient, game1, 41539);
+    expect(filled.marks).toEqual(data.gameMarks);
+    // Stored with the game, they are fresh for the plays as the desktop reads them back (times as +00:00): the
+    // game view and Details ask the feed nothing.
+    const readBack = data.events.map((e) => ({ ...e, realWorldTime: e.realWorldTime.replace(/Z$/, "+00:00") }));
+    expect((await fillGameMarks(viewClient, { ...game1, events: readBack, gameMarks: data.gameMarks }, 41539)).outcome).toBe("fresh");
   });
 
   it("throws with the function's error token", async () => {

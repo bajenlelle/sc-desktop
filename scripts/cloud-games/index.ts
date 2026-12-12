@@ -438,12 +438,17 @@ function cloudMatch(config: CloudGamesConfig, geniusMatchId: number, data: Geniu
   });
 }
 
-/** What the `cloud-games` function's ingest takes: the match's columns and plays, plus what the Games page shows before the game is opened (lib/library-summary.ts). */
+/**
+ * What the `cloud-games` function's ingest takes: the match's columns and plays, what the Games page shows before
+ * the game is opened (lib/library-summary.ts), and the league's game marks, kept on every copy so a game the job
+ * couldn't sync still knows when Q1 started on the clock (docs/cloud-games.md).
+ */
 function ingestBody(
   slug: string,
   key: string,
   geniusMatchId: number,
   match: ReturnType<typeof cloudMatch>,
+  gameMarks: GeniusGameData["gameMarks"],
   durationS: number | null,
   cuts: number[] | null,
   onlyUserId: string | undefined,
@@ -454,7 +459,17 @@ function ingestBody(
     durationS != null
       ? librarySummary({ matchId: "placeholder", events: match.events, videoUrl: match.videoUrl, sync: match.syncPoint, durationS, cuts })
       : undefined;
-  return { baskettvSlug: slug, key, geniusMatchId, match: matchColumns, events, librarySummary: summary, finalScore: finalScore(match.events), onlyUserId };
+  return {
+    baskettvSlug: slug,
+    key,
+    geniusMatchId,
+    match: matchColumns,
+    events,
+    librarySummary: summary,
+    finalScore: finalScore(match.events),
+    gameMarks: gameMarks ?? null,
+    onlyUserId,
+  };
 }
 
 /**
@@ -495,7 +510,7 @@ async function shareCopies(supabase: SupabaseClient, secret: string, config: Clo
         log(`dry run: would write ${match.events.length} plays, ${s.syncSeconds != null ? "synced" : "not synced"}`);
         continue;
       }
-      const rows = await ingest(supabase, secret, ingestBody(s.slug, s.key, s.geniusMatchId, match, s.durationS, s.cuts, userId));
+      const rows = await ingest(supabase, secret, ingestBody(s.slug, s.key, s.geniusMatchId, match, game.gameMarks, s.durationS, s.cuts, userId));
       if (rows.length === 0) throw new Error("not_a_recipient");
       for (const r of rows) log(`coach ${String(r.userId).slice(0, 8)}: ${r.error ?? r.skipped ?? (r.created ? "added" : r.keptSync ? "updated, their sync kept" : "updated")}`);
       if (rows.some((r) => r.error || r.skipped)) failed++;
@@ -708,7 +723,7 @@ async function main(): Promise<number> {
         } catch (e) {
           log(`cut search not shared (${safeError(e)})`);
         }
-        const rows = await ingest(supabase, cloudSecret, ingestBody(game.slug, key, fixture.matchId, match, copy.durationS, cuts, onlyUser));
+        const rows = await ingest(supabase, cloudSecret, ingestBody(game.slug, key, fixture.matchId, match, data.gameMarks, copy.durationS, cuts, onlyUser));
         for (const r of rows) log(`coach ${String(r.userId).slice(0, 8)}: ${r.error ?? r.skipped ?? (r.created ? "added" : r.keptSync ? "updated, their sync kept" : "updated")}`);
         out.rows = rows.filter((r) => !r.error && !r.skipped).length;
         if (rows.some((r) => r.error)) throw new Error(`ingest: ${rows.filter((r) => r.error).map((r) => r.error).join(", ")}`);

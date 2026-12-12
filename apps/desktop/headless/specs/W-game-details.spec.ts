@@ -8,7 +8,8 @@ import type { Page } from "@playwright/test";
 import { expect, FIXTURE_VIDEO, shot, test, toastWith } from "../helpers";
 
 type Row = Record<string, unknown>;
-type Shape = { video?: string | null; noSync?: boolean; summaryLength?: number };
+type Shape = { video?: string | null; noSync?: boolean; noMarks?: boolean; summaryLength?: number };
+type Saved = { videoUrls: string[]; syncs: Row[]; marks: Row[] };
 
 /** The home folder the fixture sits under: the moved file is "found" in its Movies (install-mocks list_video_files). */
 const HOME = /^\/Users\/[^/]+/.exec(FIXTURE_VIDEO)?.[0] ?? "/Users/headless";
@@ -25,12 +26,21 @@ async function sampleGameId(page: Page): Promise<string> {
   return (await row.getAttribute("href"))!.replace("/matches/", "");
 }
 
+/** A league game's id (one the feed answers for, unlike the sample game), read from the Games list. */
+async function leagueGameId(page: Page): Promise<string> {
+  await page.goto("/matches");
+  await expect(page.getByRole("heading", { level: 1, name: "Games" })).toBeVisible({ timeout: 30_000 });
+  const row = page.locator('a[href^="/matches/"]').filter({ hasNotText: "Sample game" }).first();
+  await expect(row, "the test account has a league game").toBeVisible({ timeout: 30_000 });
+  return (await row.getAttribute("href"))!.replace("/matches/", "");
+}
+
 /**
  * The sample game as the page is told it: not a sample (so its video is a file like any coach's), with the
  * video and sync the step asks for. Saves are answered here and recorded.
  */
-async function reshape(page: Page, id: string, shape: () => Shape): Promise<{ videoUrls: string[] }> {
-  const saved = { videoUrls: [] as string[] };
+async function reshape(page: Page, id: string, shape: () => Shape): Promise<Saved> {
+  const saved: Saved = { videoUrls: [], syncs: [], marks: [] };
   const walk = (node: unknown) => {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== "object") return;
@@ -40,6 +50,8 @@ async function reshape(page: Page, id: string, shape: () => Shape): Promise<{ vi
     row.is_demo = false;
     if (s.video !== undefined) row.video_url = s.video;
     if (s.noSync) row.sync_point = null;
+    // A game nobody has opened in the game view yet: the league's game marks aren't on it.
+    if (s.noMarks) row.game_marks = null;
     if (s.summaryLength !== undefined) {
       row.library_summary = { v: 1, key: "stale", checkedAt: "2026-12-01T10:00:00.000Z", durationS: s.summaryLength, issues: { pastEnd: 0, overlaps: false, jumps: 0 } };
     }
@@ -47,8 +59,10 @@ async function reshape(page: Page, id: string, shape: () => Shape): Promise<{ vi
   await page.route("**/rest/v1/matches*", async (route) => {
     const request = route.request();
     if (request.method() === "PATCH") {
-      const body = request.postDataJSON() as { video_url?: string };
+      const body = request.postDataJSON() as { video_url?: string; sync_point?: Row; game_marks?: Row };
       if (body.video_url) saved.videoUrls.push(body.video_url);
+      if (body.sync_point) saved.syncs.push(body.sync_point);
+      if (body.game_marks) saved.marks.push(body.game_marks);
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id }]) });
     }
     if (request.method() !== "GET") return route.fallback();
@@ -195,4 +209,36 @@ test("a synced game with its video is ready: Open game, and the folds below it",
     await heroAction(page).click();
     await expect(page.getByRole("radio", { name: "Game" })).toHaveAttribute("aria-checked", "true");
   }
+});
+
+test("a tip-off set on a game with no clock time yet is measured from the league's Q1 start", async ({ page }) => {
+  const id = await leagueGameId(page);
+  const saved = await reshape(page, id, () => ({ video: FIXTURE_VIDEO, noSync: true, noMarks: true }));
+  await openDetails(page, id);
+  const workspace = page.locator("[data-sync-workspace]");
+  await expect(workspace.getByRole("button", { name: "Set tip-off here" })).toBeVisible({ timeout: 15_000 });
+  // Details reads the league's marks itself, as the game view does, and keeps them on the game.
+  await expect.poll(() => saved.marks.length, { message: "the marks are read and kept", timeout: 30_000 }).toBeGreaterThan(0);
+  const q1 = ((saved.marks[0].periods as Record<string, Row>)["1"] ?? {}).startRealWorldTime;
+  expect(q1, "the feed has Q1's start").toBeTruthy();
+
+  await workspace.getByRole("button", { name: "Set tip-off here" }).click();
+  await expect.poll(() => saved.syncs.length, { message: "the tip-off is saved" }).toBe(1);
+  expect(saved.syncs[0].syncRealWorldTime, "measured from Q1's start on the clock, never empty").toBe(q1);
+  await expect(toastWith(page, "Game synced")).toBeVisible();
+});
+
+test("without the league's times a tip-off isn't saved, and says why", async ({ page }) => {
+  const id = await leagueGameId(page);
+  const saved = await reshape(page, id, () => ({ video: FIXTURE_VIDEO, noSync: true, noMarks: true }));
+  await page.route("**/functions/v1/genius", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"unavailable"}' }));
+  await openDetails(page, id);
+  const workspace = page.locator("[data-sync-workspace]");
+  await expect(workspace.getByRole("button", { name: "Set tip-off here" })).toBeVisible({ timeout: 15_000 });
+
+  await workspace.getByRole("button", { name: "Set tip-off here" }).click();
+  await expect(toastWith(page, "Tip-off not saved")).toBeVisible({ timeout: 15_000 });
+  await expect(toastWith(page, "Couldn't read this game's times from the league")).toBeVisible();
+  expect(saved.syncs, "no sync that places no play").toHaveLength(0);
+  await expect(workspace.getByRole("button", { name: "Set tip-off here" }), "the picker stays open to try again").toBeVisible();
 });

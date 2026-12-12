@@ -175,6 +175,20 @@ describe("basis and staleness", () => {
     expect(gameMarksStale(marks, plays.slice(0, 2))).toBe(true);
     expect(gameMarksStale(marks, [...plays.slice(0, 2), ev({ eventId: 3, realWorldTime: "2026-01-10T18:41:00Z" })])).toBe(true);
   });
+
+  it("holds for the same plays read back from the database, whose times come as +00:00", () => {
+    // The cloud job reads them from the feed ("…Z"); the desktop from play_by_play_events ("…+00:00").
+    const marks = { ...findGeniusGameMarks([], HOME), basis: gameMarksBasis(plays) };
+    const readBack = plays.map((p) => ({ ...p, realWorldTime: p.realWorldTime.replace("Z", "+00:00") }));
+    expect(gameMarksStale(marks, readBack)).toBe(false);
+  });
+
+  it("is measured on the feed's own stamps, not where a late play was placed on read", () => {
+    const marks = { ...findGeniusGameMarks([], HOME), basis: gameMarksBasis(plays) };
+    // The last play was logged late: on read it is placed earlier, and its own stamp kept as loggedAt (lib/late-plays.ts).
+    const placed = [plays[0], plays[1], { ...plays[2], realWorldTime: "2026-01-10T18:20:00Z", loggedAt: plays[2].realWorldTime }];
+    expect(gameMarksStale(marks, placed)).toBe(false);
+  });
 });
 
 describe("normalizeGameMarks", () => {

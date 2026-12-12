@@ -6,7 +6,9 @@
  * the database's: the import trigger raises `import_limit_reached`.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { GameMarks } from "../types/game-marks";
 import type { PeriodSync, PlayByPlayEvent, StoredMatch, SyncPoint } from "../types/match";
+import { findGeniusGameMarks, gameMarksBasis } from "./game-marks";
 import {
   buildRosters,
   findGeniusPeriodMarks,
@@ -38,6 +40,13 @@ export interface GeniusGameData {
    * the breaks can be synced quarter by quarter, now or later.
    */
   periodMarks?: SyncPoint["marks"];
+  /**
+   * The game's timeouts and period bounds (`matches.game_marks`), exactly as the game view's fillGameMarks would
+   * store them. The cloud job saves them on every copy, synced or not, so a game it couldn't sync still knows when
+   * Q1 started on the clock, which a tip-off set in Details is measured from. A desktop import doesn't use them.
+   * Genius only: a Profixio game has no feed to read them from.
+   */
+  gameMarks?: GameMarks;
   /** "empty" = the match exists but carries no play-by-play upstream. */
   pbpStatus: "ok" | "empty";
 }
@@ -57,15 +66,17 @@ export async function loadGeniusGame(sb: SupabaseClient, competitionId: number, 
   const away = fixture.competitors.find((c) => c !== home);
   const rosters = buildRosters(players, homeTeamId);
 
+  const events = normalizeGeniusActions(actions, homeTeamId);
   return {
     homeName: home?.teamName ?? game.homeTeamInfo.names.long,
     awayName: away?.teamName ?? game.awayTeamInfo.names.long,
     date: game.rawStartDateTime.slice(0, 10),
     homeRoster: rosters.home,
     awayRoster: rosters.away,
-    events: normalizeGeniusActions(actions, homeTeamId),
+    events,
     tipoffRealWorldTime: findTipoff(actions),
     periodMarks: findGeniusPeriodMarks(actions),
+    gameMarks: { ...findGeniusGameMarks(actions, homeTeamId), basis: gameMarksBasis(events) },
     pbpStatus,
   };
 }
