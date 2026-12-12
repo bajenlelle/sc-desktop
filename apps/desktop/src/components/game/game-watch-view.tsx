@@ -30,6 +30,8 @@ import { EMPTY_GAME_FILTERS, gameFiltersActive, gameRows, keepCustomClip, keepPl
 import { playerKey, playersByTeam } from "@scoutable/shared/lib/clip-filters";
 import { activeGroups } from "@scoutable/shared/lib/play-filters";
 import { buildGameTimeline, momentAt, PERIOD_LEAD_SECONDS, visibleOrder, type TimedPlay } from "@scoutable/shared/lib/game-timeline";
+import { jumpShown } from "@scoutable/shared/lib/game-strip";
+import { useHiddenLayers } from "@/lib/timeline-layers";
 import { videoLooksCut } from "@scoutable/shared/lib/period-sync";
 import { NUDGE_FAR_SECONDS, NUDGE_SECONDS, nextShuttleRate, resolvePlayerKey } from "@scoutable/shared/lib/player-keys";
 import { labelForKey, labelKeySlot } from "@scoutable/shared/lib/label-keys";
@@ -644,6 +646,7 @@ export function GameWatchView({
    * `hold` is the play a place leads to (the play out of a timeout, a run's first basket): the play on screen from
    * the moment the video goes there, whichever way it goes (a key, the timeline, the row in the list).
    */
+  const hiddenLayers = useHiddenLayers();
   const jumps = useMemo(() => {
     const list: { time: number; kind: string; period: number; row: string; hold: TimedPlay | null }[] = [];
     for (const b of timeline.bands) list.push({ time: Math.max(0, b.start - PERIOD_LEAD_SECONDS), kind: "period", period: b.period, row: `period:${b.period}`, hold: null });
@@ -663,14 +666,16 @@ export function GameWatchView({
     (direction: 1 | -1) => {
       if (!footage) return;
       const now = video.currentTime;
-      const target = direction > 0 ? jumps.find((j) => j.time > now + 0.5) : [...jumps].reverse().find((j) => j.time < now - 3);
+      // Not at a timeout or a run hidden from the timeline (Show on timeline); a click on its row in the list still goes there.
+      const stops = jumps.filter((j) => jumpShown(j.kind, hiddenLayers));
+      const target = direction > 0 ? stops.find((j) => j.time > now + 0.5) : [...stops].reverse().find((j) => j.time < now - 3);
       if (!target) return;
       trackSeek("key", target.kind, target.period);
       playback.seekTo(target.time, { play: !video.paused, jump: true, hold: target.hold });
       refollow();
       revealRow(target.row);
     },
-    [footage, video, jumps, playback, trackSeek, refollow, revealRow],
+    [footage, video, jumps, hiddenLayers, playback, trackSeek, refollow, revealRow],
   );
 
   /**
@@ -1976,6 +1981,7 @@ export function GameWatchView({
                   }}
                   landmarkTime={landmarkTime}
                   onScrubEnd={(via) => trackSeek(via, "time", null)}
+                  hidden={hiddenLayers}
                   handleRef={timelineHandle}
                   hint={
                     sync.active || tipSeen || timeline.plays.length === 0

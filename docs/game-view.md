@@ -257,6 +257,33 @@ lead to it, as references in the text, not new buttons:
   [Hoopsalytics](https://blog.hoopsalytics.com/see-what-happened-during-that-run-with-the-game-summary/),
   [Veo](https://support.veo.com/hc/en-us/articles/4454946199057),
   [Shneiderman](https://webspace.science.uu.nl/~telea001/uploads/VACourse/Shneiderman96.pdf).
+- **Show on timeline** (added 2026-12-13): the runs, the timeouts, the
+  largest lead and the clutch stretch can be hidden for a calmer strip, from
+  one quiet button at the start of the line under the track (at the other end
+  from the sync's control, so it never reads as part of the sync) and from
+  View > Show on Timeline on the Mac (on only in the game view). The menu
+  stays open while layers are switched, so the strip shows each change as it
+  is made, and a hidden layer fades out (at once with reduced motion). A dot
+  on the button says something is hidden, so a strip without timeouts never
+  reads as a game without them. Only these four: the score graph, the
+  quarters and the playhead are the timeline, and a filter's marks, a
+  player's stints and the playlist's dots only come when the coach asks for
+  them. A hidden run or timeout is gone as a target too (a click there is on
+  its second, the hover line passes it by, the figures left take its rows),
+  and Page Up and Page Down pass it by (`jumpShown`). The list keeps its
+  timeout and run rows: the control changes only what sits next to it, and
+  the list has its own After timeouts and Runs. Kept per computer for every
+  game (`lib/timeline-layers.ts`, localStorage, `readHiddenLayers`), as the
+  sidebar's state is; `game_timeline_layer_toggled` says whether anyone uses
+  it, since customization is asked for more than it is used. One small
+  control for all the layers, as
+  [Final Cut](https://support.apple.com/guide/final-cut-pro/verb8e5d346/mac)
+  (Clip Appearance in the timeline's corner),
+  [Grafana](https://grafana.com/docs/grafana/latest/dashboards/build-dashboards/annotate-visualizations/)
+  (annotation toggles, optionally in one controls menu) and
+  [Frame.io](https://help.frame.io/en/articles/9105251-commenting-on-your-media)
+  (comment markers shown or hidden) have it; the default stays the strip with
+  everything on ([NN/g](https://www.nngroup.com/articles/customization/)).
 - **Why under the footage** (decided 2026-11-14, after the timeline as a band
   across the bottom of the page read as detached from the video): players
   made for review attach the scrubber to the picture and put their marks on
@@ -315,7 +342,7 @@ relink, Hudl / Catapult sync and Vercel / YouTube Studio status pages).
 |---|---|
 | `game-timeline.ts` | Where each play is on the video (`buildGameTimeline`), which play is at second T (`playIndexAt`, `activePlay`, a clicked play is held through its pre-roll by a pin), where T is in the game (`momentAt`: before, live, break, after), and the strip's folded x axis (`gameScale`) |
 | `game-flow.ts` | The score story (`gameFlow`): score after each play, quarter and final scores, lead changes, ties, largest lead, runs; which plays belong to which moment (`gameMoments`); a player's stints on the floor with each stint's score change (`onCourtStints`); the chart's geometry (`flowChart`) |
-| `game-strip.ts` | The strip's rules: when it marks the plays (`stripShowsPlays`), where a run's score, a timeout's mark and the largest lead's figure go to keep clear of the team names and of each other, as far as two rows a side allow (`placeRunLabels`, `placeTimeoutMarks`, `placePeakLabel`; `lineAlongEdge` for a score that would sit on the graph's line), and what the pointer is on (`stripTargetAt`) |
+| `game-strip.ts` | The strip's rules: when it marks the plays (`stripShowsPlays`), where a run's score, a timeout's mark and the largest lead's figure go to keep clear of the team names and of each other, as far as two rows a side allow (`placeRunLabels`, `placeTimeoutMarks`, `placePeakLabel`; `lineAlongEdge` for a score that would sit on the graph's line), and what the pointer is on (`stripTargetAt`); the layers a coach can hide (`TIMELINE_LAYERS`, `readHiddenLayers`) and the Page Down stops they leave (`jumpShown`) |
 | `game-marks.ts`, `game-marks-fill.ts` | Timeouts and period bounds (below) |
 | `game-list.ts` | Which plays a filter keeps (`keepPlay`) and the list's rows (`gameRows`): period headers, plays, and the timeout, run and period-end markers between them |
 | `wheel-scrub.ts` | Which wheel events are a sideways scrub and how far each one moves the playhead; a scroll up or down is never one |

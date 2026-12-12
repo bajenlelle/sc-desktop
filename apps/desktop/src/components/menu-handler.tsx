@@ -31,6 +31,8 @@ import { reportSections, toggleBrowser, useBrowserCollapsed } from "@/lib/playli
 import { toggleQuickSearch } from "@/lib/quick-search-store";
 import { HIGHLIGHTS_PAGE } from "@/lib/release-flags";
 import { useSidebarHidden } from "@/lib/sidebar-hidden";
+import { TIMELINE_LAYERS, type TimelineLayer } from "@scoutable/shared/lib/game-strip";
+import { toggleLayer, useHiddenLayers, useStripShown } from "@/lib/timeline-layers";
 
 const ZOOM_KEY = "scoutable_zoom";
 const ZOOM_MIN = 0.5;
@@ -180,6 +182,12 @@ export function MenuHandler() {
       // The Window menu's open games: "open-game:<id>".
       if (id.startsWith("open-game:")) {
         window.dispatchEvent(new CustomEvent("menu-open-game", { detail: id.slice("open-game:".length) }));
+        return;
+      }
+      // View > Show on Timeline: "timeline-<layer>" (lib/timeline-layers.ts).
+      if (id.startsWith("timeline-")) {
+        const layer = id.slice("timeline-".length);
+        if ((TIMELINE_LAYERS as readonly string[]).includes(layer)) toggleLayer(layer as TimelineLayer, "menu");
         return;
       }
       switch (id) {
@@ -431,6 +439,13 @@ export function MenuHandler() {
   useEffect(() => {
     invoke("menu_sync_theme", { theme: menuAppearanceFor(theme) }).catch(() => {});
   }, [theme]);
+
+  // View > Show on Timeline mirrors the layers the game view hides, and is on only while its timeline is on screen.
+  const hiddenLayers = useHiddenLayers();
+  const stripShown = useStripShown();
+  useEffect(() => {
+    invoke("menu_sync_timeline", { hidden: [...hiddenLayers], enabled: stripShown }).catch(() => {});
+  }, [hiddenLayers, stripShown]);
 
   return null;
 }

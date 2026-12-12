@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lineAlongEdge, placePeakLabel, placeRunLabels, placeTimeoutMarks, runSpanText, runsOnStrip, stripShowsPlays, stripTargetAt } from "../game-strip";
+import { TIMELINE_LAYERS, jumpShown, lineAlongEdge, placePeakLabel, placeRunLabels, placeTimeoutMarks, readHiddenLayers, runSpanText, runsOnStrip, stripShowsPlays, stripTargetAt } from "../game-strip";
 
 const NO_LEGEND = { x: 0, home: 0, away: 0 };
 
@@ -302,5 +302,42 @@ describe("lineAlongEdge", () => {
     expect(lineAlongEdge(line([[100, 13.5]]), 30, { team: 1, x0: 120, x1: 170, height })).toBe(false);
     expect(lineAlongEdge(line([[100, 51]]), 30, { team: 2, x0: 120, x1: 170, height })).toBe(true);
     expect(lineAlongEdge(line([[100, 50.5]]), 30, { team: 2, x0: 120, x1: 170, height })).toBe(false);
+  });
+});
+
+describe("readHiddenLayers", () => {
+  it("hides nothing when nothing was kept, or what was kept can't be read", () => {
+    expect([...readHiddenLayers(null)]).toEqual([]);
+    expect([...readHiddenLayers("")]).toEqual([]);
+    expect([...readHiddenLayers("not json")]).toEqual([]);
+    expect([...readHiddenLayers('{"runs":true}')]).toEqual([]);
+    expect([...readHiddenLayers("42")]).toEqual([]);
+  });
+
+  it("reads the layers kept hidden, and drops names it doesn't know", () => {
+    expect([...readHiddenLayers('["runs","timeouts"]')].sort()).toEqual(["runs", "timeouts"]);
+    expect([...readHiddenLayers('["lead","plays",7,null,"clutch"]')].sort()).toEqual(["clutch", "lead"]);
+  });
+
+  it("lists the layers in the menu's order", () => {
+    expect(TIMELINE_LAYERS).toEqual(["runs", "timeouts", "lead", "clutch"]);
+  });
+});
+
+describe("jumpShown", () => {
+  it("stops everywhere while nothing is hidden", () => {
+    const none = new Set<never>();
+    expect(jumpShown("period", none)).toBe(true);
+    expect(jumpShown("timeout", none)).toBe(true);
+    expect(jumpShown("run", none)).toBe(true);
+  });
+
+  it("skips the timeouts and the runs whose layer is hidden, never a quarter's start", () => {
+    const hidden = new Set(["runs", "timeouts", "lead", "clutch"] as const);
+    expect(jumpShown("period", hidden)).toBe(true);
+    expect(jumpShown("timeout", hidden)).toBe(false);
+    expect(jumpShown("run", hidden)).toBe(false);
+    expect(jumpShown("run", new Set(["timeouts"] as const))).toBe(true);
+    expect(jumpShown("timeout", new Set(["runs"] as const))).toBe(true);
   });
 });
