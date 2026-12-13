@@ -401,10 +401,13 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const [listQuery, setListQuery] = useState("");
   const openList: SourcePlaylist | null = source === "playlists" ? (sourceLists.rows.find((r) => r.playlist.id === openListId) ?? null) : null;
   const listIndex = useMemo(() => (openList ? playlistClipIndex(openList.playlist.items) : null), [openList]);
+  /**
+   * The playlist the coach just put clips into (within two hours, the newest; from a player's section, the newest
+   * with their clips once that's known): marked "Just added" and first in its group, never opened for them.
+   */
+  const recentId = recentSourcePlaylist(sourceLists.rows)?.playlist.id ?? null;
   /** The games picked before a playlist set them: back on them when the coach goes back to Games. */
   const gamesBeforeListRef = useRef<string[] | null>(null);
-  /** A playlist opens by itself once per opening of the sheet, the first time Playlists shows its list. */
-  const autoOpenedRef = useRef(false);
   // Once per opening: where it started, and that start is now the playlist's last games.
   useEffect(() => {
     trackEvent("clip_browser_opened", { start: start.source, games_in_playlist: new Set(playlist.items.filter(isVideoItem).map((c) => c.matchId)).size });
@@ -748,12 +751,12 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   }
 
   /** Opens a playlist as the source: its games are read and its clips listed in its order. */
-  function openSourcePlaylist(row: SourcePlaylist, auto: boolean) {
+  function openSourcePlaylist(row: SourcePlaylist, via: "row" | "search") {
     if (gamesBeforeListRef.current === null) gamesBeforeListRef.current = gameIds;
     setOpenListId(row.playlist.id);
     setSelectedIds(new Set());
     showGames(row.gameIds);
-    trackEvent("clip_browser_playlist_opened", { auto, clips: row.clips });
+    trackEvent("clip_browser_playlist_opened", { via, clips: row.clips, recent: row.playlist.id === recentId });
   }
 
   /** Games or Playlists: remembered on this computer; back on Games, the games picked before. */
@@ -1606,19 +1609,14 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     return given?.players.some((k) => scopePlayers.has(k)) && target && target.value !== SORTED_BY_PLAYER ? targetLabel : "this player";
   })();
   const listParts = scope.ready && scopePlayers.size > 0 ? withPlayersFirst(shownLists, scope.counts) : null;
+  // From a player's section the mark goes to the newest playlist with their clips, if it is recent.
+  const shownRecentId =
+    scopePlayers.size > 0
+      ? scope.ready
+        ? (recentSourcePlaylist(sourceLists.rows.filter((r) => scope.counts.has(r.playlist.id)))?.playlist.id ?? null)
+        : null
+      : recentId;
 
-  // The playlist the coach just put clips into opens by itself, once, the first time Playlists lists them; from a
-  // player's section only one with that player's clips (else the list, with those first).
-  useEffect(() => {
-    if (source !== "playlists" || autoOpenedRef.current || sourceLists.loading) return;
-    if (scopePlayers.size > 0 && !scope.ready) return;
-    autoOpenedRef.current = true;
-    if (openListId) return;
-    const candidates = scopePlayers.size > 0 ? sourceLists.rows.filter((r) => scope.counts.has(r.playlist.id)) : sourceLists.rows;
-    const recent = recentSourcePlaylist(candidates);
-    if (recent) openSourcePlaylist(recent, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, sourceLists.loading, sourceLists.rows, scope.ready]);
   const playlistPicker = (
     <div className="flex h-full flex-col">
       {sourceLists.rows.length > 0 && (
@@ -1633,7 +1631,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
               // Return opens the first match; Esc clears what was typed before it does anything else.
               if (e.key === "Enter" && shownLists[0]) {
                 e.preventDefault();
-                openSourcePlaylist(shownLists[0], false);
+                openSourcePlaylist(shownLists[0], "search");
               } else if (e.key === "Escape" && listQuery) {
                 e.preventDefault();
                 e.stopPropagation();
@@ -1692,14 +1690,19 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
                 <li key={row.playlist.id}>
                   <button
                     type="button"
-                    onClick={() => openSourcePlaylist(row, false)}
+                    onClick={() => openSourcePlaylist(row, "row")}
                     className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection active:scale-[0.99] active:bg-fill-2"
                   >
                     <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-fill-2 text-muted-foreground">
                       <ListVideo className="size-4" />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-body text-foreground">{row.playlist.name}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-body text-foreground">{row.playlist.name}</span>
+                        {row.playlist.id === shownRecentId && (
+                          <span className="shrink-0 rounded-full bg-fill-2 px-1.5 py-px text-caption text-foreground">Just added</span>
+                        )}
+                      </span>
                       <span className="block truncate text-callout text-muted-foreground tabular-nums">
                         {scope.counts.has(row.playlist.id)
                           ? `${scope.counts.get(row.playlist.id)} of ${row.clips} clips`
