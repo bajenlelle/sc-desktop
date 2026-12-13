@@ -213,6 +213,8 @@ test("Presenting: the note on the picture, full screen from a tile, the end card
   await page.getByRole("button", { name: "Play report" }).click();
   await expect(dialog).toHaveAccessibleName("Playing Keys");
   await expect(dialog.getByRole("status")).toHaveText("Keys");
+  // The name goes again after two seconds (also the first one, shown as the presentation opens).
+  await expect(dialog.getByRole("status")).toHaveText("", { timeout: 5_000 });
   await page.keyboard.press("ArrowRight");
   await expect(dialog).toHaveAccessibleName("Playing Their actions");
   await expect(card).toBeHidden();

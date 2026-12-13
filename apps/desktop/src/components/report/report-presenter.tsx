@@ -295,15 +295,16 @@ export function ReportPresenter({
 
   // A new section says its name over the picture, and it plays on.
   const [banner, setBanner] = useState<{ id: number; text: string; small: boolean } | null>(null);
-  const bannerTimer = useRef<number | null>(null);
   const showBanner = useCallback((text: string, small: boolean) => {
-    if (bannerTimer.current !== null) window.clearTimeout(bannerTimer.current);
     setBanner({ id: Date.now(), text, small });
-    bannerTimer.current = window.setTimeout(() => setBanner(null), small ? HINT_MS : BANNER_MS);
   }, []);
-  useEffect(() => () => {
-    if (bannerTimer.current !== null) window.clearTimeout(bannerTimer.current);
-  }, []);
+  // Each banner takes itself away: the timer belongs to the banner shown, so a remount (StrictMode's double
+  // effects in dev) or a newer banner can't leave an old one on the picture.
+  useEffect(() => {
+    if (!banner) return;
+    const timer = window.setTimeout(() => setBanner(null), banner.small ? HINT_MS : BANNER_MS);
+    return () => window.clearTimeout(timer);
+  }, [banner]);
   const shownSection = useRef<string | null>(announceStart ? null : at.sectionId);
   useEffect(() => {
     if (!section || !entry || shownSection.current === section.id) return;
