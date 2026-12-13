@@ -424,6 +424,11 @@ export interface StoredMatch {
   isDemo?: boolean;
   /** The league API's stable game uuid — dedupes re-imports in the quota log. */
   sourceGameId?: string;
+  /**
+   * Who imported this copy (matches.user_id). Only they can change it; a coach can open another coach's copy from
+   * a playlist that coach shared with them. Absent on a match not read from the database.
+   */
+  ownerId?: string;
   /** Timeouts and period bounds from the league feed (lib/game-marks.ts); absent until the game view has read them. */
   gameMarks?: GameMarks;
   /** When the owner archived the game (hidden from the desktop's Library, Home and Add clips); absent = in the library. Every playback surface keeps archived games. */

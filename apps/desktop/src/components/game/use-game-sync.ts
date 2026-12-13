@@ -36,6 +36,7 @@ import {
 } from "@scoutable/shared/lib/sync-check";
 import { trackEvent } from "@/lib/analytics";
 import { updateSyncPoint } from "@/lib/matches-db";
+import { isNotOwnGameError } from "@scoutable/shared/lib/matches-db";
 import { Sentry } from "@/lib/sentry";
 import { afterSyncChange } from "@/lib/sync-change";
 import type { PlayByPlayEvent, StoredMatch, SyncPoint } from "@/types/match";
@@ -162,6 +163,11 @@ export function useGameSync({
         // A check alone places every play where it was: no clip that players have is touched.
         await updateSyncPoint(match.id, next, { moved: opts.moved });
       } catch (e) {
+        // Another coach's copy (opened from a playlist they shared): say whose it is; nothing to report.
+        if (isNotOwnGameError(e)) {
+          toast.error("Couldn’t save the sync", { id: TOAST, description: "This game belongs to the coach who imported it.", action: undefined });
+          return false;
+        }
         Sentry.captureException(e);
         toast.error("Couldn’t save the sync", { id: TOAST, description: "Check the connection and try again.", action: undefined });
         return false;

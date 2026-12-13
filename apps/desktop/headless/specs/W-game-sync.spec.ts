@@ -61,7 +61,9 @@ async function twoQuarterGame(
     if (request.method() === "PATCH" && request.url().includes("/rest/v1/matches")) {
       const body = request.postDataJSON() as { sync_point?: Sync };
       if (body.sync_point) saved.push(body.sync_point);
-      return route.fulfill({ status: 204, body: "" });
+      // The row back, as the database answers a save that took (updateSyncPoint reads it to tell its own game from another coach's).
+      const id = /[?&]id=eq\.([^&]+)/.exec(request.url())?.[1] ?? "";
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify([{ id: decodeURIComponent(id) }]) });
     }
     if (request.method() !== "GET") return route.fallback();
     const response = await route.fetch();

@@ -24,7 +24,7 @@ type Writes = { matches: Record<string, unknown>[]; plays: { body: unknown; pref
  * check; every write to a game or its plays is answered here. The genius function's `match` gives `feedCheck`
  * and, when `extraPlay`, one play the copy doesn't have.
  */
-async function stubStats(page: Page, stored: unknown, feedCheck: unknown, extraPlay: boolean): Promise<Writes> {
+async function stubStats(page: Page, stored: unknown, feedCheck: unknown, extraPlay: boolean, ownerId?: string): Promise<Writes> {
   const writes: Writes = { matches: [], plays: [] };
   const patchGame = (node: unknown): void => {
     if (Array.isArray(node)) return node.forEach(patchGame);
@@ -32,6 +32,7 @@ async function stubStats(page: Page, stored: unknown, feedCheck: unknown, extraP
     const o = node as Record<string, unknown>;
     if (o.home_team && o.away_team && "id" in o) {
       Object.assign(o, { source_game_id: "2858005", league_id: "superettan-herr", season_id: "2026-27", is_demo: false, stats_check: stored });
+      if (ownerId) o.user_id = ownerId;
     }
   };
   await page.route("**/rest/v1/matches*", async (route: Route) => {
@@ -115,4 +116,18 @@ test("Stats: a feed the league finished since the import offers Update game, whi
   expect((writes.plays.at(-1)!.body as { event_id: number }[]).map((r) => r.event_id)).toContain(999_999);
   const last = writes.matches.at(-1)!;
   expect(last).toEqual({ stats_check: ok });
+});
+
+test("Stats: another coach's copy (from a playlist they shared) is warned about, never updated or written", async ({ page }) => {
+  await page.goto("/matches");
+  const writes = await stubStats(page, CUT, { ok: true, issues: [] }, true, "00000000-0000-4000-8000-00000000c0ac");
+  await page.reload();
+  await openLibraryGame(page, 0);
+  await showGameView(page);
+
+  await expect(page.getByText("The league has updated the stats since this game was imported. The coach who imported it can update it.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: "Update game" })).toHaveCount(0);
+  // Its check isn't written onto a game the coach can't change.
+  expect(writes.matches.filter((w) => "stats_check" in w)).toEqual([]);
+  expect(writes.plays).toEqual([]);
 });

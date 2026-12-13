@@ -5,6 +5,7 @@ import { homeCompetitor, normalizeGeniusActions } from "@scoutable/shared/lib/ge
 import { getGeniusMatch } from "@scoutable/shared/lib/genius-client";
 import { refreshGameStats } from "@scoutable/shared/lib/genius-import";
 import { trackEvent } from "@/lib/analytics";
+import { useAuth } from "@/lib/auth-context";
 import { saveGameReadings } from "@/lib/matches-db";
 import { seasonOf } from "@/lib/stats-card-data";
 import { createClient } from "@/lib/supabase/client";
@@ -23,13 +24,18 @@ const readThisSession = new Map<string, FeedCheck>();
  * kept with the copy, so the Games page says the same.
  *
  * `update` is "Update game": the plays again from the league, in place, then
- * `onUpdated` so the page reads the game afresh.
+ * `onUpdated` so the page reads the game afresh. Only on the coach's own copy
+ * (`own`): another coach's, opened from a playlist they shared, is warned about
+ * and left alone.
  */
 export function useStatsCheck(
   match: StoredMatch,
   onUpdated: () => void,
-): { check: FeedCheck | null; updating: boolean; update: () => Promise<void> } {
+): { check: FeedCheck | null; updating: boolean; update: () => Promise<void>; own: boolean } {
   const leagues = useLeagues();
+  const { user } = useAuth();
+  // Another coach's copy, opened from a playlist they shared: it can be read and warned about, not changed.
+  const own = !match.ownerId || match.ownerId === user?.id;
   const competitionId = seasonOf(match, leagues)?.competitionId ?? null;
   const gameId = geniusGameId(match);
   const stored = match.statsCheck ?? null;
@@ -47,7 +53,7 @@ export function useStatsCheck(
       const check = copyStatsCheck(res.data.feedCheck, live, match.events);
       if (!check) return; // An older function: nothing known.
       readThisSession.set(match.id, check);
-      if (!sameFeedCheck(check, stored)) {
+      if (own && !sameFeedCheck(check, stored)) {
         await saveGameReadings(match.id, { statsCheck: check });
         if (!check.ok) trackEvent("stats_check_flagged", { kinds: check.issues.map((i) => i.kind).join(",") });
       }
@@ -58,10 +64,10 @@ export function useStatsCheck(
     };
     // Keyed by the game and its plays; the read itself is remembered per run.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [match.id, match.events.length, ask, competitionId]);
+  }, [match.id, match.events.length, ask, competitionId, own]);
 
   const update = useCallback(async () => {
-    if (competitionId === null || gameId === null || updating) return;
+    if (!own || competitionId === null || gameId === null || updating) return;
     setUpdating(true);
     try {
       const { statsCheck } = await refreshGameStats(createClient(), match, competitionId);
@@ -73,7 +79,7 @@ export function useStatsCheck(
     } finally {
       setUpdating(false);
     }
-  }, [competitionId, gameId, updating, match, onUpdated]);
+  }, [own, competitionId, gameId, updating, match, onUpdated]);
 
-  return { check: read ?? stored, updating, update };
+  return { check: read ?? stored, updating, update, own };
 }

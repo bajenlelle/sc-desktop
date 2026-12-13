@@ -1710,7 +1710,9 @@ export function GameWatchView({
       toast.error("Couldn't update the game. Check your connection and try again.");
     });
   }, [stats]);
-  const statsBanner = !stats.check || stats.check.ok ? null : statsOutdated ? (
+  const statsBanner = !stats.check || stats.check.ok ? null : statsOutdated && !stats.own ? (
+    <Callout tone="warning">The league has updated the stats since this game was imported. The coach who imported it can update it.</Callout>
+  ) : statsOutdated ? (
     <Callout
       tone="warning"
       action={

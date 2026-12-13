@@ -945,6 +945,14 @@ that; it says so, for every coach with the game, whatever the video.
   outdated copy, offers **Update game** (`refreshGameStats`: the plays again,
   in place by event id, the new check kept; video, sync, marks and clips are
   untouched), then the page reads the game afresh.
+- **Another coach's copy.** A coach or admin can open a game of the same space
+  from a playlist another coach shared (my-playlists' game link reads every
+  game the clips come from, not only the coach's own; `StoredMatch.ownerId` is
+  `matches.user_id`). Its banner warns the same, but Update game is the
+  importer's ("The coach who imported it can update it"), and nothing is
+  written to it. A sync fixed there used to look saved while RLS kept the
+  update away: `updateSyncPoint` now reads back the row and throws
+  `NotOwnGameError`, and the game view and Details say whose game it is.
 
 ## Collecting (`use-collect.ts`, `collect-control.tsx`)
 
