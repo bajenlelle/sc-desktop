@@ -32,6 +32,7 @@ import { crestLookup } from "@scoutable/shared/lib/team-crests";
 import { isSuggestionPending, offeredSeconds, TipoffSuggestionStrip } from "@/components/tipoff-suggestion-strip";
 import { FirstBasketPanel, FirstBasketSwitch, useFirstBasket } from "@/components/first-basket";
 import { firstScoreAfterS } from "@scoutable/shared/lib/sync-anchor";
+import { isNotOwnGameError } from "@scoutable/shared/lib/matches-db";
 import { DetailsHero } from "@/components/game/details/details-hero";
 import { FrameStill, frameRequest } from "@/components/game/details/frame-still";
 import { GameProperties } from "@/components/game/details/game-properties";
@@ -434,7 +435,9 @@ export function MatchDetailPage({
       notifyClearedShippedClips(clearedShippedClips);
       void afterSyncChange(updated, before);
       return true;
-    } catch {
+    } catch (e) {
+      // Another coach's copy (opened from a playlist they shared): the flash alone wouldn't say why.
+      if (isNotOwnGameError(e)) toast.error("Couldn’t save the sync", { description: "This game belongs to the coach who imported it." });
       flashSaved("error");
       return false;
     }

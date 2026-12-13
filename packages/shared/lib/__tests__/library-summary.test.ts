@@ -155,6 +155,29 @@ describe("gameIssues", () => {
     expect(gameIssues(game({ videoUrl: undefined }), undefined).map((i) => i.kind)).toEqual(["no_video"]);
   });
 
+  it("puts the league's incomplete stats on the row, whatever the video, after a video that can't play", () => {
+    const statsCheck = { ok: false, issues: [{ kind: "ends_early" as const }], lastPlay: { period: 2, clock: "02:14" }, feedScore: [50, 38] as [number, number] };
+    const noVideo = gameIssues(game({ videoUrl: undefined, statsCheck }), undefined);
+    expect(noVideo.map((i) => i.kind)).toEqual(["stats_incomplete", "no_video"]);
+    expect(noVideo[0]).toMatchObject({ severity: "warning", label: "Stats incomplete", detail: "League stats stop at Q2 2:14 (50–38)." });
+    expect(needsAttention(noVideo)).toBe(true);
+    const missing = gameIssues(game({ librarySummary: summarize({ cuts: [386] }), statsCheck }), "missing");
+    expect(missing.map((i) => i.kind)).toEqual(["missing", "stats_incomplete", "jumps"]);
+    expect(gameIssues(game({ syncPoint: undefined, statsCheck }), "ok").map((i) => i.kind)).toEqual(["stats_incomplete", "not_synced"]);
+  });
+
+  it("says when the league has updated the stats since the import", () => {
+    const issues = gameIssues(game({ librarySummary: summarize(), statsCheck: { ok: false, issues: [{ kind: "outdated", missing: 3 }] } }), "ok");
+    expect(issues).toEqual([
+      { kind: "stats_incomplete", severity: "warning", label: "Stats updated", detail: "The league has updated the stats since this game was imported." },
+    ]);
+  });
+
+  it("says nothing about stats that passed or were never checked", () => {
+    expect(gameIssues(game({ librarySummary: summarize(), statsCheck: { ok: true, issues: [] } }), "ok")).toEqual([]);
+    expect(gameIssues(game({ librarySummary: summarize(), statsCheck: null }), "ok")).toEqual([]);
+  });
+
   it("ignores a summary for an older sync", () => {
     const stale = game({ librarySummary: summarize({ cuts: [386] }), syncPoint: { ...sync, syncVideoTime: 70 } });
     expect(gameIssues(stale, "ok")).toEqual([]);

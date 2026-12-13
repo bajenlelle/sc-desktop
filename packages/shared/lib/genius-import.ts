@@ -17,8 +17,9 @@ import {
   normalizeGeniusActions,
   type ScheduleGame,
 } from "./genius";
+import type { FeedCheck } from "./feed-check";
 import { getGeniusMatch } from "./genius-client";
-import { saveMatch } from "./matches-db";
+import { saveGameReadings, saveMatch, savePlays } from "./matches-db";
 import { carrySyncOver } from "./period-sync";
 import { clearLegacyShippedClipsForMatch } from "./playlists-db";
 import { reportDbError } from "./report";
@@ -49,6 +50,8 @@ export interface GeniusGameData {
   gameMarks?: GameMarks;
   /** "empty" = the match exists but carries no play-by-play upstream. */
   pbpStatus: "ok" | "empty";
+  /** Whether the league's feed looks whole (lib/feed-check.ts); absent from functions before the stats check. */
+  feedCheck?: FeedCheck;
 }
 
 /**
@@ -60,7 +63,7 @@ export async function loadGeniusGame(sb: SupabaseClient, competitionId: number, 
   const res = await getGeniusMatch(sb, competitionId, Number(game.uuid));
   if (!res.ok) throw new Error(`Failed to fetch game data: ${res.error}`);
 
-  const { fixture, actions, players, pbpStatus } = res.data;
+  const { fixture, actions, players, pbpStatus, feedCheck } = res.data;
   const home = homeCompetitor(fixture);
   const homeTeamId = home?.teamId ?? 0;
   const away = fixture.competitors.find((c) => c !== home);
@@ -78,7 +81,29 @@ export async function loadGeniusGame(sb: SupabaseClient, competitionId: number, 
     periodMarks: findGeniusPeriodMarks(actions),
     gameMarks: { ...findGeniusGameMarks(actions, homeTeamId), basis: gameMarksBasis(events) },
     pbpStatus,
+    ...(feedCheck ? { feedCheck } : {}),
   };
+}
+
+/**
+ * "Update game" in the game view: the game's plays again from the league (the
+ * table finished or mended the feed after the import), rewritten in place,
+ * and the league's new check kept with the game. Video, sync, marks and clips
+ * are left as they are. Throws when the feed can't be read; writes nothing then.
+ */
+export async function refreshGameStats(
+  sb: SupabaseClient,
+  match: Pick<StoredMatch, "id" | "sourceGameId">,
+  competitionId: number,
+): Promise<{ events: PlayByPlayEvent[]; statsCheck: FeedCheck | null }> {
+  const res = await getGeniusMatch(sb, competitionId, Number(match.sourceGameId));
+  if (!res.ok) throw new Error(`Failed to fetch game data: ${res.error}`);
+  const { fixture, actions, feedCheck } = res.data;
+  const events = normalizeGeniusActions(actions, homeCompetitor(fixture)?.teamId ?? 0);
+  await savePlays(sb, match.id, events);
+  const statsCheck = feedCheck ?? null;
+  if (feedCheck) await saveGameReadings(sb, match.id, { statsCheck: feedCheck });
+  return { events, statsCheck };
 }
 
 export interface ImportInput {
@@ -115,6 +140,8 @@ export interface ImportInput {
   basket?: { eventId: number; videoTime: number } | null;
   /** The earlier import of this game, when it is one. */
   existing: { syncPoint?: SyncPoint; videoUrl?: string } | null;
+  /** The league's check of the feed (GeniusGameData.feedCheck), kept with the game; absent when the function sent none. */
+  statsCheck?: FeedCheck | null;
 }
 
 /**
@@ -157,6 +184,7 @@ export function importedMatch(input: ImportInput): StoredMatch {
     seasonId: input.seasonId,
     stageId: input.stageId,
     orgId: input.orgId,
+    ...(input.statsCheck !== undefined ? { statsCheck: input.statsCheck } : {}),
   };
 }
 
@@ -195,6 +223,8 @@ export async function importGame(
   opts?: { report?: (error: unknown) => void },
 ): Promise<{ followSync: boolean }> {
   await saveMatch(sb, match, { refreshEvents: !!existing });
+  // A write of its own, so a database without the column takes the import (saveGameReadings never throws).
+  if (match.statsCheck !== undefined) await saveGameReadings(sb, match.id, { statsCheck: match.statsCheck });
   if (existing) await unarchiveOnReimport(sb, match.id, opts?.report);
   const followSync = !!(existing?.syncPoint && match.syncPoint);
   if (followSync) {

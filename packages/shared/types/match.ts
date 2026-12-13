@@ -8,6 +8,7 @@ import type { StatsCardSpec } from '../lib/stats-card';
 import type { ClipDrawing } from '../lib/clip-drawing';
 import type { SlowSection } from '../lib/clip-timeline';
 import type { GameMarks } from './game-marks';
+import type { FeedCheck } from '../lib/feed-check';
 export type { CropKeyframe };
 
 export type MatchStatus = "pending" | "processing" | "completed" | "failed";
@@ -423,6 +424,11 @@ export interface StoredMatch {
   isDemo?: boolean;
   /** The league API's stable game uuid — dedupes re-imports in the quota log. */
   sourceGameId?: string;
+  /**
+   * Who imported this copy (matches.user_id). Only they can change it; a coach can open another coach's copy from
+   * a playlist that coach shared with them. Absent on a match not read from the database.
+   */
+  ownerId?: string;
   /** Timeouts and period bounds from the league feed (lib/game-marks.ts); absent until the game view has read them. */
   gameMarks?: GameMarks;
   /** When the owner archived the game (hidden from the desktop's Library, Home and Add clips); absent = in the library. Every playback surface keeps archived games. */
@@ -431,6 +437,8 @@ export interface StoredMatch {
   librarySummary?: LibrarySummary | null;
   /** The final score by the plays (matches.final_score), the same for every coach with the game; absent when unknown. */
   finalScore?: FinalScore | null;
+  /** Whether the league's stats for this copy look whole (lib/feed-check.ts, matches.stats_check); absent until checked. */
+  statsCheck?: FeedCheck | null;
 }
 
 // --- Match -------------------------------------------------------------------

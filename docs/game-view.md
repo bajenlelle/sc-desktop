@@ -876,7 +876,9 @@ The library of the coach's games in the space, read before any is opened.
   access to video (red: it can't play), Video jumps, Quarters overlap, Video
   ends early (amber: plays may be in the wrong place; the same readings as the
   game view's banners), Not synced and No video (grey notes). "Needs attention"
-  counts and filters the red and amber ones.
+  counts and filters the red and amber ones. **Stats incomplete** / **Stats
+  updated** (amber, whatever the video, after a video that can't play) come from
+  the league's stats, not the video; see "The league's stats" below.
 - **Filters** (`components/games-filter-bar.tsx`, the plays lists' Filter
   menu and tokens): whose games (all, the space's team's, other teams', by
   name with `sameTeam`; only where the space has a team), League, Season and
@@ -910,6 +912,47 @@ The library of the coach's games in the space, read before any is opened.
   games' plays to a query, a cloud copy's facts in one call. What arrives while
   the page is open fades in (`reading-in`, none under reduced motion).
   Released desktops never write these columns.
+
+## The league's stats (`packages/shared/lib/feed-check.ts`, `lib/use-stats-check.ts`)
+
+When the scorer's table loses its stats program, the Genius feed stops part-way
+(Norrort–Fryshuset, Superettan 2026-12-13: nothing after Q2 2:14), misses a
+stretch, or ends on a score that isn't the official one. The app can't mend
+that; it says so, for every coach with the game, whatever the video.
+
+- **The check** (`checkGeniusFeed`, pure, tested): on the raw actions against
+  the fixture's official `scoreString`. `ends_early` (the last period has no
+  end row, ends before Q4, or regulation ends tied), `score_mismatch`,
+  `missing_period` (a regulation period without plays), `clock_gap` (180 s of
+  a period's game clock or more without a row, substitutions aside; read by
+  clock, so late entries don't make gaps). Checked on the 228 cached staging
+  feeds 2026-12-13: none flagged; the widest real gap was 139 s.
+- **The genius function** runs it on every `match` answer (`feedCheck`, no
+  quota) and fetches a cached feed that fails it again: 30 minutes apart at
+  most for 12 hours after the game, then 6 hours apart, until the game is 14
+  days old (`FEED_RECHECK_*`; ~240 Warehouse calls at worst for a feed that
+  never passes). Tables often finish or mend a feed afterwards, and before
+  this the first import's copy was kept for good.
+- **The copy's check** (`matches.stats_check`, migration 20261220100000,
+  written through `saveGameReadings`, so a database without the column takes
+  the import): saved at an import, and by the game view (`useStatsCheck`), which
+  asks the function once per run about a copy never checked or whose stats
+  failed. `copyStatsCheck` adds `outdated` when the feed now has plays the copy
+  lacks. A copy whose check passed is never asked again.
+- **What the coach sees**: the Games page's status (above); the import's
+  "plays ready" line gets an amber line saying where the stats stop; the game
+  view's banner (above its others, footage or not) says the same, or, for an
+  outdated copy, offers **Update game** (`refreshGameStats`: the plays again,
+  in place by event id, the new check kept; video, sync, marks and clips are
+  untouched), then the page reads the game afresh.
+- **Another coach's copy.** A coach or admin can open a game of the same space
+  from a playlist another coach shared (my-playlists' game link reads every
+  game the clips come from, not only the coach's own; `StoredMatch.ownerId` is
+  `matches.user_id`). Its banner warns the same, but Update game is the
+  importer's ("The coach who imported it can update it"), and nothing is
+  written to it. A sync fixed there used to look saved while RLS kept the
+  update away: `updateSyncPoint` now reads back the row and throws
+  `NotOwnGameError`, and the game view and Details say whose game it is.
 
 ## Collecting (`use-collect.ts`, `collect-control.tsx`)
 

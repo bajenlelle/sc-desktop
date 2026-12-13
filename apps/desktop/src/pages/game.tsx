@@ -141,6 +141,21 @@ export function GamePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matchId, view === "details"]);
 
+  // Update game in the Game view took the plays again from the league: the visit carries on with them.
+  const rereadGame = useCallback(() => {
+    void getMatch(matchId)
+      .then((match) => {
+        if (!match) return;
+        setLoaded((was) => {
+          if (!was || was.match.id !== match.id) return was;
+          const next = { ...was, match };
+          rememberLoadedGame(matchId, next);
+          return next;
+        });
+      })
+      .catch((e) => console.warn("[game] re-read after stats update failed", e));
+  }, [matchId]);
+
   const show = useCallback(
     (next: GameViewMode, state?: { openQuarters?: boolean }) => {
       setView(next);
@@ -292,6 +307,7 @@ export function GamePage() {
       startEditClipId={searchParams.get("edit")}
       onOpenDetails={(opts) => show("details", opts)}
       // A sync changed in the Game view is this visit's game from then on, here and after a tab switch.
+      onStatsUpdated={rereadGame}
       onSyncChange={(syncPoint) =>
         setLoaded((was) => {
           if (!was) return was;

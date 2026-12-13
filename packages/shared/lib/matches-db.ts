@@ -14,6 +14,7 @@ import type { FinalScore, LibrarySummary, PlaylistFolder, PlayByPlayEvent, Store
 import { parseFinalScore, parseLibrarySummary } from "./library-summary";
 import { normalizeSyncPoint } from "./period-sync";
 import { normalizeGameMarks } from "./game-marks";
+import { readFeedCheck, type FeedCheck } from "./feed-check";
 import { placeLatePlays } from "./late-plays";
 import type { SearchGameRow } from "./quick-search";
 
@@ -45,6 +46,8 @@ interface MatchRow {
   /** Absent on a database the library summary migration hasn't reached. */
   library_summary?: unknown;
   final_score?: unknown;
+  /** Absent on a database the stats check migration hasn't reached. */
+  stats_check?: unknown;
   created_at: string;
   updated_at: string;
 }
@@ -128,10 +131,12 @@ function rowToStoredMatch(row: MatchRow, events: EventRow[]): StoredMatch {
     orgId: row.org_id ?? undefined,
     isDemo: row.is_demo ?? false,
     sourceGameId: row.source_game_id ?? undefined,
+    ownerId: row.user_id,
     gameMarks: row.game_marks ? normalizeGameMarks(row.game_marks) : undefined,
     archivedAt: row.archived_at ?? undefined,
     librarySummary: parseLibrarySummary(row.library_summary),
     finalScore: parseFinalScore(row.final_score),
+    statsCheck: readFeedCheck(row.stats_check),
     events: rowsToEvents(events),
   };
 }
@@ -224,6 +229,19 @@ export async function saveMatch(
   } finally {
     // A re-import may have rewritten the plays: the next read takes them fresh.
     invalidateMatchEvents([match.id]);
+  }
+}
+
+/**
+ * Rewrites a game's plays from the league, in place (same match and event ids,
+ * so clips keep working), for "Update game" in the game view. Plays the feed no
+ * longer has stay, as on a re-import. The game's row is untouched.
+ */
+export async function savePlays(supabase: SupabaseClient, matchId: string, events: PlayByPlayEvent[]): Promise<void> {
+  try {
+    await saveEvents(supabase, { id: matchId, events } as StoredMatch, true);
+  } finally {
+    invalidateMatchEvents([matchId]);
   }
 }
 
@@ -522,6 +540,16 @@ export async function listEventsForMatchesChecked(
 // Update sync point only (fast re-calibration)
 // ---------------------------------------------------------------------------
 
+/** A write to a game the caller can read but doesn't own (another coach's copy, from a shared playlist). */
+export class NotOwnGameError extends Error {
+  readonly notOwnGame = true;
+}
+
+/** Whether `e` is a NotOwnGameError: its message is for the coach as it stands. */
+export function isNotOwnGameError(e: unknown): e is NotOwnGameError {
+  return e instanceof Error && (e as Partial<NotOwnGameError>).notOwnGame === true;
+}
+
 export async function updateSyncPoint(
   supabase: SupabaseClient,
   matchId: string,
@@ -529,11 +557,15 @@ export async function updateSyncPoint(
   /** `moved: false` when the save places every play where it was (a play marked as checked): no shipped clip is touched. */
   opts: { moved?: boolean } = {},
 ): Promise<{ clearedShippedClips: number }> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from("matches")
     .update({ sync_point: syncPoint })
-    .eq("id", matchId);
+    .eq("id", matchId)
+    .select("id");
   if (error) throw new Error(`Failed to update sync point: ${error.message}`);
+  // Zero rows: RLS kept the update away. A coach can open another coach's copy of a game from a playlist that
+  // coach shared (my-playlists' game link), and a sync fixed there must not look saved when it wasn't.
+  if (!data || data.length === 0) throw new NotOwnGameError("The sync wasn't saved: this game belongs to the coach who imported it.");
   if (opts.moved === false) return { clearedShippedClips: 0 };
   return { clearedShippedClips: await invalidateShippedClips(supabase, matchId) };
 }
@@ -654,7 +686,8 @@ export async function setMatchArchived(
 
 /**
  * Keeps what the Games page reads about a game (lib/library-summary.ts): its
- * readings for its video and sync, and its final score. Only those columns:
+ * readings for its video and sync, its final score and the league's check of
+ * its stats (lib/feed-check.ts). Only those columns:
  * a save never touches the game itself, and a database the migrations
  * haven't reached (42703, or PostgREST's PGRST204) is left alone, so an
  * import never fails on them.
@@ -662,11 +695,12 @@ export async function setMatchArchived(
 export async function saveGameReadings(
   supabase: SupabaseClient,
   matchId: string,
-  patch: { librarySummary?: LibrarySummary; finalScore?: FinalScore | null },
+  patch: { librarySummary?: LibrarySummary; finalScore?: FinalScore | null; statsCheck?: FeedCheck | null },
 ): Promise<boolean> {
   const row: Record<string, unknown> = {};
   if (patch.librarySummary !== undefined) row.library_summary = patch.librarySummary;
   if (patch.finalScore !== undefined) row.final_score = patch.finalScore;
+  if (patch.statsCheck !== undefined) row.stats_check = patch.statsCheck;
   if (Object.keys(row).length === 0) return true;
   const { error } = await supabase.from("matches").update(row).eq("id", matchId);
   if (!error) return true;

@@ -131,6 +131,12 @@ describe("listMatchesLight org scoping", () => {
     expect(m.title).toBe("Home vs Away");
   });
 
+  it("says whose copy each game is (another coach's comes with the playlists they share)", async () => {
+    const { client } = mockMatchClient({ rows: [matchRow({ org_id: "org-1", user_id: "head-coach" })] });
+    const [m] = await listMatchesLight(client, "org-1");
+    expect(m.ownerId).toBe("head-coach");
+  });
+
   it("degrades to [] when the query fails", async () => {
     const { client } = mockMatchClient({ error: { message: "boom" } });
     await expect(listMatchesLight(client, "org-1")).resolves.toEqual([]);
