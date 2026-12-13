@@ -79,8 +79,9 @@ test("Stats: a cut-off feed is said on the Games row and above the game's plays"
   await page.reload();
   await expect(page.getByRole("heading", { level: 1, name: "Games" })).toBeVisible({ timeout: 30_000 });
 
-  // Every game read is the cut-off one: the latest game's card and the rows below it all say so.
-  await expect(page.locator('a[data-latest-game] [data-status="stats_incomplete"]')).toHaveAttribute("title", /Stats incomplete\. League stats stop at Q2 2:14 \(50–38\)\./, { timeout: 30_000 });
+  // Every game read is the cut-off one: the latest game's card and the rows below it all say so. The card shows
+  // its worst issue (a video this computer can't read comes first) and lists them all in its title.
+  await expect(page.locator("a[data-latest-game] [data-status]")).toHaveAttribute("title", /Stats incomplete\. League stats stop at Q2 2:14 \(50–38\)\./, { timeout: 30_000 });
   const status = page.locator('a[data-game-row] [data-status="stats_incomplete"]').first();
   await expect(status).toBeVisible({ timeout: 30_000 });
   await expect(status).toContainText("Stats incomplete");
