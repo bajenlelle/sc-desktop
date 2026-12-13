@@ -42,6 +42,8 @@ export interface PlaylistClipRow {
   slow_motion?: SlowSection[] | null;
   /** A text item's card spec (20261017200000); absent from older selects. */
   card?: unknown;
+  /** When the row was added; absent from older selects. */
+  created_at?: string | null;
 }
 
 export interface PlaylistShareRow {
@@ -143,10 +145,19 @@ export function rowToPlaylist(row: PlaylistRow): Playlist {
     .pop();
   const sharedAt = directShareRow?.shared_at ?? newestTeamShare;
 
+  // The newest clip row: when the coach last put something in (a playlist's own updated_at moves only on a rename).
+  const lastAddedAt = (row.playlist_clips ?? [])
+    .map((c) => c.created_at)
+    .filter((d): d is string => !!d)
+    .sort()
+    .pop();
+
   return {
     id: row.id,
     name: row.name,
     items,
+    ...(row.created_at ? { createdAt: row.created_at } : {}),
+    ...(lastAddedAt ? { lastAddedAt } : {}),
     folderId: row.folder_id ?? undefined,
     orgId: row.org_id ?? undefined,
     teamId: row.team_id ?? undefined,
@@ -175,7 +186,8 @@ const CLIPS_SELECT = `
   crop_keyframes,
   drawings,
   slow_motion,
-  card
+  card,
+  created_at
 `;
 
 const PLAYLIST_SELECT = `
