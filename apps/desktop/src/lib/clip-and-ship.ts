@@ -3,7 +3,7 @@ import { isLocalPath, resolveVideoInput } from "@/lib/stream";
 import { isCloudVideo } from "@scoutable/shared/lib/cloud-games";
 import { probeVideoPath, videoBasename } from "@/lib/video-probe";
 import { uploadToR2 } from "@/lib/r2-upload";
-import { replaceClipR2Url, updateClipR2Url, updateCustomItem } from "@/lib/playlists-db";
+import { replaceClipR2Url, replaceCustomItemR2Url, updateClipR2Url, updateCustomItem } from "@/lib/playlists-db";
 import { clipBounds, clipShipKey, computeVideoTime, customClipShipKey, shippedCustomWindow } from "@scoutable/shared/lib/clip-timing";
 import type { ClipShipFailure, ClipShipResult } from "@scoutable/shared/lib/ship-result";
 import { isExportCancelled } from "@scoutable/shared/lib/export-progress";
@@ -125,11 +125,18 @@ export async function clipAndShip(
     try {
       const key = customClipShipKey(seg.matchId, clipId, seg.start, seg.end);
       let url = "";
-      await cutAndUpload(seg, seg.start, seg.end, key, async (r2Url) => {
+      const outcome = await cutAndUpload(seg, seg.start, seg.end, key, async (r2Url) => {
         url = r2Url;
+        // A re-cut (after a sync change) replaces only the file it was cut over: a trim or a newer send that landed
+        // meanwhile stands, as for a play's (replaceClipR2Url below).
+        if (opts?.replace) return replaceCustomItemR2Url(playlist.id, clipId, r2Url, had ?? null);
         await updateCustomItem(playlist.id, clipId, { r2Url });
         return true;
       });
+      if (outcome === "superseded") {
+        result.skipped++;
+        return null;
+      }
       uploadedKeys.add(itemKey);
       result.shipped++;
       result.uploaded.push({

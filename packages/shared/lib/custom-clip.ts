@@ -249,6 +249,57 @@ export function anchorFor(
   return anchor && at !== null ? { anchorEventId: anchor.eventId, anchorAt: Math.round(at * 1000) / 1000, anchorIsKey: !!key } : none;
 }
 
+/** What saving an edit (or an Undo) writes over a clip: the fields of custom-clips-db.ts CustomClipChange. */
+export interface CustomClipEditChange {
+  start?: number;
+  end?: number;
+  anchorEventId?: number | null;
+  anchorAt?: number | null;
+  anchorIsKey?: boolean;
+  edgesSet?: boolean;
+  name: string | null;
+  players: CustomClipPerson[];
+}
+
+/**
+ * What saving the composer's draft over a clip changes. The composer opens on where the clip is shown now (its
+ * window under today's sync: customClipWindow), so its range is new only when it differs from that window; a new
+ * name or Who alone leaves the range, the anchor and whether the clip follows the sync as they are. A new range
+ * is set against the footage (`edgesSet`, true unless the caller says otherwise) and takes the anchor that goes
+ * with it (anchorFor).
+ */
+export function customClipEdit(
+  clip: CustomClip,
+  draft: { start: number; end: number; name: string; players: readonly CustomClipPerson[] },
+  events: readonly PlayByPlayEvent[],
+  sync: SyncPoint | null | undefined,
+  ourSide: 1 | 2 | null = null,
+  edgesSet = true,
+): { rangeChanged: boolean; change: CustomClipEditChange } {
+  const shown = customClipWindow(clip, events, sync);
+  const rangeChanged = Math.abs(shown.start - draft.start) >= 0.01 || Math.abs(shown.end - draft.end) >= 0.01;
+  const base = { name: draft.name.trim() || null, players: [...draft.players] };
+  if (!rangeChanged) return { rangeChanged, change: base };
+  return {
+    rangeChanged,
+    change: { start: draft.start, end: draft.end, ...anchorFor(draft.start, draft.end, events, sync, ourSide), edgesSet, ...base },
+  };
+}
+
+/** The change that puts a clip back exactly as it was stored: its range, its anchor, whether it follows the sync, its name and Who (an Undo). */
+export function customClipRestore(clip: CustomClip): Required<CustomClipEditChange> {
+  return {
+    start: clip.start,
+    end: clip.end,
+    anchorEventId: clip.anchorEventId,
+    anchorAt: clip.anchorAt,
+    anchorIsKey: clip.anchorIsKey,
+    edgesSet: clip.edgesSet,
+    name: clip.name,
+    players: [...clip.players],
+  };
+}
+
 /** The play a clip is named by when it has no name: its anchor, when that is its key play (anchorFor); null for a clip with no play inside it. */
 export function keyPlayId(clip: Pick<CustomClip, "anchorEventId" | "anchorIsKey">): number | null {
   return clip.anchorIsKey ? clip.anchorEventId : null;

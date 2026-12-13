@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, PlaylistTextCard, SyncPoint } from "../../types/match";
 import { customClipKey, isCustomClipKey, parseClipKey } from "../clip-key";
-import { anchorFor, customClipPeopleWords, customClipWindow, keyPlayAmong, keyPlayId, keyPlayIn, keyPlayOf, normalizePeople } from "../custom-clip";
+import { anchorFor, customClipEdit, customClipPeopleWords, customClipRestore, customClipWindow, keyPlayAmong, keyPlayId, keyPlayIn, keyPlayOf, normalizePeople } from "../custom-clip";
 import { draftWho, newDraft } from "../clip-composer";
 import { teamSideIn } from "../league-teams";
 import { customClipKeyPlays, holdsPlays, mergePlays } from "../playlist-matches";
@@ -81,6 +81,42 @@ describe("customClipWindow", () => {
     expect(anchorFor(200, 240, events, sync(100))).toEqual({ anchorEventId: 11, anchorAt: 220, anchorIsKey: true });
     expect(anchorFor(150, 170, events, sync(100))).toEqual({ anchorEventId: 10, anchorAt: 160, anchorIsKey: true });
     expect(anchorFor(150, 170, events, null)).toEqual({ anchorEventId: null, anchorAt: null, anchorIsKey: false });
+  });
+});
+
+describe("saving an edit over a clip", () => {
+  const events = [ev(10, "2026-10-10T13:01:00Z"), ev(11, "2026-10-10T13:02:00Z")];
+  const stored = rowToCustomClip({
+    id: CLIP, user_id: "u1", org_id: "o1", match_id: "m1", start_s: 150, end_s: 170, anchor_event_id: 10, anchor_at: 160,
+    anchor_is_key: true, edges_set: false, name: null, players: [], created_at: "2026-12-11T10:00:00Z", updated_at: "2026-12-11T10:00:00Z",
+  })!;
+  // The tip-off was corrected 4.5 s later: the clip followed its anchor and is shown at 154.5–174.5.
+  const moved = sync(104.5);
+
+  it("a new name on a clip that followed the sync is no new range: it keeps following, its files stay", () => {
+    const { rangeChanged, change } = customClipEdit(stored, { start: 154.5, end: 174.5, name: " Press break ", players: [] }, events, moved);
+    expect(rangeChanged).toBe(false);
+    expect(change).toEqual({ name: "Press break", players: [] });
+  });
+
+  it("an edge moved against the footage is a new range, set by hand, with its anchor", () => {
+    const { rangeChanged, change } = customClipEdit(stored, { start: 154.5, end: 180, name: "", players: [] }, events, moved);
+    expect(rangeChanged).toBe(true);
+    expect(change).toMatchObject({ start: 154.5, end: 180, edgesSet: true, name: null });
+    expect(change.anchorEventId).not.toBeUndefined();
+    expect(customClipEdit(stored, { start: 154.5, end: 180, name: "", players: [] }, events, moved, null, false).change.edgesSet).toBe(false);
+  });
+
+  it("without a sync the clip is where it was saved, and that is what an edit is compared with", () => {
+    expect(customClipEdit(stored, { start: 150, end: 170, name: "", players: [] }, events, null).rangeChanged).toBe(false);
+    expect(customClipEdit(stored, { start: 150, end: 171, name: "", players: [] }, events, null).rangeChanged).toBe(true);
+  });
+
+  it("Undo puts back the clip exactly as it was stored, its anchor and whether it follows the sync", () => {
+    expect(customClipRestore({ ...stored, name: "Press", players: [{ teamNumber: 1, playerId: 7, pno: 15, name: "Madsen" }] })).toEqual({
+      start: 150, end: 170, anchorEventId: 10, anchorAt: 160, anchorIsKey: true, edgesSet: false, name: "Press",
+      players: [{ teamNumber: 1, playerId: 7, pno: 15, name: "Madsen" }],
+    });
   });
 });
 

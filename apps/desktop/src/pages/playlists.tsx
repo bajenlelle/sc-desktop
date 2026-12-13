@@ -229,6 +229,7 @@ import { useListDrag, type DragTarget } from "@/components/editor/use-list-drag"
 import { AutoHeight } from "@/components/ui/auto-height";
 import { AnimatePresence, motion } from "framer-motion";
 import { fadeVariants, springs, useReducedMotionSafe } from "@/lib/motion";
+import { gamesToReconcile } from "@scoutable/shared/lib/sync-follow";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1580,19 +1581,23 @@ export function PlaylistsPage() {
   useEffect(() => { eventByKeyRef.current = eventByKey; }, [eventByKey]);
 
   // Shared clips cut with an older sync than their game's (a re-cut cut short
-  // by quitting, or a sync changed on another computer) are put right when
-  // their playlist opens: re-cut here, or hidden when the video isn't on this
-  // computer. Once per game per session; only the owner can rewrite clips.
+  // by quitting, a sync changed on another computer or by the cloud games'
+  // shared sync) are put right when their playlist opens: re-cut here, or
+  // hidden when the video isn't on this computer. A coach's own clips too
+  // (their file's window against today's). Once per game per session; only
+  // the owner can rewrite clips.
   const reconciledRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!selected || !user || selected.createdBy !== user.id) return;
-    for (const c of selected.items.filter(isClipItem)) {
-      if (!c.r2Url || reconciledRef.current.has(c.matchId)) continue;
-      const m = matchLookup.get(c.matchId);
-      if (!m?.syncPoint || !eventByKey.has(`${c.matchId}:${c.eventId}`)) continue;
-      reconciledRef.current.add(c.matchId);
+    const games = gamesToReconcile(selected.items, (c) =>
+      !reconciledRef.current.has(c.matchId) &&
+      !!matchLookup.get(c.matchId)?.syncPoint &&
+      (c.type === "custom" || eventByKey.has(`${c.matchId}:${c.eventId}`)),
+    );
+    for (const id of games) {
+      reconciledRef.current.add(id);
       // A change made this session is being followed already.
-      if (!isSyncRefreshRunning(c.matchId)) void afterSyncChange(m, undefined);
+      if (!isSyncRefreshRunning(id)) void afterSyncChange(matchLookup.get(id)!, undefined);
     }
   }, [selected, user, matchLookup, eventByKey]);
 
