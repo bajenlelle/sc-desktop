@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { Pause, Play, RotateCcw, X } from "lucide-react";
+import { Maximize2, Pause, Play, RotateCcw, X } from "lucide-react";
 import { VideoPlayer } from "@/components/video-player";
 import { ClipScrubber } from "@/components/editor/clip-scrubber";
 import { ControlButton } from "@/components/editor/transport-bar";
+import { ClipCaption } from "@/components/player/clip-caption";
 import { DrawingLayer } from "@/components/player/drawing-layer";
 import { useVideoSrc } from "@/lib/stream";
 import { useClipEffects } from "@/lib/use-clip-effects";
@@ -47,12 +48,18 @@ function StopButton({ onClose, className }: { onClose: () => void; className?: s
 export function ReportClipPlayer({
   source,
   effects,
+  note,
   onClose,
+  onFullScreen,
   autoFocus = false,
   playRequest = 0,
   className,
 }: {
   source: ReportClipSource;
+  /** The clip's note, drawn on the picture as everywhere else (ClipCaption). */
+  note?: string | null;
+  /** Full screen: the presentation, from this clip (where it stands, seconds into what plays) on through its section (report-presenter.tsx). */
+  onFullScreen?: (at: number | null) => void;
   /** The coach's drawings and slow motion, in the time of what `source` plays (reportClipEffects). */
   effects?: ReportClipEffects | null;
   onClose: () => void;
@@ -80,7 +87,9 @@ export function ReportClipPlayer({
       src={src}
       clip={clip}
       effects={effects ?? NO_EFFECTS}
+      note={note?.trim() ?? ""}
       onClose={onClose}
+      onFullScreen={onFullScreen}
       autoFocus={autoFocus}
       playRequest={playRequest}
       className={className}
@@ -124,12 +133,16 @@ function ClipVideo({
   src,
   clip,
   effects,
+  note,
   onClose,
+  onFullScreen,
   autoFocus,
   playRequest,
   className,
 }: {
   src: string;
+  note: string;
+  onFullScreen?: (at: number | null) => void;
   /** The clip within the game's video; null for an uploaded copy (the whole file). */
   clip: { start: number; end: number } | null;
   effects: ReportClipEffects;
@@ -264,6 +277,7 @@ function ClipVideo({
         </div>
 
         {fx.shown && !failed && <DrawingLayer key={fx.shown.id} shapes={fx.shown.shapes} step={drawingStep(fx.shown)} />}
+        {note && !failed && <ClipCaption text={note} />}
 
         {ended && !failed && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
@@ -291,6 +305,20 @@ function ClipVideo({
             <ClipScrubber video={video} start={start} end={end} onSeek={seek} drawings={markers} slows={bands} showTimes={false} className="min-w-0 flex-1" />
           ) : (
             <div className="h-6 flex-1" />
+          )}
+          {onFullScreen && (
+            <ControlButton
+              label="Full screen"
+              onClick={() => {
+                // The tile pauses; the presentation goes on from where it stood (from the top once it has ended).
+                const v = videoRef.current;
+                v?.pause();
+                onFullScreen(v && !ended ? v.currentTime : null);
+              }}
+              className="size-7 [&_svg]:size-4"
+            >
+              <Maximize2 />
+            </ControlButton>
           )}
           <ControlButton label="Stop" onClick={onClose} className="size-7 [&_svg]:size-4">
             <X />

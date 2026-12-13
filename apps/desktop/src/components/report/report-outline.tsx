@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
-import { ChevronRight, EyeOff, ListPlus, Loader2, MoreHorizontal, Plus, StickyNote } from "lucide-react";
+import { ChevronRight, EyeOff, ListPlus, Loader2, MoreHorizontal, Play, Plus, StickyNote } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
   ContextMenu,
@@ -106,6 +106,8 @@ export interface ReportOutlineProps {
   onDropPlays?: (id: Placement, keys: string[]) => void;
   /** A section of the coach's own: its name, edited in the document. */
   onRename?: (id: string) => void;
+  /** ▶ on a section's row: its clips one after another in full screen (report-presenter.tsx). */
+  onPresent?: (id: Placement) => void;
 }
 const clipsNoun = (n: number) => (n === 1 ? "clip" : `${n} clips`);
 
@@ -379,6 +381,7 @@ export function ReportOutline(props: ReportOutlineProps) {
               dropHandlers={playsDrop(row)}
               onAddClips={props.onAddClips && row.accepts && row.id !== LEFT_OUT ? () => props.onAddClips?.(row.id) : undefined}
               onRename={props.onRename && sectionInfo.get(row.id)?.block?.kind === "custom" ? () => props.onRename?.(row.id) : undefined}
+              onPresent={props.onPresent && row.id !== LEFT_OUT && (counts.get(row.id) ?? 0) > 0 ? () => props.onPresent?.(row.id) : undefined}
               onPointerDown={(e) => drag.onRowPointerDown(e, row.key)}
               onClick={() => {
                 setCurrent(row.key);
@@ -440,6 +443,7 @@ function SectionRow({
   dropHandlers,
   onAddClips,
   onRename,
+  onPresent,
   onPointerDown,
   onClick,
   onToggle,
@@ -465,6 +469,7 @@ function SectionRow({
   dropHandlers: { onDragOver: (e: DragEvent) => void; onDragLeave: (e: DragEvent) => void; onDrop: (e: DragEvent) => void };
   onAddClips?: () => void;
   onRename?: () => void;
+  onPresent?: () => void;
   onPointerDown: (e: PointerEvent) => void;
   onClick: () => void;
   onToggle: (all: boolean) => void;
@@ -483,7 +488,9 @@ function SectionRow({
   const name = `${info?.number ? `#${info.number} ` : ""}${label}`;
 
   const actions: SectionAction[] = [];
-  if (onAddClips) actions.push({ label: "Add clips…", onSelect: onAddClips }, "separator");
+  if (onPresent) actions.push({ label: "Play", onSelect: onPresent });
+  if (onAddClips) actions.push({ label: "Add clips…", onSelect: onAddClips });
+  if (onPresent || onAddClips) actions.push("separator");
   if (player) {
     actions.push({ label: "Move up", onSelect: () => onMove(index - 1), disabled: index <= 0 });
     actions.push({ label: "Move down", onSelect: () => onMove(index + 1), disabled: index >= playerCount - 1 }, "separator");
@@ -558,6 +565,11 @@ function SectionRow({
             >
               {count}
             </span>
+          )}
+          {withButtons && onPresent && (
+            <button type="button" tabIndex={-1} aria-label={`Play ${name}`} title={`Play ${name}`} {...own} onClick={(e) => (e.stopPropagation(), onPresent())} className={quiet}>
+              <Play className="size-3 fill-current" />
+            </button>
           )}
           {withButtons && onAddClips && (
             <button type="button" tabIndex={-1} aria-label={`Add clips to ${name}`} title={`Add clips to ${name}`} {...own} onClick={(e) => (e.stopPropagation(), onAddClips())} className={quiet}>

@@ -413,8 +413,8 @@ export function MenuHandler() {
   useEffect(() => {
     const onGame = /^\/matches\/[^/]+$/.test(pathname);
     setEnabled("toggle-playlist-browser", pathname === "/playlists" || (sectionsPresent && /^\/reports\/[^/]+$/.test(pathname)));
-    // Every player: the editor, the watch view of a shared playlist, and the game view.
-    setEnabled("fullscreen-player", pathname === "/playlists" || pathname === "/my-playlists" || onGame);
+    // Every player: the editor, the watch view of a shared playlist, the game view, and a report (its presentation).
+    setEnabled("fullscreen-player", pathname === "/playlists" || pathname === "/my-playlists" || onGame || /^\/reports\/[^/]+$/.test(pathname));
     // The open games' items follow the games themselves (components/game/game-tab-keys.tsx); Show Clip in Game
     // is the editor's to turn on while it has a clip, and off everywhere else.
     if (pathname !== "/playlists") setShowClipInGameEnabled(false);
