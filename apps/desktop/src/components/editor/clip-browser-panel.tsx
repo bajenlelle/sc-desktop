@@ -34,9 +34,10 @@ import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { listEventsForMatchesChecked } from "@/lib/matches-db";
 import { getAddClipsScope, getAddClipsSource, setAddClipsScope, setAddClipsSource, type AddClipsSource } from "@/lib/prefs";
-import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, searchSourcePlaylists, type SourcePlaylist } from "@scoutable/shared/lib/playlist-source";
+import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, searchSourcePlaylists, withPlayersFirst, type SourcePlaylist } from "@scoutable/shared/lib/playlist-source";
 import { SearchField } from "@/components/ui/search-field";
 import { useSourcePlaylists } from "@/lib/use-source-playlists";
+import { useSourcePlaylistPlayers } from "@/lib/use-source-playlist-players";
 import { relativeTime } from "@/lib/format-date";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LABEL_KEY_TOAST, labelKeyMessage, toastNoLabelOnKey } from "@/lib/label-keys";
@@ -91,6 +92,9 @@ const isClipEntry = (x: Entry): x is ClipEntry => "own" in x;
 
 /** A row's key in the sheet: a play's `matchId:eventId` (event ids repeat across games), a clip's `matchId:c:<id>`. */
 const activeKeyOf = (x: Entry) => (isClipEntry(x) ? x.own.key : `${x.matchId}:${x.event.eventId}`);
+
+/** No players: one set, so a Games source never asks who is in the playlists. */
+const EMPTY_PLAYERS: ReadonlySet<string> = new Set();
 
 /** A clip with no labels: one array for every such row, so the row's memo holds. */
 const NO_LABELS: Label[] = [];
@@ -386,6 +390,9 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const [gameIds, setGameIds] = useState<string[]>(start.ids);
   // Games or Playlists (a report's Add clips only), and the playlist open as the source.
   const [source, setSource] = useState<AddClipsSource>(() => (playlistSource ? getAddClipsSource() : "games"));
+  // Read by the plays' reads when they land: a playlist's games never prune its filters (the section's player stays).
+  const sourceRef = useRef(source);
+  sourceRef.current = source;
   // Read the first time Playlists is chosen, not before.
   const [askedLists, setAskedLists] = useState(source === "playlists");
   const sourceLists = useSourcePlaylists(playlistSource && askedLists ? activeOrgId : null, playlist.id);
@@ -405,9 +412,12 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // A given player is the filter from the start; pruned like any other once the games' plays are in.
-  const [filters, setFilters] = useState<PlayFilters>(() =>
-    given && given.players.length > 0 ? { ...EMPTY_PLAY_FILTERS, players: new Set(given.players) } : EMPTY_PLAY_FILTERS,
-  );
+  /** What a source starts with: the section's player (a player's section), else nothing. */
+  const startFilters = (): PlayFilters =>
+    given && given.players.length > 0 ? { ...EMPTY_PLAY_FILTERS, players: new Set(given.players) } : EMPTY_PLAY_FILTERS;
+  const [filters, setFilters] = useState<PlayFilters>(startFilters);
+  /** Each source keeps its own filters: back on Games, the games' filters as they were left; Playlists starts on the section's player. */
+  const filtersBySourceRef = useRef<Partial<Record<AddClipsSource, PlayFilters>>>({});
   const [filterOpen, setFilterOpen] = useState(false);
   const filterSearchRef = useRef<HTMLInputElement | null>(null);
 
@@ -446,6 +456,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       setFailedGames((prev) => withGames(prev, failed.filter((id) => !held.has(id)), read));
       // The games changed meanwhile: that change, or the read it started, prunes for them.
       if (chosenKeyRef.current !== chosen.join(",") || !chosen.every((id) => held.has(id))) return;
+      if (sourceRef.current === "playlists") return;
       const events = watchablePlays(chosen, held);
       const remembered = pendingTeamsRef.current;
       pendingTeamsRef.current = null;
@@ -615,6 +626,8 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
 
   /** Whether any filter narrows the list: the count line offers Clear filters. */
   const anyFilter = playFiltersActive(filters);
+  /** Only the Player filter is on (a player's section): an empty playlist says it's that player who isn't in it. */
+  const onlyPlayerFilter = filters.players.size > 0 && playFiltersActive({ ...filters, players: new Set() }) === false;
   const filtered = useMemo((): Entry[] => {
     const plays = applyPlayFilters(
       allEvents,
@@ -732,8 +745,6 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     chosenKeyRef.current = ids.join(",");
     setGameIds(ids);
     setFailedGames((prev) => withGames(prev, [], ids));
-    const held = playsRef.current;
-    if (ids.every((id) => held.has(id))) setFilters((f) => keepKnownChoices(f, watchablePlays(ids, held)));
   }
 
   /** Opens a playlist as the source: its games are read and its clips listed in its order. */
@@ -748,6 +759,8 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   /** Games or Playlists: remembered on this computer; back on Games, the games picked before. */
   function switchSource(next: AddClipsSource) {
     if (next === source) return;
+    filtersBySourceRef.current[source] = filters;
+    setFilters(filtersBySourceRef.current[next] ?? startFilters());
     setSource(next);
     setAddClipsSource(next);
     if (next === "playlists") setAskedLists(true);
@@ -760,16 +773,6 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       if (before && before.length > 0) showGames(before);
     }
   }
-
-  // The playlist the coach just put clips into opens by itself, once, the first time Playlists lists them.
-  useEffect(() => {
-    if (source !== "playlists" || autoOpenedRef.current || sourceLists.loading) return;
-    autoOpenedRef.current = true;
-    if (openListId) return;
-    const recent = recentSourcePlaylist(sourceLists.rows);
-    if (recent) openSourcePlaylist(recent, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, sourceLists.loading, sourceLists.rows]);
 
   // The chosen games whose read failed, named above the list.
   const failedChosen = chosenGames.filter((m) => failedGames.has(m.id));
@@ -1592,6 +1595,30 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   );
   // Playlists, before one is open: the coach's playlists, the one last put into first, searched by name.
   const shownLists = searchSourcePlaylists(sourceLists.rows, listQuery);
+  // From a player's section (or with a Player filter on): which playlists have their clips, those first.
+  const scopePlayers = source === "playlists" ? filters.players : EMPTY_PLAYERS;
+  const scope = useSourcePlaylistPlayers(sourceLists.rows, scopePlayers, activeOrgId);
+  const scopeName = (() => {
+    if (scopePlayers.size === 0) return null;
+    const names = [...scopePlayers].flatMap((k) => scope.nameOf(k) ?? keyNames.get(k) ?? []);
+    if (names.length > 0) return [...new Set(names)].join(", ");
+    // The section's own name ("#11 Nilsson") when the filter is the one it opened with.
+    return given?.players.some((k) => scopePlayers.has(k)) && target && target.value !== SORTED_BY_PLAYER ? targetLabel : "this player";
+  })();
+  const listParts = scope.ready && scopePlayers.size > 0 ? withPlayersFirst(shownLists, scope.counts) : null;
+
+  // The playlist the coach just put clips into opens by itself, once, the first time Playlists lists them; from a
+  // player's section only one with that player's clips (else the list, with those first).
+  useEffect(() => {
+    if (source !== "playlists" || autoOpenedRef.current || sourceLists.loading) return;
+    if (scopePlayers.size > 0 && !scope.ready) return;
+    autoOpenedRef.current = true;
+    if (openListId) return;
+    const candidates = scopePlayers.size > 0 ? sourceLists.rows.filter((r) => scope.counts.has(r.playlist.id)) : sourceLists.rows;
+    const recent = recentSourcePlaylist(candidates);
+    if (recent) openSourcePlaylist(recent, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, sourceLists.loading, sourceLists.rows, scope.ready]);
   const playlistPicker = (
     <div className="flex h-full flex-col">
       {sourceLists.rows.length > 0 && (
@@ -1639,8 +1666,26 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
             </Button>
           </div>
         ) : (
-          <ul role="list" aria-label="Playlists" className={cn("py-1", docked ? "px-2" : "px-3")}>
-            {shownLists.map((row) => {
+          <div className={cn("py-1", docked ? "px-2" : "px-3")}>
+            {scopePlayers.size > 0 && !scope.ready && (
+              <p className="px-2 pb-1 text-callout text-muted-foreground">Finding {scopeName}&apos;s clips…</p>
+            )}
+            {listParts && listParts.with.length === 0 && (
+              <p className="px-2 pb-1 text-callout text-muted-foreground">None of your playlists has clips with {scopeName}.</p>
+            )}
+            {(listParts && listParts.with.length > 0
+              ? [
+                  { id: "with", heading: `With ${scopeName}`, rows: listParts.with },
+                  { id: "rest", heading: "Other playlists", rows: listParts.rest },
+                ]
+              : [{ id: "all", heading: null, rows: shownLists }]
+            )
+              .filter((g) => g.rows.length > 0)
+              .map((group) => (
+                <section key={group.id} aria-label={group.heading ?? "Playlists"} className="pb-1">
+                  {group.heading && <h3 className="px-2 pt-2 pb-1 text-footnote font-medium text-muted-foreground">{group.heading}</h3>}
+                  <ul role="list" aria-label={group.heading ?? "Playlists"}>
+                    {group.rows.map((row) => {
               const when = relativeTime(row.activeAt);
               const games = row.gameIds.length;
               return (
@@ -1656,7 +1701,11 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-body text-foreground">{row.playlist.name}</span>
                       <span className="block truncate text-callout text-muted-foreground tabular-nums">
-                        {row.clips === 1 ? "1 clip" : `${row.clips} clips`}
+                        {scope.counts.has(row.playlist.id)
+                          ? `${scope.counts.get(row.playlist.id)} of ${row.clips} clips`
+                          : row.clips === 1
+                            ? "1 clip"
+                            : `${row.clips} clips`}
                         {games > 1 ? ` · ${games} games` : ""}
                         {when ? ` · ${when}` : ""}
                       </span>
@@ -1665,7 +1714,10 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
                 </li>
               );
             })}
-          </ul>
+                  </ul>
+                </section>
+              ))}
+          </div>
         )}
       </div>
     </div>
@@ -1741,13 +1793,23 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         ) : failedChosen.length > 0 ? null : (
           <div className="flex flex-col items-center gap-3 py-12 text-center">
             <p className="text-sm text-muted-foreground">
-              {matches.length === 0
-                ? "No games imported yet. Import a game to get started."
-                : "No plays match these filters."}
+              {openList
+                ? anyFilter
+                  ? onlyPlayerFilter && scopeName
+                    ? openList.clips === 1
+                      ? `The clip in “${openList.playlist.name}” doesn’t have ${scopeName}.`
+                      : `None of the ${openList.clips} clips in “${openList.playlist.name}” has ${scopeName}.`
+                    : openList.clips === 1
+                      ? `The clip in “${openList.playlist.name}” doesn’t match these filters.`
+                      : `None of the ${openList.clips} clips in “${openList.playlist.name}” match these filters.`
+                  : "This playlist has no clips from your games."
+                : matches.length === 0
+                  ? "No games imported yet. Import a game to get started."
+                  : "No plays match these filters."}
             </p>
-            {matches.length > 0 && anyFilter && (
+            {(openList || matches.length > 0) && anyFilter && (
               <Button size="sm" variant="outline" onClick={() => setFilters(EMPTY_PLAY_FILTERS)}>
-                Clear filters
+                {openList ? (openList.clips === 1 ? "Show the clip" : `Show all ${openList.clips} clips`) : "Clear filters"}
               </Button>
             )}
             {matches.length === 0 && (
