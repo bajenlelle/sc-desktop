@@ -3,7 +3,7 @@ import { ActivityIndicator, ScrollView, View, type NativeScrollEvent, type Nativ
 import { router, useLocalSearchParams } from "expo-router";
 import { useReducedMotion, useSharedValue, withTiming } from "react-native-reanimated";
 import { JUMP_BAR_MIN_SECTIONS } from "@scoutable/shared/lib/scouting-report";
-import { firstUnwatchedClip, inboxReportName, reportProgress, sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
+import { firstUnwatchedClip, inboxReportName, reportProgress, sectionClips, sentReach } from "@scoutable/shared/lib/scouting-report-inbox";
 import { MEDIA_BASE, playerPhotoUrl } from "@scoutable/shared/lib/player-photos";
 import { useReports } from "@/lib/reports-store";
 import { useThemeColors } from "@/lib/theme-context";
@@ -28,10 +28,14 @@ import { gameWhen, sectionLabel, useOpponentCrest } from "@/components/report/re
  * watched in the player is ticked here and counted for them, which the foot
  * of the page says plainly. No links out: the app shows only the club's own
  * content (App Store 3.1.3(c)).
+ *
+ * A coach reading their own report (By me) sees what the players see, with
+ * how many it reached and opened in place of their own progress. Their
+ * reading records nothing: no open, no clips (the store skips both).
  */
 export default function ReportScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { reports, loadReport, pageFor, watchedFor, markOpened } = useReports();
+  const { reports, sent, ownKnown, isOwn, loadReport, pageFor, watchedFor, markOpened } = useReports();
   const t = useCopy(REPORTS_COPY);
   const lang = useLang();
   const colors = useThemeColors();
@@ -47,9 +51,11 @@ export default function ReportScreen() {
   }, [id, loadReport]);
 
   const valid = page?.valid ? page : null;
+  // Only once it is known whose report it is: an owner's open is never sent.
+  const own = !!id && ownKnown && isOwn(id);
   useEffect(() => {
-    if (id && valid) markOpened(id);
-  }, [id, valid, markOpened]);
+    if (id && valid && ownKnown && !isOwn(id)) markOpened(id);
+  }, [id, valid, ownKnown, isOwn, markOpened]);
 
   const watched = useMemo(() => (id ? watchedFor(id) : new Set<string>()), [id, watchedFor]);
   const report = valid?.report ?? null;
@@ -59,6 +65,8 @@ export default function ReportScreen() {
     [report, t],
   );
   const listed = reports.find((r) => r.id === id) ?? null;
+  const mine = own ? (sent.find((r) => r.id === id) ?? null) : null;
+  const reach = mine ? sentReach(mine) : null;
   const name = report ? (listed ? inboxReportName(listed) : report.header.opponent || report.header.title) : "";
   const crest = useOpponentCrest(report ? (report.header.opponent ?? listed?.opponent ?? name) : null);
 
@@ -160,7 +168,13 @@ export default function ReportScreen() {
   const playNext = () => {
     if (nextSection) play(nextSection.id, firstUnwatchedClip(sectionClips(nextSection), watched));
   };
-  const started = progress.watched > 0 && progress.watched < progress.total;
+  const started = !own && progress.watched > 0 && progress.watched < progress.total;
+  // The owner's ring is the players': how many of those it reached opened it (none before it is sent).
+  const ring = own
+    ? reach
+      ? { watched: reach.seen, total: reach.total, label: t.seenBy(reach.seen, reach.total), tail: t.openedTail(reach.total) }
+      : { watched: 0, total: 0, label: "", tail: "" }
+    : { watched: progress.watched, total: progress.total, label: t.ofWatched(progress.watched, progress.total), tail: t.watchedTail(progress.total) };
 
   return (
     <Screen title={name} leading={back} glassBar titleOpacity={titleOpacity} scroll={false}>
@@ -177,10 +191,10 @@ export default function ReportScreen() {
           crest={crest}
           kicker={[t.scoutingReport, game].filter(Boolean).join(" · ")}
           meta={metaLine}
-          watched={progress.watched}
-          total={progress.total}
-          watchedLabel={t.ofWatched(progress.watched, progress.total)}
-          watchedTail={t.watchedTail(progress.total)}
+          watched={ring.watched}
+          total={ring.total}
+          watchedLabel={ring.label}
+          watchedTail={ring.tail}
           action={nextSection ? (started ? "resume" : "play") : null}
           actionLabel={started ? t.resume : t.play}
           onAction={playNext}
@@ -211,7 +225,7 @@ export default function ReportScreen() {
         </View>
 
         <Text variant="footnote" className="px-8 pt-4 text-center text-muted-foreground">
-          {t.coachSees}
+          {own ? t.ownFoot : t.coachSees}
         </Text>
       </ScrollView>
     </Screen>

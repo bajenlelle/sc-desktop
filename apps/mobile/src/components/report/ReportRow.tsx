@@ -5,10 +5,17 @@
  * picked. The team's name in the title face, one meta line (who sent it and
  * how far the reader has watched, or when the game is), and an ink bar for
  * progress. A dot while it is unread. The feed's card shows only until the
- * game is played and the report read (featuredReport).
+ * game is played and the report read (featuredReport). A coach's own
+ * reports use the same row (SentReportRow), saying who it reached.
  */
 import { View } from "react-native";
-import { inboxProgress, inboxReportName, type InboxReport } from "@scoutable/shared/lib/scouting-report-inbox";
+import {
+  inboxProgress,
+  inboxReportName,
+  sentReach,
+  type InboxReport,
+  type SentReport,
+} from "@scoutable/shared/lib/scouting-report-inbox";
 import { useCopy, useLang, type Lang } from "@/lib/i18n";
 import { REPORTS_COPY, type ReportsCopy } from "@/lib/i18n/messages/reports";
 import { shortDate } from "@/lib/format-lang";
@@ -58,19 +65,81 @@ function a11yLabel(r: InboxReport, t: ReportsCopy, meta: string): string {
 export function ReportRow({ report, onOpen }: { report: InboxReport; onOpen: () => void }) {
   const t = useCopy(REPORTS_COPY);
   const lang = useLang();
-  const colors = useThemeColors();
-  const large = useLargeText();
-  const name = inboxReportName(report);
-  const crest = useOpponentCrest(report.opponent ?? name);
-  const faces = useReportFaces(report.id);
   const meta = reportMeta(report, t, lang);
   const { watched, total } = inboxProgress(report);
-  const isNew = !report.openedAt;
+  return (
+    <ReportRowFrame
+      id={report.id}
+      name={inboxReportName(report)}
+      opponent={report.opponent}
+      meta={meta}
+      isNew={!report.openedAt}
+      a11yLabel={a11yLabel(report, t, meta)}
+      progress={watched > 0 && watched < total ? { watched, total } : null}
+      onOpen={onOpen}
+    />
+  );
+}
+
+/**
+ * The coach's own report's line: when the game is (while it is to come),
+ * else its clips, then how far it reached: "I morgon 15:00 · Sedd av 7 av 12",
+ * "16 klipp · Inte skickad till spelarna".
+ */
+export function sentReportMeta(r: SentReport, t: ReportsCopy, lang: Lang, now: number = Date.now()): string {
+  const lead = upcomingGameWhen(r.game?.at, t, lang, now) ?? (r.clips > 0 ? t.clips(r.clips) : shortDate(r.sharedAt, lang));
+  const reach = sentReach(r);
+  return `${lead} · ${reach ? t.seenBy(reach.seen, reach.total) : t.notSent}`;
+}
+
+/** One of the coach's own reports (By me): the same row, with who it reached instead of reading progress. */
+export function SentReportRow({ report, onOpen }: { report: SentReport; onOpen: () => void }) {
+  const t = useCopy(REPORTS_COPY);
+  const lang = useLang();
+  const name = inboxReportName(report);
+  const meta = sentReportMeta(report, t, lang);
+  return (
+    <ReportRowFrame
+      id={report.id}
+      name={name}
+      opponent={report.opponent}
+      meta={meta}
+      isNew={false}
+      a11yLabel={`${t.reportA11y(name)}. ${meta}`}
+      progress={null}
+      onOpen={onOpen}
+    />
+  );
+}
+
+function ReportRowFrame({
+  id,
+  name,
+  opponent,
+  meta,
+  isNew,
+  a11yLabel: label,
+  progress,
+  onOpen,
+}: {
+  id: string;
+  name: string;
+  opponent: string | null;
+  meta: string;
+  isNew: boolean;
+  a11yLabel: string;
+  progress: { watched: number; total: number } | null;
+  onOpen: () => void;
+}) {
+  const colors = useThemeColors();
+  const large = useLargeText();
+  const crest = useOpponentCrest(opponent ?? name);
+  const faces = useReportFaces(id);
   return (
     <Tappable
       scaleTo={pressScale.row}
       accessibilityRole="button"
-      accessibilityLabel={a11yLabel(report, t, meta)}
+      accessibilityLabel={label}
       onPress={onOpen}
       className={({ pressed }) => cn("min-h-[84px] flex-row items-center gap-3.5 border-b border-separator px-4 py-3", pressed && "bg-fill-2")}
     >
@@ -85,9 +154,9 @@ export function ReportRow({ report, onOpen }: { report: InboxReport; onOpen: () 
         <Text variant="subheadline" nums numberOfLines={large ? 3 : 1} className="text-muted-foreground">
           {meta}
         </Text>
-        {watched > 0 && watched < total ? (
+        {progress ? (
           <View className="mt-1" style={{ maxWidth: 160 }}>
-            <ProgressBar watched={watched} total={total} />
+            <ProgressBar watched={progress.watched} total={progress.total} />
           </View>
         ) : null}
       </View>

@@ -61,6 +61,16 @@ const sv = {
   clipsGoneBody: "Tränaren kan ha ändrat rapporten eller slutat dela den.",
   backToReport: "Tillbaka till rapporten",
   coachSees: "Tränaren ser när du öppnar rapporten och vilka klipp du tittar på.",
+  // A coach's own reports (By me).
+  byMe: "Av mig",
+  withMe: "Med mig",
+  whichReports: "Vilka rapporter",
+  withMeNew: (n: number) => `Med mig, ${n} nya`,
+  seenBy: (seen: number, total: number) => `Sedd av ${seen} av ${total}`,
+  openedTail: (n: number) => ` / ${n} har öppnat`,
+  notSent: "Inte skickad till spelarna",
+  staffEmptyBody: "Rapporter du delar från desktop-appen syns här, och de som skickas till dig.",
+  ownFoot: "Så här ser spelarna rapporten. Din egen läsning räknas inte.",
 };
 
 const en: typeof sv = {
@@ -120,6 +130,15 @@ const en: typeof sv = {
   clipsGoneBody: "Your coach may have changed the report or stopped sharing it.",
   backToReport: "Back to the report",
   coachSees: "Your coach sees when you open this report and which clips you watch.",
+  byMe: "By me",
+  withMe: "With me",
+  whichReports: "Which reports",
+  withMeNew: (n) => `With me, ${n} new`,
+  seenBy: (seen, total) => `Seen by ${seen} of ${total}`,
+  openedTail: (n) => ` / ${n} opened`,
+  notSent: "Not sent to players",
+  staffEmptyBody: "Reports you share from the desktop app show up here, and so do the ones sent to you.",
+  ownFoot: "This is how your players see the report. Your own reading isn't counted.",
 };
 
 export const REPORTS_COPY: Copy<typeof sv> = { sv, en };
