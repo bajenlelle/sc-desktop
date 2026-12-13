@@ -1358,6 +1358,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                     playlist={playlist}
                     onAddClips={(clips, info) => handleAddClips(clips, info)}
                     customClips
+                    playlistSource
                     activeOrgId={activeOrgId}
                     labels={props.labels}
                     labelAssignments={props.clipAssignments as Map<string, Set<string>>}
@@ -1394,6 +1395,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 playlist={playlist}
                 onAddClips={(clips, info) => handleAddClips(clips, info)}
                 customClips
+                playlistSource
                 activeOrgId={activeOrgId}
                 labels={props.labels}
                 labelAssignments={props.clipAssignments as Map<string, Set<string>>}

@@ -352,6 +352,9 @@ export interface Playlist {
   name: string;
   items: PlaylistItem[]; // ordered items (clips and text cards)
   folderId?: string; // references PlaylistFolder.id; undefined = Uncategorized
+  /** When it was made, and when a clip was last put in (playlist_clips.created_at); absent where the read didn't have them. */
+  createdAt?: string;
+  lastAddedAt?: string;
   /** Org (space) this playlist belongs to; undefined only for rows written by pre-org clients. */
   orgId?: string;
   /**

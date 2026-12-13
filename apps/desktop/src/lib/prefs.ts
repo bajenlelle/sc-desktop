@@ -190,6 +190,31 @@ export function setAddClipsScope(playlistId: string, scope: AddClipsScope): void
 }
 
 /**
+ * Where a report's Add clips takes clips from, Games or Playlists
+ * (docs/scouting-reports.md, "Adding clips"): the last choice, on this
+ * computer, for every report. Games when unset or unreadable.
+ */
+export type AddClipsSource = "games" | "playlists";
+
+const ADD_CLIPS_SOURCE_KEY = "scoutable_add_clips_source";
+
+export function getAddClipsSource(): AddClipsSource {
+  try {
+    return localStorage.getItem(ADD_CLIPS_SOURCE_KEY) === "playlists" ? "playlists" : "games";
+  } catch {
+    return "games";
+  }
+}
+
+export function setAddClipsSource(source: AddClipsSource): void {
+  try {
+    localStorage.setItem(ADD_CLIPS_SOURCE_KEY, source);
+  } catch {
+    // Storage is full or off: Games next time.
+  }
+}
+
+/**
  * The playlist a game's plays were last collected into (the game view's
  * "Adding to"). Per game, on this computer; never guessed when missing.
  */

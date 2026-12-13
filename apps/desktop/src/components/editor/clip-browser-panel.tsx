@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Plus, Scissors, Tag, VideoOff, X } from "lucide-react";
+import { Check, ChevronLeft, ListVideo, Plus, Scissors, Tag, VideoOff, X } from "lucide-react";
 import type { ClipKey, Label, LabelColor } from "@scoutable/shared/types/labels";
 import {
   eventColors,
@@ -33,7 +33,11 @@ import { CustomClipNowBar } from "@/components/game/clip-composer";
 import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { listEventsForMatchesChecked } from "@/lib/matches-db";
-import { getAddClipsScope, setAddClipsScope } from "@/lib/prefs";
+import { getAddClipsScope, getAddClipsSource, setAddClipsScope, setAddClipsSource, type AddClipsSource } from "@/lib/prefs";
+import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, type SourcePlaylist } from "@scoutable/shared/lib/playlist-source";
+import { useSourcePlaylists } from "@/lib/use-source-playlists";
+import { relativeTime } from "@/lib/format-date";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LABEL_KEY_TOAST, labelKeyMessage, toastNoLabelOnKey } from "@/lib/label-keys";
 import { rememberLabelUsed } from "@/lib/recent-labels";
 import { togglePlayerMuted } from "@/lib/player-sound";
@@ -332,6 +336,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   handleRef,
   onPlay,
   pauseSignal = 0,
+  playlistSource = false,
 }: {
   /** The games to offer: read for their ids, titles, dates, teams and video, never their plays (the sheet reads those). */
   matches: StoredMatch[];
@@ -368,11 +373,28 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   onPlay?: () => void;
   /** Goes up when the page plays something of its own: the preview pauses. */
   pauseSignal?: number;
+  /**
+   * The coach's playlists as a second source beside the games (a report's Add clips): a clip comes in as the
+   * playlist has it, with its trim, note, drawings and slow motion (lib/playlist-source.ts).
+   */
+  playlistSource?: boolean;
 }) {
   const docked = layout === "panel";
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [start] = useState(() => pickStart(matches, playlist.items, getAddClipsScope(playlist.id), preferredMatchId ?? null, given));
   const [gameIds, setGameIds] = useState<string[]>(start.ids);
+  // Games or Playlists (a report's Add clips only), and the playlist open as the source.
+  const [source, setSource] = useState<AddClipsSource>(() => (playlistSource ? getAddClipsSource() : "games"));
+  // Read the first time Playlists is chosen, not before.
+  const [askedLists, setAskedLists] = useState(source === "playlists");
+  const sourceLists = useSourcePlaylists(playlistSource && askedLists ? activeOrgId : null, playlist.id);
+  const [openListId, setOpenListId] = useState<string | null>(null);
+  const openList: SourcePlaylist | null = source === "playlists" ? (sourceLists.rows.find((r) => r.playlist.id === openListId) ?? null) : null;
+  const listIndex = useMemo(() => (openList ? playlistClipIndex(openList.playlist.items) : null), [openList]);
+  /** The games picked before a playlist set them: back on them when the coach goes back to Games. */
+  const gamesBeforeListRef = useRef<string[] | null>(null);
+  /** A playlist opens by itself once per opening of the sheet, the first time Playlists shows its list. */
+  const autoOpenedRef = useRef(false);
   // Once per opening: where it started, and that start is now the playlist's last games.
   useEffect(() => {
     trackEvent("clip_browser_opened", { start: start.source, games_in_playlist: new Set(playlist.items.filter(isVideoItem).map((c) => c.matchId)).size });
@@ -597,18 +619,23 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       (x) => labelAssignments.get(`${x.matchId}:${x.event.eventId}`),
       (x) => moments.momentsOf(x.matchId, x.event.eventId),
     );
+    // Playlists: nothing until one is open, then its clips in its order.
+    if (source === "playlists" && !listIndex) return [];
     const clips = clipEntries.filter((c) => customClipMatches(filters, c.clip, labelAssignments.get(c.own.key), c.own.period));
-    if (clips.length === 0) return plays;
     // Each game's own clips among its plays, before the play each follows.
-    return chosenGames.flatMap((m) =>
-      withClipsByAnchor(
-        m.events,
-        plays.filter((x) => x.matchId === m.id),
-        (x) => x.event.eventId,
-        clips.filter((c) => c.matchId === m.id),
-      ),
-    );
-  }, [allEvents, filters, labelAssignments, moments, clipEntries, chosenGames]);
+    const rows =
+      clips.length === 0
+        ? plays
+        : chosenGames.flatMap((m) =>
+            withClipsByAnchor(
+              m.events,
+              plays.filter((x) => x.matchId === m.id),
+              (x) => x.event.eventId,
+              clips.filter((c) => c.matchId === m.id),
+            ),
+          );
+    return listIndex ? inPlaylistOrder(rows, activeKeyOf, listIndex.position) : rows;
+  }, [allEvents, filters, labelAssignments, moments, clipEntries, chosenGames, source, listIndex]);
 
   // The listed plays' keys: what select all, the select-all check and the selection's pruning go by.
   const filteredKeys = useMemo(() => filtered.map(activeKeyOf), [filtered]);
@@ -694,6 +721,52 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       setFilters((f) => keepKnownChoices(f, events));
     }
   }
+
+  /** Puts these games on the sheet without making them the playlist's last browsed (a source playlist's games). */
+  function showGames(ids: string[]) {
+    pendingTeamsRef.current = null;
+    if (ids.join(",") === chosenKeyRef.current) return;
+    chosenKeyRef.current = ids.join(",");
+    setGameIds(ids);
+    setFailedGames((prev) => withGames(prev, [], ids));
+    const held = playsRef.current;
+    if (ids.every((id) => held.has(id))) setFilters((f) => keepKnownChoices(f, watchablePlays(ids, held)));
+  }
+
+  /** Opens a playlist as the source: its games are read and its clips listed in its order. */
+  function openSourcePlaylist(row: SourcePlaylist, auto: boolean) {
+    if (gamesBeforeListRef.current === null) gamesBeforeListRef.current = gameIds;
+    setOpenListId(row.playlist.id);
+    setSelectedIds(new Set());
+    showGames(row.gameIds);
+    trackEvent("clip_browser_playlist_opened", { auto, clips: row.clips });
+  }
+
+  /** Games or Playlists: remembered on this computer; back on Games, the games picked before. */
+  function switchSource(next: AddClipsSource) {
+    if (next === source) return;
+    setSource(next);
+    setAddClipsSource(next);
+    if (next === "playlists") setAskedLists(true);
+    setSelectedIds(new Set());
+    trackEvent("clip_browser_source_set", { source: next });
+    if (next === "games") {
+      setOpenListId(null);
+      const before = gamesBeforeListRef.current;
+      gamesBeforeListRef.current = null;
+      if (before && before.length > 0) showGames(before);
+    }
+  }
+
+  // The playlist the coach just put clips into opens by itself, once, the first time Playlists lists them.
+  useEffect(() => {
+    if (source !== "playlists" || autoOpenedRef.current || sourceLists.loading) return;
+    autoOpenedRef.current = true;
+    if (openListId) return;
+    const recent = recentSourcePlaylist(sourceLists.rows);
+    if (recent) openSourcePlaylist(recent, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, sourceLists.loading, sourceLists.rows]);
 
   // The chosen games whose read failed, named above the list.
   const failedChosen = chosenGames.filter((m) => failedGames.has(m.id));
@@ -1110,7 +1183,9 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     const games = matches.filter((m) => held.has(m.id)).map((m) => ({ ...m, events: held.get(m.id)! }));
     // To another section than the one shown (the row menu's Add to section): what this one has counts too.
     const wanted = opts.elsewhere ? [...keys] : [...keys].filter((k) => !blockedSet.has(k));
-    const toAdd = orderForAdd(wanted.filter((k) => !existingSet.has(k)), games, ownClips);
+    const bare = orderForAdd(wanted.filter((k) => !existingSet.has(k)), games, ownClips);
+    // From a playlist: as the playlist has them (trim, note, drawings, slow motion), in its order.
+    const toAdd = listIndex ? asInPlaylist(bare, listIndex.byKey, listIndex.position) : bare;
     // A report's play in another section moves here; the page says so with its own Undo.
     const toMove = target ? wanted.filter((k) => existingSet.has(k)) : [];
     if (toAdd.length === 0 && toMove.length === 0) return false;
@@ -1427,6 +1502,21 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
     videoStatusByMatch.get(videoMatchId) !== undefined &&
     videoStatusByMatch.get(videoMatchId) !== "ok";
 
+  /** Playlists with none open: the list of playlists stands where the plays do. */
+  const choosingList = source === "playlists" && !openList;
+  // Games or Playlists, where a report's Add clips takes clips from.
+  const sourceSwitch = playlistSource ? (
+    <SegmentedControl
+      aria-label="Add clips from"
+      value={source}
+      onValueChange={switchSource}
+      options={[
+        { value: "games", label: "Games" },
+        { value: "playlists", label: "Playlists" },
+      ]}
+    />
+  ) : null;
+
   // The sheet's header, or the docked panel's: "Plays", the section it adds to, and its close button.
   const header = docked ? (
     <div className="flex shrink-0 items-start gap-2 px-4 pt-3 pb-2">
@@ -1445,6 +1535,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
           </div>
         )}
       </div>
+      {sourceSwitch}
       <Button variant="ghost" size="icon-sm" aria-label="Close Plays" onClick={onClose}>
         <X />
       </Button>
@@ -1478,12 +1569,15 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <Button asChild size="sm" variant="ghost">
-          <Link to="/upload">
-            <Plus />
-            Import game
-          </Link>
-        </Button>
+        {sourceSwitch}
+        {source === "games" && (
+          <Button asChild size="sm" variant="ghost">
+            <Link to="/upload">
+              <Plus />
+              Import game
+            </Link>
+          </Button>
+        )}
         <SheetClose
           aria-label="Close"
           className="ml-1 flex size-7 items-center justify-center rounded-full bg-fill-2 text-muted-foreground outline-none transition-[background-color,transform] duration-150 hover:bg-fill-3 hover:text-foreground active:scale-95 active:bg-fill-4 focus-visible:ring-2 focus-visible:ring-selection"
@@ -1493,6 +1587,57 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       </div>
     </div>
   );
+  // Playlists, before one is open: the coach's playlists, the one last put into first.
+  const playlistPicker = (
+    <div className="flex h-full flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {sourceLists.loading ? (
+          <div className="py-12 text-center text-sm text-muted-foreground">Reading your playlists…</div>
+        ) : sourceLists.failed ? (
+          <div className="flex flex-col items-center gap-3 py-12 text-center">
+            <p className="text-sm text-muted-foreground">Couldn&apos;t load your playlists.</p>
+            <Button size="sm" variant="outline" onClick={sourceLists.retry}>
+              Try again
+            </Button>
+          </div>
+        ) : sourceLists.rows.length === 0 ? (
+          <div className="flex flex-col items-center gap-1 px-6 py-12 text-center">
+            <p className="text-sm text-foreground">No playlists with clips yet</p>
+            <p className="text-callout text-muted-foreground">Collect plays into a playlist in a game, and pick them here.</p>
+          </div>
+        ) : (
+          <ul role="list" aria-label="Playlists" className={cn("py-1", docked ? "px-2" : "px-3")}>
+            {sourceLists.rows.map((row) => {
+              const when = relativeTime(row.activeAt);
+              const games = row.gameIds.length;
+              return (
+                <li key={row.playlist.id}>
+                  <button
+                    type="button"
+                    onClick={() => openSourcePlaylist(row, false)}
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left outline-none transition-[background-color,transform] duration-100 hover:bg-fill-1 focus-visible:ring-2 focus-visible:ring-selection active:scale-[0.99] active:bg-fill-2"
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-fill-2 text-muted-foreground">
+                      <ListVideo className="size-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-body text-foreground">{row.playlist.name}</span>
+                      <span className="block truncate text-callout text-muted-foreground tabular-nums">
+                        {row.clips === 1 ? "1 clip" : `${row.clips} clips`}
+                        {games > 1 ? ` · ${games} games` : ""}
+                        {when ? ` · ${when}` : ""}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+
   // The list, and the selection's pill floating over its foot.
   const listPane = (
     <div className="relative flex h-full flex-col">
@@ -1513,7 +1658,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       className="border-b border-separator px-4"
       count={filtered.filter((x) => !isClipEntry(x)).length}
       clips={filtered.filter(isClipEntry).length}
-      total={allEvents.length}
+      total={listIndex ? [...listIndex.byKey.values()].filter((c) => c.type === "clip").length : allEvents.length}
       filtered={anyFilter}
       onClear={() => setFilters(EMPTY_PLAY_FILTERS)}
       // While filters narrow the list, its plays go in with one press (as the game view's Add all).
@@ -1779,6 +1924,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       {header}
 
       {/* Filters: the bar every list of plays has (PlaysFilterBar), its scope the games and the Leaders. */}
+      {!choosingList && (
       <PlaysFilterBar
         className={cn("border-b border-separator pb-3", docked ? "px-4" : "px-5")}
         modal={!docked}
@@ -1786,7 +1932,15 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         onChange={(next) => (next.teams !== filters.teams ? handleTeamChange(new Set(next.teams), next) : setFilters(next))}
         scope={
           <div className="-ml-2 flex min-w-0 flex-wrap items-center gap-1">
-            <GamePicker matches={matches} items={playlist.items} value={gameIds} onChange={handleGameChange} quickTeam={quickTeam} />
+            {openList ? (
+              // The open playlist; a press goes back to the list of playlists.
+              <Button variant="ghost" size="sm" className="max-w-64" aria-label="Back to playlists" onClick={() => setOpenListId(null)}>
+                <ChevronLeft />
+                <span className="truncate">{openList.playlist.name}</span>
+              </Button>
+            ) : (
+              <GamePicker matches={matches} items={playlist.items} value={gameIds} onChange={handleGameChange} quickTeam={quickTeam} />
+            )}
             <LeadersPopover events={leaderEvents} selectedPlayers={leaderSelected} onTogglePlayer={handleLeaderToggle} />
           </div>
         }
@@ -1842,13 +1996,14 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
         onOpenChange={setFilterOpen}
         searchRef={filterSearchRef}
       />
+      )}
 
       {/* Content: the plays and the preview, side by side in the sheet; the preview under the list in the panel. */}
       {docked ? (
         // The list over the preview, the line between them dragged to give either more room.
         <ResizablePanelGroup direction="vertical" autoSaveId="report-plays-split" className="min-h-0 flex-1">
           <ResizablePanel id="plays" defaultSize="45" minSize="25">
-            {listPane}
+            {choosingList ? playlistPicker : listPane}
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel id="player" defaultSize="55" minSize="25">
@@ -1859,7 +2014,7 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       ) : (
         <ResizablePanelGroup direction="horizontal" autoSaveId="add-clips" className="min-h-0 flex-1">
           <ResizablePanel id="plays" defaultSize="55" minSize="30">
-            {listPane}
+            {choosingList ? playlistPicker : listPane}
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel id="player" defaultSize="45" minSize="25">

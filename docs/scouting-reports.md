@@ -237,6 +237,23 @@ adds to one section of the report.
   filter, to what the games' plays have. Docked, + Add clips under another
   player starts the plays again on that player; a drop or the header's menu
   only changes the section.
+- **From a playlist** (`playlistSource`, `lib/playlist-source.ts`,
+  `lib/use-source-playlists.ts`): the report's sheet and docked plays have
+  **Games | Playlists** in the header (the choice remembered on this computer,
+  `getAddClipsSource`). Playlists lists the coach's playlists in the space with
+  clips in them, the one a clip last went into first ("12 clips · 3 games ·
+  5m ago"; reports and this report left out). One that a clip went into in the
+  last two hours opens by itself, once per opening of the sheet: the coach who
+  just collected plays in the game view lands on them. An open playlist shows
+  its clips in its own order through the same list, filters, selection and
+  drag as the games (its games are read as any others; the back button with
+  its name goes back to the list), and an add takes each clip as the playlist
+  has it: trim, note, pans, drawings and slow motion (`asInPlaylist`; not its
+  uploaded file or group). A clip the report already has keeps the report's
+  version. Back on Games, the games picked before come back. When a clip last
+  went in is the newest `playlist_clips.created_at` (`Playlist.lastAddedAt`):
+  a playlist's own `updated_at` moves only on a rename. Events
+  `clip_browser_source_set`, `clip_browser_playlist_opened` (auto).
 - **What a row says** (`ClipBrowserTarget.placement`): + for a play not in
   the report; ✓ for one in this section (a press leaves it out of the
   report, with the report's Undo); ⇄ "In Keys. Move to Their actions" for one
