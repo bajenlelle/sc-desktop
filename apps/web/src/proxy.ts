@@ -73,6 +73,7 @@ export async function proxy(request: NextRequest) {
   const isAppRoute =
     pathname.startsWith("/my-playlists") ||
     pathname.startsWith("/my-highlights") ||
+    pathname.startsWith("/reports") ||
     pathname.startsWith("/organization") ||
     pathname.startsWith("/profile") ||
     pathname.startsWith("/admin") ||

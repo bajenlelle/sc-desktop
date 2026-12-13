@@ -100,3 +100,12 @@
     box-shadow: inset 0 0 0 1px #999;
   }
 }
+
+/* The bars on the tile a section's player is on. */
+@keyframes report-eq {
+  0%, 100% { transform: scaleY(0.35); }
+  50% { transform: scaleY(1); }
+}
+
+/* In the app, anchors land below its toolbar and the jump bar. */
+.report-embedded .report-section { scroll-margin-top: calc(var(--safe-top) + 7rem); }

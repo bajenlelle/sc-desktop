@@ -13,17 +13,22 @@
  * read. The page is outside the signed-in app, so the player brings the app's
  * providers along (its tooltips and motion), as the watch view has them.
  */
-import { useCallback, useImperativeHandle, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type Ref, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { drawingStep } from "@scoutable/shared/lib/clip-drawing";
+import { isWatchedPosition } from "@scoutable/shared/lib/clip-timing";
 import type { ReportClip } from "@scoutable/shared/lib/scouting-report";
 import { AppProviders } from "@/components/providers";
+import { ClipCaption } from "@/components/player/clip-caption";
 import { DrawingLayer } from "@/components/player/drawing-layer";
 import { PlayerStage, type PlayerStageHandle } from "@/components/player/player-stage";
 import { useClipEffects } from "@/components/player/use-clip-effects";
 import { useMediaDuration } from "@/components/player/use-media";
 import { useStageFullscreen } from "@/components/player/use-stage-fullscreen";
+import { useReportReading } from "./report-reading";
 
 let activeClip: string | null = null;
+let activeSection: string | null = null;
 let viewerSpeed = 1;
 const listeners = new Set<() => void>();
 
@@ -43,11 +48,71 @@ export function useActiveReportClip(): string | null {
   return useSyncExternalStore(subscribe, () => activeClip, () => null);
 }
 
-/** Plays this clip's tile; the one that was playing goes back to its poster. */
+/** Plays this clip's tile; the one that was playing (a tile or a section) goes back to its posters. */
 export function setActiveReportClip(id: string | null) {
-  if (activeClip === id) return;
+  if (activeClip === id && activeSection === null) return;
   activeClip = id;
+  activeSection = null;
   notifyAll();
+}
+
+/** The section playing its clips one after another, or null. */
+export function useActiveReportSection(): string | null {
+  return useSyncExternalStore(subscribe, () => activeSection, () => null);
+}
+
+function setActiveSection(id: string | null) {
+  if (activeSection === id && activeClip === null) return;
+  activeSection = id;
+  activeClip = null;
+  notifyAll();
+}
+
+/** Each mounted section player's way in: plays a clip of its queue, inside the caller's tap. */
+const sectionStarters = new Map<string, (clipId: string | null) => void>();
+
+/** A section player registers how to start it while it is on the page. */
+export function useSectionStarter(sectionId: string, start: (clipId: string | null) => void) {
+  const ref = useRef(start);
+  useLayoutEffect(() => {
+    ref.current = start;
+  });
+  useLayoutEffect(() => {
+    const run = (clipId: string | null) => ref.current(clipId);
+    sectionStarters.set(sectionId, run);
+    return () => {
+      if (sectionStarters.get(sectionId) === run) sectionStarters.delete(sectionId);
+    };
+  }, [sectionId]);
+}
+
+/**
+ * Plays a section's clips in its player, from this clip (null: where the
+ * reader left off). All in the tap: the player mounts at once (flushSync) and
+ * its video gets the source and plays inside the gesture, which is what lets
+ * a phone play it with sound.
+ */
+export function playSection(sectionId: string, clipId: string | null) {
+  flushSync(() => setActiveSection(sectionId));
+  sectionStarters.get(sectionId)?.(clipId);
+}
+
+let sectionClip: string | null = null;
+
+/** The clip a section's player is on, for its tile in the grid to show it. */
+export function useSectionClip(): string | null {
+  return useSyncExternalStore(subscribe, () => sectionClip, () => null);
+}
+
+export function setSectionClip(id: string | null) {
+  if (sectionClip === id) return;
+  sectionClip = id;
+  notifyAll();
+}
+
+/** Closes a section's player; its clips go back to their posters. */
+export function closeSection(sectionId: string) {
+  if (activeSection === sectionId) setActiveSection(null);
 }
 
 function useViewerSpeed(): number {
@@ -70,9 +135,40 @@ export interface ReportClipPlayerHandle {
   exitFullscreen: () => boolean;
 }
 
-const NO_DRAWINGS: NonNullable<ReportClip["drawings"]> = [];
-const NO_SLOWS: NonNullable<ReportClip["slowMotion"]> = [];
+export const NO_DRAWINGS: NonNullable<ReportClip["drawings"]> = [];
+export const NO_SLOWS: NonNullable<ReportClip["slowMotion"]> = [];
 const noop = () => {};
+
+export function useViewerSpeedState(): [number, (speed: number) => void] {
+  return [useViewerSpeed(), setViewerSpeed];
+}
+
+/** A clip's file played this far counts as watched for the reader (once per play). */
+function useRecordWatched(video: HTMLVideoElement | null, clipKey: string) {
+  const reading = useReportReading();
+  const onWatched = reading?.onWatched;
+  useEffect(() => {
+    if (!video || !onWatched) return;
+    let done = false;
+    const check = () => {
+      if (done || !isWatchedPosition(video.currentTime, video.duration)) return;
+      done = true;
+      onWatched(clipKey);
+    };
+    // A replay from the start is a new play.
+    const onSeeked = () => {
+      if (video.currentTime < 0.5) done = false;
+    };
+    video.addEventListener("timeupdate", check);
+    video.addEventListener("ended", check);
+    video.addEventListener("seeked", onSeeked);
+    return () => {
+      video.removeEventListener("timeupdate", check);
+      video.removeEventListener("ended", check);
+      video.removeEventListener("seeked", onSeeked);
+    };
+  }, [video, clipKey, onWatched]);
+}
 
 export function ReportClipPlayer({
   clip,
@@ -102,6 +198,7 @@ export function ReportClipPlayer({
   // The coach's drawings freeze their frames and slow motion slows its stretch, in the clip file's time.
   const effects = useClipEffects(video, { drawings: clip.drawings ?? NO_DRAWINGS, slows: clip.slowMotion ?? NO_SLOWS }, speed, true);
   const cancelHold = effects.cancel;
+  useRecordWatched(video, clip.clipKey);
 
   const seek = useCallback(
     (t: number) => {
@@ -167,6 +264,7 @@ export function ReportClipPlayer({
         onSpeedChange={setViewerSpeed}
       >
         {effects.shown && <DrawingLayer key={effects.shown.id} shapes={effects.shown.shapes} step={drawingStep(effects.shown)} />}
+        {clip.note && <ClipCaption text={clip.note} />}
       </PlayerStage>
     </AppProviders>
   );

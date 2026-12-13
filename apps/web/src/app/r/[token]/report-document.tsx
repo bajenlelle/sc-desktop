@@ -8,9 +8,13 @@
  * (lib/scouting-report.ts built them from the draft): Keys, the players to
  * stop, Their actions, How they play, Their games and sections the coach
  * named; a report from before sections has its Team section and players.
- * A chip for each in the jump bar. It follows the
+ * A chip for each in the jump bar. A section with clips has Play all, which
+ * opens its player above its clips (section-player.tsx). It follows the
  * viewer's system theme on screen and prints light. Every report ends with the
  * "Made with Scoutable" mark, on screen and in the saved PDF.
+ *
+ * The same document is the app's reader (/reports/[id]), `embedded` in the
+ * app's page: no page frame of its own, and the app's toolbar names it.
  */
 import type { ReactNode } from "react";
 import type { PublicCopy } from "@/lib/i18n/messages/public";
@@ -27,8 +31,10 @@ import {
   type ReportStats,
   type ScoutingReport,
 } from "@scoutable/shared/lib/scouting-report";
+import { sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
 import { ClipTile } from "./clip-tile";
 import { FooterMark, JumpBar, PrintQr, SaveAsPdf, type JumpItem } from "./report-chrome";
+import { PlayAllButton, SectionPlayer, type NextSection } from "./section-player";
 
 type ReportCopy = PublicCopy["report"];
 
@@ -147,8 +153,9 @@ function GamesList({ block, t }: { block: ReportGamesBlock; t: ReportCopy }) {
   );
 }
 
-function Blocks({ blocks, mediaBase, t }: { blocks: ReportBlock[]; mediaBase: string | null; t: ReportCopy }) {
+function Blocks({ blocks, sectionId, player, mediaBase, t }: { blocks: ReportBlock[]; sectionId: string; player: ReactNode; mediaBase: string | null; t: ReportCopy }) {
   // Consecutive clips sit in one grid; a paragraph or a stats row breaks the run.
+  // The section's player (Play all) opens above its first clips.
   const out: ReactNode[] = [];
   let run: ReportClip[] = [];
   let firstClip = true;
@@ -156,10 +163,11 @@ function Blocks({ blocks, mediaBase, t }: { blocks: ReportBlock[]; mediaBase: st
     if (run.length === 0) return;
     const clips = run;
     run = [];
+    if (firstClip) out.push(<div key="player" className="contents">{player}</div>);
     out.push(
       <div key={`run-${out.length}`} className="grid grid-cols-1 gap-x-4 gap-y-6 min-[40rem]:grid-cols-2 print:grid-cols-2">
         {clips.map((c, i) => (
-          <ClipTile key={c.id} clip={c} src={mediaUrl(mediaBase, c.clipKey)} poster={mediaUrl(mediaBase, c.posterKey)} first={firstClip && i === 0} />
+          <ClipTile key={c.id} clip={c} sectionId={sectionId} src={mediaUrl(mediaBase, c.clipKey)} poster={mediaUrl(mediaBase, c.posterKey)} first={firstClip && i === 0} />
         ))}
       </div>,
     );
@@ -199,9 +207,24 @@ function Blocks({ blocks, mediaBase, t }: { blocks: ReportBlock[]; mediaBase: st
 /** The player's photo in the section header, in CSS pixels. */
 const PHOTO_PX = 56;
 
-function Section({ section, report, mediaBase, bare, t }: { section: ReportSection; report: ScoutingReport; mediaBase: string | null; bare?: boolean; t: ReportCopy }) {
+function Section({
+  section,
+  report,
+  mediaBase,
+  bare,
+  next,
+  t,
+}: {
+  section: ReportSection;
+  report: ScoutingReport;
+  mediaBase: string | null;
+  bare?: boolean;
+  next: NextSection | null;
+  t: ReportCopy;
+}) {
   const { header } = report;
   const p = section.player;
+  const clips = sectionClips(section);
   const label = [header.title, header.opponent, t.date(header.preparedAt)].filter(Boolean).join(" · ");
   const photo = p ? playerPhotoSources(mediaBase, p.photoKey, PHOTO_PX) : null;
   return (
@@ -241,47 +264,94 @@ function Section({ section, report, mediaBase, bare, t }: { section: ReportSecti
           </div>
           {/* Print only: a QR that opens this player's clips. */}
           {p && <PrintQr anchor={section.id} />}
+          {/* Screen only: the section's clips one after another. */}
+          {mediaBase && (
+            <div className="ml-auto self-start pt-1">
+              <PlayAllButton sectionId={section.id} clips={clips.length} />
+            </div>
+          )}
         </div>
         {section.stats && <StatsRow stats={section.stats} t={t} />}
         {section.note && <p className="report-note text-body text-foreground">{section.note}</p>}
       </div>
-      <Blocks blocks={section.blocks} mediaBase={mediaBase} t={t} />
+      <Blocks
+        blocks={section.blocks}
+        sectionId={section.id}
+        mediaBase={mediaBase}
+        t={t}
+        player={<SectionPlayer sectionId={section.id} title={sectionLabel(section, t)} clips={clips} mediaBase={mediaBase} next={next} />}
+      />
     </section>
   );
 }
 
-/** `t` holds the page's fixed labels in the reader's language; the report itself is in the coach's words. */
-export function ReportDocument({ report, mediaBase, t }: { report: ScoutingReport; mediaBase: string | null; t: ReportCopy }) {
+/** A section as the player and the end card name it: "#4 Berg" for a player, else its heading. */
+function sectionLabel(section: ReportSection, t: ReportCopy): string {
+  if (section.player) return reportJumpItems([section])[0]?.label ?? section.player.name;
+  return sectionTitle(section, t);
+}
+
+/**
+ * `t` holds the page's fixed labels in the reader's language; the report itself is in the coach's words.
+ * `embedded`: inside the app's page (/reports/[id]), whose toolbar carries the title.
+ */
+export function ReportDocument({
+  report,
+  mediaBase,
+  t,
+  embedded = false,
+  printHref,
+}: {
+  report: ScoutingReport;
+  mediaBase: string | null;
+  t: ReportCopy;
+  embedded?: boolean;
+  /** Where Save as PDF prints from, when not this page (the app's reader prints the public page). */
+  printHref?: string;
+}) {
   const { header, sections } = report;
+  // Each section's next one with clips, for the end of its Play all.
+  const nextWithClips = new Map<string, NextSection | null>();
+  let following: NextSection | null = null;
+  for (let i = sections.length - 1; i >= 0; i--) {
+    nextWithClips.set(sections[i].id, following);
+    if (sectionClips(sections[i]).length > 0) following = { id: sections[i].id, label: sectionLabel(sections[i], t) };
+  }
   // A chip per section, the Team section's first, once the page is long enough to need them.
   const jump: JumpItem[] = reportJumpItems(sections).map((item, i) => (sections[i].player ? item : { ...item, label: sectionTitle(sections[i], t) }));
   const showJump = jump.length >= JUMP_BAR_MIN_SECTIONS;
   const meta = [t.prepared(t.date(header.preparedAt)), t.players(header.players), t.clips(header.clips)].join(" · ");
 
+  const Frame = embedded ? "div" : "main";
   return (
-    <main className="report mx-auto flex min-h-dvh w-full max-w-3xl flex-col gap-8 bg-background px-5 pt-[calc(2rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))] text-foreground">
+    <Frame
+      className={cn(
+        "report mx-auto flex w-full max-w-3xl flex-col gap-8 bg-background text-foreground",
+        embedded ? "report-embedded pb-4" : "min-h-dvh px-5 pt-[calc(2rem+var(--safe-top))] pb-[calc(2rem+var(--safe-bottom))]",
+      )}
+    >
       <header className="report-header flex flex-col gap-2">
         <div className="flex items-start justify-between gap-4">
           <p className="text-callout text-muted-foreground">
             {t.kicker}
             {header.opponent ? ` · ${header.opponent}` : ""}
           </p>
-          <SaveAsPdf />
+          <SaveAsPdf href={printHref} />
         </div>
         <h1 className="text-large-title font-semibold text-foreground [text-wrap:balance]">{header.title}</h1>
         <p className="text-callout text-muted-foreground nums">{meta}</p>
         {header.intro && <p className="report-note mt-2 text-body text-foreground">{header.intro}</p>}
       </header>
 
-      {showJump && <JumpBar items={jump} />}
+      {showJump && <JumpBar items={jump} embedded={embedded} />}
 
       {sections.length === 0 && <p className="text-body text-muted-foreground">{t.empty}</p>}
       {sections.map((s, i) => (
         // With the jump bar, its own rule already separates the header from the first section.
-        <Section key={s.id} section={s} report={report} mediaBase={mediaBase} bare={i === 0 && showJump} t={t} />
+        <Section key={s.id} section={s} report={report} mediaBase={mediaBase} bare={i === 0 && showJump} next={nextWithClips.get(s.id) ?? null} t={t} />
       ))}
 
       <FooterMark />
-    </main>
+    </Frame>
   );
 }

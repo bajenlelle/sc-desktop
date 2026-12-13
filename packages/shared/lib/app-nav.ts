@@ -10,6 +10,10 @@
  *   staff, the club itself; web is where clubs are managed. A personal space
  *   has no playlists to watch on web: a player's home there is their own
  *   league games ("Your games"), anyone else's the get-started page.
+ * - Scouting reports: everyone in a club space (players read the ones sent
+ *   to them, staff also the ones they made), player-only users wherever they
+ *   are, and a coach in their personal space (their own reports live there).
+ *   A player's personal space has none.
  * - Platform admins also get Admin.
  * - Tabs add Profile, which the sidebar keeps in its account menu.
  */
@@ -18,6 +22,7 @@ import type { OrgMembership } from '../types/org';
 export type DestinationId =
   | 'playlists'
   | 'shared-playlists'
+  | 'reports'
   | 'highlights'
   | 'get-started'
   | 'my-games'
@@ -44,29 +49,29 @@ export interface NavUser {
 }
 
 const PROFILE: Destination = { id: 'profile', href: '/profile', label: 'Profile' };
+const REPORTS: Destination = { id: 'reports', href: '/reports', label: 'Reports' };
 
 export function sidebarDestinations(user: NavUser): Destination[] {
   const admin: Destination[] = user.isPlatformAdmin ? [{ id: 'admin', href: '/admin', label: 'Admin' }] : [];
   if (user.isPlayerOnly) {
     return [
       { id: 'playlists', href: '/my-playlists', label: 'My playlists' },
+      REPORTS,
       { id: 'my-games', href: '/my-games', label: 'Your games' },
       ...admin,
     ];
   }
   if (!user.hasSpace) return admin;
   if (user.activeOrgIsPersonal) {
-    const home: Destination =
-      user.declaredRole === 'player'
-        ? { id: 'my-games', href: '/my-games', label: 'Your games' }
-        : { id: 'get-started', href: '/get-started', label: 'Get started' };
-    return [home, ...admin];
+    if (user.declaredRole === 'player') return [{ id: 'my-games', href: '/my-games', label: 'Your games' }, ...admin];
+    return [{ id: 'get-started', href: '/get-started', label: 'Get started' }, REPORTS, ...admin];
   }
   const staff = user.activeOrgRole === 'coach' || user.activeOrgRole === 'admin';
   return [
     staff
       ? { id: 'shared-playlists', href: '/my-playlists', label: 'Shared playlists' }
       : { id: 'playlists', href: '/my-playlists', label: 'My playlists' },
+    REPORTS,
     ...(staff ? [{ id: 'club', href: '/organization', label: 'Club' } satisfies Destination] : []),
     ...admin,
   ];
