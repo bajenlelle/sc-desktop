@@ -5,6 +5,7 @@ import {
   featuredReport,
   firstUnwatchedClip,
   groupInbox,
+  groupSent,
   inboxProgress,
   inboxReportName,
   isUpcomingReport,
@@ -14,15 +15,19 @@ import {
   reportProgress,
   reportQueueClips,
   seenByCount,
+  sentReach,
+  sentReportsIn,
   sortReaders,
   unreadReportCount,
   type InboxReport,
+  type SentReport,
 } from "../scouting-report-inbox";
 import {
   ReportSendError,
   getReportDelivery,
   listMyInboxReports,
   listMyReportReach,
+  listMySentReports,
   recordReportRead,
   reportSendErrorCode,
   sendReport,
@@ -226,5 +231,88 @@ describe("database wrappers", () => {
     expect(d.readers[0]).toMatchObject({ name: "Pedro", watched: 7 });
     const reach = await listMyReportReach(rpcClient({ data: [{ report_id: "r1", reached: 12, opened: 9 }] }).client);
     expect(reach.get("r1")).toEqual({ reached: 12, opened: 9 });
+  });
+});
+
+describe("the coach's own reports", () => {
+  const NOW = Date.parse("2026-12-14T12:00:00Z");
+  const sent = (over: Partial<SentReport>): SentReport => ({
+    id: "r",
+    title: "AIK",
+    opponent: "AIK",
+    game: null,
+    players: 3,
+    clips: 12,
+    sharedAt: "2026-12-13T10:00:00Z",
+    updatedAt: "2026-12-13T10:00:00Z",
+    expiresAt: null,
+    orgId: "club",
+    sent: false,
+    reached: 0,
+    opened: 0,
+    ...over,
+  });
+
+  it("keeps one space's reports, newest change first", () => {
+    const rows = [
+      sent({ id: "a", updatedAt: "2026-12-10T10:00:00Z" }),
+      sent({ id: "b", orgId: "other" }),
+      sent({ id: "c", updatedAt: "2026-12-12T10:00:00Z" }),
+      sent({ id: "d", orgId: null }),
+    ];
+    expect(sentReportsIn(rows, "club").map((r) => r.id)).toEqual(["c", "a"]);
+    expect(sentReportsIn(rows, null).map((r) => r.id)).toEqual(["d"]);
+  });
+
+  it("groups by the game, as the reports that reached the caller", () => {
+    const next = sent({ id: "next", game: { at: "2026-12-15T17:00:00Z", home: true } });
+    const played = sent({ id: "played", game: { at: "2026-12-01T17:00:00Z", home: false } });
+    const noGameNew = sent({ id: "new", sharedAt: "2026-12-12T10:00:00Z" });
+    const noGameOld = sent({ id: "old", sharedAt: "2026-11-01T10:00:00Z" });
+    const g = groupSent([played, noGameOld, noGameNew, next], NOW);
+    expect(g.upcoming.map((r) => r.id)).toEqual(["next", "new"]);
+    expect(g.earlier.map((r) => r.id)).toEqual(["played", "old"]);
+    expect(g.upcoming[0]).toBe(next);
+  });
+
+  it("says Seen by only for a report that went to someone", () => {
+    expect(sentReach(sent({}))).toBeNull();
+    expect(sentReach(sent({ sent: true, reached: 0 }))).toBeNull();
+    expect(sentReach(sent({ sent: true, reached: 12, opened: 7 }))).toEqual({ seen: 7, total: 12 });
+  });
+
+  it("reads the rows and maps a never-expiring report to null", async () => {
+    const client = {
+      rpc: async (name: string) => {
+        expect(name).toBe("get_my_sent_scouting_reports");
+        return {
+          data: [
+            {
+              id: "r1",
+              title: "AIK",
+              opponent: null,
+              game: { at: "2026-12-15T17:00:00Z", home: true },
+              players: 2,
+              clips: 9,
+              shared_at: "2026-12-13T10:00:00Z",
+              updated_at: "2026-12-13T11:00:00Z",
+              expires_at: "infinity",
+              org_id: "club",
+              sent: true,
+              reached: 10,
+              opened: 4,
+            },
+          ],
+          error: null,
+        };
+      },
+    } as unknown as SupabaseClient;
+    const [r] = await listMySentReports(client);
+    expect(r).toMatchObject({ id: "r1", expiresAt: null, game: { at: "2026-12-15T17:00:00Z", home: true }, sent: true, reached: 10, opened: 4, orgId: "club" });
+  });
+
+  it("throws when the read fails", async () => {
+    const client = { rpc: async () => ({ data: null, error: { message: "boom" } }) } as unknown as SupabaseClient;
+    await expect(listMySentReports(client)).rejects.toThrow("boom");
   });
 });
