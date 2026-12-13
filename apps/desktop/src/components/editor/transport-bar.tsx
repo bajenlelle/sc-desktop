@@ -27,6 +27,8 @@ export interface TransportProps {
   onStop: () => void;
   /** What the buttons are called where they don't step through clips (the game view steps through plays). */
   labels?: { prev?: string; next?: string; replay?: string };
+  /** The keys Previous and Next name in their tooltips, where they aren't ↑ and ↓ (the report's presentation: ← and →). */
+  keys?: { prev?: string; next?: string };
   /** No Stop button: a whole game is paused, never stopped. */
   hideStop?: boolean;
 }
@@ -144,10 +146,10 @@ const WIDE_ONLY = "dock-wide-only";
 
 /** Prev · Replay · Play/Pause · Next · Stop: the left of the transport. */
 export function TransportButtons({ transport }: { transport: TransportProps }) {
-  const { paused, isQueueActive, canPrev, canNext, labels } = transport;
+  const { paused, isQueueActive, canPrev, canNext, labels, keys } = transport;
   return (
     <div className="flex items-center gap-0.5">
-      <ControlButton label={labels?.prev ?? "Previous clip"} shortcut="↑" onClick={transport.onPrev} disabled={!canPrev}>
+      <ControlButton label={labels?.prev ?? "Previous clip"} shortcut={keys?.prev ?? "↑"} onClick={transport.onPrev} disabled={!canPrev}>
         <SkipBack className="fill-current" />
       </ControlButton>
       <ControlButton label={labels?.replay ?? "Replay clip"} shortcut="R" onClick={transport.onReplay} disabled={!isQueueActive} className={WIDE_ONLY}>
@@ -156,7 +158,7 @@ export function TransportButtons({ transport }: { transport: TransportProps }) {
       <ControlButton label={paused ? "Play" : "Pause"} shortcut="Space" onClick={transport.onTogglePlay} size="lg">
         {paused ? <Play className="translate-x-px fill-current" /> : <Pause className="fill-current" />}
       </ControlButton>
-      <ControlButton label={labels?.next ?? "Next clip"} shortcut="↓" onClick={transport.onNext} disabled={!canNext}>
+      <ControlButton label={labels?.next ?? "Next clip"} shortcut={keys?.next ?? "↓"} onClick={transport.onNext} disabled={!canNext}>
         <SkipForward className="fill-current" />
       </ControlButton>
       {!transport.hideStop && (

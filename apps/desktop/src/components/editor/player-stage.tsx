@@ -124,6 +124,11 @@ export interface PlayerStageProps {
   onSeekEnd?: () => void;
   /** Without a scrubber (no clipWindow), the controls say "0:31 / 20:50": the game view, whose timeline is the scrubber. */
   timeReadout?: boolean;
+  /**
+   * Full screen: what the top bar holds, in place of the title, the readout and Exit full screen (the report's
+   * presentation: its section, "3 of 12" and ✕). It comes and goes with the controls, as the default does.
+   */
+  topBar?: React.ReactNode;
 }
 
 /**
@@ -172,6 +177,7 @@ export function PlayerStage({
   scrubLabel,
   onSeekEnd,
   timeReadout = false,
+  topBar,
 }: PlayerStageProps) {
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const rootRef = React.useRef<HTMLDivElement | null>(null);
@@ -605,6 +611,8 @@ export function PlayerStage({
               {...stop}
               className="dark absolute inset-x-0 top-0 z-[25] flex items-center gap-3 bg-gradient-to-b from-black/70 to-transparent px-5 pt-4 pb-10"
             >
+              {topBar ?? (
+                <>
               {title && <span className="truncate text-sm font-medium text-white">{title}</span>}
               {/* Docked, the controls under the picture say it already, and they stay. */}
               {readout && !docked && <span className="shrink-0 text-xs nums text-white/70">{readout}</span>}
@@ -620,6 +628,8 @@ export function PlayerStage({
                   <Minimize2 />
                   Exit full screen
                 </Button>
+              )}
+                </>
               )}
             </motion.div>
           )}

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { MoreHorizontal, Plus, UserPlus } from "lucide-react";
+import { MoreHorizontal, Play, Plus, UserPlus } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useNavigate } from "react-router-dom";
 import { saveReportAsPlaylist } from "@/lib/team-report";
@@ -89,6 +89,8 @@ import { isClipItem, isReportClips, type PlayByPlayEvent, type Playlist, type Pl
 import { ReportDocument, clipDomSelector, sectionDomId, type SectionStatsContext, type ViewClip, type ViewSection } from "./report-document";
 import { ReportOutline, type MoveVia, type OutlineClipInfo, type OutlineSectionInfo } from "./report-outline";
 import { ReportPlayerPicker, type PickerConfirm } from "./report-player-picker";
+import { ReportPresenter, type PresenterSectionView, type PresenterStart } from "./report-presenter";
+import { presenterSections, presenterStart, type PresenterScope } from "@scoutable/shared/lib/report-presenter";
 import { usePlayerStats, type StatsPerson } from "./use-player-stats";
 import { useTeamPlayers } from "@/lib/use-team-players";
 import type { TeamPlayerRow } from "@scoutable/shared/lib/team-players";
@@ -1012,6 +1014,85 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   const editAt = editKey ? placeOf.get(editKey) : undefined;
 
   // ---------------------------------------------------------------------------
+  // Presenting (report-presenter.tsx): the clips one after another in full screen
+  // ---------------------------------------------------------------------------
+
+  const [presenting, setPresenting] = useState<{ scope: PresenterScope; start: PresenterStart; announce: boolean } | null>(null);
+  // What the presentation goes through: the sections with clips (a hidden one only when it was started from),
+  // each clip with what it plays, as its tile would.
+  const presented = useMemo((): PresenterSectionView[] => {
+    if (!presenting) return [];
+    return presenterSections(sections, presenting.start.sectionId).map((s) => ({
+      id: s.id,
+      title: sectionName(s.id),
+      entries: s.clips.map((clip) => {
+        const source = sourceOf(clip);
+        const event = clip.kind === "play" ? clip.event : null;
+        return {
+          key: clip.key,
+          source,
+          effects: reportClipEffects(clip.item, source),
+          note: clip.item.note?.trim() ?? "",
+          title: event ? eventLabel(event) : clip.kind === "custom" ? clip.title : "",
+          when: event ? `${periodLabel(event.period)} · ${formatGameClock(event.gameClockTime).replace(/^0/, "")}` : clip.kind === "custom" ? clip.when : "",
+          frame: reportFirstFrame(source),
+        };
+      }),
+    }));
+  }, [presenting, sections, sectionName, sourceOf]);
+
+  /**
+   * Starts the presentation: a section (its ▶, or a playing tile's full screen from that clip and where it stood),
+   * or the whole report from its first section. The tile's own player stops: one video at a time.
+   */
+  const present = useCallback(
+    (scope: PresenterScope, sectionId: Placement | null, from?: { key: string; at: number | null }, via: "heading" | "panel" | "tile" | "toolbar" | "menu" = "heading") => {
+      const candidates = presenterSections(sections, sectionId);
+      const startId = sectionId ?? candidates[0]?.id;
+      const order = candidates.map((s) => ({ id: s.id, clips: s.clips.map((c) => ({ key: c.key, playable: sourceOf(c).kind !== "none" })) }));
+      const spot = startId ? presenterStart(order, scope, startId, from?.key ?? null) : null;
+      if (!startId || !spot) {
+        toast("Nothing in this report can play on this computer.", { description: "The games’ videos aren’t here, and the clips haven’t been shared yet." });
+        return;
+      }
+      setPlaying(null);
+      setPanelPause((n) => n + 1);
+      setPresenting({ scope, start: { sectionId: startId, clipKey: from?.key ?? null, at: from?.at ?? null }, announce: !from });
+      trackEvent("scouting_report_presented", { scope, via, sections: scope === "report" ? candidates.length : 1 });
+    },
+    [sections, sourceOf],
+  );
+
+  /** Leaving the presentation: the report shows the tile it ended on, lit for a moment, with the keyboard on it. */
+  const endPresenting = useCallback((lastKey: string | null) => {
+    setPresenting(null);
+    if (!lastKey) return;
+    requestAnimationFrame(() => {
+      showClip(lastKey);
+      scrollRef.current?.querySelector<HTMLElement>(`${clipDomSelector(lastKey)} button[aria-label^="Play "]`)?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  // View › Enter Full Screen Player (⌘⇧F) on the report's own page (in the editor's Report view it stays the
+  // editor's player's): the playing clip's section from that clip, else the whole report. While presenting, the
+  // presentation hears it (and leaves).
+  const ownPage = !!props.back;
+  const presentRef = useRef({ present, livePlaying, clipByKey, presenting });
+  presentRef.current = { present, livePlaying, clipByKey, presenting };
+  useEffect(() => {
+    if (!ownPage) return;
+    const onToggle = () => {
+      const { present, livePlaying, clipByKey, presenting } = presentRef.current;
+      if (presenting) return;
+      const at = livePlaying ? clipByKey.get(livePlaying.key)?.at : undefined;
+      if (livePlaying && at) present("section", at, { key: livePlaying.key, at: null }, "menu");
+      else present("report", null, undefined, "menu");
+    };
+    window.addEventListener("player-fullscreen-toggle", onToggle);
+    return () => window.removeEventListener("player-fullscreen-toggle", onToggle);
+  }, [ownPage]);
+
+  // ---------------------------------------------------------------------------
   // Keys
   // ---------------------------------------------------------------------------
 
@@ -1166,6 +1247,10 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
             <UserPlus />
             Add players
           </Button>
+          <Button variant="outline" size="sm" onClick={() => present("report", null, undefined, "toolbar")} disabled={!draft || clipCount === 0}>
+            <Play className="fill-current" />
+            Play report
+          </Button>
           <Button
             size="sm"
             onClick={() => {
@@ -1208,6 +1293,9 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {props.toolbarSlot ? createPortal(toolbar, props.toolbarSlot) : props.back ? toolbar : null}
+      {presenting && presented.length > 0 && (
+        <ReportPresenter sections={presented} scope={presenting.scope} start={presenting.start} announceStart={presenting.announce} onClose={endPresenting} />
+      )}
       <div className="flex min-h-0 flex-1">
           <BrowserColumn
             collapsed={sectionsCollapsed}
@@ -1255,6 +1343,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
             addingTo={docked && addTo !== SORTED_BY_PLAYER ? addTo : null}
             onDropPlays={docked ? dropPlays : undefined}
             onRename={renameBlock}
+            onPresent={(id) => present("section", id, undefined, "panel")}
           />
             ) : null}
           </BrowserColumn>
@@ -1313,6 +1402,7 @@ export const ReportView = memo(function ReportView(props: ReportViewProps) {
                 playRequest={playRequest}
                 onPlayClip={(key) => playClip(key, "tile")}
                 onStopClip={() => setPlaying(null)}
+                onPresent={(id, from) => present("section", id, from, from ? "tile" : "heading")}
                 onMoveClips={(keys, to) => moveClipsTo(keys, to, null, "menu")}
                 onOpenClip={openClip}
                 onDeleteClips={clipDelete ? (keys) => deleteClips(keys, "tile") : undefined}

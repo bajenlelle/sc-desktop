@@ -33,6 +33,8 @@ declare global {
     __headlessResourceDir?: string;
     /** The error an install ends with, when a spec wants one; else the install works. */
     __headlessInstallError?: string;
+    /** The window's native full screen, as set_fullscreen left it (is_fullscreen answers with it). */
+    __headlessFullscreen: boolean;
     /** Set up by mockWindows/mockIPC; `convertFileSrc` is the one piece written here. */
     __TAURI_INTERNALS__: { convertFileSrc: (filePath: string, protocol?: string) => string };
   }
@@ -63,6 +65,7 @@ const native = (cmd: string) => () => Promise.reject(`headless: native ${cmd}`);
 const none = () => null;
 
 window.__headlessOpened = [];
+window.__headlessFullscreen = false;
 window.__headlessFiles = new Map();
 let nextListenerId = 1;
 
@@ -141,8 +144,16 @@ const commands: Record<string, (args: Args) => unknown> = {
   "plugin:event|emit_to": none,
 };
 
-/** Window queries answer as a focused, windowed app; window and webview setters do nothing. */
-function windowDefault(cmd: string): unknown {
+/**
+ * Window queries answer as a focused, windowed app; window and webview setters do nothing, except full screen,
+ * which is remembered so is_fullscreen says what set_fullscreen asked for (the player's full screen polls it).
+ */
+function windowDefault(cmd: string, payload: Args): unknown {
+  if (cmd === "plugin:window|set_fullscreen") {
+    window.__headlessFullscreen = !!payload?.value;
+    return null;
+  }
+  if (cmd === "plugin:window|is_fullscreen") return window.__headlessFullscreen;
   if (cmd === "plugin:window|is_focused" || cmd === "plugin:window|is_visible") return true;
   if (cmd.startsWith("plugin:window|is_")) return false;
   if (cmd === "plugin:window|scale_factor") return window.devicePixelRatio;
@@ -159,7 +170,7 @@ mockWindows("main");
 mockIPC(async (cmd, payload) => {
   const answer = commands[cmd];
   if (answer) return answer(payload as Args);
-  if (cmd.startsWith("plugin:window|") || cmd.startsWith("plugin:webview|")) return windowDefault(cmd);
+  if (cmd.startsWith("plugin:window|") || cmd.startsWith("plugin:webview|")) return windowDefault(cmd, payload as Args);
   // Sentry's IPC transport: a headless run reports nothing.
   if (cmd.startsWith("plugin:sentry|")) return null;
   if (!warned.has(cmd)) {

@@ -602,7 +602,8 @@ export function PlaylistsPage() {
   showClipBrowserRef.current = showClipBrowser;
   useEffect(() => {
     const handler = () => {
-      if (showClipBrowserRef.current) return;
+      // The report's presentation (Report view) takes it to leave, as Esc.
+      if (showClipBrowserRef.current || document.querySelector("[data-report-presenter]")) return;
       toggleFullscreen();
     };
     window.addEventListener("player-fullscreen-toggle", handler);

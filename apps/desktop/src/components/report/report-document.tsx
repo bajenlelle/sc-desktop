@@ -49,6 +49,7 @@ import type { Label } from "@scoutable/shared/types/labels";
 import type { League } from "@scoutable/shared/types/league";
 import type { CustomClip } from "@scoutable/shared/lib/custom-clip";
 import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, StoredMatch } from "@/types/match";
+import { ClipCaption } from "@/components/player/clip-caption";
 import { PlayerPhoto } from "./player-photo";
 import { ReportClipPlayer } from "./report-clip-player";
 
@@ -115,6 +116,11 @@ export interface ReportDocumentProps {
   playRequest: number;
   onPlayClip: (key: string) => void;
   onStopClip: () => void;
+  /**
+   * Plays a section's clips one after another in full screen (report-presenter.tsx): its heading's Play, or a
+   * playing tile's full screen (`from`: that clip, and where it stood). Undefined offers neither.
+   */
+  onPresent?: (section: Placement, from?: { key: string; at: number | null }) => void;
   onTitle: (title: string) => void;
   /** The Title field takes the keyboard when the page opens (a blank report). */
   focusTitle?: boolean;
@@ -420,6 +426,7 @@ const ClipTileCard = memo(function ClipTileCard({
   playRequest,
   onPlay,
   onStop,
+  onFullScreen,
   onMove,
   onOpen,
   onDelete,
@@ -443,6 +450,8 @@ const ClipTileCard = memo(function ClipTileCard({
   playRequest: number;
   onPlay: () => void;
   onStop: () => void;
+  /** The playing tile's full screen: the presentation from this clip, where it stood. */
+  onFullScreen?: (at: number | null) => void;
   onMove: (to: Placement) => void;
   onOpen: () => void;
   /** Delete clip; undefined offers none. */
@@ -487,7 +496,9 @@ const ClipTileCard = memo(function ClipTileCard({
         <ReportClipPlayer
           source={playing}
           effects={effects}
+          note={note}
           onClose={onStop}
+          onFullScreen={onFullScreen}
           autoFocus={focusPlayer}
           playRequest={playRequest}
           className={cn((selected || flashing) && "ring-2 ring-selection")}
@@ -514,6 +525,8 @@ const ClipTileCard = memo(function ClipTileCard({
           ) : (
             <Play className="size-5 fill-current text-muted-foreground" aria-hidden />
           )}
+          {/* The note on the picture, as it plays and as it goes out (the export burns it in). */}
+          {note && <ClipCaption text={note} />}
         </button>
       )}
       <figcaption className="flex flex-col gap-1">
@@ -543,7 +556,6 @@ const ClipTileCard = memo(function ClipTileCard({
             ))}
           </div>
         )}
-        {note && <p className="whitespace-pre-wrap text-footnote text-foreground [text-wrap:pretty]">{note}</p>}
       </figcaption>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -582,6 +594,29 @@ const ClipTileCard = memo(function ClipTileCard({
     </figure>
   );
 });
+
+/**
+ * ▶ Play in a section's heading: its clips one after another in full screen. Quiet, as the heading's other
+ * controls, but always there while the section has clips, so the way to show them to the team is in sight.
+ */
+function SectionPlayButton({ name, onPlay }: { name: string; onPlay: () => void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Play ${name}`}
+          onClick={onPlay}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-callout text-muted-foreground outline-none transition-[background-color,color,transform] duration-100 hover:bg-fill-1 hover:text-foreground active:scale-[0.97] active:bg-fill-2 focus-visible:ring-2 focus-visible:ring-selection"
+        >
+          <Play className="size-3.5 fill-current" aria-hidden />
+          Play
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">Play these clips in full screen</TooltipContent>
+    </Tooltip>
+  );
+}
 
 /** + Add clips under a section's clips: quiet until hovered, as Add section is. */
 function AddClipsRow({ onAdd }: { onAdd: () => void }) {
@@ -646,6 +681,7 @@ function ClipGrid({
             playRequest={props.playingKey === clip.key ? props.playRequest : 0}
             onPlay={() => props.onPlayClip(clip.key)}
             onStop={props.onStopClip}
+            onFullScreen={props.onPresent ? (at) => props.onPresent!(here, { key: clip.key, at }) : undefined}
             onMove={(to) => props.onMoveClips(many ? [...props.selected] : [clip.key], to)}
             onOpen={() => props.onOpenClip(clip.key)}
             onDelete={props.onDeleteClips ? () => props.onDeleteClips!(many ? [...props.selected] : [clip.key]) : undefined}
@@ -756,6 +792,7 @@ function PlayerSection({ view, targets, props }: { view: ViewSection; targets: {
             </h2>
             {player.teamName && <p className="truncate text-subheadline text-muted-foreground">{player.teamName}</p>}
           </div>
+          {props.onPresent && view.clips.length > 0 && <SectionPlayButton name={sectionLabel(sectionPlayer(section))} onPlay={() => props.onPresent!(section.id)} />}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -841,6 +878,7 @@ function SectionFrame({
   count,
   props,
   heading,
+  onPlay,
   children,
 }: {
   block: ReportBlock;
@@ -848,6 +886,8 @@ function SectionFrame({
   count: number;
   props: ReportDocumentProps;
   heading?: ReactNode;
+  /** The section's clips in full screen; undefined: no Play (no clips, or a section that holds none). */
+  onPlay?: () => void;
   children?: ReactNode;
 }) {
   const name = reportSectionTitle(block.kind === "players" ? "player" : block.kind, block.title);
@@ -874,6 +914,7 @@ function SectionFrame({
             Hidden from players
           </span>
         )}
+        {onPlay && <SectionPlayButton name={label} onPlay={onPlay} />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
@@ -1004,7 +1045,14 @@ function BlockSection({
   const block = view.block!;
   const seasonLine = props.hasTeam ? "Reading the team's season…" : "Shows the team's season in a report started from a team.";
   return (
-    <SectionFrame block={block} index={index} count={count} props={props} heading={block.kind === "custom" ? <TitleField block={block} props={props} /> : undefined}>
+    <SectionFrame
+      block={block}
+      index={index}
+      count={count}
+      props={props}
+      heading={block.kind === "custom" ? <TitleField block={block} props={props} /> : undefined}
+      onPlay={props.onPresent && view.clips.length > 0 ? () => props.onPresent!(block.id) : undefined}
+    >
       {holdsText(block.kind) && (
         <GrowingText
           value={block.text ?? ""}
