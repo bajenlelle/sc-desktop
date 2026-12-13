@@ -345,6 +345,12 @@ every clip in place.
   the clip (or the side panel's selection it is in) to another player or the
   team, leaves it out, or, with **Edit clip**, goes to the clip in the Clips
   view (the playlist, the clip selected).
+- **The note is on the picture** (`ClipCaption`, top left, as in the editor and
+  the export): on a tile's still before it plays and on the playing tile. The
+  line under the tile is gone on screen (the web page's print and PDF keep their
+  own text). A playing tile's bar has **Full screen** (between the scrubber and
+  Stop): the presentation, below, from this clip where it stood, on through its
+  section.
 - **Clips play in their tiles** (`report-clip-player.tsx`), one at a time: a
   click on a tile plays it there, a click on another stops the first. Only the
   playing tile holds a `<video>` (`VideoPlayer`, so the free-tier mark, the
@@ -382,6 +388,46 @@ every clip in place.
   absolute times inside the clip's window, `clipEffectsInWindow`; an uploaded
   copy takes the players' rebase onto the file, `clipWatchEffects`). A held
   frame reads as playing, and the scrubber shows the drawings and the sections.
+- **The presentation** (`report-presenter.tsx`; the order in
+  `packages/shared/lib/report-presenter.ts`), FastScout's Presenter and
+  Catapult's Present as the model, for coaches going through a report:
+  - Starts from **Play** in a section's heading (sections with clips), **▶** on a
+    section's row in the Sections panel (on hover, beside + and ⋯; "Play" first in
+    the row's menu), **Play report** in the toolbar, a playing tile's **Full
+    screen**, and **⌘⇧F** (View › Enter Full Screen Player, on for
+    `/reports/:id`: the playing clip's section from that clip, else the whole
+    report; again to leave). In the editor's Report view ⌘⇧F stays the editor
+    player's and does nothing while a presentation is open.
+  - Plays in the window's own full screen (`usePlayerFullscreen`, the same on
+    macOS and Windows; the OS leaving full screen leaves the presentation) on the
+    editor's stage (`PlayerStage` with one persistent video, its new `topBar`).
+    What plays per clip is the tile's (`reportClipSource`,
+    `reportCustomClipSource`); drawings freeze and slow motion slows
+    (`useClipEffects`, `DrawingLayer`); the note is on the picture.
+  - Order (`presenterSections`, `presenterStart`, `presenterNext`,
+    `presenterPrevious`, `presenterJump`): the sections with clips in reading
+    order; a section hidden from players only when started from. A section at a
+    time ends on its end card ("End of #3 …", **Next: <next section> ▶**,
+    **Done**, "Watch the last clip again"); Play report runs on from section to
+    section and ends on "End of the report". Next takes the keyboard (Return,
+    Space, →). A new section says its name over the picture for 2 s while it
+    plays on (not when started from a tile).
+  - The top bar fades with the controls: the section's name, "3 of 12" (the
+    clips that play), Hide/Show clips, ✕. The strip under the picture lists the
+    section's clips (click to play one), folded away and back from the top bar
+    and remembered per machine (`scoutable_presenter_strip`). A clip with nothing
+    to play is passed over, dimmed as "Skipped", and the strip says why ("1 clip
+    skipped: the game's video isn't on this computer" / "…isn't synced to its
+    video yet"); Play report with nothing playable shows a toast instead.
+  - Keys: Space or K play and pause, ←/→ the previous and next clip (← at a
+    section's first clip replays it in a section at a time; Play report goes back
+    into the previous section), ⇧←/⇧→ the previous and next section, N notes on
+    and off (per machine, `scoutable_presenter_notes`, with "Notes hidden/shown"
+    over the picture), M mute, R replay, Esc leaves. Not `[` or `]`: they need
+    AltGr on Nordic keyboards.
+  - Esc, Done and ✕ leave full screen and land on the tile it ended on
+    (scrolled to, lit, focused). Event `scouting_report_presented` (scope, via
+    heading | panel | tile | toolbar | menu, sections).
 - **The Sections panel** (`report-outline.tsx`, a tree under the heading
   "Sections"): every section in reading order and "Not in report" (folded at
   first), each with its clips as one-line rows (the play's colour, the play,
@@ -738,10 +784,21 @@ never a player's name, stat or note.
   not remembered). Full screen keeps the drawings: the stage itself where the
   browser allows it, a layer over the whole window on an iPhone. With the
   player focused: Space and K, F, R, ←/→ (2 s, ⇧ 10 s), Esc leaves full screen.
-  The note stays in the caption under the clip, not on the video. The page is
+  The note is on the footage (`ClipCaption`, the top-left pill) on the poster
+  and the playing clip; the text under the clip is print-only. The page is
   outside the signed-in app, so the player brings `AppProviders` (tooltips and
   motion) along. Before 2026-11-06 the page played the file in the browser's
   own controls (AirPlay, picture in picture and Download went with them).
+- **Play all** (`section-player.tsx`), as on the phones: a bar above a
+  section's clips when it has two or more ("4 klipp · Spela alla"). Its player
+  opens there: `useWatchQueue` (generic over `QueueItem`) over
+  `reportQueueClips`, previous and next in the transport and ↑/↓, the playing
+  tile outlined in ink with "Spelas nu", a tile pressed while it plays jumps the
+  queue, an end card ("Slut på #8 Ibo", Spela igen, "Nästa: <next section with
+  clips>"). One thing plays at a time on the page (`report-player.tsx`'s module
+  store: a tile or a section). The document takes `embedded` (no page frame;
+  the jump bar sticks under the app's toolbar) and `printHref` for the web app's
+  reader.
 - **The footer is on every report**, on screen and in the saved PDF, on every
   plan: "Made with scoutable." (`FooterMark`) links to `REPORT_FOOTER_URL`,
   `https://scoutable.se/?utm_source=scouting_report&utm_medium=report_footer`.
@@ -836,9 +893,15 @@ items; Seen by's wording and order. Wrappers in `scouting-report-inbox-db.ts`.
 - `lib/reports-store.tsx` holds the list beside the playlists store (refreshed
   on foreground and on a push) and each opened report's page; the open and each
   watched clip show at once and are sent in the background.
-- The sidebar's **Scouting reports** (players always; staff once one has
-  reached them) with the unread count, which the app badge adds to the new
-  playlists. `(tabs)/reports` lists Upcoming and Earlier with the playlists'
+- The sidebar's **Scouting reports** (players and staff always) with the
+  unread count, which the app badge adds to the new playlists. For coaches and
+  admins the store also holds their own live reports (`listMySentReports`, the
+  active space's through `sentReportsIn`; "The coach's own reports" below); with
+  both their own and received ones a switch **By me | With me** shows
+  (`useReportView` in `lib/coach-view.ts`), and their own rows use the same row
+  with `sentReach` ("Seen by 7 of 12"). The owner reading their own report
+  records nothing: the ring shows how many it reached and opened it, and the
+  foot says their reading isn't counted. `(tabs)/reports` lists Upcoming and Earlier with the playlists'
   status ring; each row's faces (`FaceStack`) carry the player's number on a
   small ink tab.
 - **My playlists** shows `featuredReport` as a card above the feed while no
@@ -869,9 +932,38 @@ after Update link in the same sheet, Notify players. A personal space says
 reports go to phones from a club space. Events: `scouting_report_sent`,
 `scouting_report_update_notified`; the app's `scouting_report_read`.
 
+**The coach's own reports** (`get_my_sent_scouting_reports()`,
+`20261222100000_my_sent_scouting_reports.sql`): `get_my_scouting_reports` leaves
+the owner out by design, so "Shared by me" on the phone and the web reads this
+instead. Every report of the caller's with a working link, sent to players or
+not, in the inbox's shape plus `org_id` (the space its clips live in,
+`playlists.org_id`), `sent`, and `reached`/`opened` (the people it reaches now,
+`_scouting_report_audience`; 0 when never sent). Never reads `playlists.kind`.
+Shared: `SentReport`, `sentReportsIn`, `groupSent`, `sentReach` in
+`scouting-report-inbox.ts`, `listMySentReports` in `-db.ts`. Probes in
+`supabase/tests/scouting_report_recipients.sh`.
+
+**On the web** (`apps/web`): the destination **Reports** (`app-nav` `reports`,
+`/reports`) for player-only users, everyone in a club space and a coach in their
+personal space (not a player's personal space).
+- `/reports`: staff get **Shared by me** (`listMySentReports` → `sentReportsIn`
+  for the active space → `groupSent`; meta "I morgon 18:00 · Sedd av 7 av 12"
+  via `sentReach`, else the clip count) and **Shared with me**
+  (`listMyInboxReports` → `groupInbox`, `?view=with-me`); players only the
+  latter. The hero is the first upcoming report with a game (a frame from its
+  first clip's poster, the crest, faces, one ink action); rows have a crest tile
+  (`findClubCrest`), one meta line, an unread dot, an ink progress bar and
+  faces with number tabs (each row reads its report through
+  `get_scouting_report` when it nears the screen; cached per visit).
+- `/reports/[id]`: the `/r` document in the app's frame, with Play all. A
+  recipient (the id is in their inbox) records the open once per visit and each
+  watched clip (by clip key) with `recordReportRead`; watched posters get a
+  check and Play all starts at the first unwatched. The owner records nothing,
+  and no open of the link is counted. `proxy.ts` sends signed-out visitors to
+  `/login?next=`.
+
 Not built: email for players without the app, offline download, an "I've
-read it" button, reports in the web app's player view, staff other than the
-owner sending.
+read it" button, staff other than the owner sending.
 
 ## Taking a report down
 
@@ -917,7 +1009,14 @@ the draft's game stats and placement keys when a game is merged into the club.
 
 - `packages/shared`: `npm test` (`report-draft`, `scouting-report`,
   `report-leaders`, `report-drafts-db`, `player-roster`, `stats-card-data`,
-  `scouting-report-list`).
+  `scouting-report-list`, `scouting-report-inbox`, `report-presenter`,
+  `playlist-source`).
+- Headless: `R-report-present` (the presentation; the game faked in the
+  browser: video_url to the fixture, one play's time nulled for a skip; the
+  mocks remember `set_fullscreen` in `window.__headlessFullscreen`) and
+  `S-report-add-from-playlist`. By hand in the dev app: the window's real full
+  screen on macOS and Windows, Esc while the OS owns it, stills in the strip
+  (ffmpeg).
 - SQL: `SUPABASE_DB_URL=<staging session pooler> supabase/tests/scouting_report_drafts.sh`
   and `scouting_reports.sh` (rolled-back probes; `RLS_PREFLIGHT=<the migration>`
   applies it inside the transaction before it is pushed). `scouting_reports.sh`

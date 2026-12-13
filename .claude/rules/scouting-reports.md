@@ -54,6 +54,16 @@ Loaded because you touched a report file. The full design is `docs/scouting-repo
 - Headless: after a native HTML5 `dragTo`, WebKit sends no more pointerdown; do native drops
   last in a spec.
 
+- Clip notes are drawn on the picture everywhere (desktop tiles and presentation, web `/r`, phones);
+  text under a clip is print-only on the web.
+- The desktop presentation (`report-presenter.tsx`, `lib/report-presenter.ts` in shared) plays the
+  tile's own source per clip in the window's full screen; never `[`/`]` as keys (AltGr on Nordic
+  keyboards).
+- "Shared by me" reads `get_my_sent_scouting_reports` (20261222100000), never `get_my_scouting_reports`,
+  which leaves the owner out. An owner's read records nothing.
+- Add clips from a playlist copies the playlist's trim, note, drawings and slow motion
+  (`asInPlaylist`); a clip the report already has keeps the report's version.
+
 ## Rollout order
 Migration → web → desktop. Mobile ships as an OTA when the fingerprint is unchanged.
 
