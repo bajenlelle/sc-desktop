@@ -153,7 +153,7 @@ export function useReportWorkspace(playlistId: string) {
       try {
         const added = await appendClips({ id: pl.id, items: base }, fresh);
         saved.current = { id: pl.id, items: [...base, ...added] };
-        if (added.length > 0) announcePlaylistsChanged();
+        if (added.length > 0) announcePlaylistsChanged(pl.id);
       } catch (e) {
         console.error("[report] adding clips failed:", e);
         ok = false;
@@ -191,7 +191,7 @@ export function useReportWorkspace(playlistId: string) {
       try {
         await writePlaylistItems(pl.id, base, without);
         saved.current = { id: pl.id, items: without };
-        announcePlaylistsChanged();
+        announcePlaylistsChanged(pl.id);
       } catch (e) {
         console.error("[report] removing clips failed:", e);
         ok = false;
@@ -229,7 +229,7 @@ export function useReportWorkspace(playlistId: string) {
       try {
         await writePlaylistItems(pl.id, base, items);
         saved.current = { id: pl.id, items };
-        announcePlaylistsChanged();
+        announcePlaylistsChanged(pl.id);
       } catch (e) {
         console.error("[report] restoring clips failed:", e);
         ok = false;
