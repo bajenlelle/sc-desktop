@@ -54,6 +54,24 @@ export function recentSourcePlaylist(rows: readonly SourcePlaylist[], now: numbe
   return !Number.isNaN(at) && now - at <= RECENT_PLAYLIST_MS ? first : null;
 }
 
+/** A name as search compares it: lower case, accents off ("Fryshuset Ö" finds "fryshuset o"). */
+function folded(text: string): string {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+/**
+ * The playlists whose name has every word typed, in any order and case, accents ignored; all of them for
+ * an empty query. Keeps the order given (the one last put into first).
+ */
+export function searchSourcePlaylists<T extends Pick<SourcePlaylist, 'playlist'>>(rows: readonly T[], query: string): T[] {
+  const words = folded(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...rows];
+  return rows.filter((r) => {
+    const name = folded(r.playlist.name);
+    return words.every((w) => name.includes(w));
+  });
+}
+
 /** A playlist's clips by key (`<match>:<event>`, `<match>:c:<id>`) and each one's place in it. */
 export function playlistClipIndex(items: readonly PlaylistItem[]): { byKey: Map<string, VideoItem>; position: Map<string, number> } {
   const byKey = new Map<string, VideoItem>();
