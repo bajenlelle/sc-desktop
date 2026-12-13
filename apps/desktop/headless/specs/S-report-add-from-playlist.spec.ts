@@ -8,24 +8,32 @@
  * Creates "headless-<port>-<slot> Report from list" and "… Source list" and deletes them.
  */
 import type { Locator, Page } from "@playwright/test";
-import { createPlaylist, deleteOwnedPlaylists, expect, owned, readSheetRows, selectRows, selectionPill, sheetRow, shot, test, waitForPlays, withAppModule } from "../helpers";
+import { createPlaylist, deleteOwnedPlaylists, expect, filterButton, owned, readSheetRows, selectRows, selectionPill, sheetRow, shot, test, waitForPlays, withAppModule } from "../helpers";
 
 const REPORT = owned("Report from list");
 const SOURCE = owned("Source list");
+const OTHER = owned("Other list");
 test.use({ viewport: { width: 1060, height: 900 } });
 
 test.afterEach(async ({ page }) => {
-  await deleteOwnedPlaylists(page, [REPORT, SOURCE]);
+  await deleteOwnedPlaylists(page, [REPORT, SOURCE, OTHER]);
 });
 
-async function openReport(page: Page): Promise<string> {
+interface Section {
+  id: string;
+  player: { id: string; name: string; number: string | null; teamId: string | null; teamName: string };
+  note: string;
+  stats: null;
+}
+
+async function openReport(page: Page, sections: Section[] = []): Promise<string> {
   const id = await createPlaylist(page, REPORT);
   const draft = {
     v: 1,
     title: null,
     opponent: "Opponent",
     intro: "",
-    sections: [],
+    sections,
     placements: {},
     order: [],
     blocks: [
@@ -127,4 +135,79 @@ test("a report takes clips from a playlist, as the playlist has them", { tag: "@
   await sheet.getByRole("radio", { name: "Games" }).click();
   await expect(sheet.getByRole("button", { name: "Game", exact: false }).first()).toBeVisible();
   await expect(list).toBeHidden();
+});
+
+test("from a player's section, Playlists puts the playlists with that player's clips first and shows only theirs", { tag: "@alone:report-clips" }, async ({ page }) => {
+  // A player with a play in the first game, and a play by someone else in it.
+  await openReport(page);
+  let sheet = await openKeysSheet(page);
+  await waitForPlays(sheet);
+  const shown = [...(await readSheetRows(sheet)).keys()];
+  await page.keyboard.press("Escape");
+  const matchId = shown[0].split(":")[0];
+  const found = await withAppModule<{ matchId: string; keys: string[] }, { mine: number; other: number; id: string; name: string; teamName: string } | null>(
+    page,
+    "/src/lib/matches-db.ts",
+    `
+      const { byMatch } = await mod.listEventsForMatchesChecked([arg.matchId]);
+      const listed = new Set(arg.keys);
+      const plays = (byMatch[arg.matchId] ?? []).filter((x) => listed.has(arg.matchId + ":" + x.eventId));
+      const mine = plays.find((x) => x.player && x.player.playerId > 0);
+      if (!mine) return null;
+      const other = plays.find((x) => x.player && x.player.playerId > 0 && x.player.playerId !== mine.player.playerId);
+      if (!other) return null;
+      const p = mine.player;
+      return { mine: mine.eventId, other: other.eventId, id: String(p.playerId), name: (p.firstName + " " + p.familyName).trim(), teamName: mine.eventTeam?.teamName ?? "" };
+    `,
+    { matchId, keys: shown },
+  );
+  expect(found, "the first game has plays by two players").not.toBeNull();
+  const mineKey = `${matchId}:${found!.mine}`;
+  const otherKey = `${matchId}:${found!.other}`;
+  await deleteOwnedPlaylists(page, [REPORT]);
+
+  // Two playlists: one with the player's play and another's, made first; one with only the other's, made last.
+  const withPlayer = await createPlaylist(page, SOURCE);
+  await withAppModule(page, "/src/lib/playlists-db.ts", `await mod.addClips(arg.id, arg.clips, 0);`, {
+    id: withPlayer,
+    clips: [
+      { type: "clip", matchId, eventId: found!.other },
+      { type: "clip", matchId, eventId: found!.mine },
+    ],
+  });
+  const withoutPlayer = await createPlaylist(page, OTHER);
+  await withAppModule(page, "/src/lib/playlists-db.ts", `await mod.addClips(arg.id, arg.clips, 0);`, {
+    id: withoutPlayer,
+    clips: [{ type: "clip", matchId, eventId: found!.other }],
+  });
+
+  // The player's section: Playlists opens the recent playlist with their clips (not the newer one without),
+  // and lists only their clip, the Player filter on.
+  await openReport(page, [{ id: "p1", player: { id: found!.id, name: found!.name, number: null, teamId: null, teamName: found!.teamName }, note: "", stats: null }]);
+  await page.getByRole("region", { name: found!.name }).getByRole("button", { name: "Add clips" }).click();
+  sheet = reportSheet(page);
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole("radio", { name: "Playlists" }).click();
+  const back = sheet.getByRole("button", { name: "Back to playlists" });
+  await expect(back).toHaveText(new RegExp(SOURCE), { timeout: 30_000 });
+  await waitForPlays(sheet);
+  await expect.poll(async () => [...(await readSheetRows(sheet)).keys()], { timeout: 15_000 }).toEqual([mineKey]);
+  expect(otherKey).not.toBe(mineKey);
+
+  // The list: the playlist with the player's clips under "With …", the other under "Other playlists".
+  await back.click();
+  const withGroup = sheet.getByRole("list", { name: /^With / });
+  await expect(withGroup.getByRole("button", { name: new RegExp(SOURCE) })).toContainText("1 of 2 clips", { timeout: 30_000 });
+  await expect(sheet.getByRole("list", { name: "Other playlists" }).getByRole("button", { name: new RegExp(OTHER) })).toBeVisible();
+  await shot(page, "report-add-from-playlist-player");
+
+  // The playlist without them says so, and Show all lists its clip.
+  await sheet.getByRole("list", { name: "Other playlists" }).getByRole("button", { name: new RegExp(OTHER) }).click();
+  await expect(sheet.getByText(new RegExp(`^The clip in “${OTHER}” doesn’t have `))).toBeVisible();
+  await sheet.getByRole("button", { name: "Show the clip" }).click();
+  await expect.poll(async () => [...(await readSheetRows(sheet)).keys()], { timeout: 15_000 }).toEqual([otherKey]);
+
+  // Games keeps its own filters: the player's, as it opened.
+  await sheet.getByRole("radio", { name: "Games" }).click();
+  await expect(filterButton(sheet)).toHaveAccessibleName(/^Filters, \d+ on$/);
 });

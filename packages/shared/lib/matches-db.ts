@@ -414,6 +414,45 @@ const eventsCache = new Map<string, { at: number; events: PlayByPlayEvent[] }>()
 type GameRead = PlayByPlayEvent[] | "absent" | "failed";
 const eventsInflight = new Map<string, Promise<GameRead>>();
 
+/**
+ * Just these plays (`<match>:<event>` keys), not their whole games: what a picker needs to say who is in
+ * a playlist's clips (lib/playlist-source.ts). Keyed the same way; a play the reader may not see, or that
+ * is gone, is absent. Read in slices of a few hundred ids. Throws when a read fails.
+ */
+export async function listPlaysByKeys(supabase: SupabaseClient, keys: readonly string[]): Promise<Map<string, PlayByPlayEvent>> {
+  const out = new Map<string, PlayByPlayEvent>();
+  const byMatch = new Map<string, number[]>();
+  for (const key of new Set(keys)) {
+    const at = key.lastIndexOf(":");
+    const matchId = key.slice(0, at);
+    const eventId = Number(key.slice(at + 1));
+    if (!matchId || !Number.isInteger(eventId)) continue;
+    byMatch.set(matchId, [...(byMatch.get(matchId) ?? []), eventId]);
+  }
+  const SLICE = 300;
+  const games = [...byMatch.keys()];
+  for (let i = 0; i < games.length; i += 20) {
+    const matchIds = games.slice(i, i + 20);
+    const eventIds = [...new Set(matchIds.flatMap((m) => byMatch.get(m)!))];
+    for (let j = 0; j < eventIds.length; j += SLICE) {
+      const { data, error } = await supabase
+        .from("play_by_play_events")
+        .select("*")
+        .in("match_id", matchIds)
+        .in("event_id", eventIds.slice(j, j + SLICE));
+      if (error) {
+        reportDbError("listPlaysByKeys", error);
+        throw new Error(`Failed to read the plays: ${error.message}`);
+      }
+      for (const row of (data ?? []) as EventRow[]) {
+        const key = `${row.match_id}:${row.event_id}`;
+        if (byMatch.get(row.match_id)?.includes(row.event_id ?? -1)) out.set(key, rowToEvent(row));
+      }
+    }
+  }
+  return out;
+}
+
 /** The plays a caller needs, by game: event ids per match id. */
 export type RequiredPlays = ReadonlyMap<string, ReadonlySet<number>>;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Playlist, PlaylistClipItem, PlaylistCustomItem, PlaylistItem } from "../../types/match";
-import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, searchSourcePlaylists, sourcePlaylists, RECENT_PLAYLIST_MS } from "../playlist-source";
+import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, searchSourcePlaylists, clipsWithPlayers, withPlayersFirst, playKeysOf, sourcePlaylists, RECENT_PLAYLIST_MS } from "../playlist-source";
 
 const play = (matchId: string, eventId: number, extra: Partial<PlaylistClipItem> = {}): PlaylistClipItem => ({ type: "clip", matchId, eventId, ...extra });
 const own = (matchId: string, clipId: string, extra: Partial<PlaylistCustomItem> = {}): PlaylistCustomItem => ({ type: "custom", matchId, clipId, ...extra });
@@ -80,5 +80,31 @@ describe("searching the playlists", () => {
   });
   it("lists them all for an empty query", () => {
     expect(searchSourcePlaylists(rows, "  ").map((r) => r.playlist.id)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("from a player's section", () => {
+  const rows = sourcePlaylists([
+    list("a", [play("g1", 1), play("g1", 2), card], { lastAddedAt: "2026-12-13T10:00:00Z" }),
+    list("b", [play("g2", 5), own("g2", "c9")], { lastAddedAt: "2026-12-12T10:00:00Z" }),
+    list("c", [play("g3", 7)], { lastAddedAt: "2026-12-11T10:00:00Z" }),
+  ]);
+  const people: Record<string, string[]> = { "g1:1": ["id:11"], "g1:2": ["id:4"], "g2:5": ["id:11"], "g2:c:c9": ["id:11", "id:4"], "g3:7": [] };
+  const peopleOf = (k: string) => people[k];
+
+  it("counts each playlist's clips with the player, plays and own clips alike", () => {
+    expect([...clipsWithPlayers(rows, new Set(["id:11"]), peopleOf)]).toEqual([["a", 1], ["b", 2]]);
+    expect(clipsWithPlayers(rows, new Set(), peopleOf).size).toBe(0);
+  });
+
+  it("puts those playlists first, each part in its order", () => {
+    const counts = clipsWithPlayers(rows, new Set(["id:4"]), peopleOf);
+    const parts = withPlayersFirst(rows, counts);
+    expect(parts.with.map((r) => r.playlist.id)).toEqual(["a", "b"]);
+    expect(parts.rest.map((r) => r.playlist.id)).toEqual(["c"]);
+  });
+
+  it("asks only for the plays, not cards or own clips", () => {
+    expect(playKeysOf(rows).sort()).toEqual(["g1:1", "g1:2", "g2:5", "g3:7"]);
   });
 });

@@ -253,7 +253,16 @@ adds to one section of the report.
   its name goes back to the list), and an add takes each clip as the playlist
   has it: trim, note, pans, drawings and slow motion (`asInPlaylist`; not its
   uploaded file or group). A clip the report already has keeps the report's
-  version. Back on Games, the games picked before come back. When a clip last
+  version. Back on Games, the games picked before come back, and each source
+  keeps its own filters (a playlist's games never prune them).
+  **From a player's section** (the sheet opens with their Player filter),
+  Playlists is scoped to that player as Games is: the list puts the playlists
+  with their clips first under "With <name>" ("3 of 12 clips"), then "Other
+  playlists" (`useSourcePlaylistPlayers`: only the plays in the playlists are
+  read, `listPlaysByKeys`, plus the coach's own clips' Who; `clipsWithPlayers`,
+  `withPlayersFirst`); only such a playlist opens by itself; an open playlist
+  lists the player's clips with the filter showing, and one without them says
+  so ("None of the 12 clips in … has #11 Nilsson.") with **Show all 12 clips**. When a clip last
   went in is the newest `playlist_clips.created_at` (`Playlist.lastAddedAt`):
   a playlist's own `updated_at` moves only on a rename. Events
   `clip_browser_source_set`, `clip_browser_playlist_opened` (auto).

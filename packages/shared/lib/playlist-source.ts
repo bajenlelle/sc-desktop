@@ -72,6 +72,45 @@ export function searchSourcePlaylists<T extends Pick<SourcePlaylist, 'playlist'>
   });
 }
 
+/**
+ * From a player's section (the Player filter its sheet opens with): per playlist, how many of its clips have
+ * one of those players, by the clip's key (`peopleOf`: a play's player, an own clip's Who, as filter keys). A
+ * playlist with none is absent.
+ */
+export function clipsWithPlayers(
+  rows: readonly Pick<SourcePlaylist, 'playlist'>[],
+  players: ReadonlySet<string>,
+  peopleOf: (clipKey: string) => readonly string[] | undefined,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  if (players.size === 0) return out;
+  for (const { playlist } of rows) {
+    let n = 0;
+    for (const key of playlistClipIndex(playlist.items).position.keys()) {
+      if (peopleOf(key)?.some((p) => players.has(p))) n += 1;
+    }
+    if (n > 0) out.set(playlist.id, n);
+  }
+  return out;
+}
+
+/** The playlists with the player's clips first, then the rest, each in the order given. */
+export function withPlayersFirst<T extends Pick<SourcePlaylist, 'playlist'>>(rows: readonly T[], counts: ReadonlyMap<string, number>): { with: T[]; rest: T[] } {
+  const withPlayer: T[] = [];
+  const rest: T[] = [];
+  for (const r of rows) (counts.has(r.playlist.id) ? withPlayer : rest).push(r);
+  return { with: withPlayer, rest };
+}
+
+/** The clip keys of these playlists that are plays (`<match>:<event>`), for reading who is in them. */
+export function playKeysOf(rows: readonly Pick<SourcePlaylist, 'playlist'>[]): string[] {
+  const keys = new Set<string>();
+  for (const { playlist } of rows) {
+    for (const item of playlist.items) if (item.type === 'clip') keys.add(itemKey(item));
+  }
+  return [...keys];
+}
+
 /** A playlist's clips by key (`<match>:<event>`, `<match>:c:<id>`) and each one's place in it. */
 export function playlistClipIndex(items: readonly PlaylistItem[]): { byKey: Map<string, VideoItem>; position: Map<string, number> } {
   const byKey = new Map<string, VideoItem>();
