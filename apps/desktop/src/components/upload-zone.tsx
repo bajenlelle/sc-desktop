@@ -1,7 +1,8 @@
 import { useCallback, useState, useEffect, useMemo, useRef } from "react";
 import { trackEvent } from "@/lib/analytics";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, ChevronRight, Film, Loader2, X } from "lucide-react";
+import { Check, ChevronRight, Film, Loader2, TriangleAlert, X } from "lucide-react";
+import { feedCheckSummary, type FeedCheck } from "@scoutable/shared/lib/feed-check";
 import { GeneratingSession, type SavePhase } from "@/components/generating-session";
 import { SyncPointPicker, type SeekRequest } from "@/components/sync-point-picker";
 import { followsSummary, QuarterSyncPanel, quarterCopy } from "@/components/quarter-sync";
@@ -452,6 +453,8 @@ export function UploadZone({
   const [playByPlayEvents, setPlayByPlayEvents] = useState<PlayByPlayEvent[]>([]);
   const [tipoffRealWorldTime, setTipoffRealWorldTime] = useState<string | null>(null);
   const [periodMarks, setPeriodMarks] = useState<SyncPoint["marks"]>(undefined);
+  // The league's check of the picked game's feed (lib/feed-check.ts): said here, kept with the game.
+  const [feedCheck, setFeedCheck] = useState<FeedCheck | undefined>(undefined);
 
   // Video state
   const [videoPath, setVideoPath] = useState<string | null>(null);
@@ -695,6 +698,7 @@ export function UploadZone({
     setFetchStatus("loading");
     setFetchError(null);
     setPeriodMarks(undefined);
+    setFeedCheck(undefined);
 
     // Seed names and date from schedule data immediately so the match is always
     // populated even if the game-data call fails or the user submits quickly.
@@ -724,6 +728,10 @@ export function UploadZone({
       setPlayByPlayEvents(data.events);
       setTipoffRealWorldTime(data.tipoffRealWorldTime);
       setPeriodMarks(data.periodMarks);
+      setFeedCheck(data.feedCheck);
+      if (data.feedCheck && !data.feedCheck.ok) {
+        trackEvent("import_stats_flagged", { kinds: data.feedCheck.issues.map((i) => i.kind).join(",") });
+      }
 
       // Schedule filtering hides PBP-less games, so this is belt-and-braces —
       // but if it ever happens, say so instead of showing an empty timeline.
@@ -832,6 +840,7 @@ export function UploadZone({
       footageStart,
       basket: syncBasket,
       existing: existingMatch,
+      statsCheck: feedCheck,
     });
     const syncPoint = storedMatch.syncPoint;
 
@@ -1317,6 +1326,14 @@ export function UploadZone({
             {playByPlayEvents.length > 0 && (
               <p className="text-callout text-emerald-700 dark:text-emerald-400">
                 {playByPlayEvents.length} plays ready to clip.
+              </p>
+            )}
+            {playByPlayEvents.length > 0 && feedCheck && !feedCheck.ok && (
+              <p data-testid="import-stats-warning" className="flex items-start gap-2 text-callout text-amber-600 dark:text-amber-400">
+                <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                <span>
+                  {feedCheckSummary(feedCheck)} You can import it now and update it from the game when the league fixes it.
+                </span>
               </p>
             )}
           </AutoHeight>

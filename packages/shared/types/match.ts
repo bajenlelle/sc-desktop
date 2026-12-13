@@ -8,6 +8,7 @@ import type { StatsCardSpec } from '../lib/stats-card';
 import type { ClipDrawing } from '../lib/clip-drawing';
 import type { SlowSection } from '../lib/clip-timeline';
 import type { GameMarks } from './game-marks';
+import type { FeedCheck } from '../lib/feed-check';
 export type { CropKeyframe };
 
 export type MatchStatus = "pending" | "processing" | "completed" | "failed";
@@ -431,6 +432,8 @@ export interface StoredMatch {
   librarySummary?: LibrarySummary | null;
   /** The final score by the plays (matches.final_score), the same for every coach with the game; absent when unknown. */
   finalScore?: FinalScore | null;
+  /** Whether the league's stats for this copy look whole (lib/feed-check.ts, matches.stats_check); absent until checked. */
+  statsCheck?: FeedCheck | null;
 }
 
 // --- Match -------------------------------------------------------------------

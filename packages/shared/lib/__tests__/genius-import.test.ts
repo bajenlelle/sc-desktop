@@ -12,7 +12,7 @@ import {
   type GeniusPlayer,
   type ScheduleGame,
 } from "../genius";
-import { importedMatch, importGame, loadGeniusGame, type ImportInput } from "../genius-import";
+import { importedMatch, importGame, loadGeniusGame, refreshGameStats, type ImportInput } from "../genius-import";
 import { findGeniusGameMarks, gameMarksBasis } from "../game-marks";
 import { fillGameMarks } from "../game-marks-fill";
 import sample from "./fixtures/genius-sample.json";
@@ -149,6 +149,13 @@ describe("loadGeniusGame", () => {
     const client = { functions: { invoke: vi.fn().mockResolvedValue({ data: null, error: new Error("nope") }) } } as unknown as SupabaseClient;
     await expect(loadGeniusGame(client, 41539, game)).rejects.toThrow("Failed to fetch game data: request_failed");
   });
+
+  it("passes on the function's check of the feed", async () => {
+    const feedCheck = { ok: false, issues: [{ kind: "ends_early" }], lastPlay: { period: 2, clock: "02:14" } };
+    const invoke = vi.fn().mockResolvedValue({ data: { fixture, actions, players, pbpStatus: "ok", feedCheck }, error: null });
+    const data = await loadGeniusGame({ functions: { invoke } } as unknown as SupabaseClient, 41539, game);
+    expect(data.feedCheck).toEqual(feedCheck);
+  });
 });
 
 describe("importGame", () => {
@@ -224,6 +231,20 @@ describe("importGame", () => {
     expect(calls.map((c) => c.table)).not.toContain("playlist_clips");
   });
 
+  it("keeps the league's check of the stats with the game, in a write of its own", async () => {
+    const { client, calls } = recordingClient();
+    const statsCheck = { ok: false, issues: [{ kind: "ends_early" as const }] };
+    await importGame(client, { ...match(sync), statsCheck }, null);
+    expect(calls.map((c) => [c.table, c.op])).toEqual([["matches", "upsert"], ["play_by_play_events", "upsert"], ["matches", "update"]]);
+    expect(calls[0].args[0]).not.toHaveProperty("stats_check");
+    expect(calls[2].args[0]).toEqual({ stats_check: statsCheck });
+  });
+
+  it("a stats check that can't be saved doesn't fail the import", async () => {
+    const { client } = recordingClient("matches", "update");
+    await expect(importGame(client, { ...match(sync), statsCheck: { ok: true, issues: [] } }, null)).resolves.toEqual({ followSync: false });
+  });
+
   it("a re-import brings an archived game back to the library", async () => {
     const { client, calls, chains } = recordingClient();
     await importGame(client, match(sync), {});
@@ -243,5 +264,39 @@ describe("importGame", () => {
     const reported: unknown[] = [];
     expect(await importGame(client, match(sync), {}, { report: (e) => reported.push(e) })).toEqual({ followSync: false });
     expect(reported).toHaveLength(1);
+  });
+});
+
+describe("refreshGameStats", () => {
+  const fixture = sample.fixture as GeniusFixture;
+  const actions = sample.actions as GeniusAction[];
+  const players = sample.players as GeniusPlayer[];
+
+  it("rewrites the plays from the league and keeps the new check, touching nothing else of the game", async () => {
+    const feedCheck = { ok: true, issues: [] };
+    const calls: Array<{ table: string; op: string; args: unknown[] }> = [];
+    const chain = (table: string) => {
+      const b: Record<string, unknown> = { then: (res: (x: unknown) => unknown) => Promise.resolve({ data: null, error: null }).then(res) };
+      for (const op of ["upsert", "update", "eq"]) b[op] = (...args: unknown[]) => (op !== "eq" && calls.push({ table, op, args }), b);
+      return b;
+    };
+    const invoke = vi.fn().mockResolvedValue({ data: { fixture, actions, players, pbpStatus: "ok", feedCheck }, error: null });
+    const client = { functions: { invoke }, from: chain } as unknown as SupabaseClient;
+
+    const out = await refreshGameStats(client, { id: "m1", sourceGameId: "2668882" }, 41539);
+    expect(invoke).toHaveBeenCalledWith("genius", { body: { action: "match", competitionId: 41539, matchId: 2668882 } });
+    const events = normalizeGeniusActions(actions, homeCompetitor(fixture)!.teamId);
+    expect(out).toEqual({ events, statsCheck: feedCheck });
+    expect(calls.map((c) => [c.table, c.op])).toEqual([["play_by_play_events", "upsert"], ["matches", "update"]]);
+    expect((calls[0].args[0] as unknown[]).length).toBe(events.length);
+    expect(calls[0].args[1]).toEqual({ onConflict: "match_id,event_id", ignoreDuplicates: false });
+    expect(calls[1].args[0]).toEqual({ stats_check: feedCheck });
+  });
+
+  it("throws with the function's error token and writes nothing", async () => {
+    const from = vi.fn();
+    const client = { functions: { invoke: vi.fn().mockResolvedValue({ data: null, error: new Error("nope") }) }, from } as unknown as SupabaseClient;
+    await expect(refreshGameStats(client, { id: "m1", sourceGameId: "2668882" }, 41539)).rejects.toThrow("request_failed");
+    expect(from).not.toHaveBeenCalled();
   });
 });

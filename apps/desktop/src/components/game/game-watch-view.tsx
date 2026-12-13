@@ -54,6 +54,8 @@ import { AutoHeight } from "@/components/ui/auto-height";
 import { Button } from "@/components/ui/button";
 import { quietControl } from "@/components/ui/filter-button";
 import { Callout } from "@/components/ui/group";
+import { useStatsCheck } from "@/lib/use-stats-check";
+import { feedCheckSummary } from "@scoutable/shared/lib/feed-check";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ContextMenuItem, ContextMenuSeparator } from "@/components/ui/context-menu";
 import { trackEvent } from "@/lib/analytics";
@@ -157,6 +159,7 @@ export function GameWatchView({
   startEditClipId = null,
   onOpenDetails,
   onSyncChange,
+  onStatsUpdated,
 }: {
   match: StoredMatch;
   /** "ok": the video plays here. "missing" / "unreadable": a local file that doesn't. "none": no video linked. */
@@ -178,6 +181,8 @@ export function GameWatchView({
   onOpenDetails: (opts?: { openQuarters?: boolean }) => void;
   /** The game's sync was changed here (Check sync, Fix sync): the page's copy of the game follows. */
   onSyncChange: (next: SyncPoint) => void;
+  /** The game's plays were taken again from the league (Update game): the page reads the game afresh. */
+  onStatsUpdated: () => void;
 }) {
   const { user, activeOrgId, activeOrgIsPersonal } = useAuth();
   const video = usePersistentVideo();
@@ -1695,6 +1700,31 @@ export function GameWatchView({
     </Callout>
   ) : null;
 
+  // The league's stats, whatever the footage: a feed cut short by the scorer's table (lib/feed-check.ts), or one
+  // the table has finished since this copy was imported, which Update game takes in.
+  const stats = useStatsCheck(match, onStatsUpdated);
+  const statsOutdated = !!stats.check?.issues.some((i) => i.kind === "outdated");
+  const updateStats = useCallback(() => {
+    stats.update().catch((e) => {
+      console.warn("[game] stats update failed", e);
+      toast.error("Couldn't update the game. Check your connection and try again.");
+    });
+  }, [stats]);
+  const statsBanner = !stats.check || stats.check.ok ? null : statsOutdated ? (
+    <Callout
+      tone="warning"
+      action={
+        <Button variant="outline" size="sm" onClick={updateStats} disabled={stats.updating}>
+          {stats.updating ? "Updating…" : "Update game"}
+        </Button>
+      }
+    >
+      The league has updated the stats since this game was imported.
+    </Callout>
+  ) : (
+    <Callout tone="warning">{`${feedCheckSummary(stats.check)} Plays the league didn't record can't be found here.`}</Callout>
+  );
+
   // ---- The sync on the timeline: its row, its line of what to do, and the way in ------------
   const stripSyncParts = useMemo<StripSyncPart[]>(() => {
     const on = sync.event ? partOf(sync.parts, sync.event) : null;
@@ -2213,7 +2243,14 @@ export function GameWatchView({
               </div>
             </div>
             {/* A warning about the sync opens its own room at the foot of the column: the footage gives way, it doesn't jump. */}
-            <AutoHeight className="shrink-0">{banner && <div className="pb-3">{banner}</div>}</AutoHeight>
+            <AutoHeight className="shrink-0">
+              {(statsBanner || banner) && (
+                <div className="flex flex-col gap-2 pb-3">
+                  {statsBanner}
+                  {banner}
+                </div>
+              )}
+            </AutoHeight>
           </div>
         </ResizablePanel>
       </ResizablePanelGroup>

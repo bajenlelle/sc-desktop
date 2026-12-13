@@ -20,6 +20,7 @@ import type { FinalScore, LibrarySummary, PlayByPlayEvent, StoredMatch, SyncPoin
 
 export type { FinalScore, LibrarySummary };
 import { isCloudVideo, sameTeam } from "./cloud-games";
+import { feedCheckSummary } from "./feed-check";
 import { buildGameTimeline } from "./game-timeline";
 import { normalizeSyncPoint } from "./period-sync";
 import { syncParts, syncProgress } from "./sync-check";
@@ -156,7 +157,7 @@ export function needsCheck(match: Pick<StoredMatch, "videoUrl" | "syncPoint" | "
 export type VideoState = "ok" | "missing" | "unreadable";
 
 export interface GameIssue {
-  kind: "missing" | "unreadable" | "jumps" | "overlap" | "past_end" | "not_synced" | "no_video";
+  kind: "missing" | "unreadable" | "stats_incomplete" | "jumps" | "overlap" | "past_end" | "not_synced" | "no_video";
   /** error: the video can't play. warning: plays may be in the wrong place. note: a step left, nothing wrong. */
   severity: "error" | "warning" | "note";
   label: string;
@@ -165,8 +166,28 @@ export interface GameIssue {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Everything the row knows is wrong or left to do, worst first. Empty when the game is fine (or not checked yet). */
+const RANK: Record<GameIssue["severity"], number> = { error: 0, warning: 1, note: 2 };
+
+/**
+ * Everything the row knows is wrong or left to do, worst first. Empty when the game is fine (or not checked yet).
+ * The league's stats (matches.stats_check) are told whatever the video: a game with half its plays missing wants
+ * saying before the coach goes looking for them.
+ */
 export function gameIssues(
+  match: Pick<StoredMatch, "videoUrl" | "syncPoint" | "librarySummary" | "isDemo" | "statsCheck">,
+  videoState: VideoState | undefined,
+): GameIssue[] {
+  const out: GameIssue[] = [];
+  const stats = match.statsCheck;
+  if (stats && !stats.ok && !match.isDemo) {
+    const outdated = stats.issues.some((i) => i.kind === "outdated");
+    out.push({ kind: "stats_incomplete", severity: "warning", label: outdated ? "Stats updated" : "Stats incomplete", detail: feedCheckSummary(stats) });
+  }
+  // Stable: the stats warning goes after a video that can't play, before the video's own warnings and the notes.
+  return [...out, ...videoIssues(match, videoState)].sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+}
+
+function videoIssues(
   match: Pick<StoredMatch, "videoUrl" | "syncPoint" | "librarySummary" | "isDemo">,
   videoState: VideoState | undefined,
 ): GameIssue[] {

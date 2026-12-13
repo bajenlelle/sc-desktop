@@ -10,9 +10,15 @@
 //                                                    is served at once and
 //                                                    refreshed behind the
 //                                                    response
-//   { action: "match", competitionId, matchId }    → actions + players, cached
-//                                                    forever (COMPLETE matches
-//                                                    are immutable upstream)
+//   { action: "match", competitionId, matchId }    → actions + players and a
+//                                                    feedCheck (feed-check.ts),
+//                                                    cached forever, except a
+//                                                    feed that fails the check
+//                                                    is fetched again (30 min
+//                                                    apart for 12 h, then 6 h,
+//                                                    up to 14 days after the
+//                                                    game): tables finish or
+//                                                    mend a feed afterwards
 //   { action: "season", competitionId }            → every game's per-team
 //                                                    totals and the standings
 //                                                    (season-payload.ts), 12h
@@ -61,6 +67,7 @@ import {
   type HostedSeasonPlayer,
 } from "../../../packages/shared/lib/hosted-stats.ts";
 import { leagueRanks } from "../../../packages/shared/lib/player-ranks.ts";
+import { checkGeniusFeed } from "../../../packages/shared/lib/feed-check.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -77,6 +84,14 @@ const R2_BUCKET = Deno.env.get("R2_BUCKET") ?? "";
 
 const GENIUS_BASE = "https://api.wh.geniussports.com/v1/basketball";
 const FIXTURES_TTL_MS = 6 * 60 * 60 * 1000;
+// A cached match feed that fails feed-check.ts is fetched again at most every
+// 30 minutes for the first 12 hours after the game (when tables finish a feed),
+// then every 6 hours until it is 14 days old; after that the cache keeps it as
+// is. Worst case, a feed that never passes costs ~80 refetches (~240 calls).
+const FEED_RECHECK_MS = 30 * 60 * 1000;
+const FEED_RECHECK_LATE_MS = 6 * 60 * 60 * 1000;
+const FEED_RECHECK_EARLY_WINDOW_MS = 12 * 60 * 60 * 1000;
+const FEED_RECHECK_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 const SEASON_TTL_MS = 12 * 60 * 60 * 1000;
 // A season whose every fixture is played won't change: keep it a month.
 const SEASON_DONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -1123,52 +1138,51 @@ Deno.serve(async (req) => {
       const fixtureRaw = await cachedFixture(admin, competitionId, matchId);
       if (!fixtureRaw) return err(404, "match_not_available");
 
+      const fixture = trimFixture(fixtureRaw);
       const { data: cached } = await admin
         .from("genius_match_cache")
-        .select("actions, players, pbp_status")
+        .select("actions, players, pbp_status, fetched_at")
         .eq("genius_match_id", matchId)
         .maybeSingle();
 
-      if (cached) {
+      // Every answer says whether the feed looks whole (feed-check.ts), against
+      // the fixture's fresh official score. Costs no quota.
+      const answer = (actions: Json[], players: unknown, pbpStatus: string) => {
+        const corrected = correctKnownFeedErrors(matchId, actions);
         return ok({
-          fixture: trimFixture(fixtureRaw),
-          actions: correctKnownFeedErrors(matchId, cached.actions as Json[]),
-          players: cached.players,
-          pbpStatus: cached.pbp_status,
+          fixture,
+          actions: corrected,
+          players,
+          pbpStatus,
+          feedCheck: checkGeniusFeed(corrected as never, fixture as never),
         });
+      };
+
+      // A cached feed is kept for good, except one that fails the check while
+      // the game is recent: the scorer's table often finishes or mends the
+      // feed after a stats program crash, so fetch it again, at most every
+      // FEED_RECHECK_MS. Older games keep what they have.
+      if (cached) {
+        const actions = cached.actions as Json[];
+        const sinceGame = Date.now() - Date.parse(`${String(fixture.matchTimeUTC).replace(" ", "T")}Z`);
+        const every = sinceGame < FEED_RECHECK_EARLY_WINDOW_MS ? FEED_RECHECK_MS : FEED_RECHECK_LATE_MS;
+        const recheck =
+          cached.pbp_status === "ok" &&
+          Date.now() - Date.parse(cached.fetched_at) > every &&
+          sinceGame < FEED_RECHECK_WINDOW_MS &&
+          !checkGeniusFeed(correctKnownFeedErrors(matchId, actions) as never, fixture as never).ok;
+        if (!recheck) return answer(actions, cached.players, cached.pbp_status);
+        try {
+          const fresh = await fetchMatchFeed(admin, matchId, competitionId);
+          return answer(fresh.actions, fresh.players, fresh.pbpStatus);
+        } catch (e) {
+          console.error("[genius] feed recheck failed:", e instanceof Error ? e.message : String(e));
+          return answer(actions, cached.players, cached.pbp_status);
+        }
       }
 
-      const [actions, players] = await Promise.all([
-        geniusAll(`/matches/${matchId}/actions`),
-        geniusAll(`/matches/${matchId}/players`),
-      ]);
-      const trimmedActions = actions.map(trimAction);
-      const trimmedPlayers = players.map(trimPlayer);
-      // 'empty' is a negative cache — a permanently PBP-less match (empty
-      // statsSource upstream) must not cost quota on every retry.
-      const pbpStatus = trimmedActions.length > 0 ? "ok" : "empty";
-
-      // Concurrent imports of the same match may both reach here; the upsert
-      // makes the double-fetch harmless (last write wins, identical data).
-      const { error: upsertError } = await admin.from("genius_match_cache").upsert(
-        {
-          genius_match_id: matchId,
-          competition_id: competitionId,
-          actions: trimmedActions,
-          players: trimmedPlayers,
-          pbp_status: pbpStatus,
-          fetched_at: new Date().toISOString(),
-        },
-        { onConflict: "genius_match_id" },
-      );
-      if (upsertError) console.error("[genius] match cache upsert failed:", upsertError.message);
-
-      return ok({
-        fixture: trimFixture(fixtureRaw),
-        actions: correctKnownFeedErrors(matchId, trimmedActions),
-        players: trimmedPlayers,
-        pbpStatus,
-      });
+      const fresh = await fetchMatchFeed(admin, matchId, competitionId);
+      return answer(fresh.actions, fresh.players, fresh.pbpStatus);
     }
 
     return err(400, "unknown_action");
@@ -1177,3 +1191,36 @@ Deno.serve(async (req) => {
     return err(502, "upstream_failed");
   }
 });
+
+/** A match's actions and players from the Warehouse (~3 calls), written to genius_match_cache. */
+async function fetchMatchFeed(
+  admin: SupabaseClient,
+  matchId: number,
+  competitionId: number,
+): Promise<{ actions: Json[]; players: Json[]; pbpStatus: "ok" | "empty" }> {
+  const [actions, players] = await Promise.all([
+    geniusAll(`/matches/${matchId}/actions`),
+    geniusAll(`/matches/${matchId}/players`),
+  ]);
+  const trimmedActions = actions.map(trimAction);
+  const trimmedPlayers = players.map(trimPlayer);
+  // 'empty' is a negative cache — a permanently PBP-less match (empty
+  // statsSource upstream) must not cost quota on every retry.
+  const pbpStatus = trimmedActions.length > 0 ? "ok" : "empty";
+
+  // Concurrent imports of the same match may both reach here; the upsert
+  // makes the double-fetch harmless (last write wins, identical data).
+  const { error: upsertError } = await admin.from("genius_match_cache").upsert(
+    {
+      genius_match_id: matchId,
+      competition_id: competitionId,
+      actions: trimmedActions,
+      players: trimmedPlayers,
+      pbp_status: pbpStatus,
+      fetched_at: new Date().toISOString(),
+    },
+    { onConflict: "genius_match_id" },
+  );
+  if (upsertError) console.error("[genius] match cache upsert failed:", upsertError.message);
+  return { actions: trimmedActions, players: trimmedPlayers, pbpStatus };
+}

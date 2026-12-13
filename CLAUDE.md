@@ -28,7 +28,8 @@ playlists, and share them with teams; players watch on web/mobile.
   `lib/report.ts`.
 - `supabase/` — migrations and edge functions (`send-email`, `send-push`,
   `report-issue`, `genius` — the Genius Sports proxy/cache; holds
-  `GENIUS_API_KEY`, all match imports go through it; a stale season (and a stale
+  `GENIUS_API_KEY`, all match imports go through it; every `match` answer carries a `feedCheck` (`lib/feed-check.ts`), and a feed that fails it is
+  fetched again while the game is recent (`docs/game-view.md`, "The league's stats"); a stale season (and a stale
   fixture list asked for with `staleOk`, every display read but the importer's) is
   served at once and refreshed behind the response (`docs/teams.md`, "What it reads and when"); it also keeps the
   league team catalogue (`league_teams`, behind each user's "Your team") current

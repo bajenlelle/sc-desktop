@@ -197,6 +197,9 @@ export type AnalyticsEvent =
   | "collect_undone" // via (toast | row), clips
   | "collect_sent" // clips, target (it was the "Adding to" playlist), in_place (true: cut and uploaded from the game view; absent: opened the editor to upload what was held)
   | "game_marks_filled" // outcome (filled | unsaved | failed | skipped), timeouts, error
+  | "stats_check_flagged" // the game view found the league's stats incomplete or updated since import (lib/feed-check.ts): kinds
+  | "stats_updated" // Update game in the game view's stats banner: ok (the league's check after the update)
+  | "import_stats_flagged" // the import picker's game has incomplete league stats: kinds
   // The Teams pages (docs/teams.md)
   | "team_page_viewed" // once per open when the season is in: league, season, games (played), library_games, keys (sentences shown), own_team, from (teams | game | search | team | open_teams: a row of the sidebar's Open teams | other)
   | "team_page_action" // action (open_game | import | open_team | show_all_players | show_all_games | watch_all | watch_key | watch_shots | watch_player); key (end.metric) for watch_key, zone for watch_shots

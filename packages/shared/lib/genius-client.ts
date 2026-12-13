@@ -7,6 +7,7 @@
  * report-issue; the invoke pattern and error-token handling mirror feedback.ts.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { FeedCheck } from "./feed-check";
 import type { GeniusAction, GeniusFixture, GeniusPlayer } from "./genius";
 import type { CatalogLeague } from "../types/league";
 import type { SeasonPayload } from "./season-payload";
@@ -19,6 +20,8 @@ export interface GeniusMatchData {
   players: GeniusPlayer[];
   /** "empty" = the match exists but carries no play-by-play upstream. */
   pbpStatus: "ok" | "empty";
+  /** Whether the feed looks whole (lib/feed-check.ts); absent from functions before the stats check. */
+  feedCheck?: FeedCheck;
 }
 
 export type GeniusResult<T> = { ok: true; data: T } | { ok: false; error: string };
