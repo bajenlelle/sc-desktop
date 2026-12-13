@@ -121,6 +121,15 @@ describe("checkGeniusFeed", () => {
     expect(check.officialScore).toEqual([85, 80]);
   });
 
+  it("doesn't compare with the fixture's score before the league marks the game complete (it reads 0–0 meanwhile)", () => {
+    const { actions, s1, s2 } = game();
+    const live = { ...fixture("0", "0"), matchStatus: "IN_PROGRESS" };
+    const check = checkGeniusFeed(actions, live);
+    expect(check.ok).toBe(true);
+    expect(check.officialScore).toBeUndefined();
+    expect(check.feedScore).toEqual([s1, s2]);
+  });
+
   it("flags a feed that ends early even when the fixture has no score yet", () => {
     const { actions } = game({ stopAt: { period: 2, left: 134 } });
     const check = checkGeniusFeed(actions, fixture("", ""));

@@ -6,7 +6,8 @@
  * listed, so a coach doesn't hunt for plays that were never recorded.
  *
  * Run on the raw actions (period rows included; normalizeGeniusActions drops
- * them) against the fixture, whose `scoreString` is the official result. The
+ * them) against the fixture, whose `scoreString` is the official result once
+ * its `matchStatus` is COMPLETE. The
  * genius function runs it on every `match` read and re-fetches a feed that
  * fails it while the game is recent, since the table often finishes or mends
  * the feed afterwards. Pure: no fetches here.
@@ -76,8 +77,11 @@ const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${St
 export function checkGeniusFeed(actions: readonly GeniusAction[], fixture: GeniusFixture): FeedCheck {
   const home = fixture.competitors.find((c) => c.isHomeCompetitor === 1) ?? fixture.competitors[0];
   const away = fixture.competitors.find((c) => c !== home);
-  const officialHome = score(home?.scoreString);
-  const officialAway = score(away?.scoreString);
+  // The fixture's score is the official result only once the league marks the game complete: until then the
+  // fixture list (refreshed every 6 h) reads "0"–"0" or a live score.
+  const final = fixture.matchStatus === "COMPLETE";
+  const officialHome = final ? score(home?.scoreString) : null;
+  const officialAway = final ? score(away?.scoreString) : null;
   const officialScore: [number, number] | undefined =
     officialHome != null && officialAway != null ? [officialHome, officialAway] : undefined;
 
