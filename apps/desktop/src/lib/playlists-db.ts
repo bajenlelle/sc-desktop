@@ -36,6 +36,7 @@ export const updateItem = (playlistId: string, ref: ClipRef, patch: Parameters<t
   ref.kind === "play" ? db.updateClip(c(), playlistId, ref.matchId, ref.eventId, patch) : db.updateCustomItem(c(), playlistId, ref.clipId, patch);
 export const updateClipR2Url = (playlistId: string, matchId: string, eventId: number, r2Url: string) => db.updateClipR2Url(c(), playlistId, matchId, eventId, r2Url);
 export const replaceClipR2Url = (playlistId: string, matchId: string, eventId: number, r2Url: string, previousUrl: string) => db.replaceClipR2Url(c(), playlistId, matchId, eventId, r2Url, previousUrl);
+export const replaceCustomItemR2Url = (playlistId: string, clipId: string, r2Url: string, previousUrl: string | null) => db.replaceCustomItemR2Url(c(), playlistId, clipId, r2Url, previousUrl);
 export const clearShippedClip = (playlistId: string, matchId: string, eventId: number, onlyIfUrl?: string) => db.clearShippedClip(c(), playlistId, matchId, eventId, onlyIfUrl);
 export const listOwnClipsForMatch = (matchId: string) => db.listOwnClipsForMatch(c(), matchId);
 export const clearLegacyShippedClipsForMatch = (matchId: string) => db.clearLegacyShippedClipsForMatch(c(), matchId);

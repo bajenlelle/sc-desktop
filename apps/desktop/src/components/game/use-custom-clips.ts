@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { anchorFor, type CustomClip } from "@scoutable/shared/lib/custom-clip";
+import { anchorFor, customClipEdit, customClipRestore, type CustomClip, type CustomClipEditChange } from "@scoutable/shared/lib/custom-clip";
 import { timeCustomClips, type ClipBand, type ClipDraft, type TimedCustomClip } from "@scoutable/shared/lib/clip-composer";
 import type { PlayByPlayEvent, SyncPoint } from "@/types/match";
 import { trackEvent } from "@/lib/analytics";
@@ -64,6 +64,9 @@ export function useCustomClips({
 }) {
   const cacheKey = `${orgId}|${matchId}`;
   const [clips, setClips] = useState<CustomClip[]>(() => (enabled ? (lastRead.get(cacheKey) ?? []) : []));
+  /** The clips as they are now, for a save or an Undo that runs after the render that made it. */
+  const clipsRef = useRef(clips);
+  clipsRef.current = clips;
   /** Deletes waiting for their Undo's time, by clip id: hidden meanwhile, written when the time is up. */
   const pendingDeletes = useRef(new Map<string, { clip: CustomClip; timer: number }>());
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
@@ -187,22 +190,22 @@ export function useCustomClips({
     [orgId, matchId, events, sync, bands, ourSide],
   );
 
-  /** Saves a change to a clip: its range (with the anchor that goes with it), name, people and labels. Undo puts it back. */
-  const update = useCallback(
-    async (draft: ClipDraft, labelsBefore: readonly string[], opts: { undoable?: boolean; edgesSet?: boolean } = {}): Promise<boolean> => {
-      const before = clips.find((c) => c.id === draft.clipId);
-      if (!before || !orgId) return false;
-      const rangeChanged = Math.abs(before.start - draft.start) >= 0.01 || Math.abs(before.end - draft.end) >= 0.01;
-      const anchor = rangeChanged ? anchorFor(draft.start, draft.end, events, sync, ourSide) : {};
-      // A range changed in the composer is set against the footage: from now on the clip keeps it.
-      const change = {
-        ...(rangeChanged ? { start: draft.start, end: draft.end, ...anchor, edgesSet: opts.edgesSet ?? true } : {}),
-        name: draft.name.trim() || null,
-        players: [...draft.players],
-      };
+  /**
+   * Writes a change to a clip: shown at once, put back if the save fails. A new range lets go of the files players
+   * have (cut from the old stretch) and has them sent again. `undoable` offers an Undo that puts the clip back
+   * exactly as it was stored (customClipRestore), its range, anchor and whether it follows the sync included.
+   */
+  const write = useCallback(
+    async (
+      before: CustomClip,
+      change: CustomClipEditChange,
+      rangeChanged: boolean,
+      labels: { before: readonly string[]; after: readonly string[] },
+      undoable: boolean,
+    ): Promise<boolean> => {
       setClips((prev) => prev.map((c) => (c.id === before.id ? { ...c, ...change } : c)));
       const target = { matchId: before.matchId, clipId: before.id };
-      const labelsChanged = labelsBefore.length !== draft.labelIds.length || labelsBefore.some((id) => !draft.labelIds.includes(id));
+      const labelsChanged = labels.before.length !== labels.after.length || labels.before.some((id) => !labels.after.includes(id));
       try {
         const saved = await updateCustomClip(before, change);
         setClips((prev) => prev.map((c) => (c.id === saved.id ? saved : c)));
@@ -217,15 +220,15 @@ export function useCustomClips({
             Sentry.captureException(e);
           }
         }
-        if (labelsChanged) await labelsRef.current.set(target, draft.labelIds);
+        if (labelsChanged) await labelsRef.current.set(target, labels.after);
         trackEvent("custom_clip_edited", {
-          length_s: Math.round(draft.end - draft.start),
+          length_s: Math.round(saved.end - saved.start),
           range_changed: rangeChanged,
-          labels: draft.labelIds.length,
-          players: draft.players.length,
-          named: change.name !== null,
+          labels: labels.after.length,
+          players: saved.players.length,
+          named: saved.name !== null,
         });
-        if (opts.undoable !== false) {
+        if (undoable) {
           // It changes everywhere it is used: say so where players will see it.
           toast("Clip updated", {
             id: CUSTOM_CLIP_TOAST,
@@ -235,11 +238,11 @@ export function useCustomClips({
             action: {
               label: "Undo",
               onClick: () => {
-                void update(
-                  { ...draft, start: before.start, end: before.end, name: before.name ?? "", players: before.players, labelIds: labelsBefore },
-                  draft.labelIds,
-                  { undoable: false, edgesSet: before.edgesSet },
-                );
+                const now = clipsRef.current.find((c) => c.id === before.id);
+                if (!now) return;
+                const back = customClipRestore(before);
+                const moved = Math.abs(now.start - back.start) >= 0.01 || Math.abs(now.end - back.end) >= 0.01;
+                void write(now, back, moved, { before: labels.after, after: labels.before }, false);
               },
             },
           });
@@ -248,12 +251,26 @@ export function useCustomClips({
       } catch (e) {
         Sentry.captureException(e);
         setClips((prev) => prev.map((c) => (c.id === before.id ? before : c)));
-        if (labelsChanged) void labelsRef.current.set(target, labelsBefore).catch(() => {});
+        if (labelsChanged) void labelsRef.current.set(target, labels.before).catch(() => {});
         toast.error("Couldn't save the clip", { id: CUSTOM_CLIP_TOAST, description: "Check the connection and try again." });
         return false;
       }
     },
-    [clips, orgId, events, sync, ourSide],
+    [],
+  );
+
+  /**
+   * Saves the composer's draft over a clip: its range only when the coach moved it from where the clip is shown
+   * (customClipEdit), its name, people and labels. Undo puts it back.
+   */
+  const update = useCallback(
+    async (draft: ClipDraft, labelsBefore: readonly string[], opts: { edgesSet?: boolean } = {}): Promise<boolean> => {
+      const before = clipsRef.current.find((c) => c.id === draft.clipId);
+      if (!before || !orgId) return false;
+      const { rangeChanged, change } = customClipEdit(before, draft, events, sync, ourSide, opts.edgesSet ?? true);
+      return write(before, change, rangeChanged, { before: labelsBefore, after: draft.labelIds }, true);
+    },
+    [orgId, events, sync, ourSide, write],
   );
 
   /** Takes a clip away at once; it is deleted when its Undo has had its time. `inPlaylists` is how many playlists hold it. */

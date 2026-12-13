@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { PlayByPlayEvent, SyncPoint } from "../../types/match";
 import { clipShipKey } from "../clip-timing";
-import { followSyncChange, type ClipPatch, type RecutGroup, type RecutOutcome, type SyncFollowDeps } from "../sync-follow";
+import { followSyncChange, gamesToReconcile, type ClipPatch, type RecutGroup, type RecutOutcome, type SyncFollowDeps } from "../sync-follow";
 
 const T = (hms: string) => `2026-09-20T${hms}Z`;
 /** Tip-off at 0:42 in the video; the play 10 min later, so at 642 s. */
@@ -208,5 +208,24 @@ describe("followSyncChange", () => {
   it("a listing error throws", async () => {
     const { client } = fakeClient(new Error("boom"));
     await expect(followSyncChange(client, game(after), before, signal(), deps().d)).rejects.toThrow(/boom/);
+  });
+});
+
+describe("gamesToReconcile", () => {
+  const items = [
+    { type: "clip" as const, matchId: "m1", eventId: 1, r2Url: "https://media/a.mp4" },
+    { type: "clip" as const, matchId: "m1", eventId: 2, r2Url: "https://media/b.mp4" },
+    { type: "custom" as const, matchId: "m2", clipId: "c1", r2Url: "https://media/c.mp4" },
+    { type: "custom" as const, matchId: "m3", clipId: "c2" },
+    { type: "clip" as const, matchId: "m4", eventId: 3, r2Url: "https://media/d.mp4" },
+    { type: "text" as const, id: "t1", text: "x", durationSeconds: 3 },
+  ];
+
+  it("names each game once that has a shared file, a coach's own clip's too", () => {
+    expect(gamesToReconcile(items, () => true)).toEqual(["m1", "m2", "m4"]);
+  });
+
+  it("leaves out the clips that can't be checked here", () => {
+    expect(gamesToReconcile(items, (i) => i.matchId !== "m4")).toEqual(["m1", "m2"]);
   });
 });

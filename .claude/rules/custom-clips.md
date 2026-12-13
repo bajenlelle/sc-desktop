@@ -43,6 +43,9 @@ read the section you need.
   `start`/`end` raw. A proposal follows the game's sync by its anchor; a clip with `edges_set` (moved
   edges, I/O, a recording, Edit, a highlight cut) never moves; a play's own place (`playTimes`)
   never moves any clip (`anchorBaseTime`). Set `edgesSet` whenever the coach sets an edge by hand.
+  An edit compares its range with that window, never the raw one (`customClipEdit`); an Undo writes
+  the stored clip back whole (`customClipRestore`). A re-cut writes its file by compare-and-swap
+  (`replaceCustomItemR2Url`).
 - **The anchor is the key play** when `anchor_is_key` (`keyPlayIn`, `keyPlayId`): titles read it
   through `customClipTitle` / `customWatchTitle`, never a stored kind; it dates the clip (period,
   clock, score) everywhere. Players read that one play through `current_user_visible_clip_keys`

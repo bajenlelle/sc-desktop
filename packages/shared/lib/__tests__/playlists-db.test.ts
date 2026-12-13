@@ -12,6 +12,7 @@ import {
   listPlaylists,
   reorderItems,
   replaceClipR2Url,
+  replaceCustomItemR2Url,
   rowToPlaylist,
   type PlaylistClipRow,
   type PlaylistRow,
@@ -785,6 +786,65 @@ describe("replaceClipR2Url", () => {
   it("throws on a database error", async () => {
     const { client } = mockReplaceClient(0, { message: "boom" });
     await expect(replaceClipR2Url(client, "pl1", "m1", 7, "a", "b")).rejects.toThrow(/boom/);
+  });
+});
+
+describe("replaceCustomItemR2Url", () => {
+  function mockReplaceClient(updated: number, error: { message: string } | null = null) {
+    const calls: { table?: string; patch?: unknown; filters: Array<[string, string, unknown]> } = { filters: [] };
+    const builder = {
+      eq(col: string, value: unknown) {
+        calls.filters.push(["eq", col, value]);
+        return builder;
+      },
+      is(col: string, value: unknown) {
+        calls.filters.push(["is", col, value]);
+        return builder;
+      },
+      select() {
+        return Promise.resolve({ data: error ? null : Array.from({ length: updated }, (_, i) => ({ id: `c${i}` })), error });
+      },
+    };
+    const client = {
+      from(table: string) {
+        calls.table = table;
+        return {
+          update(patch: unknown) {
+            calls.patch = patch;
+            return builder;
+          },
+        };
+      },
+    } as unknown as SupabaseClient;
+    return { client, calls };
+  }
+
+  it("swaps a coach's own clip's file only while its row still has the one being replaced", async () => {
+    const { client, calls } = mockReplaceClient(1);
+    expect(await replaceCustomItemR2Url(client, "pl1", "clip-1", "https://cdn/new.mp4", "https://cdn/old.mp4")).toBe(true);
+    expect(calls.table).toBe("playlist_clips");
+    expect(calls.patch).toEqual({ r2_url: "https://cdn/new.mp4" });
+    expect(calls.filters).toEqual([
+      ["eq", "playlist_id", "pl1"],
+      ["eq", "item_id", "clip-1"],
+      ["eq", "r2_url", "https://cdn/old.mp4"],
+    ]);
+  });
+
+  it("a row that had no file is only filled while it still has none", async () => {
+    const { client, calls } = mockReplaceClient(1);
+    expect(await replaceCustomItemR2Url(client, "pl1", "clip-1", "https://cdn/new.mp4", null)).toBe(true);
+    expect(calls.filters.at(-1)).toEqual(["is", "r2_url", null]);
+  });
+
+  it("reports false when the row changed meanwhile (a trim cleared it, a newer send replaced it)", async () => {
+    const { client } = mockReplaceClient(0);
+    expect(await replaceCustomItemR2Url(client, "pl1", "clip-1", "https://cdn/new.mp4", "https://cdn/old.mp4")).toBe(false);
+  });
+
+  it("throws on a database error", async () => {
+    const { client } = mockReplaceClient(0, { message: "boom" });
+    await expect(replaceCustomItemR2Url(client, "pl1", "clip-1", "a", "b")).rejects.toThrow(/boom/);
   });
 });
 

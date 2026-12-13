@@ -339,8 +339,13 @@ play, a quarter, a marker) rest.
 `create`, the anchor from `anchorFor`, the labels once the row is there); a
 failed write takes it back with "Couldn't save the clip". "Clip saved" has an
 Undo (`unsave`: deleted at once, nothing holds it yet). A change says "Clip
-updated" with Undo. Every save, change and delete shares one toast
-(`CUSTOM_CLIP_TOAST`), so only the latest Undo is on offer.
+updated" with Undo. A change's range is new only when it differs from where the
+clip is shown under today's sync (`customClipEdit`): a new name or Who on a clip
+that followed the sync leaves it following, its files where they are. Its Undo
+puts the clip back exactly as it was stored (`customClipRestore`: range, anchor,
+`edges_set`, name, Who), and sends its files again when the range comes back.
+Every save, change and delete shares one toast (`CUSTOM_CLIP_TOAST`), so only
+the latest Undo is on offer.
 
 **In the list.** Saved clips are rows of their own among the plays, where each
 ends (see "Where a clip is listed"; `gameRows` with `customs`, `timeCustomClips`):
@@ -402,6 +407,11 @@ It **needs a video, never a sync**: without a sync it plays where it was saved.
   the game moves its pans by as much as the clip moved, and each shared row whose
   file no longer shows where the clip is (beyond 0.051 s) is cut again, or hidden
   (no file, so Upload missing clips offers it) where the video can't be cut here.
+  A re-cut replaces only the file it was cut over (`replaceCustomItemR2Url`, as
+  `replaceClipR2Url` for plays): a trim or a newer send that landed meanwhile
+  stands. Opening a playlist runs the same check for each game with a shared file,
+  a custom row's too (`gamesToReconcile`), once per game per session: a sync changed
+  on another computer or by the cloud games' shared sync is put right there.
 - **New clip from game…** (the Add clips menu, behind the flag) opens the game view
   at the clip the keys are on (a custom clip opens at its anchor play), else the
   playlist's first game with its video, with `?clip=1` (the composer opens on that

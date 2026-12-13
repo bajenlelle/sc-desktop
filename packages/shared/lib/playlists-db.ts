@@ -915,6 +915,29 @@ export async function replaceClipR2Url(
 }
 
 /**
+ * A coach's own clip's row takes a new file only while it still has the one
+ * the cut was made over (`previousUrl`; null: still none), as replaceClipR2Url
+ * does for a play: a re-cut that finishes after a trim or a newer send leaves
+ * that newer state standing. True when the row took it.
+ */
+export async function replaceCustomItemR2Url(
+  supabase: SupabaseClient,
+  playlistId: string,
+  clipId: string,
+  r2Url: string,
+  previousUrl: string | null,
+): Promise<boolean> {
+  const query = supabase
+    .from("playlist_clips")
+    .update({ r2_url: r2Url })
+    .eq("playlist_id", playlistId)
+    .eq("item_id", clipId);
+  const { data, error } = await (previousUrl === null ? query.is("r2_url", null) : query.eq("r2_url", previousUrl)).select("id");
+  if (error) throw new Error(`Failed to save R2 URL: ${error.message}`);
+  return (data?.length ?? 0) > 0;
+}
+
+/**
  * After a sync change, null the shipped URLs of a match's clips whose key
  * can't say where they were cut (minted before clipShipKey's `_s` segment):
  * nothing can tell whether they moved, so they stop being served until the

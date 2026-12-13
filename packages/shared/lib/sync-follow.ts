@@ -9,7 +9,7 @@
  * progress and the outcome.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { PlayByPlayEvent, SyncPoint } from "../types/match";
+import type { PlayByPlayEvent, PlaylistClipItem, PlaylistCustomItem, PlaylistItem, SyncPoint } from "../types/match";
 import { computeVideoTime, shippedCustomWindow } from "./clip-timing";
 import { customClipWindow, customItemWindow } from "./custom-clip";
 import { listCustomClipsByIds } from "./custom-clips-db";
@@ -238,4 +238,22 @@ export async function followCustomClipsSync(
   }
   if (patches.length > 0) deps.onPatches?.(patches);
   return moved;
+}
+
+/**
+ * The games of a playlist whose shared files to check against today's sync when it opens (a re-cut cut short by
+ * quitting, a sync changed on another computer or by the cloud games' shared sync): every game with a play's or a
+ * coach's own clip's file that `canCheck` says can be checked here, each once, in the playlist's order.
+ */
+export function gamesToReconcile(
+  items: readonly PlaylistItem[],
+  canCheck: (item: PlaylistClipItem | PlaylistCustomItem) => boolean,
+): string[] {
+  const out: string[] = [];
+  for (const item of items) {
+    if (item.type !== "clip" && item.type !== "custom") continue;
+    if (!item.r2Url || out.includes(item.matchId) || !canCheck(item)) continue;
+    out.push(item.matchId);
+  }
+  return out;
 }
