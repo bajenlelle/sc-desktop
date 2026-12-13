@@ -6,7 +6,7 @@
  * Supabase client. The pure side is scouting-report-inbox.ts.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
-import type { InboxReport, ReportDelivery, ReportReader, ReportTarget } from "./scouting-report-inbox";
+import type { InboxReport, ReportDelivery, ReportReader, ReportTarget, SentReport } from "./scouting-report-inbox";
 
 /** The tokens the send functions raise. */
 export type ReportSendErrorCode =
@@ -101,6 +101,46 @@ export async function listMyInboxReports(supabase: SupabaseClient): Promise<Inbo
     teamName: r.team_name ?? null,
     openedAt: r.opened_at ?? null,
     watchedKeys: r.watched_keys ?? [],
+  }));
+}
+
+/**
+ * The caller's own live reports, sent to players or not, newest change first
+ * ("Shared by me"). Throws when the read fails. Filter to the active space with
+ * sentReportsIn.
+ */
+export async function listMySentReports(supabase: SupabaseClient): Promise<SentReport[]> {
+  const { data, error } = await supabase.rpc("get_my_sent_scouting_reports");
+  if (error) throw new Error(`Failed to load your scouting reports: ${error.message}`);
+  type Row = {
+    id: string;
+    title: string;
+    opponent: string | null;
+    game: unknown;
+    players: number | null;
+    clips: number | null;
+    shared_at: string;
+    updated_at: string;
+    expires_at: string | null;
+    org_id: string | null;
+    sent: boolean | null;
+    reached: number | null;
+    opened: number | null;
+  };
+  return ((data ?? []) as Row[]).map((r) => ({
+    id: r.id,
+    title: r.title ?? "",
+    opponent: r.opponent ?? null,
+    game: gameOf(r.game),
+    players: r.players ?? 0,
+    clips: r.clips ?? 0,
+    sharedAt: r.shared_at,
+    updatedAt: r.updated_at,
+    expiresAt: expiry(r.expires_at),
+    orgId: r.org_id ?? null,
+    sent: r.sent === true,
+    reached: r.reached ?? 0,
+    opened: r.opened ?? 0,
   }));
 }
 

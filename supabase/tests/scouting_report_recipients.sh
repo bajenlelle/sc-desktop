@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# Checks for scouting reports on players' phones (20261124100000):
+# Checks for scouting reports on players' phones (20261124100000, and the
+# coach's own list from 20261222100000):
 # scouting_report_recipients and scouting_report_reads, and the functions that
 # alone read and write them (docs/scouting-reports.md, "On players' phones").
 #
@@ -138,6 +139,25 @@ ACTOR=$P run "a player who left the team no longer has it"            "ALLOWED r
   "$SENT DELETE FROM team_members WHERE user_id = $(d $P);"
 ACTOR=$P run "a stopped report is gone"                               "ALLOWED rows=0" "SELECT count(*) AS n FROM get_my_scouting_reports()" \
   "$SENT UPDATE scouting_reports SET revoked_at = now() WHERE id = $(d $REPORT);"
+
+echo "== the coach's own reports (get_my_sent_scouting_reports, 20261222100000)"
+run "the coach lists both live reports, sent or not"                 "ALLOWED rows=2" "SELECT count(*) AS n FROM get_my_sent_scouting_reports()"
+run "the club report carries its space"                               "ALLOWED rows=1" \
+  "SELECT count(*) AS n FROM get_my_sent_scouting_reports() WHERE id = $(d $REPORT) AND org_id = $(d $CLUB)"
+run "a sent report counts who it reaches"                             "ALLOWED rows=2" \
+  "SELECT reached AS n FROM get_my_sent_scouting_reports() WHERE id = $(d $REPORT) AND sent" "$SENT"
+run "and who opened it"                                               "ALLOWED rows=1" \
+  "SELECT opened AS n FROM get_my_sent_scouting_reports() WHERE id = $(d $REPORT)" \
+  "$SENT INSERT INTO scouting_report_reads (report_id, user_id) VALUES ($(d $REPORT), $(d $P));"
+run "a report never sent reaches no one"                              "ALLOWED rows=0" \
+  "SELECT reached AS n FROM get_my_sent_scouting_reports() WHERE id = $(d $PERSONAL_REPORT) AND NOT sent"
+run "a stopped report is gone"                                        "ALLOWED rows=1" "SELECT count(*) AS n FROM get_my_sent_scouting_reports()" \
+  "UPDATE scouting_reports SET revoked_at = now() WHERE id = $(d $REPORT);"
+run "an expired report is gone"                                       "ALLOWED rows=1" "SELECT count(*) AS n FROM get_my_sent_scouting_reports()" \
+  "UPDATE scouting_reports SET expires_at = now() - interval '1 day' WHERE id = $(d $REPORT);"
+ACTOR=$P run "a recipient doesn't see the coach's reports as theirs"  "ALLOWED rows=0" "SELECT count(*) AS n FROM get_my_sent_scouting_reports()" "$SENT"
+ACTOR=$X run "an outsider lists none"                                 "ALLOWED rows=0" "SELECT count(*) AS n FROM get_my_sent_scouting_reports()"
+ROLE=anon run "anon can't list them"                                  "DENIED" "SELECT count(*) AS n FROM get_my_sent_scouting_reports()"
 
 echo "== everyone else"
 ACTOR=$X run "an outsider lists nothing"                              "ALLOWED rows=0" "SELECT count(*) AS n FROM get_my_scouting_reports()" "$SENT"

@@ -98,6 +98,72 @@ export function featuredReport<T extends InboxReport>(rows: readonly T[], now: n
   return unread[0] ?? upcoming[0] ?? null;
 }
 
+/**
+ * One of the caller's own live reports, as get_my_sent_scouting_reports lists
+ * it ("Shared by me" on the phone and the web): every report with a working
+ * link, sent to players or not.
+ */
+export interface SentReport {
+  id: string;
+  title: string;
+  opponent: string | null;
+  game: { at: string; home: boolean } | null;
+  players: number;
+  clips: number;
+  /** When its link was first made. */
+  sharedAt: string;
+  updatedAt: string;
+  /** Null for a report that never expires. */
+  expiresAt: string | null;
+  /** The space its clips live in; null when its playlist is gone. */
+  orgId: string | null;
+  /** Whether it went to players' phones. */
+  sent: boolean;
+  /** The people it reaches now and how many of them opened it; 0 when never sent. */
+  reached: number;
+  opened: number;
+}
+
+/** The caller's reports in one space, newest change first. */
+export function sentReportsIn<T extends Pick<SentReport, "orgId" | "updatedAt">>(rows: readonly T[], orgId: string | null): T[] {
+  return rows
+    .filter((r) => r.orgId === orgId)
+    .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+}
+
+/** Upcoming and Earlier for the caller's own reports, by the same rule as the reports that reached them. */
+export function groupSent<T extends SentReport>(rows: readonly T[], now: number = Date.now()): { upcoming: T[]; earlier: T[] } {
+  const asInbox = new Map<InboxReport, T>();
+  for (const r of rows) {
+    asInbox.set(
+      {
+        id: r.id,
+        title: r.title,
+        opponent: r.opponent,
+        game: r.game,
+        players: r.players,
+        clips: r.clips,
+        sentAt: r.sharedAt,
+        updatedAt: r.updatedAt,
+        expiresAt: r.expiresAt,
+        senderName: null,
+        teamName: null,
+        openedAt: null,
+        watchedKeys: [],
+      },
+      r,
+    );
+  }
+  const g = groupInbox([...asInbox.keys()], now);
+  return { upcoming: g.upcoming.map((r) => asInbox.get(r)!), earlier: g.earlier.map((r) => asInbox.get(r)!) };
+}
+
+/** "Seen by" for one of the caller's reports: null while it hasn't gone to anyone. */
+export function sentReach(r: Pick<SentReport, "sent" | "reached" | "opened">): { seen: number; total: number } | null {
+  if (!r.sent || r.reached <= 0) return null;
+  return { seen: Math.min(r.opened, r.reached), total: r.reached };
+}
+
 /** The sidebar's count and the app badge's share: live reports not opened yet. */
 export function unreadReportCount(rows: readonly Pick<InboxReport, "openedAt">[]): number {
   return rows.filter((r) => !r.openedAt).length;
