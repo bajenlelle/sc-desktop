@@ -1,7 +1,7 @@
 /**
  * Clips from a playlist into a scouting report (docs/scouting-reports.md,
  * "Adding clips"): the report's Add clips switches from Games to Playlists, the
- * playlist the coach just put clips into opens by itself, its clips are listed
+ * playlist the coach just put clips into is first and marked, its clips are listed
  * in its order, and they go into the report as the playlist has them (note and
  * trim). Back lists the playlists, which search finds by name; Games brings the
  * game picker back.
@@ -85,11 +85,15 @@ test("a report takes clips from a playlist, as the playlist has them", { tag: "@
     },
   );
 
-  // Playlists: the playlist just put into opens by itself, its clips in its order.
+  // Playlists: the list, the playlist just put into first and marked Just added (never opened for the coach);
+  // a press opens it, its clips in its order.
   sheet = await openKeysSheet(page);
   await sheet.getByRole("radio", { name: "Playlists" }).click();
   const back = sheet.getByRole("button", { name: "Back to playlists" });
-  await expect(back).toBeVisible({ timeout: 30_000 });
+  const source = sheet.getByRole("list", { name: "Playlists" }).getByRole("button", { name: new RegExp(SOURCE) });
+  await expect(source).toContainText("Just added", { timeout: 30_000 });
+  await expect(back).toHaveCount(0);
+  await source.click();
   await expect(back).toHaveText(new RegExp(SOURCE));
   await waitForPlays(sheet);
   await expect.poll(async () => [...(await readSheetRows(sheet)).keys()], { timeout: 15_000 }).toEqual([b, a]);
@@ -181,25 +185,31 @@ test("from a player's section, Playlists puts the playlists with that player's c
     clips: [{ type: "clip", matchId, eventId: found!.other }],
   });
 
-  // The player's section: Playlists opens the recent playlist with their clips (not the newer one without),
-  // and lists only their clip, the Player filter on.
+  // The player's section: the list, the playlist with their clips under "With …" and marked Just added (not the
+  // newer one without them, under "Other playlists"); nothing opens by itself.
   await openReport(page, [{ id: "p1", player: { id: found!.id, name: found!.name, number: null, teamId: null, teamName: found!.teamName }, note: "", stats: null }]);
   await page.getByRole("region", { name: found!.name }).getByRole("button", { name: "Add clips" }).click();
   sheet = reportSheet(page);
   await expect(sheet).toBeVisible();
   await sheet.getByRole("radio", { name: "Playlists" }).click();
   const back = sheet.getByRole("button", { name: "Back to playlists" });
-  await expect(back).toHaveText(new RegExp(SOURCE), { timeout: 30_000 });
+  const withGroup = sheet.getByRole("list", { name: /^With / });
+  const withPlayerRow = withGroup.getByRole("button", { name: new RegExp(SOURCE) });
+  await expect(withPlayerRow).toContainText("1 of 2 clips", { timeout: 30_000 });
+  await expect(withPlayerRow).toContainText("Just added");
+  const otherRow = sheet.getByRole("list", { name: "Other playlists" }).getByRole("button", { name: new RegExp(OTHER) });
+  await expect(otherRow).toBeVisible();
+  await expect(otherRow).not.toContainText("Just added");
+  await expect(back).toHaveCount(0);
+  await shot(page, "report-add-from-playlist-player");
+
+  // Opened, it lists only their clip, the Player filter on.
+  await withPlayerRow.click();
+  await expect(back).toHaveText(new RegExp(SOURCE));
   await waitForPlays(sheet);
   await expect.poll(async () => [...(await readSheetRows(sheet)).keys()], { timeout: 15_000 }).toEqual([mineKey]);
   expect(otherKey).not.toBe(mineKey);
-
-  // The list: the playlist with the player's clips under "With …", the other under "Other playlists".
   await back.click();
-  const withGroup = sheet.getByRole("list", { name: /^With / });
-  await expect(withGroup.getByRole("button", { name: new RegExp(SOURCE) })).toContainText("1 of 2 clips", { timeout: 30_000 });
-  await expect(sheet.getByRole("list", { name: "Other playlists" }).getByRole("button", { name: new RegExp(OTHER) })).toBeVisible();
-  await shot(page, "report-add-from-playlist-player");
 
   // The playlist without them says so, and Show all lists its clip.
   await sheet.getByRole("list", { name: "Other playlists" }).getByRole("button", { name: new RegExp(OTHER) }).click();

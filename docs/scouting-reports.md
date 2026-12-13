@@ -245,9 +245,9 @@ adds to one section of the report.
   5m ago"; reports and this report left out), with **Search playlists** over
   them (every word typed, any order, case and accents ignored,
   `searchSourcePlaylists`; Return opens the first, Esc clears; kept while one is
-  open, so Back returns to the same list). One that a clip went into in the
-  last two hours opens by itself, once per opening of the sheet: the coach who
-  just collected plays in the game view lands on them. An open playlist shows
+  open, so Back returns to the same list). Nothing opens by itself (it surprised
+  coaches): the one a clip went into in the last two hours is marked **Just
+  added** (`recentSourcePlaylist`), and it is first anyway. An open playlist shows
   its clips in its own order through the same list, filters, selection and
   drag as the games (its games are read as any others; the back button with
   its name goes back to the list), and an add takes each clip as the playlist
@@ -260,12 +260,14 @@ adds to one section of the report.
   with their clips first under "With <name>" ("3 of 12 clips"), then "Other
   playlists" (`useSourcePlaylistPlayers`: only the plays in the playlists are
   read, `listPlaysByKeys`, plus the coach's own clips' Who; `clipsWithPlayers`,
-  `withPlayersFirst`); only such a playlist opens by itself; an open playlist
+  `withPlayersFirst`), and Just added goes to the newest such playlist, if
+  recent; an open playlist
   lists the player's clips with the filter showing, and one without them says
   so ("None of the 12 clips in … has #11 Nilsson.") with **Show all 12 clips**. When a clip last
   went in is the newest `playlist_clips.created_at` (`Playlist.lastAddedAt`):
   a playlist's own `updated_at` moves only on a rename. Events
-  `clip_browser_source_set`, `clip_browser_playlist_opened` (auto).
+  `clip_browser_source_set`, `clip_browser_playlist_opened` (via row | search,
+  recent).
 - **What a row says** (`ClipBrowserTarget.placement`): + for a play not in
   the report; ✓ for one in this section (a press leaves it out of the
   report, with the report's Undo); ⇄ "In Keys. Move to Their actions" for one
