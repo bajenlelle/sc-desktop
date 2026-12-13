@@ -21,8 +21,8 @@ import { TAB_BAR_ROW, TabBarSpace } from "@/components/shell/tab-bar-space";
 /**
  * The app's root destinations on a tab bar (since 2026-12-09; the sidebar
  * before it): players get Playlists, Reports and Me, coaches Shared by me,
- * Shared with me and Reports. With three destinations a tab bar is one tap
- * and always in sight (Apple's HIG; Linear and Strava). The routes are the
+ * Shared with me and Reports (always: their own reports and the ones they
+ * got). With three destinations a tab bar is one tap and always in sight (Apple's HIG; Linear and Strava). The routes are the
  * ones they always were (playlists, reports, highlights = Me), each its own
  * stack, so every path, deep link and notification target is unchanged. The
  * watch screen, /team and the settings sheet (/profile) live OUTSIDE this
@@ -102,7 +102,8 @@ export default function TabsLayout() {
           dot: newCount > 0,
           accessibilityLabel: newCount > 0 ? t.newCount(t.sharedWithMe, newCount) : t.sharedWithMe,
         },
-        ...(reports.length > 0 ? [reportsItem] : []),
+        // Always: their own reports (By me) live here too, not only those they got.
+        reportsItem,
       ]
     : [
         {
