@@ -35,7 +35,9 @@ export default function ReportReaderPage() {
   const doc = useCopy(PUBLIC_COPY).report;
   const page = useReportPage(id);
   // Whether the reader is someone it was sent to, and what they have watched.
-  const { inbox } = useReportLists(false);
+  // Whether the caller is a recipient (reads are recorded): the inbox says. A failed inbox read shows the report
+  // without recording; the coach opening their own (from Shared by me) never waits for it.
+  const { inbox, failed: inboxFailed } = useReportLists(false);
   const entry = inbox?.find((r) => r.id === id) ?? null;
   const recipient = !!entry;
 
@@ -62,7 +64,7 @@ export default function ReportReaderPage() {
 
   const back = <BackButton href={from === "with-me" ? "/reports?view=with-me" : "/reports"} label={t.back} />;
 
-  if (page === undefined || (page?.valid && inbox === null)) {
+  if (page === undefined || (page?.valid && inbox === null && !inboxFailed && from !== "by-me")) {
     return (
       <Page width="medium">
         <Toolbar inline title="" leading={back} />

@@ -288,6 +288,8 @@ export interface OrgScopeOpts {
 export interface OwnReadOpts extends OrgScopeOpts {
   kind?: PlaylistKind;
   withKind?: boolean;
+  /** Throw when the read fails, instead of reading as no playlists (a picker that must tell the two apart). */
+  throwOnError?: boolean;
 }
 
 export function applyOrgScope<T extends { eq(col: string, val: string): T; or(f: string): T }>(
@@ -1283,7 +1285,11 @@ async function ownPlaylistRows(
   if (opts?.kind) query = query.eq("kind", opts.kind);
   const { data, error } = await applyOrgScope(query, orgId, opts)
     .order("created_at", { ascending: false });
-  if (error) { reportDbError(label, error); return []; }
+  if (error) {
+    reportDbError(label, error);
+    if (opts?.throwOnError) throw new Error(`Failed to load your playlists: ${error.message}`);
+    return [];
+  }
   // The select is built from two strings, past what supabase-js's types can parse.
   return (data ?? []) as unknown as PlaylistRow[];
 }

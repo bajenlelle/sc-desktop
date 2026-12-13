@@ -6,6 +6,11 @@
  */
 export const PLAYLISTS_CHANGED = "playlists-changed";
 
-export function announcePlaylistsChanged(): void {
-  window.dispatchEvent(new CustomEvent(PLAYLISTS_CHANGED));
+/** What changed, when the caller knows: the one playlist written (a report's own clips, say). */
+export interface PlaylistsChangedDetail {
+  playlistId?: string;
+}
+
+export function announcePlaylistsChanged(playlistId?: string): void {
+  window.dispatchEvent(new CustomEvent<PlaylistsChangedDetail>(PLAYLISTS_CHANGED, { detail: playlistId ? { playlistId } : {} }));
 }

@@ -38,14 +38,21 @@ export function useReportLists(staff: boolean): ReportLists {
   useEffect(() => {
     let cancelled = false;
     const supabase = createClient();
-    Promise.all([listMyInboxReports(supabase), staff ? listMySentReports(supabase) : Promise.resolve([] as SentReport[])])
-      .then(([inbox, sent]) => {
-        if (!cancelled) setState({ key, inbox, sent, failed: false });
-      })
-      .catch((e) => {
-        console.error("[reports] load failed:", e);
-        if (!cancelled) setState({ key, inbox: null, sent: null, failed: true });
-      });
+    // Each list on its own: a failed Shared by me (say, the function not on this database yet) leaves it empty
+    // and Shared with me as it is; a failed inbox is the page's failed state, with Try again.
+    void Promise.allSettled([listMyInboxReports(supabase), staff ? listMySentReports(supabase) : Promise.resolve([] as SentReport[])]).then(
+      ([inbox, sent]) => {
+        if (inbox.status === "rejected") console.error("[reports] load failed:", inbox.reason);
+        if (sent.status === "rejected") console.error("[reports] your reports didn't load:", sent.reason);
+        if (cancelled) return;
+        setState({
+          key,
+          inbox: inbox.status === "fulfilled" ? inbox.value : null,
+          sent: sent.status === "fulfilled" ? sent.value : [],
+          failed: inbox.status === "rejected",
+        });
+      },
+    );
     return () => {
       cancelled = true;
     };
