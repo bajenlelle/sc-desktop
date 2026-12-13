@@ -113,7 +113,7 @@ playlists, and share them with teams; players watch on web/mobile.
   playlist row of its own `item_type 'custom'` (`event_id NULL`, `custom_clip_id`), never a fake
   event id: released desktops delete a row whose play they can't find. Keyed `<match>:c:<uuid>`,
   shipped as `clips/<match>/c-<uuid>_s<start>_e<end>.mp4`. Making them is behind
-  `customClipsEnabled()`, off in release builds (`docs/custom-clips.md`).
+  `customClipsEnabled()`, on in release builds (`docs/custom-clips.md`).
 - **Game marks**: a game's timeouts and period bounds live in
   `matches.game_marks` (`packages/shared/lib/game-marks.ts`), not in
   `play_by_play_events`, where every released app lists each row as a clip.

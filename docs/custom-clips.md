@@ -523,9 +523,9 @@ the composer opens.
 
 `customClipsEnabled()` gates **making** clips: the game view's Clip, I, O, X, the
 composer and the clips in its list; the editor's New clip from game…; a highlight
-cut saved as a clip. On in the dev app (`tauri dev`) unless `VITE_CUSTOM_CLIPS=off`,
-on anywhere with `VITE_CUSTOM_CLIPS=on`, **off in release builds** (release.yml
-sets nothing). Headless runs have it off; a spec turns it on with
+cut saved as a clip. On everywhere, release builds included, unless
+`VITE_CUSTOM_CLIPS=off` (released with the desktop release after 2.2.1, once the
+migrations and presign-upload were on prod). Headless runs have it off; a spec turns it on with
 `__headlessCustomClips`. Reading is never gated: the editor, Add clips, Teams
 Plays, reports, the web and the phones show whatever clips exist.
 

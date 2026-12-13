@@ -65,9 +65,9 @@ read the section you need.
   or every row redraws on every update (`docs/game-view.md`, the list).
 - Reports, layouts and exports take the clips read (`customClips`) as an argument; without it
   custom rows silently drop out. A report's games must carry their plays, or a clip has no clock.
-- `customClipsEnabled()` gates making clips only; it is **off in release builds** until the
-  release order is done (migrations + presign-upload to prod → web from main, mobile OTA →
-  desktop). Headless specs turn it on with `__headlessCustomClips`.
+- `customClipsEnabled()` gates making clips only; it is **on in release builds** since the
+  release after 2.2.1 (`VITE_CUSTOM_CLIPS=off` turns it off). Headless specs turn it on with
+  `__headlessCustomClips`.
 - Profixio feeds have no rebounds or turnovers: `possessionAround` gives a fixed 20 s clip.
 - `move_to_club` moves clips before merges delete the personal game copy (cascade).
 
