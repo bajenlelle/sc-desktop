@@ -109,3 +109,7 @@
 
 /* In the app, anchors land below its toolbar and the jump bar. */
 .report-embedded .report-section { scroll-margin-top: calc(var(--safe-top) + 7rem); }
+
+/* A section's player scrolls into view below the jump bar (and, in the app, its toolbar). */
+.report-stage { scroll-margin-top: 4.5rem; }
+.report-embedded .report-stage { scroll-margin-top: calc(var(--safe-top) + 7rem); }

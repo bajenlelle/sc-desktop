@@ -132,8 +132,11 @@ export function JumpBar({ items, embedded = false }: { items: JumpItem[]; embedd
     <nav
       aria-label={t.sections}
       className={cn(
-        "report-screen-only sticky z-10 border-b border-separator bg-material-toolbar py-2 backdrop-blur-xl [@media(prefers-reduced-transparency:reduce)]:bg-background [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none",
-        embedded ? "top-[calc(var(--safe-top)+2.75rem)] -mx-4 px-4 sm:-mx-6 sm:px-6 lg:top-[var(--toolbar-height)]" : "top-0 -mx-5 px-5",
+        "report-screen-only sticky z-10 border-b border-separator bg-material-toolbar pb-2 backdrop-blur-xl [@media(prefers-reduced-transparency:reduce)]:bg-background [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none",
+        // In the app it tucks 10 px under the toolbar, whose lower edge fades out (its scroll-edge effect).
+        embedded
+          ? "top-[calc(var(--safe-top)+2.75rem-10px)] -mx-4 px-4 pt-[18px] sm:-mx-6 sm:px-6 lg:top-[calc(var(--toolbar-height)-10px)]"
+          : "top-0 -mx-5 px-5 pt-2",
       )}
     >
       <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none]">

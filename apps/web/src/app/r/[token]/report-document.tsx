@@ -8,8 +8,8 @@
  * (lib/scouting-report.ts built them from the draft): Keys, the players to
  * stop, Their actions, How they play, Their games and sections the coach
  * named; a report from before sections has its Team section and players.
- * A chip for each in the jump bar. A section with clips has Play all, which
- * opens its player above its clips (section-player.tsx). It follows the
+ * A chip for each in the jump bar. A section with two or more clips has Play
+ * all above them, which opens its player there (section-player.tsx). It follows the
  * viewer's system theme on screen and prints light. Every report ends with the
  * "Made with Scoutable" mark, on screen and in the saved PDF.
  *
@@ -34,7 +34,7 @@ import {
 import { sectionClips } from "@scoutable/shared/lib/scouting-report-inbox";
 import { ClipTile } from "./clip-tile";
 import { FooterMark, JumpBar, PrintQr, SaveAsPdf, type JumpItem } from "./report-chrome";
-import { PlayAllButton, SectionPlayer, type NextSection } from "./section-player";
+import { SectionPlayback, type NextSection } from "./section-player";
 
 type ReportCopy = PublicCopy["report"];
 
@@ -155,7 +155,7 @@ function GamesList({ block, t }: { block: ReportGamesBlock; t: ReportCopy }) {
 
 function Blocks({ blocks, sectionId, player, mediaBase, t }: { blocks: ReportBlock[]; sectionId: string; player: ReactNode; mediaBase: string | null; t: ReportCopy }) {
   // Consecutive clips sit in one grid; a paragraph or a stats row breaks the run.
-  // The section's player (Play all) opens above its first clips.
+  // Play all, and the section's player, sit above its first clips.
   const out: ReactNode[] = [];
   let run: ReportClip[] = [];
   let firstClip = true;
@@ -264,12 +264,6 @@ function Section({
           </div>
           {/* Print only: a QR that opens this player's clips. */}
           {p && <PrintQr anchor={section.id} />}
-          {/* Screen only: the section's clips one after another. */}
-          {mediaBase && (
-            <div className="ml-auto self-start pt-1">
-              <PlayAllButton sectionId={section.id} clips={clips.length} />
-            </div>
-          )}
         </div>
         {section.stats && <StatsRow stats={section.stats} t={t} />}
         {section.note && <p className="report-note text-body text-foreground">{section.note}</p>}
@@ -279,7 +273,7 @@ function Section({
         sectionId={section.id}
         mediaBase={mediaBase}
         t={t}
-        player={<SectionPlayer sectionId={section.id} title={sectionLabel(section, t)} clips={clips} mediaBase={mediaBase} next={next} />}
+        player={<SectionPlayback sectionId={section.id} title={sectionLabel(section, t)} clips={clips} mediaBase={mediaBase} next={next} />}
       />
     </section>
   );

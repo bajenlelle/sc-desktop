@@ -53,30 +53,34 @@ function clipWhen(clip: Pick<ReportClip, "period" | "clock">): string {
   return [clip.period, clip.clock.replace(/^0/, "")].filter(Boolean).join(" · ");
 }
 
-/** Play all, in a section's header: quiet, ink text on a fill, like the phones' button over the rail. */
-export function PlayAllButton({ sectionId, clips }: { sectionId: string; clips: number }) {
+/**
+ * Above a section's clips (two or more): how many, and Play all, quiet, like
+ * the phones' button over the rail. The player opens right under it, and the
+ * button closes it again.
+ */
+export function SectionPlayback(props: { sectionId: string; title: string; clips: ReportClip[]; mediaBase: string | null; next: NextSection | null }) {
   const t = useCopy(PUBLIC_COPY).report;
+  const { sectionId, clips, mediaBase } = props;
   const playing = useActiveReportSection() === sectionId;
-  if (clips === 0) return null;
+  if (!mediaBase || clips.length < 2) return null;
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      onClick={() => (playing ? closeSection(sectionId) : playSection(sectionId, null))}
-      aria-pressed={playing}
-      className="report-screen-only shrink-0 rounded-full"
-    >
-      {playing ? <X /> : <Play className="fill-current" />}
-      {playing ? t.closePlayer : clips === 1 ? t.playOne : t.playAll}
-    </Button>
+    <>
+      <div className="report-screen-only -mb-2 flex items-center justify-between gap-3">
+        <span className="text-callout text-muted-foreground nums">{t.clips(clips.length)}</span>
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => (playing ? closeSection(sectionId) : playSection(sectionId, null))}
+          aria-pressed={playing}
+          className="shrink-0 rounded-full"
+        >
+          {playing ? <X /> : <Play className="fill-current" />}
+          {playing ? t.closePlayer : t.playAll}
+        </Button>
+      </div>
+      {playing && <SectionStage {...props} mediaBase={mediaBase} />}
+    </>
   );
-}
-
-/** The section's player while it plays; nothing otherwise. */
-export function SectionPlayer(props: { sectionId: string; title: string; clips: ReportClip[]; mediaBase: string | null; next: NextSection | null }) {
-  const active = useActiveReportSection() === props.sectionId;
-  if (!active || !props.mediaBase || props.clips.length === 0) return null;
-  return <SectionStage {...props} mediaBase={props.mediaBase} />;
 }
 
 function SectionStage({
@@ -130,8 +134,13 @@ function SectionStage({
   // Pressed Play all (null: where the reader left off) or a tile in this section.
   useSectionStarter(sectionId, (clipId) => {
     queue.playFrom(clipId ?? firstUnwatchedClip(clips, watched) ?? items[0].key);
-    boxRef.current?.focus({ preventScroll: true });
-    boxRef.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    const box = boxRef.current;
+    if (!box) return;
+    box.focus({ preventScroll: true });
+    // Into view from its top (below the sticky bars: scroll-margin in report.css), unless it all shows already.
+    const r = box.getBoundingClientRect();
+    const covered = parseFloat(getComputedStyle(box).scrollMarginTop) || 0;
+    if (r.top < covered || r.bottom > window.innerHeight) box.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
   });
 
   const seek = useCallback(
@@ -205,7 +214,7 @@ function SectionStage({
       transition={springs.standard}
       className="report-screen-only flex flex-col gap-2.5"
     >
-      <div ref={boxRef} tabIndex={-1} onKeyDown={onKeyDown} className="overflow-hidden rounded-window ring-1 ring-separator outline-none">
+      <div ref={boxRef} tabIndex={-1} onKeyDown={onKeyDown} className="report-stage overflow-hidden rounded-window ring-1 ring-separator outline-none">
         <AppProviders>
           <PlayerStage
             handleRef={stageHandle}
@@ -241,7 +250,7 @@ function SectionStage({
             <AnimatePresence>
               {queue.finished && (
                 <SectionEnd
-                  total={items.length}
+                  section={title}
                   next={next}
                   onAgain={() => queue.playFrom(items[0].key)}
                   onNext={
@@ -274,13 +283,13 @@ function SectionStage({
 
 /** The end of a section, on the footage: a check that springs in, then the next section or the same again. */
 function SectionEnd({
-  total,
+  section,
   next,
   onAgain,
   onNext,
   onClose,
 }: {
-  total: number;
+  section: string;
   next: NextSection | null;
   onAgain: () => void;
   onNext: (() => void) | null;
@@ -314,7 +323,7 @@ function SectionEnd({
       >
         <Check className="size-5 stroke-[3]" />
       </motion.span>
-      <p className="text-[17px] font-semibold">{t.sectionDone(total)}</p>
+      <p className="text-[17px] font-semibold">{t.sectionDone(section)}</p>
       <div className={cn("flex flex-wrap items-center justify-center gap-2", !onNext && "mt-1")}>
         <Button size="sm" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={onAgain}>
           <RotateCcw />

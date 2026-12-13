@@ -176,9 +176,7 @@ export function ReportRow({ item, newLabel }: { item: ReportListItem; newLabel: 
         <span className="mt-0.5 truncate text-callout text-muted-foreground nums">{item.meta}</span>
         {item.progress && <ProgressBar {...item.progress} />}
       </span>
-      <span className="hidden min-[380px]:flex">
-        <FaceStack faces={faces} />
-      </span>
+      <FaceStack faces={faces} size={28} />
     </Link>
   );
 }
