@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { isWatchedPosition } from "@scoutable/shared/lib/clip-timing";
-import type { VideoWatchItem, WatchItem } from "@scoutable/shared/lib/watch-queue";
+import type { WatchItem } from "@scoutable/shared/lib/watch-queue";
+
+/**
+ * What the queue plays: a playlist's items, or anything shaped like their
+ * clips (a scouting report section's, ReportQueueClip). Only the kind, the
+ * key, the file and a text card's length are read here.
+ */
+export type QueueItem = Extract<WatchItem, { kind: "text" }> | { kind: "clip" | "custom"; key: string; r2Url: string };
 
 /**
  * Playback for the watch view: a queue over the playlist's items that
@@ -14,7 +21,7 @@ import type { VideoWatchItem, WatchItem } from "@scoutable/shared/lib/watch-queu
  * and after one, the queue can advance on its own. The listeners read the
  * queue's position from refs, so they are attached once per element.
  */
-export function useWatchQueue({
+export function useWatchQueue<I extends QueueItem = WatchItem>({
   video,
   videoRef,
   items,
@@ -24,9 +31,9 @@ export function useWatchQueue({
   video: HTMLVideoElement | null;
   /** The same element, to change. */
   videoRef: RefObject<HTMLVideoElement | null>;
-  items: WatchItem[];
+  items: I[];
   /** Called once per play of a clip (a play's or a custom clip) when it counts as watched. */
-  onWatched: (item: VideoWatchItem) => void;
+  onWatched: (item: Exclude<I, { kind: "text" }>) => void;
 }) {
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [src, setSrc] = useState<string | null>(null);
@@ -39,7 +46,7 @@ export function useWatchQueue({
   const [staying, setStaying] = useState(false);
   const stayRef = useRef(false);
 
-  const itemsRef = useRef(items);
+  const itemsRef = useRef<QueueItem[]>(items);
   const onWatchedRef = useRef(onWatched);
   useLayoutEffect(() => {
     itemsRef.current = items;
@@ -130,7 +137,7 @@ export function useWatchQueue({
       if (!item || item.kind === "text") return;
       if (!isWatchedPosition(video.currentTime, video.duration)) return;
       watchedRef.current = true;
-      onWatchedRef.current(item);
+      onWatchedRef.current(item as Exclude<I, { kind: "text" }>);
     };
     const onEnded = () => {
       markIfWatched();

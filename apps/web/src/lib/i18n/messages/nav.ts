@@ -5,6 +5,7 @@ const sv = {
   destination: {
     playlists: "Spellistor",
     "shared-playlists": "Delade spellistor",
+    reports: "Rapporter",
     highlights: "Mina highlights",
     "get-started": "Kom igång",
     "my-games": "Dina matcher",
@@ -39,6 +40,7 @@ export const NAV_COPY: Copy<typeof sv> = {
     destination: {
       playlists: "Playlists",
       "shared-playlists": "Shared playlists",
+      reports: "Reports",
       highlights: "My highlights",
       "get-started": "Get started",
       "my-games": "Your games",

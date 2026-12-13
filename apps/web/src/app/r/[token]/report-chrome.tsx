@@ -78,8 +78,12 @@ async function printReport() {
   window.print();
 }
 
-/** Save as PDF. Only where there is a pointer: on a phone the share sheet's own print is the way. */
-export function SaveAsPdf({ className }: { className?: string }) {
+/**
+ * Save as PDF. Only where there is a pointer: on a phone the share sheet's own print is the way.
+ * `href`: inside the app, the report's own page with #print, in a tab of its own, so the app's
+ * frame isn't printed and the open isn't counted (as the desktop app does it).
+ */
+export function SaveAsPdf({ className, href }: { className?: string; href?: string }) {
   const t = useCopy(PUBLIC_COPY).report;
   // The desktop app opens the report in the system browser with #print: print on arrival.
   useEffect(() => {
@@ -89,7 +93,7 @@ export function SaveAsPdf({ className }: { className?: string }) {
     }
   }, []);
   return (
-    <Button variant="outline" size="sm" onClick={() => void printReport()} className={cn("report-screen-only hidden [@media(pointer:fine)]:inline-flex", className)}>
+    <Button variant="outline" size="sm" onClick={() => (href ? window.open(href, "_blank", "noopener") : void printReport())} className={cn("report-screen-only hidden [@media(pointer:fine)]:inline-flex", className)}>
       <Printer />
       {t.savePdf}
     </Button>
@@ -101,8 +105,11 @@ export interface JumpItem {
   label: string;
 }
 
-/** A row of section chips under the header (Team, then the players), for a report with three or more sections. */
-export function JumpBar({ items }: { items: JumpItem[] }) {
+/**
+ * A row of section chips under the header (Team, then the players), for a report with three or more sections.
+ * `embedded`: in the app's page, where it sticks under the app's toolbar and lines up with its margins.
+ */
+export function JumpBar({ items, embedded = false }: { items: JumpItem[]; embedded?: boolean }) {
   const t = useCopy(PUBLIC_COPY).report;
   const [active, setActive] = useState<string | null>(null);
 
@@ -124,7 +131,13 @@ export function JumpBar({ items }: { items: JumpItem[] }) {
   return (
     <nav
       aria-label={t.sections}
-      className="report-screen-only sticky top-0 z-10 -mx-5 border-b border-separator bg-material-toolbar px-5 py-2 backdrop-blur-xl [@media(prefers-reduced-transparency:reduce)]:bg-background [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none"
+      className={cn(
+        "report-screen-only sticky z-10 border-b border-separator bg-material-toolbar pb-2 backdrop-blur-xl [@media(prefers-reduced-transparency:reduce)]:bg-background [@media(prefers-reduced-transparency:reduce)]:backdrop-blur-none",
+        // In the app it tucks 10 px under the toolbar, whose lower edge fades out (its scroll-edge effect).
+        embedded
+          ? "top-[calc(var(--safe-top)+2.75rem-10px)] -mx-4 px-4 pt-[18px] sm:-mx-6 sm:px-6 lg:top-[calc(var(--toolbar-height)-10px)]"
+          : "top-0 -mx-5 px-5 pt-2",
+      )}
     >
       <ul className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
         {items.map((i) => (

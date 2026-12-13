@@ -3,6 +3,7 @@
 import {
   BookOpen,
   CalendarDays,
+  ClipboardList,
   Building2,
   CircleUserRound,
   Compass,
@@ -18,6 +19,7 @@ import { useShell } from "./shell-context";
 export const DESTINATION_ICON: Record<DestinationId, LucideIcon> = {
   playlists: BookOpen,
   "shared-playlists": Share2,
+  reports: ClipboardList,
   highlights: Sparkles,
   "get-started": Compass,
   "my-games": CalendarDays,
