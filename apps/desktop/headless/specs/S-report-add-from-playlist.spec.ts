@@ -3,7 +3,8 @@
  * "Adding clips"): the report's Add clips switches from Games to Playlists, the
  * playlist the coach just put clips into opens by itself, its clips are listed
  * in its order, and they go into the report as the playlist has them (note and
- * trim). Back lists the playlists; Games brings the game picker back.
+ * trim). Back lists the playlists, which search finds by name; Games brings the
+ * game picker back.
  * Creates "headless-<port>-<slot> Report from list" and "… Source list" and deletes them.
  */
 import type { Locator, Page } from "@playwright/test";
@@ -113,6 +114,16 @@ test("a report takes clips from a playlist, as the playlist has them", { tag: "@
   const list = sheet.getByRole("list", { name: "Playlists" });
   await expect(list.getByRole("button", { name: new RegExp(SOURCE) })).toContainText("2 clips");
   await expect(list.getByRole("button", { name: new RegExp(REPORT) })).toHaveCount(0);
+  // Search by name: a word of it keeps it, one no playlist has says so; Return opens the first match.
+  const search = sheet.getByRole("searchbox", { name: "Search playlists" });
+  await search.fill("source LIST");
+  await expect(list.getByRole("button")).toHaveCount(1);
+  await search.fill("no-such-playlist-anywhere");
+  await expect(sheet.getByText(/No playlists match/)).toBeVisible();
+  await search.fill(SOURCE.split(" ").pop()!);
+  await search.press("Enter");
+  await expect(back).toBeVisible();
+  await back.click();
   await sheet.getByRole("radio", { name: "Games" }).click();
   await expect(sheet.getByRole("button", { name: "Game", exact: false }).first()).toBeVisible();
   await expect(list).toBeHidden();

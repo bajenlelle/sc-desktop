@@ -34,7 +34,8 @@ import { toast } from "sonner";
 import { trackEvent } from "@/lib/analytics";
 import { listEventsForMatchesChecked } from "@/lib/matches-db";
 import { getAddClipsScope, getAddClipsSource, setAddClipsScope, setAddClipsSource, type AddClipsSource } from "@/lib/prefs";
-import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, type SourcePlaylist } from "@scoutable/shared/lib/playlist-source";
+import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, searchSourcePlaylists, type SourcePlaylist } from "@scoutable/shared/lib/playlist-source";
+import { SearchField } from "@/components/ui/search-field";
 import { useSourcePlaylists } from "@/lib/use-source-playlists";
 import { relativeTime } from "@/lib/format-date";
 import { SegmentedControl } from "@/components/ui/segmented-control";
@@ -389,6 +390,8 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
   const [askedLists, setAskedLists] = useState(source === "playlists");
   const sourceLists = useSourcePlaylists(playlistSource && askedLists ? activeOrgId : null, playlist.id);
   const [openListId, setOpenListId] = useState<string | null>(null);
+  /** The playlists' search, kept while one is open so Back returns to the same list. */
+  const [listQuery, setListQuery] = useState("");
   const openList: SourcePlaylist | null = source === "playlists" ? (sourceLists.rows.find((r) => r.playlist.id === openListId) ?? null) : null;
   const listIndex = useMemo(() => (openList ? playlistClipIndex(openList.playlist.items) : null), [openList]);
   /** The games picked before a playlist set them: back on them when the coach goes back to Games. */
@@ -1587,9 +1590,32 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
       </div>
     </div>
   );
-  // Playlists, before one is open: the coach's playlists, the one last put into first.
+  // Playlists, before one is open: the coach's playlists, the one last put into first, searched by name.
+  const shownLists = searchSourcePlaylists(sourceLists.rows, listQuery);
   const playlistPicker = (
     <div className="flex h-full flex-col">
+      {sourceLists.rows.length > 0 && (
+        <div className={cn("shrink-0 pt-1 pb-2", docked ? "px-4" : "px-5")}>
+          <SearchField
+            autoFocus
+            placeholder="Search playlists"
+            aria-label="Search playlists"
+            value={listQuery}
+            onChange={(e) => setListQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // Return opens the first match; Esc clears what was typed before it does anything else.
+              if (e.key === "Enter" && shownLists[0]) {
+                e.preventDefault();
+                openSourcePlaylist(shownLists[0], false);
+              } else if (e.key === "Escape" && listQuery) {
+                e.preventDefault();
+                e.stopPropagation();
+                setListQuery("");
+              }
+            }}
+          />
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         {sourceLists.loading ? (
           <div className="py-12 text-center text-sm text-muted-foreground">Reading your playlists…</div>
@@ -1605,9 +1631,16 @@ export const ClipBrowserPanel = memo(function ClipBrowserPanel({
             <p className="text-sm text-foreground">No playlists with clips yet</p>
             <p className="text-callout text-muted-foreground">Collect plays into a playlist in a game, and pick them here.</p>
           </div>
+        ) : shownLists.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
+            <p className="text-sm text-muted-foreground">No playlists match “{listQuery.trim()}”.</p>
+            <Button size="sm" variant="outline" onClick={() => setListQuery("")}>
+              Clear search
+            </Button>
+          </div>
         ) : (
           <ul role="list" aria-label="Playlists" className={cn("py-1", docked ? "px-2" : "px-3")}>
-            {sourceLists.rows.map((row) => {
+            {shownLists.map((row) => {
               const when = relativeTime(row.activeAt);
               const games = row.gameIds.length;
               return (

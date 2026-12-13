@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Playlist, PlaylistClipItem, PlaylistCustomItem, PlaylistItem } from "../../types/match";
-import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, sourcePlaylists, RECENT_PLAYLIST_MS } from "../playlist-source";
+import { asInPlaylist, inPlaylistOrder, playlistClipIndex, recentSourcePlaylist, searchSourcePlaylists, sourcePlaylists, RECENT_PLAYLIST_MS } from "../playlist-source";
 
 const play = (matchId: string, eventId: number, extra: Partial<PlaylistClipItem> = {}): PlaylistClipItem => ({ type: "clip", matchId, eventId, ...extra });
 const own = (matchId: string, clipId: string, extra: Partial<PlaylistCustomItem> = {}): PlaylistCustomItem => ({ type: "custom", matchId, clipId, ...extra });
@@ -63,5 +63,22 @@ describe("a playlist's clips", () => {
       play("g1", 3),
       play("g9", 1),
     ]);
+  });
+});
+
+describe("searching the playlists", () => {
+  const rows = sourcePlaylists([
+    list("a", [play("g", 1)], { name: "Alvik makes", lastAddedAt: "2026-12-13T10:00:00Z" }),
+    list("b", [play("g", 2)], { name: "Fryshuset – Öppna skott", lastAddedAt: "2026-12-12T10:00:00Z" }),
+    list("c", [play("g", 3)], { name: "Sollentuna makes vs COA", lastAddedAt: "2026-12-11T10:00:00Z" }),
+  ]);
+  it("finds every word in any order and case, accents ignored, keeping the order", () => {
+    expect(searchSourcePlaylists(rows, "makes").map((r) => r.playlist.id)).toEqual(["a", "c"]);
+    expect(searchSourcePlaylists(rows, "coa SOLLENTUNA").map((r) => r.playlist.id)).toEqual(["c"]);
+    expect(searchSourcePlaylists(rows, "oppna").map((r) => r.playlist.id)).toEqual(["b"]);
+    expect(searchSourcePlaylists(rows, "makes oppna")).toEqual([]);
+  });
+  it("lists them all for an empty query", () => {
+    expect(searchSourcePlaylists(rows, "  ").map((r) => r.playlist.id)).toEqual(["a", "b", "c"]);
   });
 });

@@ -242,7 +242,10 @@ adds to one section of the report.
   **Games | Playlists** in the header (the choice remembered on this computer,
   `getAddClipsSource`). Playlists lists the coach's playlists in the space with
   clips in them, the one a clip last went into first ("12 clips · 3 games ·
-  5m ago"; reports and this report left out). One that a clip went into in the
+  5m ago"; reports and this report left out), with **Search playlists** over
+  them (every word typed, any order, case and accents ignored,
+  `searchSourcePlaylists`; Return opens the first, Esc clears; kept while one is
+  open, so Back returns to the same list). One that a clip went into in the
   last two hours opens by itself, once per opening of the sheet: the coach who
   just collected plays in the game view lands on them. An open playlist shows
   its clips in its own order through the same list, filters, selection and
